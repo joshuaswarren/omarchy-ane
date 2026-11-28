@@ -1,6 +1,6 @@
 # baremetal/gpu-id — BMN GPU leg, milestones 0+1
 
-Smallest bare-metal GPU contact for T8103 (jwm1, M1): powers the GPU's
+Smallest bare-metal GPU contact for T8103 (the-13-inch-host, M1): powers the GPU's
 PMGR chain (ps_pmp -> ps_gfx), reads the seven-word identity block and
 the three core-mask words out of the SGX window, and prints the decode
 on the debug uart. Chainloaded in RAM by the lab aura loader over the

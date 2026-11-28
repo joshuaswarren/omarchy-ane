@@ -18,7 +18,7 @@
  *     (TARGET [3:0], ACTUAL [7:4], BUSY 11, DEV_DISABLE 10,
  *     PS_RESET 12, AUTO_ENABLE 28, WAS_CLKGATED 9, WAS_PWRGATED 8).
  *
- * Golden expectation for jwm1 (M1, T8103, G13G): family 0x4,
+ * Golden expectation for the-13-inch-host (M1, T8103, G13G): family 0x4,
  * variant 0x2; counts1 cores/cluster 8, clusters 1, dies 1
  * (aurora-linux hw/t8103.rs: max_num_clusters 1, max_num_cores 8).
  * CORE_MASK word0 = 0x000000ff.

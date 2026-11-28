@@ -9,7 +9,7 @@
 #   baremetal/gpu-id/stage.sh
 #
 # Env:
-#   KIS_HOST   ssh target for the kisd host (default: jw16)
+#   KIS_HOST   ssh target for the kisd host (default: the-16-inch-host)
 #   KIS_RUN    chainload runner on KIS_HOST (default: ~/m5-kis-run3.sh)
 #   LOAD_ADDR  forwarded to make (default 0x8100000000)
 #   UART_BASE  forwarded to make (default 0x235200000)
@@ -18,7 +18,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here"
 
-KIS_HOST=${KIS_HOST:-jw16}
+KIS_HOST=${KIS_HOST:-the-16-inch-host}
 KIS_RUN=${KIS_RUN:-~/m5-kis-run3.sh}
 LOAD_ADDR=${LOAD_ADDR:-0x8100000000}
 UART_BASE=${UART_BASE:-0x235200000}

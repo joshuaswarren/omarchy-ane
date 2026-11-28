@@ -2,7 +2,7 @@
  * BMN GPU leg, milestones 0+1: the GPU answers without an OS.
  *
  * Chainloaded in RAM by the lab aura/m1n1 loader over the KIS
- * debug-USB path on jwm1 (T8103, G13G). Powers the GPU's PMGR chain
+ * debug-USB path on the-13-inch-host (T8103, G13G). Powers the GPU's PMGR chain
  * (ps_pmp -> ps_gfx), reads the seven-word identity block plus the
  * three core-mask words out of the SGX window, prints them on the
  * debug uart and PASS/FAILs against the G13G golden decode
