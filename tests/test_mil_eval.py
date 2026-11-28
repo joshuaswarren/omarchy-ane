@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Host checks for tools/mil_eval.py. MIL programs and weights.bin are
+fabricated under tmp_path — no staged package needed."""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import mil_eval as me  # noqa: E402
+
+
+class TestSplitTop:
+    def test_commas_inside_brackets_kept(self):
+        assert me.split_top("a, tensor<fp16, [1,2]> b, c") == \
+            ["a", "tensor<fp16, [1,2]> b", "c"]
+
+    def test_parens(self):
+        assert me.split_top("x=(1,(2,3)), y=4") == ["x=(1,(2,3))", "y=4"]
+
+    def test_empty_tail_dropped(self):
+        assert me.split_top("a,") == ["a"]
+
+
+class TestLiteral:
+    def test_scalars(self):
+        assert me.literal("int32(7)", {}, None) == 7
+        assert me.literal("bool(true)", {}, None) is True
+        assert me.literal("fp16(0x1.5p+2)", {}, None) == 5.25
+        assert me.literal("fp32(1.25)", {}, None) == 1.25
+        assert me.literal('string("hi")', {}, None) == "hi"
+
+    def test_env_lookup_and_tuple(self):
+        assert me.literal("x", {"x": 3}, None) == 3
+        assert me.literal("(int32(1), x)", {"x": 2}, None) == [1, 2]
+
+    def test_inline_tensor(self):
+        a = me.literal('tensor<fp32, [2]>([1.0, 2.0])', {}, None)
+        np.testing.assert_array_equal(a, [1.0, 2.0])
+        assert a.dtype == np.float64
+
+    def test_blobfile_offset64(self):
+        w = np.zeros(128, np.uint8)
+        blob = np.array([1, 2, 3, 4], np.float16)
+        w[64:64 + blob.nbytes] = np.frombuffer(blob.tobytes(), np.uint8)
+        a = me.literal(
+            'tensor<fp16, [2,2]>(BLOBFILE(path=string("weights.bin"), offset=uint64(0)))',
+            {}, w)
+        np.testing.assert_array_equal(a, [[1, 2], [3, 4]])
+
+    def test_blobfile_non_fp16_refused(self):
+        with pytest.raises(ValueError, match="BLOBFILE"):
+            me.literal(
+                'tensor<int32, [1]>(BLOBFILE(path=string("w"), offset=uint64(0)))',
+                {}, np.zeros(128, np.uint8))
+
+    def test_unknown_refused(self):
+        with pytest.raises(ValueError, match="unknown MIL literal"):
+            me.literal("whatisthis()", {}, None)
+
+
+class TestRunOp:
+    def test_unary_binary(self):
+        np.testing.assert_allclose(me.run_op("relu", {"x": np.array([-1., 2.])}), [0, 2])
+        np.testing.assert_allclose(
+            me.run_op("silu", {"x": np.array([0.0])}), [0.0])
+        np.testing.assert_allclose(
+            me.run_op("mul", {"x": np.array([2.]), "y": np.array([3.])}), [6.])
+
+    def test_matmul_transpose_flags(self):
+        x = np.array([[1., 2.], [3., 4.]])
+        y = np.array([[5., 6.], [7., 8.]])
+        np.testing.assert_allclose(
+            me.run_op("matmul", {"x": x, "y": y,
+                                 "transpose_x": False, "transpose_y": False}),
+            x @ y)
+        np.testing.assert_allclose(
+            me.run_op("matmul", {"x": x, "y": y,
+                                 "transpose_x": False, "transpose_y": True}),
+            x @ y.T)
+
+    def test_reduce_and_slice(self):
+        x = np.arange(8., dtype=np.float64).reshape(2, 4)
+        np.testing.assert_allclose(
+            me.run_op("reduce_sum", {"x": x, "axes": [1], "keep_dims": True}),
+            x.sum(axis=1, keepdims=True))
+        np.testing.assert_allclose(
+            me.run_op("slice_by_size", {"x": x, "begin": [1, 1], "size": [1, -1]}),
+            x[1:2, 1:])
+
+    def test_softmax_sums_to_one(self):
+        out = me.run_op("softmax", {"x": np.array([[1., 2., 3.]]), "axis": -1})
+        np.testing.assert_allclose(out.sum(), 1.0)
+
+    def test_concat_interleave_refused(self):
+        with pytest.raises(ValueError, match="interleave"):
+            me.run_op("concat", {"values": [np.ones(2)], "axis": 0,
+                                 "interleave": True})
+
+
+MIL = """program(1.0)
+{
+    func main<ios16>(tensor<fp16, [2]> x) {
+        fp16 w = const()[val = tensor<fp16, [2]>(BLOBFILE(path=string("weights.bin"), offset=uint64(0)))];
+        fp16 y = mul(x = x, y = w)[];
+        fp16 z = add(x = y, y = y)[];
+    } -> (z)
+}
+"""
+
+
+class TestEndToEnd:
+    def stage(self, tmp_path):
+        prog = tmp_path / "prog_000"
+        prog.mkdir()
+        (prog / "model.mil").write_text(MIL)
+        w = np.zeros(128, np.uint8)
+        w[64:68] = np.frombuffer(np.array([2, 3], np.float16).tobytes(), np.uint8)
+        (prog / "weights.bin").write_bytes(w.tobytes())
+        return prog
+
+    def test_parse_and_run(self, tmp_path):
+        prog = self.stage(tmp_path)
+        program = me.parse_mil(prog / "model.mil")
+        shapes, consts, ops, returns = program
+        assert shapes == {"x": [2]}
+        np.testing.assert_array_equal(consts["w"], [2, 3])
+        assert [o[1] for o in ops] == ["mul", "add"]
+        out = me.run_mil(program, {"x": np.array([4, 5], np.float16)})
+        # y = x*w = [8,15]; z = y+y = [16,30]
+        np.testing.assert_allclose(out["z"], [16, 30])
+
+    def test_post_hook_replaces(self, tmp_path):
+        prog = self.stage(tmp_path)
+        program = me.parse_mil(prog / "model.mil")
+        def post(op, value, const_args):
+            if op == "mul":
+                assert const_args == {"w"}
+                return np.zeros(2)
+            return value
+        out = me.run_mil(program, {"x": np.ones(2)}, post=post)
+        np.testing.assert_array_equal(out["z"], [0, 0])
