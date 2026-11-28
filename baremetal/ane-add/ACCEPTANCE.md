@@ -76,7 +76,7 @@ Serial (s5l uart, build knob `UART_BASE`, default 0x235200000):
 
 ## Known-unverified points for the first window
 
-- Chainload load address and the kisd runner name on the jwm1 path —
+- Chainload load address and the kisd runner name on the the-13-inch-host path —
   `stage.sh` env knobs `KIS_RUN`, `LOAD_ADDR`.
 - Whether m1n1's early `dapf_init_all` leaves the ANE DAPF windows
   open for our buffers (believed yes; first failure mode would be a
