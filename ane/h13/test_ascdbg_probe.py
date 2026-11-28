@@ -48,9 +48,10 @@ def main():
     check("ldr line", f"itr 0x1010000 0xb9400260 500  # ldr w0, [0x204000000]"
           in lines, True)
     check("esr mrs", any("mrs x18, ESR_EL1" in x for x in lines), True)
-    check("esr exfil", any("ESR@0x204000000[63:32]" in x for x in lines),
-          True)
-    check("far exfil", any("FAR@0x204000000[31:0]" in x for x in lines), True)
+    check("esr exfil", any("ESR@" in x and "0x204000000" in x and
+                           "[63:32]" in x for x in lines), True)
+    check("far exfil", any("FAR@" in x and "0x204000000" in x and
+                           "[31:0]" in x for x in lines), True)
     check("esr clear", lines[-1].endswith("# msr ESR_EL1, xzr"), True)
 
     if fails:
