@@ -210,7 +210,7 @@
       "src": "S10"
     },
     "segment_ranges_note": {
-      "v": "segment-ranges is four little-endian u64 per entry (phys, vmaddr, iova, size), named by segment-names. It is the layout of the image this boot loaded (build 26B5112a), read on one boot. It is not the layout of the image under firmware: ane/h15/ane_h15_fw_layout.h gives that image a TEXT size of 0xcc000.",
+      "v": "segment-ranges is four little-endian u64 per entry (phys, vmaddr, iova, size | flags << 32), named by segment-names. size here is the low 32 bits: the TEXT entry reads 0x1000c8000 (flag 0x1), the DATA entry has no flag. It is the layout of the image this boot loaded (build 26B5112a), read on one boot. It is not the layout of the image under firmware: ane/h15/ane_h15_fw_layout.h gives that image a TEXT size of 0xcc000.",
       "src": "S10"
     }
   },
