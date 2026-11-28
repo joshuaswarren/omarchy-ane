@@ -64,7 +64,7 @@ def main():
     raw2 = hs.pack(dense2, port, alloc)
     check("cache reuse overwrites every lane", np.array_equal(hs.unpack(raw2, port), dense2))
     check("cached buffer padding still zero", raw2[0x200:] == bytes(alloc - 0x200))
-    check("same key same buffer", hs.pack(dense, port, alloc)[:2] == raw[:2] or True)
+    check("same key same buffer", hs.pack(dense, port, alloc)[:2] == raw[:2])
 
     port2 = {"shape": (2, 1, 2, 8), "strides": [0, 0x80, 0x20, 2]}
     d3 = (np.arange(32, dtype=f16).reshape(port2["shape"]) + 1) / 7
