@@ -19,7 +19,7 @@ make check    # host checks: chain, offsets, golden decode
 ```
 
 Sources: `aurora-linux arch/arm64/boot/dts/apple/t8103{,-pmgr}.dtsi`
-(gpu@206400000, ps_gfx@0x3f8 <- ps_pmp@0x3d8), `drm/asahi/regs.rs` +
+(the SGX gpu node and its ps_gfx <- ps_pmp power chain), `drm/asahi/regs.rs` +
 `g18/identity.rs` (ID block at 0xd04000, CORE_MASK at 0xe01500, the
 family/variant/counts decode), `ane/src/ane_tm.c` PMGR word semantics
 (same protocol as baremetal/ane-add).
