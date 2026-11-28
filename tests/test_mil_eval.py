@@ -139,7 +139,7 @@ class TestEndToEnd:
         program = me.parse_mil(prog / "model.mil")
         def post(op, value, const_args):
             if op == "mul":
-                assert const_args == {"w"}
+                assert const_args == {"y"}
                 return np.zeros(2)
             return value
         out = me.run_mil(program, {"x": np.ones(2)}, post=post)
