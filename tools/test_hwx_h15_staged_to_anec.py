@@ -7,7 +7,9 @@ header/layout/channel plan, then every Refuse path (iovas present,
 missing FVMLIB, duplicate addresses/names, symbol not found,
 allocation mismatch, no outputs, bad name offset). Host-run.
 """
+import hashlib
 import importlib.util
+import json
 import struct
 import sys
 from pathlib import Path
@@ -174,6 +176,30 @@ def main():
         [bufref(IN_IOVA, "a"), bufref(OUT_IOVA, "y")]))
     check("name bind", info2["channels"][4]["name"] == "y" and
           info2["channels"][5]["name"] == "a")
+
+    # Q-87: golden-file channel checks over the staged H15 fixtures.
+    # add and mul allocate a, b and y at the same size, so an address or
+    # size match misbinds every channel; matvec allocates a at 0x8000 and
+    # b, y at 0x2000 each: a sorted-address size match binds the output
+    # channel to 'b' and the second input to 'y'. The digest field pins
+    # each golden to its binary.
+    GOLD = REPO / "fixtures/h15-hwx"
+    for fam in ("add", "mul", "matvec"):
+        d = GOLD / fam
+        if not (d / "model.hwx").exists():
+            continue
+        golden = json.loads((d / "golden-channels.json").read_text())
+        hwxb = (d / "model.hwx").read_bytes()
+        check(f"golden {fam} sha",
+              hashlib.sha256(hwxb).hexdigest()[:12] ==
+              golden["model_hwx_sha256_12"])
+        _, ginfo = h.convert(hwxb)
+        for field in ("input_count", "task_count", "stream_bytes",
+                      "constant_bytes", "content_bytes"):
+            check(f"golden {fam} {field}", ginfo[field] == golden[field])
+        check(f"golden {fam} channels",
+              {str(ch): rec for ch, rec in ginfo["channels"].items()} ==
+              golden["channels"])
 
     # refusal paths
     refuses("iovas", lambda: h.convert(hwx(
