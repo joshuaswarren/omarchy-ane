@@ -11,11 +11,18 @@ import sys
 import tempfile
 from pathlib import Path
 
+import numpy as np
+
 REPO = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
     "ane_run_lock", REPO / "tools/ane_run_lock.py")
 rl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rl)
+sys.path.insert(0, str(REPO / "tools"))
+from qwen_prog_run import ane_call  # noqa: E402
+
+PORTS = {"x": {"direction": "input", "channel": 5, "shape": [1, 1, 1, 4],
+               "strides": [8, 8, 8, 2], "tile_bytes": 8}}
 
 
 def main():
@@ -90,6 +97,47 @@ def main():
     finally:
         os.close(fd2)
         os.unlink(path2)
+
+    # ane_call's flock-prefix contract (the AN-20 regression): a dry run packs
+    # and returns the locked command; outside the guard it must carry
+    # "flock /var/tmp/ane-run.lock", under the guard it must not re-flock.
+    def dry_command():
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            status, command, _ = ane_call(
+                work / "p.anec", work / "ports.json", PORTS,
+                {"x": np.zeros(4, dtype=np.float16)}, work,
+                "ane-run", 60, dry=True)
+            return status, command
+
+    held = os.environ.pop(rl.ENV_HELD_FD, None)
+    try:
+        status, command = dry_command()
+        check("ane_call dry ok", status == 0)
+        check("ane_call flocks outside guard",
+              command.startswith(
+                  "flock /var/tmp/ane-run.lock timeout 60 ane-run "))
+        try:
+            lock_fd = os.open(rl.DEFAULT_LOCK_PATH,
+                              os.O_RDWR | os.O_CREAT)
+        except OSError as error:
+            print(f"skip ane_call under-guard check: {error}")
+        else:
+            try:
+                os.environ[rl.ENV_HELD_FD] = str(lock_fd)
+                status, command = dry_command()
+            finally:
+                os.close(lock_fd)
+            check("ane_call dry ok under guard", status == 0)
+            check("ane_call no flock under guard",
+                  "flock" not in command.split())
+            check("ane_call bare under guard",
+                  command.startswith("timeout 60 ane-run "))
+    finally:
+        if held is not None:
+            os.environ[rl.ENV_HELD_FD] = held
+        else:
+            os.environ.pop(rl.ENV_HELD_FD, None)
 
     if fails:
         print("\n".join(fails), file=sys.stderr)
