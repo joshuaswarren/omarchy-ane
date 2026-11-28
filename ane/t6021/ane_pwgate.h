@@ -34,4 +34,39 @@ static inline enum ane_pwgate_plan ane_pwgate_plan(u32 gate, bool opt_in)
 	return ANE_PWGATE_REFUSE;
 }
 
+enum ane_probe_opt_err {
+	ANE_PROBE_OPTS_OK = 0,
+	ANE_PROBE_OPTS_STOP_NEEDS_PWGATE_OPEN,
+	ANE_PROBE_OPTS_STOP_NO_PWGATE_SOC,
+	ANE_PROBE_OPTS_LEGACY_NEEDS_FW_START,
+	ANE_PROBE_OPTS_LEGACY_QUERY_NEEDS_LEGACY,
+};
+
+/*
+ * Early probe option check, before any allocation, firmware preflight,
+ * MMIO map or power-domain raise.
+ *
+ * With stop_after_pwgate=1 the probe stops cleanly after the PWGATE step and
+ * read-only CPU_STATUS/RVBAR check, so the firmware-start and legacy-transport
+ * parameters are not reached and do not reject the gate-only probe.
+ */
+static inline enum ane_probe_opt_err
+ane_probe_opts_check(bool stop_after_pwgate, bool pwgate_open,
+		     u32 pwgate_off, bool fw_start, bool fw_start_rtb_mode,
+		     bool legacy_only, bool legacy_query)
+{
+	if (stop_after_pwgate) {
+		if (!pwgate_open)
+			return ANE_PROBE_OPTS_STOP_NEEDS_PWGATE_OPEN;
+		if (!pwgate_off)
+			return ANE_PROBE_OPTS_STOP_NO_PWGATE_SOC;
+		return ANE_PROBE_OPTS_OK;
+	}
+	if (legacy_only && (!fw_start || fw_start_rtb_mode))
+		return ANE_PROBE_OPTS_LEGACY_NEEDS_FW_START;
+	if (legacy_query && !legacy_only)
+		return ANE_PROBE_OPTS_LEGACY_QUERY_NEEDS_LEGACY;
+	return ANE_PROBE_OPTS_OK;
+}
+
 #endif /* __ANE_PWGATE_H__ */

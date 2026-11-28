@@ -276,6 +276,8 @@ bisection only.
 
 | Parameter | Default | Lives in | Purpose |
 |---|---|---|---|
+| `pwgate_open` | `0` | rtclient | T8112 only: when PWGATE reads exactly `0x30000000`, write `0` once through a non-posted mapping (`ioremap_np`) and poll up to 100 ms for bits 29:28 to clear; otherwise refuse before any engine read |
+| `stop_after_pwgate` | `0` | rtclient | T8112 only (requires `pwgate_open=1`): after PWGATE opens and read-only `CPU_STATUS`/`RVBAR` reads complete, log them at info level, power down genpd, and return `-ENODEV` without staging firmware, starting the ASC, or attaching RTKit; skips `legacy_only`/`fw_start` option conflicts so `pwgate_open=1 stop_after_pwgate=1` is a standalone gate-only probe |
 | `fw_load` | `1` | fwload.c | Validate + DART-map the selene PRELOAD payload |
 | `fw_extra_ram` | `0x200000` (2 MiB) | fwload.c | Owned RAM after the payload surface |
 | `fw_alias_reserved` | `0` | fwload.c | `0` = own memory (staged copy + preload adjustments), the only mode on T6020/T6022; `1` (lab, T6021) = map the reserved SEG0/SEGi phys at the latched RVBAR entry; probe refuses unless no-map `/reserved-memory` nodes cover both windows |
