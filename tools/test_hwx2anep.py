@@ -142,33 +142,53 @@ def main():
         # refusals
         bad = Path(tmp) / "bad.hwx"
         bad.write_bytes(hwx(subtype=5))
-        check("subtype rc", run(bad, mp, ("-o", "/tmp/x.bin")).returncode, 1)
-        check("subtype reason", "not H18/H18G" in run(bad, mp, ("-o", "/tmp/x.bin")).stderr, True)
+        check("subtype rc", run(bad, mp, ("-o", str(Path(tmp) / "x.bin"))).returncode, 1)
+        check("subtype reason", "not H18/H18G" in run(bad, mp, ("-o", str(Path(tmp) / "x.bin"))).stderr, True)
 
         bad.write_bytes(b"\x00" * 64)
-        check("magic rc", run(bad, mp, ("-o", "/tmp/x.bin")).returncode, 1)
+        result = run(bad, mp, ("-o", str(Path(tmp) / "x.bin")))
+        check("magic rc", result.returncode, 1)
+        check("magic reason", "invalid HWX magic" in result.stderr, True)
 
         hp, mp = stage(tmp, sections=base_sections(const_size=0x100),
                        payloads={TEXT_OFF: b"T".ljust(0x100, b"\x11"),
                                  CONST_OFF: b"C".ljust(0x100, b"\x22")})
-        check("short const rc", run(hp, mp, ("-o", "/tmp/x.bin")).returncode, 1)
+        result = run(hp, mp, ("-o", str(Path(tmp) / "x.bin")))
+        check("short const rc", result.returncode, 1)
+        check("short const reason", "the loader's const window is" in result.stderr, True)
 
         # a ref that has no manifest entry (two inputs, one manifest input)
         hp, mp = stage(tmp, refs=[(0x4000, "input0"), (0x8000, "input1")],
                        manifest={"inputs": [{"index": 1, "allocationBytes": 0x4000, "name": "input0"}],
                                  "outputs": [{"index": 4, "allocationBytes": 0x8000, "name": "output0"}]})
-        check("ref count rc", run(hp, mp, ("-o", "/tmp/x.bin")).returncode, 1)
+        result = run(hp, mp, ("-o", str(Path(tmp) / "x.bin")))
+        check("ref count rc", result.returncode, 1)
+        check("ref count reason", "'input1' has no manifest entry" in result.stderr, True)
 
         # surface size disagrees with the manifest
         hp, mp = stage(tmp, manifest={"inputs": [{"index": 1, "allocationBytes": 0x4000, "name": "input0"}],
                                       "outputs": [{"index": 4, "allocationBytes": 0x4000, "name": "output0"}]})
-        check("size mismatch rc", run(hp, mp, ("-o", "/tmp/x.bin")).returncode, 1)
+        result = run(hp, mp, ("-o", str(Path(tmp) / "x.bin")))
+        check("size mismatch rc", result.returncode, 1)
+        check("size mismatch reason", "the manifest says" in result.stderr, True)
+
+        # a ref at an address with no __FVMLIB surface
+        hp, mp = stage(tmp, refs=[(0x4000, "input0"), (0x9000, "output0")])
+        result = run(hp, mp, ("-o", str(Path(tmp) / "x.bin")))
+        check("no surface rc", result.returncode, 1)
+        check("no surface reason", "has no __FVMLIB surface" in result.stderr, True)
+
+        # a ref whose name names no direction
+        hp, mp = stage(tmp, refs=[(0x4000, "input0"), (0x8000, "temp0")])
+        result = run(hp, mp, ("-o", str(Path(tmp) / "x.bin")))
+        check("no direction rc", result.returncode, 1)
+        check("no direction reason", "names no direction" in result.stderr, True)
 
         # a second buffer off the address ladder
         sections = base_sections(buffers=((IN_OFF, 0x4000), (0x9000, 0x8000)))
         sections = [(s, n, a, z, 0x9000 if a == 0x9000 else o) for s, n, a, z, o in sections]
         hp, mp = stage(tmp, sections=sections, refs=[(0x4000, "input0"), (0x9000, "output0")])
-        result = run(hp, mp, ("-o", "/tmp/x.bin"))
+        result = run(hp, mp, ("-o", str(Path(tmp) / "x.bin")))
         check("ladder rc", result.returncode, 1)
         check("ladder reason", "does not follow" in result.stderr, True)
 
