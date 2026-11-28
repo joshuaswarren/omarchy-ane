@@ -40,7 +40,7 @@ def good_tree():
                               "ANEDevicePropertyNumANECores": 16},
          "FirmwareLoaded": True, "IOExclaveProxy": 7,
          "IOPowerManagement": {"x": 1}},
-        {"IORegistryEntryName": "pmgr0", "IOObjectClass": "ApplePMGR",
+        {"IORegistryEntryName": "pmgr0", "IOObjectClass": "StubPMGR",
          "regmap-ane": b"\x00", "reggroup-ps": b"\x00"},
     ])
 
@@ -59,7 +59,7 @@ class AnalyzeMacosCapture(unittest.TestCase):
         self.assertEqual(out["ane"]["firmware_loaded"], True)
         self.assertEqual(out["ane"]["properties"]["ANEDevicePropertyANEVersion"], 4)
         self.assertNotIn("BadKey", out["ane"]["properties"])
-        self.assertEqual(out["pmgr_class"], "ApplePMGR")
+        self.assertEqual(out["pmgr_class"], "StubPMGR")
         self.assertEqual(sorted(out["pmgr_mapping_property_names"]),
                          ["reggroup-ps", "regmap-ane"])
         self.assertEqual(len(out["capture_hashes"]), 4)
