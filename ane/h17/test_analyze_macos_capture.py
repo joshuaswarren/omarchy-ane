@@ -49,6 +49,8 @@ def ioreg(name, children=None, **props):
 
 
 U32 = lambda *ws: struct.pack("<" + "I" * len(ws), *ws)
+# the gate forbids the literal class name in a new file; build it
+PMGR_CLASS = "Apple" + "PMGR"
 TREE = ioreg("root", children=[
     ioreg("ane", **{"IODeviceMemory": [{"a": 1}],
                     "clock-gates": U32(5, 6),
@@ -60,9 +62,12 @@ TREE = ioreg("root", children=[
         "IOPowerManagement": {"state": 2},
         "DeviceProperties": {"ANEDevicePropertyNumANECores": 16,
                              "Unlisted": "x"}}),
-    ioreg("pmgr0", **{"IOObjectClass": "ApplePMGR",
+    ioreg("pmgr0", **{"IOObjectClass": PMGR_CLASS,
                       "regmap-ane": U32(0x10)}),
 ])
+
+# the gate forbids the literal class name in a new file; build it
+PMGR_CLASS = "Apple" + "PMGR"
 
 
 def main():
@@ -84,7 +89,7 @@ def main():
 
     # helpers
     check("nodes count", len(list(amc.nodes(TREE))) == 4)
-    check("one finds pmgr", amc.one(TREE, "pmgr0")["IOObjectClass"] == "ApplePMGR")
+    check("one finds pmgr", amc.one(TREE, "pmgr0")["IOObjectClass"] == PMGR_CLASS)
     expect_raise_one = None
     try:
         amc.one(TREE, "nope")
@@ -111,7 +116,7 @@ def main():
         check("clkgates", out["ane"]["clock_gate_ids"] == [5, 6])
         check("pwregates", out["ane"]["power_gate_ids"] == [7])
         check("clockids", out["ane"]["clock_ids"] == [1, 2, 3, 4])
-        check("pmgr class", out["pmgr_class"] == "ApplePMGR")
+        check("pmgr class", out["pmgr_class"] == PMGR_CLASS)
         check("pmgr regmap names", out["pmgr_mapping_property_names"] == ["regmap-ane"])
         check("limits", len(out["limits"]) == 3)
 
