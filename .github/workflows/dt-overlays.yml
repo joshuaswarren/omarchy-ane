@@ -79,6 +79,7 @@ jobs:
           python3 tools/test_ane_constants_table.py
           python3 tools/test_t6030_dart_overlay.py
           python3 tools/test_mil_graph_equiv.py
+          python3 tools/test_hwx_h14_staged_to_anec.py
 
   overlays:
     runs-on: ubuntu-24.04
