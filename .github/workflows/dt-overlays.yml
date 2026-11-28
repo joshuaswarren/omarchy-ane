@@ -131,3 +131,4 @@ jobs:
           ANE_DTBS="$RUNNER_TEMP/asahi/dtbs" python3 tools/test_promote_chip.py
           python3 tools/test_ane_probe_doc.py
           python3 tools/test_qwen_fold_set_compare.py
+          python3 tools/test_pcore_mask.py
