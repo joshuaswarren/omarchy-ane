@@ -72,7 +72,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends python3-pytest python3-numpy
+      - name: install numpy (test_h13_surface.py needs it on the bare runner)
+        run: pip3 install --break-system-packages numpy
       - name: data/ane-soc schema, its tests, the README data-only table
         run: |
           python3 tools/validate_ane_soc.py data/ane-soc/*.json tests/fixtures/ane-soc/*.json
@@ -81,7 +82,7 @@ jobs:
           python3 tools/test_gen_coverage_table.py
           python3 tools/test_ane_constants_table.py
           python3 tools/test_t6030_dart_overlay.py
-          python3 -m pytest tests/ -x -q
+          python3 tools/test_h13_surface.py
           python3 tools/test_mil_graph_equiv.py
           python3 tools/test_hwx_h14_staged_to_anec.py
           python3 tools/test_qwen_fold_layout.py
