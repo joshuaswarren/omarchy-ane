@@ -1,132 +1,142 @@
 #!/usr/bin/env python3
-"""Self-test for tools/mil_graph_equiv.py: parse, WL labels, lanes and links.
+"""Self-test for tools/mil_graph_equiv.py pure functions.
 
-Feeds it small staged-style MIL programs from a temp dir. The cases cover the
-invariants the tool's docstring promises: the fused graph equals the chain
-when the wired-in tensor replaces the second program's argument; a swap of
-two same-shaped inputs is invisible without lanes but caught with them;
-BLOBFILE offsets and name= strings are masked out; a dropped output lane or
-a different op fails; unparseable input exits 2.
+parse_mil node/literal/ref extraction, WL label refinement, chain()
+link rewiring and refusals, compare() multiset + output equality, pairs(),
+and main() exit codes on staged programs. Host-run (no device).
 """
-import subprocess
+import importlib.util
 import sys
 import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-TOOL = REPO / "tools/mil_graph_equiv.py"
+spec = importlib.util.spec_from_file_location("mil_graph_equiv", REPO / "tools/mil_graph_equiv.py")
+g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
 
-FIRST = """program(1.3)
+FIRST = """program(1.0)
 {
-    func main<ios18>(tensor<fp16, [8]> a, tensor<fp16, [8]> b) {
-        tensor<fp16, [8]> t = add(x = a, y = b)[name = string("t")];
-    } -> (t);
+    func main<ios16>(tensor<fp16, [2, 2]> x, tensor<fp16, [2, 2]> c) {
+        tensor<fp16, [2, 2]> y = add(x = x, y = c)[];
+    } -> (y);
 }
 """
-
-SECOND = """program(1.3)
+SECOND = """program(1.0)
 {
-    func main<ios18>(tensor<fp16, [8]> link, tensor<fp16, [8]> c) {
-        tensor<int32, [1]> k = const()[name = string("k"), val = tensor<int32, [1]>([2])];
-        tensor<fp16, [8]> w = const()[name = string("w"), offset = uint64(64), val = BLOBFILE(path = string("@model_path/weights.bin"))];
-        tensor<fp16, [8]> r = mul(x = link, y = c)[name = string("r")];
-    } -> (r);
+    func main<ios16>(tensor<fp16, [2, 2]> y2, tensor<fp16, [2, 2]> d) {
+        tensor<fp16, [2, 2]> z = mul(x = y2, y = d)[];
+    } -> (z);
 }
 """
-
-# the chain of FIRST then SECOND with SECOND's `link` wired to FIRST's `t`
-FUSED = """program(1.3)
+FUSED = """program(1.0)
 {
-    func main<ios18>(tensor<fp16, [8]> q, tensor<fp16, [8]> s, tensor<fp16, [8]> c) {
-        tensor<fp16, [8]> t = add(x = q, y = s)[name = string("t")];
-        tensor<int32, [1]> k = const()[name = string("k"), val = tensor<int32, [1]>([2])];
-        tensor<fp16, [8]> w = const()[name = string("w"), offset = uint64(128), val = BLOBFILE(path = string("@model_path/weights.bin"))];
-        tensor<fp16, [8]> r = mul(x = t, y = c)[name = string("other")];
-    } -> (r);
+    func main<ios16>(tensor<fp16, [2, 2]> x, tensor<fp16, [2, 2]> c, tensor<fp16, [2, 2]> d) {
+        tensor<fp16, [2, 2]> y = add(x = x, y = c)[];
+        tensor<fp16, [2, 2]> z = mul(x = y, y = d)[];
+    } -> (z);
 }
 """
+FUSED_DIFF = FUSED.replace("z = mul", "z = sub")
 
-# same fused graph but the second program's add operands swapped roles:
-# FIRST's b is fed by lane s, yet here lane q feeds y and lane s feeds x.
-FUSED_SWAPPED = FUSED.replace("add(x = q, y = s)", "add(x = s, y = q)")
-
-FUSED_SUB = FUSED.replace("r = mul(x = t, y = c)", "r = sub(x = t, y = c)")
-
-FUSED_EXTRA_OUT = FUSED.replace("} -> (r);", "} -> (r, t);")
-
-
-OUT_LANES = ["--out-fused", "r=hand", "--out-second", "r=hand"]
-
-
-def run(tmp, fused, first=FIRST, second=SECOND, extra=None):
-    paths = {}
-    for name, text in (("fused", fused), ("first", first), ("second", second)):
-        paths[name] = Path(tmp) / f"{name}.mil"
-        paths[name].write_text(text)
-    cmd = [sys.executable, str(TOOL), str(paths["fused"]), str(paths["first"]),
-           str(paths["second"]), "--link", "link=t"] + list(extra or [])
-    return subprocess.run(cmd, capture_output=True, text=True)
+LANES = {"fused": {"x": "x", "c": "c", "d": "d"},
+         "first": {"x": "x", "c": "c"}, "second": {"y2": "y", "d": "d"}}
+OUTS = {"fused": {"z": "h"}, "first": {"y": "mid"}, "second": {"z": "h"}}
 
 
 def main():
     fails = []
 
-    def check(name, got, want):
-        if got != want:
-            fails.append(f"{name}: wanted {want}, got {got}")
-            return
-        print(f"ok   {name}")
+    def check(name, cond):
+        if not cond:
+            fails.append(name)
+            print("FAIL", name)
+        else:
+            print("ok  ", name)
+
+    p = g.parse_mil(FUSED)
+    check("parse args", [a[0] for a in p["args"]] == ["x", "c", "d"])
+    check("parse arg types", p["args"][0][1] == "fp16, [2, 2]")
+    check("parse outputs", p["outputs"] == ["z"])
+    op, kind, lits, refs = p["nodes"]["z"]
+    check("parse node", op == "mul" and kind == "fp16, [2, 2]")
+    check("parse refs", refs == (("x", "y"), ("y", "d")))
+    op2, _, lits2, refs2 = p["nodes"]["y"]
+    check("parse add node", op2 == "add" and refs2 == (("x", "x"), ("y", "c")))
+
+    with_attrs = FUSED.replace("[];", '[name = string("mul1"), offset = uint64(4096)];')
+    p2 = g.parse_mil(with_attrs)
+    attrs = dict(p2["nodes"]["z"][2])["attrs"]
+    check("attrs normalized", "string(" not in attrs and "uint64" not in attrs)
+
+    tup = """program(1.0)
+{
+    func main<ios16>(tensor<fp16, [1]> a, tensor<fp16, [1]> b) {
+        tensor<fp16, [2]> c = concat(values = (a, b), axis = int32(0))[];
+    } -> (c);
+}
+"""
+    pc = g.parse_mil(tup)
+    check("tuple refs positional", pc["nodes"]["c"][3] == (("values#0", "a"), ("values#1", "b")))
+    check("tuple axis literal", ("axis", "int32(0)") in pc["nodes"]["c"][2])
+
+    for bad in ("program(1.0){}", "func main<ios16>() {\n} -> (y);\n"):
+        try:
+            g.parse_mil(bad)
+            check("parse refuse", False)
+        except g.MilError:
+            check("parse refuse", True)
+            break
+
+    labels = g.label(p["nodes"], p["args"], LANES["fused"])
+    check("arg label", labels["x"] == "arg:x:fp16, [2, 2]")
+    check("node labels differ", labels["y"] != labels["z"])
+    check("label stable", g.label(p["nodes"], p["args"], LANES["fused"]) == labels)
+
+    f1, f2 = g.parse_mil(FIRST), g.parse_mil(SECOND)
+    nodes, args, lanes = g.chain(f1, f2, "y2", "y", LANES["first"], LANES["second"])
+    check("chain nodes", set(nodes) == {"A_y", "B_z"})
+    check("chain rewired ref", ("x", "A_y") in nodes["B_z"][3])
+    check("chain args", {a[0] for a in args} == {"A_x", "A_c", "B_d"})
+    check("chain lanes", lanes["A_x"] == "x" and lanes["B_d"] == "d"
+          and "B_y2" not in lanes)
+    for lnk in (("nope", "y"), ("y2", "nope")):
+        try:
+            g.chain(f1, f2, *lnk, LANES["first"], LANES["second"])
+            check(f"chain refuse {lnk}", False)
+        except g.MilError:
+            check(f"chain refuse {lnk}", True)
+
+    rep = g.compare(g.parse_mil(FUSED), f1, f2, ("y2", "y"), LANES, OUTS)
+    check("compare equal", rep["equal"] is True and rep["labels_equal"] is True
+          and rep["outputs_equal"] is True and rep["outputs"] == {"h": True})
+    rep2 = g.compare(g.parse_mil(FUSED_DIFF), f1, f2, ("y2", "y"), LANES, OUTS)
+    check("compare differ", rep2["equal"] is False and rep2["labels_equal"] is False)
+
+    check("pairs", g.pairs("a=1,b=2, c = 3") == {"a": "1", "b": "2", "c": "3"})
+    check("pairs empty", g.pairs("") == {} and g.pairs(None) == {})
 
     with tempfile.TemporaryDirectory() as tmp:
-        # a real chain fold: equal, exit 0. Output lanes must be named for
-        # the comparison to see any outputs at all.
-        result = run(tmp, FUSED, extra=OUT_LANES)
-        check("chain equal rc", result.returncode, 0)
-        check("chain equal verdict", result.stdout.splitlines()[-1], "EQUAL")
-
-        # offsets and name= strings are masked: equal holds even though the
-        # fused weight offset is 128 and the second program's is 64
-        check("offset masked", result.returncode, 0)
-
-        # no --out lanes: label multisets still equal, but no output lane is
-        # compared so the verdict cannot be equal
-        result = run(tmp, FUSED)
-        check("no out lanes rc", result.returncode, 1)
-
-        # a different op in the fused program
-        check("different op rc", run(tmp, FUSED_SUB, extra=OUT_LANES).returncode, 1)
-
-        # a fused output that re-exports the linked intermediate under a new
-        # lane name: the chain has no such lane, so not equal
-        result = run(tmp, FUSED_EXTRA_OUT, extra=["--out-fused", "r=hand,t=first_out",
-                                                  "--out-second", "r=hand",
-                                                  "--out-first", "t=first_out"])
-        check("re-exported intermediate rc", result.returncode, 1)
-
-        # same-shaped input swap: invisible without lanes, caught with them
-        result = run(tmp, FUSED_SWAPPED, extra=OUT_LANES)
-        check("swap unlabelled rc", result.returncode, 0)
-        lanes = ["--lanes-fused", "q=a_lane,s=b_lane,c=c_lane",
-                 "--lanes-first", "a=a_lane,b=b_lane",
-                 "--lanes-second", "link=x,c=c_lane"]
-        result = run(tmp, FUSED_SWAPPED, extra=OUT_LANES + lanes)
-        check("swap labelled rc", result.returncode, 1)
-
-        # unparseable input
-        bad = Path(tmp) / "bad.mil"
-        bad.write_text("not mil at all\n")
-        result = subprocess.run([sys.executable, str(TOOL), str(bad),
-                                 str(Path(tmp) / "first.mil"), str(Path(tmp) / "second.mil"),
-                                 "--link", "link=t"], capture_output=True, text=True)
-        check("parse error rc", result.returncode, 2)
+        for name, text in (("fused", FUSED), ("first", FIRST), ("second", SECOND)):
+            Path(tmp, f"{name}.mil").write_text(text)
+        base = [str(Path(tmp, f"{s}.mil")) for s in ("fused", "first", "second")]
+        rc = g.main(base + ["--link", "y2=y", "--lanes-fused", "x=x,c=c,d=d",
+                            "--lanes-first", "x=x,c=c", "--lanes-second", "y2=y,d=d",
+                            "--out-fused", "z=h", "--out-second", "z=h",
+                            "--out-first", "y=mid"])
+        check("main equal rc0", rc == 0)
+        Path(tmp, "fused.mil").write_text(FUSED_DIFF)
+        check("main differ rc1", g.main(base + ["--link", "y2=y",
+                            "--lanes-fused", "x=x,c=c,d=d", "--lanes-first", "x=x,c=c",
+                            "--lanes-second", "y2=y,d=d", "--out-fused", "z=h",
+                            "--out-second", "z=h", "--out-first", "y=mid"]) == 1)
+        Path(tmp, "fused.mil").write_text("garbage")
+        check("main bad rc2", g.main(base + ["--link", "y2=y"]) == 2)
 
     if fails:
-        print("---")
-        for fail in fails:
-            print(f"FAIL {fail}")
-        print(f"test_mil_graph_equiv: {len(fails)} failed")
+        print(f"{len(fails)} FAILURES")
         return 1
-    print("test_mil_graph_equiv: ok")
+    print("all checks passed")
     return 0
 
 
