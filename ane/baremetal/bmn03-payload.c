@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * bmn03-payload.c — BMN-03 bare-metal ANE power-up proof for t8103 (jwm1).
+ * bmn03-payload.c — BMN-03 bare-metal ANE power-up proof for t8103 (t13).
  *
  * Runs as the appended kernel payload of a one-shot aura trial stage2.
  * MMU is off, no caches needed for ordering, the 178 s trial watchdog is
@@ -11,7 +11,7 @@
  *   1. Writes a live-progress marker into the reserved isp-heap DRAM hole so
  *      a later Linux boot can read back exactly where the payload got to.
  *   2. Raises all eight ANE power domains (PMGR PS registers, t8103-pinned
- *      offsets taken from jwm1's live Linux device tree).
+ *      offsets taken from t13's live Linux device tree).
  *   3. Records each PS register's post-write value plus a per-domain
  *      ACTUAL==PS_ACTIVE bitmask.
  *   4. Probes the ANE engine MMIO window: 4 scratch-register reads, then a
@@ -21,7 +21,7 @@
  *   5. Seals the marker and WFE-loops. The trial watchdog resets the box;
  *      the spent aura-try marker sends the next boot down the stock path.
  *
- * Result channel (32-bit words at MARKER_BASE = 0xbd2bc0000, inside jwm1's
+ * Result channel (32-bit words at MARKER_BASE = 0xbd2bc0000, inside t13's
  * Linux-reserved isp-heap region 0xbd2bb0000+0x1ac000):
  *   +0x00 magic "BMN3"          +0x04 layout version (1)
  *   +0x08 cntpct at start (u64) +0x10 reserved
@@ -135,7 +135,7 @@ void payload_main(void)
     wr(MARKER_BASE + 0x0c, (u32)(t0 >> 32));
     wr(MARKER_BASE + 0x14, 1);
 
-    /* ps register offsets, t8103-pinned (jwm1 live DT):
+    /* ps register offsets, t8103-pinned (t13 live DT):
      *   ane_sys +0x470 (root), ane_sys_cpu +0xc000, ane_base +0xc008,
      *   ane_set1..5 +0xc010..0xc030 */
     u32 ok_mask = raise_one(0x470, 0) | raise_one(0xc000, 1) | raise_one(0xc008, 2) |
