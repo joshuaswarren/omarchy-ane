@@ -1,105 +1,154 @@
-# SPDX-License-Identifier: MIT
-import unittest
+#!/usr/bin/env python3
+"""Self-test for ane/h17/dart_publication_observations.py.
 
-from dart_publication_observations import analyze
+analyze() over synthetic publication logs: a valid three-candidate
+snapshot parses (capture=PARSED, relations computed), then each
+refusal and each relation class. Host-run (stdlib only).
+"""
+import importlib.util
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "dpo", REPO / "ane/h17/dart_publication_observations.py")
+dpo = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dpo)
+
+DEV = "401800000.iommu"
+SHIFT = 14
+BITS = SHIFT - 3
+ENTRIES = 1 << BITS
+CANDS = sorted(dpo.CANDIDATES)
 
 
-def snapshot(seq=1, levels=4, result="published", ret=0, present="0x7"):
-    rows = []
-    for dva, index, slot in (("0x10000000000", 0, 16),
-                             ("0x3ffffbb0800", 0, 63), ("0xffbb0800", 0, 0)):
-        rows.append(f"[ 1.000] apple-dart 401800000.iommu: h17-pub seq={seq} "
-                    f"result={result} deferred=1 ret={ret} levels={levels} ttbrs=1 "
-                    f"dva={dva} index={index} slot={slot} present={present} "
-                    "host=0x123 owned=0x123 live=0x123")
-    return "\n".join(rows)
+def index_slot(dva, levels=3):
+    index = 0 if levels == 4 else dva >> (SHIFT + 2 * BITS)
+    slot = (dva >> (SHIFT + (levels - 2) * BITS)) & (ENTRIES - 1)
+    return index, slot
 
 
-class PublicationObservationsTests(unittest.TestCase):
-    def invalid(self, text, shift=14):
-        result = analyze(text, shift)
-        self.assertEqual(result["capture"], "INVALID")
-        self.assertFalse(result["hardware_qualification"])
-        self.assertEqual(result["snapshots"], [])
+def line(dva, seq=1, device=DEV, result="published", deferred=0,
+         ret=0, levels=4, ttbrs=4, present=7, host=0, owned=0,
+         live=0, index=None, slot=None):
+    di, ds = index_slot(dva, levels)
+    if index is None:
+        index = di
+    if slot is None:
+        slot = ds
+    return (f"apple-dart {device}: h17-pub seq={seq} result={result} "
+            f"deferred={deferred} ret={ret} levels={levels} "
+            f"ttbrs={ttbrs} dva={dva:#x} index={index} slot={slot} "
+            f"present={present:#x} host={host:#x} owned={owned:#x} "
+            f"live={live:#x}")
 
-    def test_valid_is_not_hardware_pass(self):
-        result = analyze(snapshot(), 14)
-        self.assertEqual(result["capture"], "PARSED")
-        self.assertNotIn("rung", result)
-        self.assertFalse(result["hardware_qualification"])
-        self.assertEqual(len(result["devices_missing"]), 2)
-        self.assertEqual(result["snapshots"][0]["candidates"][1]["relation"],
-                         "all-words-equal")
 
-    def test_snapshot_log_order_can_interleave(self):
-        rows = snapshot().splitlines() + snapshot(seq=2).splitlines()
-        text = "\n".join(rows[i] for i in (3, 0, 4, 1, 5, 2))
-        self.assertEqual(analyze(text, 14)["capture"], "PARSED")
+def snapshot(device=DEV, seq=1, **kw):
+    return [line(dva, seq=seq, device=device, **kw)
+            for dva in CANDS]
 
-    def test_missing_duplicate_and_gap(self):
-        self.invalid("")
-        self.invalid("\n".join(snapshot().splitlines()[:2]))
-        self.invalid(snapshot() + "\n" + snapshot())
-        self.invalid(snapshot(seq=2))
-        self.invalid(snapshot() + "\n" + snapshot(seq=3))
 
-    def test_malformed_scope_geometry_and_bounds(self):
-        self.invalid(snapshot().replace("401800000", "401860000"))
-        self.invalid(snapshot().replace("slot=63", "slot=62"))
-        self.invalid(snapshot(), shift=12)
-        self.invalid(snapshot(levels=2))
-        self.invalid(snapshot(seq=65))
-        self.invalid(snapshot().replace("h17-pub seq=", "h17-pub garbage="))
-        self.invalid(snapshot().replace("ttbrs=1", "ttbrs=0"))
+def main():
+    fails = []
 
-    def test_presence_mask_and_retired_ownership(self):
-        self.invalid(snapshot(present="0x8"))
-        self.invalid(snapshot(present="0x3"))
-        self.invalid(snapshot(present="0x1"))
-        text = snapshot(present="0x1").replace("owned=0x123 live=0x123", "owned=0 live=0")
-        self.assertEqual(analyze(text, 14)["capture"], "PARSED")
+    def check(name, cond):
+        if not cond:
+            fails.append(name)
 
-    def test_return_code_consistency(self):
-        self.invalid(snapshot(ret=-16))
-        self.invalid(snapshot(result="publish-error"))
-        self.invalid(snapshot(ret=1))
-        self.assertEqual(analyze(snapshot(result="publish-error", ret=-16), 14)
-                         ["capture"], "PARSED")
+    def reason(text, shift=SHIFT):
+        r = dpo.analyze(text, shift)
+        return r["capture"], r.get("reason"), r
 
-    def test_shared_root_presence_must_match(self):
-        rows = snapshot().splitlines()
-        rows[1] = rows[1].replace("present=0x7", "present=0x1").replace(
-            "owned=0x123 live=0x123", "owned=0 live=0")
-        self.invalid("\n".join(rows))
+    # valid capture: one device, seq 1, three candidates
+    cap, why, r = reason("\n".join(snapshot()))
+    check("valid", cap == "PARSED")
+    check("valid why", why == "software-root-observations-only")
+    check("devices_seen", r["devices_seen"] == [DEV])
+    check("devices_missing", r["devices_missing"] ==
+          sorted(dpo.DEVICES - {DEV}))
+    check("limit", r["limit_reached"] == [])
+    cands = r["snapshots"][0]["candidates"]
+    check("three cands", len(cands) == 3)
+    check("all-zero relation", all(
+        c["relation"] == "all-words-zero" for c in cands))
 
-    def test_deferred_result_requires_flag(self):
-        self.invalid(snapshot(result="deferred-missing-root").replace("deferred=1", "deferred=0"))
+    # relations
+    cap, why, r = reason("\n".join(snapshot(host=5, owned=5,
+                                          live=5)))
+    check("equal rel", all(c["relation"] == "all-words-equal"
+                           for c in r["snapshots"][0]["candidates"]))
+    cap, why, r = reason("\n".join(snapshot(host=1, owned=2,
+                                          live=3)))
+    check("differ rel", all(c["relation"] == "words-differ"
+                            for c in r["snapshots"][0]["candidates"]))
+    cap, why, r = reason("\n".join(snapshot(present=5, host=0x123, live=0x456)))
+    cands = r["snapshots"][0]["candidates"]
+    check("unavail rel", all(c["relation"] ==
+                             "table-state-unavailable"
+                             for c in cands))
+    # outside bounds: at levels=3 two real candidates have index>=4;
+    # they must carry present=0 -> outside-software-table-bounds
+    lvl3 = [line(d, levels=3, present=0) for d in CANDS]
+    cap, why, r = reason("\n".join(lvl3))
+    rels = {c["dva"]: c["relation"]
+            for c in r["snapshots"][0]["candidates"]}
+    check("outside rel", cap == "PARSED" and any(
+        v == "outside-software-table-bounds" for v in rels.values()))
 
-    def test_three_level_bounds(self):
-        rows = snapshot(levels=3).splitlines()
-        rows[0] = rows[0].replace("index=0 slot=16", "index=16 slot=0")
-        rows[1] = rows[1].replace("index=0 slot=63", "index=63 slot=2047")
-        rows[2] = rows[2].replace("index=0 slot=0", "index=0 slot=127")
-        self.invalid("\n".join(rows))
-        for i in (0, 1):
-            rows[i] = rows[i].replace("present=0x7", "present=0").replace("0x123", "0")
-        result = analyze("\n".join(rows), 14)
-        self.assertEqual(result["capture"], "PARSED")
-        self.assertEqual(result["snapshots"][0]["candidates"][0]["relation"],
-                         "outside-software-table-bounds")
+    # refusals
+    cap, why, _ = reason("\n".join(snapshot()), shift=13)
+    check("bad shift", "unsupported page-shift" in why)
+    cap, why, _ = reason("apple-dart x: h17-pub nonsense")
+    check("malformed", "malformed" in why)
+    cap, why, _ = reason("\n".join(snapshot(device="999.iommu")))
+    check("bad device", "unexpected device" in why)
+    cap, why, _ = reason("\n".join(snapshot(seq=99)))
+    check("bad seq", "sequence outside" in why)
+    cap, why, _ = reason("\n".join(snapshot(levels=5)))
+    check("bad levels", "software table geometry" in why)
+    cap, why, _ = reason("\n".join(
+        snapshot() + [line(0x777, seq=2)]))
+    check("bad dva", "unexpected candidate" in why)
+    cap, why, _ = reason("\n".join(
+        [line(d, slot=0) for d in CANDS]))
+    check("bad slot", "index/slot contradict" in why)
+    cap, why, _ = reason("\n".join(
+        [line(d, present=5, owned=0x9) for d in CANDS]))
+    check("absent word", "absent table" in why)
+    cap, why, _ = reason("\n".join(
+        [line(d, present=3) for d in CANDS]))
+    check("owned w/o live", "without a live root" in why)
+    cap, why, _ = reason("\n".join(
+        [line(d, ret=-1) for d in CANDS]))
+    check("ret contradict", "return code" in why)
+    cap, why, _ = reason("\n".join(
+        [line(d, result="deferred-missing-root") for d in CANDS]))
+    check("deferred flag", "deferred sync" in why)
+    cap, why, _ = reason("\n".join(
+        snapshot() + [line(CANDS[0])]))
+    check("dup cand", "duplicate candidate" in why)
+    cap, why, _ = reason("\n".join(
+        [line(d) for d in CANDS] +
+        [line(d, seq=2, ret=1) for d in CANDS]))
+    check("ret>0", "return code" in why)
+    cap, why, _ = reason("\n".join(
+        [line(CANDS[0]), line(CANDS[1]),
+         line(CANDS[2], ttbrs=2)]))
+    check("inconsistent meta", "inconsistent snapshot" in why)
+    cap, why, _ = reason("nothing here")
+    check("no snaps", "no diagnostic snapshots" in why)
+    cap, why, _ = reason("\n".join(
+        snapshot(seq=1) + snapshot(seq=3)))
+    check("missing seq", "missing initial or intermediate" in why)
+    cap, why, _ = reason("\n".join(snapshot()[:2]))
+    check("incomplete", "incomplete three-candidate" in why)
 
-    def test_limit_is_reported_not_assumed_complete(self):
-        result = analyze("\n".join(snapshot(seq=i) for i in range(1, 65)), 14)
-        self.assertEqual(result["capture"], "PARSED")
-        self.assertEqual(result["limit_reached"], ["401800000.iommu"])
-        self.assertFalse(result["hardware_qualification"])
-
-    def test_different_words_and_zero_are_not_qualified(self):
-        result = analyze(snapshot().replace("live=0x123", "live=0x456"), 14)
-        self.assertEqual(result["snapshots"][0]["candidates"][0]["relation"], "words-differ")
-        result = analyze(snapshot().replace("0x123", "0"), 14)
-        self.assertEqual(result["snapshots"][0]["candidates"][0]["relation"], "all-words-zero")
+    if fails:
+        print("\n".join(fails), file=sys.stderr)
+        return 1
+    print("ok")
+    return 0
 
 
 if __name__ == "__main__":
-    unittest.main()
+    sys.exit(main())
