@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 #
-# read-marker.py — read the BMN-03 result marker from jwm1's reserved DRAM
+# read-marker.py — read the BMN-03 result marker from t13's reserved DRAM
 # hole after the post-trial Linux boot.
 #
 #   sudo python3 read-marker.py
 #
 # Reads ONLY the isp-heap reserved region (0xbd2bc0000) via /dev/mem — never
 # the PMGR PS registers: a kernel-mapped devmem read of 0x23b7xxxx crashed
-# jwm1 hard on 2026-11-27. The PS values the payload saw are already inside
+# t13 hard on 2026-11-27. The PS values the payload saw are already inside
 # the marker; that is the whole point of the mailbox.
 
 import mmap
