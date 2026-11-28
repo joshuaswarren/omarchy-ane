@@ -88,6 +88,7 @@ jobs:
           python3 tools/test_hwx_h14_staged_to_anec.py
           python3 tools/test_qwen_fold_layout.py
           python3 tools/test_island_ref.py
+          python3 tools/test_parakeet_encoder_islands.py
 
   overlays:
     runs-on: ubuntu-24.04
