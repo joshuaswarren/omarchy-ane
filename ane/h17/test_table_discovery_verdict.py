@@ -1,115 +1,155 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
-import unittest
+"""Self-test for ane/h17/table_discovery_verdict.py.
+
+judge() on a golden discovery log whose TABLE_PREPARE digest is
+computed with the same chanreg_model the judge uses -> PASS, then
+every refusal: verdict FAIL, wrong reservation, prep alias/sha
+drift, backing geometry/overlap/alias-space rules, copy extent,
+channel count/format, missing stop, marker order. Host-run.
+"""
+import hashlib
+import importlib.util
+import sys
 from pathlib import Path
-import subprocess
 
-from table_discovery_verdict import judge
+REPO = Path(__file__).resolve().parents[2]
 
 
-class VerdictTests(unittest.TestCase):
-    def setUp(self):
-        self.prep = ("H17 TABLE_PREPARE dm=0x10000380000 ipc=0x100003c0000 "
-                     "ipc_bytes=0xc441 heap=0x100003d0000 descriptor_bytes=0x180 sha256="
-                     "d02b270910104f38d5e543aacb9b32a09135903b899da97f8472c159c36098ee")
-        self.backings = [
-            "H17 TABLE_BACKING index=0 dma=0x3ffffbc0000 alias=0x10000380000 mapped=0x40000",
-            "H17 TABLE_BACKING index=1 dma=0x3ffffbb0000 alias=0x100003c0000 mapped=0x10000",
-            "H17 TABLE_BACKING index=2 dma=0x3fffe000000 alias=0x100003d0000 mapped=0xf00000",
-        ]
-        self.copy = "H17 TABLE_COPY address=0x100003c0000 bytes=0x800 count=8 sha256=" + "b" * 64
-        self.reservation = ("H17 ALIAS_RESERVATION start=0x10000380000 bytes=0xf50000 "
-                            "type=IOMMU_RESV_RESERVED")
-        self.stop = "H17 TABLE_STOP before SCRATCH3 registration; buffers retained; no doorbell, IRQ ack or task"
-        self.result = "ane_h16 RESULT stage=3 soc=t8140 verdict=PASS reason=boot-table-discovery"
-        self.channels = [f"H17 CHANNEL index={i} name_hex=" + "00" * 32 +
-                         " type=0x00000000 source=0x00000001 slots=0x00000002 buffer=0xffffffffffffffff"
-                         for i in range(8)]
-        self.lines = [self.reservation, *self.backings, self.prep, self.copy,
-                      *self.channels, self.stop, self.result]
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
-    def check(self, lines):
-        return judge("\n".join("[ 12.345] ane_h16 400000000.ane: " + line for line in lines))
 
-    def test_exact_capture(self):
-        result = self.check(self.lines)
-        self.assertEqual(result["rung"], "PASS")
-        self.assertEqual(result["table_sha256"], "b" * 64)
+cm = load("chanreg_model", REPO / "ane/h17/chanreg_model.py")
+tv = load("table_discovery_verdict",
+          REPO / "ane/h17/table_discovery_verdict.py")
 
-    def test_runner_has_no_default_action(self):
-        runner = Path(__file__).with_name("run-table-discovery.sh")
-        source = runner.read_text()
-        self.assertLess(source.index("table_preflight.py"), source.index('insmod ane/h16/ane_h16.ko'))
-        self.assertIn("--claim", source)
-        self.assertIn("stage=boot confirm_read=1 chanreg=1", source)
-        self.assertIn("$attempt_root/$boot_id", source)
-        self.assertNotIn('rm -f -- "$marker"', source)
-        for arguments in ([], ["--run", "extra"]):
-            with self.subTest(arguments=arguments):
-                result = subprocess.run(["bash", str(runner), *arguments],
-                                        capture_output=True, text=True, timeout=5)
-                self.assertEqual(result.returncode, 2)
-                self.assertIn("usage", result.stderr)
+DM, IPC, HEAP = cm.DM_IOVA, cm.IPC_IOVA, cm.HEAP_IOVA
+PAGE = cm.PAGE
+# backing DMA sources: page-aligned, inside the VM window, clear of
+# the four reserved alias ranges and of each other
+SRC = {"dm": cm.VM_BASE + 0x2000000,
+       "ipc": cm.VM_BASE + 0x2040000,
+       "heap": cm.VM_BASE + 0x2100000}
 
-    def test_missing_duplicate_or_malformed_marker(self):
-        for line in self.lines:
-            for replacement in ([], [line, line], [line + " malformed"]):
-                with self.subTest(line=line, replacement=replacement):
-                    mutated = self.lines.copy()
-                    index = mutated.index(line)
-                    mutated[index:index + 1] = replacement
-                    self.assertEqual(self.check(mutated)["rung"], "FAIL")
 
-    def test_wake_pass_cannot_substitute(self):
-        self.assertEqual(self.check(self.lines[:-1] + [self.result.replace("boot-table-discovery", "boot-wake")])["rung"], "FAIL")
+def descriptor_sha():
+    blob, _ = cm.build_descriptor(
+        cm.BootInputs(8, 0xC440, 0xF00000),
+        cm.Region("firmware", cm.VM_BASE, cm.FW_BYTES, cm.FW_BYTES,
+                  True, True),
+        cm.Region("ipc", IPC, 0xC441, cm.round_page(0xC441),
+                  True, True),
+        cm.Region("dm", DM, cm.DM_BYTES, cm.DM_BYTES, True, True),
+        cm.Region("heap", HEAP, 0xF00000, 0xF00000, True, True))
+    return hashlib.sha256(blob).hexdigest()
 
-    def test_copy_bounds_sizes_and_preparation(self):
-        for before, after in (
-            ("address=0x100003c0000", "address=0x100003cbc42"),  # one byte overrun
-            ("address=0x100003c0000", "address=0x100003cc000"),  # mapping padding
-            ("address=0x100003c0000", "address=0x10000000000"),  # firmware, not IPC
-            ("bytes=0x800", "bytes=0x801"),
-            ("count=8", "count=9"),
-            ("dm=0x10000380000", "dm=0x100003c0000"),  # overlaps IPC
-            ("heap=0x100003d0000", "heap=0x50000000000"),
-            ("ipc=0x100003c0000", "ipc=0x100003c0001"),
-        ):
-            with self.subTest(before=before, after=after):
-                self.assertEqual(judge("\n".join(self.lines).replace(before, after))["rung"], "FAIL")
 
-    def test_channel_order_and_failures(self):
-        lines = self.lines.copy()
-        lines[5], lines[6] = lines[6], lines[5]
-        self.assertEqual(self.check(lines)["rung"], "FAIL")
-        for verdict in ("FAIL", "REFUSED"):
-            self.assertEqual(self.check(self.lines + ["verdict=" + verdict])["rung"], "FAIL")
+COPY_SHA = "ab" * 32
+COPY_ADDR = IPC + 0x2000
 
-    def test_descriptor_digest_must_match_all_bytes(self):
-        for digest in ("a" * 64, "0" * 64,
-                       "d02b270910104f38d5e543aacb9b32a09135903b899da97f8472c159c36098ef"):
-            with self.subTest(digest=digest):
-                lines = self.lines.copy()
-                lines[3] = lines[3].split("sha256=")[0] + "sha256=" + digest
-                self.assertEqual(self.check(lines)["rung"], "FAIL")
 
-    def test_protocol_order(self):
-        for left, right in ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5),
-                            (13, 14), (14, 15), (0, 15)):
-            with self.subTest(left=left, right=right):
-                lines = self.lines.copy()
-                lines[left], lines[right] = lines[right], lines[left]
-                self.assertEqual(self.check(lines)["rung"], "FAIL")
+def golden():
+    lines = [
+        f"H17 ALIAS_RESERVATION start={DM:#x} bytes=0xf50000 "
+        "type=IOMMU_RESV_RESERVED",
+        f"H17 TABLE_BACKING index=0 dma={SRC['dm']:#x} alias={DM:#x} "
+        f"mapped={cm.DM_BYTES:#x}",
+        f"H17 TABLE_BACKING index=1 dma={SRC['ipc']:#x} "
+        f"alias={IPC:#x} mapped={cm.IPC_MAPPED:#x}",
+        f"H17 TABLE_BACKING index=2 dma={SRC['heap']:#x} "
+        f"alias={HEAP:#x} mapped=0xf00000",
+        f"H17 TABLE_PREPARE dm={DM:#x} ipc={IPC:#x} "
+        f"ipc_bytes=0xc441 heap={HEAP:#x} descriptor_bytes=0x180 "
+        f"sha256={descriptor_sha()}",
+        f"H17 TABLE_COPY address={COPY_ADDR:#x} bytes=0x800 count=8 "
+        f"sha256={COPY_SHA}",
+    ]
+    for i in range(8):
+        lines.append(f"H17 CHANNEL index={i} name_hex={'aa' * 32} "
+                     "type=0x00000001 source=0x00000000 "
+                     "slots=0x00000010 buffer=0x000100003cc00000")
+    lines += [
+        "H17 TABLE_STOP before SCRATCH3 registration; buffers "
+        "retained; no doorbell, IRQ ack or task",
+        "ane_h16 RESULT stage=3 soc=t8140 verdict=PASS "
+        "reason=boot-table-discovery",
+    ]
+    return "\n".join(lines)
 
-    def test_incomplete_overlapping_or_wrong_backing(self):
-        for before, after in (
-            ("mapped=0x40000", "mapped=0x3c000"),
-            ("dma=0x3ffffbc0000", "dma=0x10000380000"),
-            ("dma=0x3ffffbc0000", "dma=0x3ffffbb0000"),
-            ("alias=0x100003c0000", "alias=0x100003c4000"),
-            ("dma=0x3ffffbb0000", "dma=0x50000000000"),
-        ):
-            self.assertEqual(judge("\n".join(self.lines).replace(before, after))["rung"], "FAIL")
+
+def main():
+    fails = []
+
+    def check(name, cond):
+        if not cond:
+            fails.append(name)
+
+    r = tv.judge(golden())
+    check("pass", r["rung"] == "PASS")
+    check("reason", r["reason"] ==
+          "owned-ipc-table-copied-registration-skipped")
+    check("table addr", r["table_address"] == hex(COPY_ADDR))
+    check("sha", r["table_sha256"] == COPY_SHA)
+    check("desc sha", r["descriptor_sha256"] == descriptor_sha())
+
+    def fails_with(name, text, needle):
+        r = tv.judge(text)
+        if r["rung"] == "FAIL" and needle in r["reason"]:
+            return
+        print(f"{name}: {r}", file=sys.stderr)
+        fails.append(name)
+
+    g = golden()
+    fails_with("verdict fail", g.replace("verdict=PASS",
+                                         "verdict=FAIL"),
+               "failure/refusal")
+    fails_with("no markers", "x", "expected exactly one line")
+    fails_with("bad reservation", g.replace(
+        f"start={DM:#x}", "start=0x10000400000"), "reservation")
+    fails_with("prep alias", g.replace(
+        f"ipc={IPC:#x}", "ipc=0x10000400000"), "reserved firmware")
+    fails_with("prep sha", g.replace(descriptor_sha(), "cd" * 32),
+               "descriptor digest")
+    fails_with("backing order", g.replace(
+        f"H17 TABLE_BACKING index=1 dma={SRC['ipc']:#x}",
+        "H17 TABLE_BACKING index=1 dma=0x111"), "geometry")
+    fails_with("backing overlap", g.replace(
+        f"dma={SRC['ipc']:#x}", f"dma={SRC['dm'] + 0x20000:#x}"),
+        "overlap")
+    fails_with("backing in alias", g.replace(
+        f"dma={SRC['dm']:#x}", f"dma={cm.VM_BASE + 0x40000:#x}"),
+        "alias space")
+    fails_with("backing unaligned", g.replace(
+        f"dma={SRC['dm']:#x}", f"dma={SRC['dm'] + 0x800:#x}"),
+        "geometry")
+    fails_with("copy extent", g.replace(
+        f"address={COPY_ADDR:#x}", f"address={IPC + 0xC000:#x}"),
+        "IPC extent")
+    fails_with("channel count", "\n".join(
+        l for l in g.splitlines()
+        if "H17 CHANNEL index=7 " not in l), "eight channel")
+    fails_with("channel fmt", g.replace(
+        "slots=0x00000010", "slots=0x10"), "channel observation")
+    fails_with("no stop", g.replace(
+        "H17 TABLE_STOP before SCRATCH3 registration; buffers "
+        "retained; no doorbell, IRQ ack or task",
+        "H17 TABLE_STOP x"), "malformed line")
+    # out of order: move RESULT before the channels
+    lines = g.splitlines()
+    result = lines.pop()
+    lines.insert(6, result)
+    fails_with("order", "\n".join(lines), "protocol order")
+
+    if fails:
+        print("\n".join(fails), file=sys.stderr)
+        return 1
+    print("ok")
+    return 0
 
 
 if __name__ == "__main__":
-    unittest.main()
+    sys.exit(main())

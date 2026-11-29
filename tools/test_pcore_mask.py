@@ -1,104 +1,118 @@
 #!/usr/bin/env python3
-"""Self-test for tools/pcore_mask.py — P-core pinning helpers.
+"""Self-test for tools/pcore_mask.py: performance-core selection and masks.
 
-p_core_cpus over synthetic sysfs trees (mixed/uniform/unreadable/
-missing capacities), _target's allowed-set rules incl. the env
-opt-out, and main()'s taskset -c run-length format. Host-run.
+Feeds p_core_cpus a fake sysfs tree (cpu[0-9]*/cpu_capacity files) and pins
+the selection rules: the CPUs at the maximum capacity, None when every CPU
+shares one capacity or a capacity file is unreadable. _target narrows the
+mask to the performance cores the caller may already use, leaves an
+E-core-only caller alone, and does nothing when the caller's mask already
+equals the performance set. OMARCHY_ANE_NO_PIN=1 turns all of it off. The
+command line prints the taskset list (4-7 or 4-5,7,9 style) or nothing.
 """
 import importlib.util
 import io
-import contextlib
 import sys
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location(
-    "pcore_mask", REPO / "tools/pcore_mask.py")
+spec = importlib.util.spec_from_file_location("pcore_mask", REPO / "tools/pcore_mask.py")
 pm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pm)
 
 
-def sysfs(caps: dict) -> Path:
-    root = Path(tempfile.mkdtemp())
-    for cpu, cap in caps.items():
-        d = root / f"cpu{cpu}"
+def fake_sysfs(tmp, capacities):
+    for cpu, cap in capacities.items():
+        d = tmp / f"cpu{cpu}"
         d.mkdir()
-        if cap is not None:
-            (d / "cpu_capacity").write_text(str(cap))
-    return root
+        (d / "cpu_capacity").write_text(str(cap))
 
 
 def main():
     fails = []
 
-    def check(name, cond):
-        if not cond:
-            fails.append(name)
+    def check(name, got, want):
+        if got != want:
+            fails.append(f"{name}: wanted {want}, got {got}")
+            return
+        print(f"ok   {name}")
 
-    # mixed capacities -> top tier only
-    r = sysfs({0: 512, 1: 512, 2: 512, 3: 512,
-               4: 1024, 5: 1024, 6: 1024, 7: 1024})
-    check("mixed", pm.p_core_cpus(r) == [4, 5, 6, 7])
-    # uniform -> None (nothing to pin)
-    r = sysfs({0: 1024, 1: 1024})
-    check("uniform", pm.p_core_cpus(r) is None)
-    # no cpus -> None
-    r = sysfs({})
-    check("empty", pm.p_core_cpus(r) is None)
-    # unreadable capacity -> None
-    r = sysfs({0: 512, 1: None})
-    check("unreadable", pm.p_core_cpus(r) is None)
-    # non-cpu entries ignored
-    r = sysfs({0: 512, 4: 1024})
-    (r / "cpufoo").mkdir()
-    (r / "cpufreq").mkdir()
-    check("noncpu ignored", pm.p_core_cpus(r) == [4])
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        fake_sysfs(root, {0: 400, 1: 400, 2: 400, 3: 400, 4: 800, 5: 800, 6: 800, 7: 800})
+        check("p cores", pm.p_core_cpus(root), [4, 5, 6, 7])
+        check("target narrows", pm._target(set(range(8)), root, {}), {4, 5, 6, 7})
+        check("target subset already", pm._target({4, 5}, root, {}), None)
+        check("target leaves e-only", pm._target({0, 1}, root, {}), None)
+        check("target leaves exact", pm._target({4, 5, 6, 7}, root, {}), None)
+        check("opt-out", pm._target(set(range(8)), root, {pm.OPT_OUT: "1"}), None)
+        check("opt-out other value", pm._target(set(range(8)), root, {pm.OPT_OUT: "0"}), {4, 5, 6, 7})
 
-    # enabled / opt-out
-    check("enabled default", pm.enabled({}))
-    check("opt-out 1", not pm.enabled({pm.OPT_OUT: "1"}))
-    check("other value on", pm.enabled({pm.OPT_OUT: "0"}))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            pm.main(root, {})
+        check("cli list", out.getvalue().strip(), "4-7")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            pm.main(root, {pm.OPT_OUT: "1"})
+        check("cli opt-out empty", out.getvalue(), "")
 
-    # _target rules
-    r = sysfs({0: 512, 1: 512, 4: 1024, 5: 1024})
-    check("target full", pm._target({0, 1, 4, 5}, r, {}) == {4, 5})
-    check("target subset", pm._target({4, 5}, r, {}) is None)  # already pinned
-    check("target ecore-only", pm._target({0, 1}, r, {}) is None)
-    check("target opt-out", pm._target({0, 1, 4, 5}, r,
-                                       {pm.OPT_OUT: "1"}) is None)
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        fake_sysfs(root, {0: 800, 4: 800, 7: 800, 9: 800, 10: 400})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            pm.main(root, {})
+        check("cli runs list", out.getvalue().strip(), "0,4,7,9")
 
-    # main(): run-length taskset format
-    r = sysfs({0: 512, 1: 512, 4: 1024, 5: 1024, 6: 1024, 7: 1024})
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        rc = pm.main(r)
-    check("main rc", rc == 0)
-    check("main runs", buf.getvalue().strip() == "4-7")
-    r = sysfs({0: 512, 4: 1024, 6: 1024, 7: 1024})
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        pm.main(r)
-    check("main split runs", buf.getvalue().strip() == "4,6-7")
-    r = sysfs({0: 512, 4: 1024})
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        pm.main(r)
-    check("main single", buf.getvalue().strip() == "4")
-    r = sysfs({0: 512, 1: 512})
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        pm.main(r)
-    check("main empty", buf.getvalue() == "")
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        pm.main(sysfs({0: 512, 4: 1024}), {pm.OPT_OUT: "1"})
-    check("main opt-out empty", buf.getvalue() == "")
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        fake_sysfs(root, {0: 800, 1: 800})
+        check("single capacity", pm.p_core_cpus(root), None)
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        check("empty sysfs", pm.p_core_cpus(root), None)
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / "cpu0").mkdir()
+        (root / "cpu0" / "cpu_capacity").write_text("junk")
+        check("unreadable capacity", pm.p_core_cpus(root), None)
+
+    # enabled(): the env opt-out gate itself
+    check("enabled default", pm.enabled({}), True)
+    check("enabled opt-out", pm.enabled({pm.OPT_OUT: "1"}), False)
+    check("enabled other value", pm.enabled({pm.OPT_OUT: "0"}), True)
+
+    # non-cpu sysfs entries are ignored
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        fake_sysfs(root, {0: 512, 4: 1024})
+        (root / "cpufoo").mkdir()
+        (root / "cpufreq").mkdir()
+        check("noncpu ignored", pm.p_core_cpus(root), [4])
+
+    # a lone performance core prints a single number, no range dash
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        fake_sysfs(root, {0: 512, 4: 1024})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            pm.main(root, {})
+        check("cli single", out.getvalue().strip(), "4")
+
+    # a pid that is gone gives 0, no exception
+    check("pin_tasks dead pid", pm.pin_tasks(2 ** 22, Path("/nonexistent"), {}), 0)
 
     if fails:
-        print("\n".join(fails), file=sys.stderr)
+        print("---")
+        for fail in fails:
+            print(f"FAIL {fail}")
+        print(f"test_pcore_mask: {len(fails)} failed")
         return 1
-    print("ok")
+    print("test_pcore_mask: ok")
     return 0
 
 
