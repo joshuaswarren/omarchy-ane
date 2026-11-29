@@ -3,7 +3,7 @@
  * kex0-probe.c — kexec channel probe for the BMN-03 bare-metal payload path.
  *
  * Runs under the same contract as bmn03-payload (x0 = fdt, MMU off) but is
- * delivered by `kexec -e` from jwm1's running Linux instead of an aura-try
+ * delivered by `kexec -e` from t13's running Linux instead of an aura-try
  * boot. Proves, in one run and with hardware-guaranteed return:
  *   1. the kernel's kexec_file_load accepts our arm64 Image and vectors in,
  *   2. the t8103 primary WDT (0x23d2b0000) arms from bare-metal code,

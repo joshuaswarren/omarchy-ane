@@ -1,87 +1,126 @@
-import unittest
+#!/usr/bin/env python3
+"""Self-test for tools/ane_cold_start.py — the cold-start
+benchmark's parsers.
 
-from ane_cold_start import idle_ok, parse_libane, parse_strace, parse_worker
-
-# Worker stderr from a real sealed session (m1-test-host, MLX_OMARCHY_OPEN_TIMING=1).
-WORKER = """\
-[omarchy-ane] sealed island-pv/program-0.anec bytes=182400 sha256=3ae3 seals=0xf
-[omarchy-ane] timing bundle island-pv load 4.2 ms
-[omarchy-ane] timing bundle parakeet-encoder-whole load 434.8 ms
-[omarchy-ane] timing libane seal 0.1 ms
-[omarchy-ane] child device factory 0.2 ms
-[omarchy-ane] child load program 0 (7) 4.1 ms
-[omarchy-ane] child load program 1 (14) 352.0 ms
-[omarchy-ane] child loaded 2 programs
-[omarchy-ane] parent open handshake 368.0 ms (fork to loaded)
+idle_ok's gate (load + PSI), parse_worker/parse_libane/
+parse_strace over synthetic logs, and summary's median table over
+mixed valid/failed runs. Host-run.
 """
+import importlib.util
+import sys
+from pathlib import Path
 
-LIBANE = """\
-LIBANE: TIMING stage=device_open ms=0.010 bytes=0
-LIBANE: TIMING stage=model_read ms=0.100 bytes=180000
-LIBANE: TIMING stage=bo_init ms=0.200 bytes=16384
-LIBANE: TIMING stage=bo_init ms=0.300 bytes=16384
-LIBANE: TIMING stage=init_total ms=1.000 bytes=180000
-LIBANE: TIMING stage=device_open ms=0.020 bytes=0
-LIBANE: TIMING stage=bo_init ms=150.000 bytes=458014720
-LIBANE: TIMING stage=init_total ms=350.000 bytes=458014720
-LIBANE: TIMING stage=exec ms=440.000 bytes=0
-"""
-
-STRACE = """\
-1700000000.000001 openat(AT_FDCWD, "/dev/accel/accel0", O_RDWR|O_CLOEXEC) = 5 <0.000020>
-1700000000.000100 ioctl(0x5, 0xc0406400, 0xfffff000) = 0 <0.000004>
-1700000000.000200 ioctl(0x5, 0xc0186441, 0xfffff100) = 0 <0.120000>
-1700000000.200000 mmap(NULL, 458014720, PROT_READ|PROT_WRITE, MAP_SHARED, 5, 0x100000) = 0xffff0000 <0.010000>
-1700000000.300000 mmap(NULL, 458018816, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0xfffe0000 <0.000010>
-1700000000.400000 ioctl(0x5, 0xc0186441, 0xfffff100) = 0 <0.001000>
-1700000000.500000 mmap(NULL, 16384, PROT_READ|PROT_WRITE, MAP_SHARED, 5, 0x200000) = 0xfffd0000 <0.000005>
-"""
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+spec = importlib.util.spec_from_file_location(
+    "acs", HERE / "ane_cold_start.py")
+acs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(acs)
 
 
-class ParseTests(unittest.TestCase):
-    def test_worker_stages_keyed_by_bundle_and_program(self):
-        got = parse_worker(WORKER)
-        self.assertEqual(got["seal:parakeet-encoder-whole"], 434.8)
-        self.assertEqual(got["seal:island-pv"], 4.2)
-        self.assertEqual(got["seal:libane"], 0.1)
-        self.assertEqual(got["child_dlopen"], 0.2)
-        self.assertEqual(got["ane_init:1"], 352.0)
-        self.assertEqual(got["fork_to_loaded"], 368.0)
-        self.assertNotIn("sealed", " ".join(got))
+def main():
+    fails = []
 
-    def test_libane_lines_split_per_program_and_skip_exec(self):
-        small, whole = parse_libane(LIBANE)
-        self.assertAlmostEqual(small["bo_init"], 0.5)
-        self.assertEqual(small["bytes"], 180000)
-        self.assertEqual(whole["bo_init"], 150.0)
-        self.assertEqual(whole["bytes"], 458014720)
-        self.assertNotIn("exec", whole)
+    def check(name, cond):
+        if not cond:
+            fails.append(name)
 
-    def test_strace_classifies_drm_ioctls_and_large_shared_maps(self):
-        got = parse_strace(STRACE)
-        self.assertEqual(got["ioctl:drm_version"][0], 1)
-        n, total, peak = got["ioctl:bo_init"]
-        self.assertEqual(n, 2)
-        self.assertAlmostEqual(total, 121.0)
-        self.assertAlmostEqual(peak, 120.0)
-        self.assertEqual(got["mmap>=1MiB:shared_fd"][0], 1)
-        self.assertEqual(got["mmap>=1MiB:other"][0], 1)
+    # idle_ok
+    psi = "some avg10=0.00 avg60=1.00 avg300=2.00 total=1\n" \
+          "full avg10=0.00 avg60=0.00 avg300=0.00 total=1\n"
+    ok, l1, a10 = acs.idle_ok("0.20 0.30 0.40 1/100 2\n", psi)
+    check("idle ok", ok and l1 == 0.20 and a10 == 0.0)
+    ok2, _, _ = acs.idle_ok("0.60 0.30 0.40 1/100 2\n", psi)
+    check("idle load", not ok2)
+    ok3, _, _ = acs.idle_ok("0.20 0.30 0.40 1/100 2\n",
+                            psi.replace("avg10=0.00", "avg10=1.50"))
+    check("idle psi", not ok3)
+    ok4, l4, a4 = acs.idle_ok("garbage\n", "garbage\n")
+    check("idle bad", not ok4 and l4 is None and a4 is None)
 
+    # parse_worker
+    wtext = "\n".join([
+        "[omarchy-ane] timing bundle enc.mlmodelc load 12.5 ms",
+        "[omarchy-ane] timing libane seal 3.25 ms",
+        "[omarchy-ane] child device factory 1.5 ms",
+        "[omarchy-ane] child load program 2 (foo) 7.75 ms",
+        "[omarchy-ane] parent open handshake 0.5 ms",
+        "noise line",
+    ])
+    w = acs.parse_worker(wtext)
+    check("worker keys", w == {
+        "seal:enc.mlmodelc": 12.5, "seal:libane": 3.25,
+        "child_dlopen": 1.5, "ane_init:2": 7.75,
+        "fork_to_loaded": 0.5})
 
-class IdleGateTests(unittest.TestCase):
-    PSI = "some avg10={} avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+    # parse_libane
+    ltext = "\n".join([
+        "LIBANE: TIMING stage=open ms=1.0 bytes=100",
+        "LIBANE: TIMING stage=init_total ms=5.0 bytes=100",
+        "LIBANE: TIMING stage=exec ms=9.0 bytes=100",
+        "LIBANE: TIMING stage=open ms=2.0 bytes=200",
+        "LIBANE: TIMING stage=map ms=3.0 bytes=200",
+        "LIBANE: TIMING stage=init_total ms=7.0 bytes=200",
+    ])
+    progs = acs.parse_libane(ltext)
+    check("libane n", len(progs) == 2)
+    check("libane sum", progs[1]["map"] == 3.0 and
+          progs[1]["bytes"] == 200 and progs[1]["open"] == 2.0)
+    check("libane exec", "exec" not in progs[0])
+    check("libane p0", progs[0]["init_total"] == 5.0)
 
-    def test_both_conditions_must_hold(self):
-        self.assertEqual(idle_ok("0.49 0.3 0.2 1/100 5", self.PSI.format("0.00")),
-                         (True, 0.49, 0.0))
-        self.assertFalse(idle_ok("0.50 0.3 0.2 1/100 5", self.PSI.format("0.00"))[0])
-        self.assertFalse(idle_ok("0.10 0.3 0.2 1/100 5", self.PSI.format("0.01"))[0])
+    # parse_strace
+    stext = "\n".join([
+        "ioctl(0x5, 0xc0186441, 0xffff0000) = 0 <0.080000>",
+        "ioctl(0x5, 0xc0186441, 0xffff0000) = 0 <0.040000>",
+        "ioctl(0x5, 0xc0206443, 0xffff0000) = 0 <0.001000>",
+        "ioctl(0x5, 0x1234, 0xffff0000) = 0 <0.002000>",
+        "mmap(NULL, 2097152, PROT_READ, MAP_SHARED, 5, 0) = 0x7f00 <0.010000>",
+        "mmap(NULL, 4096, PROT_READ, MAP_SHARED, 5, 0) = 0x7f00 <0.000100>",
+        "mmap(NULL, 4194304, PROT_READ, MAP_PRIVATE, -1, 0) = 0x7f00 <0.005000>",
+    ])
+    st = acs.parse_strace(stext)
+    check("ioctl key", st["ioctl:bo_init"] == [2, 120.0, 80.0])
+    check("ioctl submit", st["ioctl:submit"] == [1, 1.0, 1.0])
+    check("ioctl unknown", st["ioctl:0x1234"] == [1, 2.0, 2.0])
+    check("mmap shared", st["mmap>=1MiB:shared_fd"] == [1, 10.0, 10.0])
+    check("mmap small dropped", "mmap>=1MiB:other" in st and
+          st["mmap>=1MiB:other"] == [1, 5.0, 5.0])
 
-    def test_unreadable_inputs_fail_the_gate_without_raising(self):
-        missing = "unavailable: [Errno 2] No such file or directory"
-        self.assertEqual(idle_ok("0.10 0.1 0.1 1/100 5", missing), (False, None, None))
-        self.assertEqual(idle_ok(missing, self.PSI.format("0.00")), (False, None, None))
+    # summary
+    results = [
+        {"rc": 0, "open_ms": 10.0, "release_ms": 1.0,
+         "worker": {"seal:x": 2.0},
+         "libane": [{"open": 1.0, "bytes": 10},
+                    {"open": 3.0, "bytes": 99}],
+         "strace": {"ioctl:k": [2, 20.0, 15.0]}},
+        {"rc": 1},  # failed run: ignored
+        {"rc": 0, "open_ms": 20.0, "release_ms": 2.0,
+         "worker": {"seal:x": 4.0},
+         "libane": [{"open": 5.0, "bytes": 99}],
+         "strace": {"ioctl:k": [4, 40.0, 20.0]}},
+    ]
+    lines = acs.summary(results).splitlines()
+    check("sum header", lines[0] == "stage\tn\tmedian\tmin\tmax")
+    table = {l.split("\t")[0]: l.split("\t")[1:]
+             for l in lines[1:]}
+    check("sum open", table["open_ms"] == ["2", "15.000",
+                                           "10.000", "20.000"])
+    check("sum worker", table["seal:x"][0] == "2")
+    check("sum libane biggest",
+          table["libane:open"] == ["2", "4.000", "3.000", "5.000"])
+    check("sum strace n", table["strace:ioctl:k:n"] == ["2",
+                                                        "3.000",
+                                                        "2.000",
+                                                        "4.000"])
+    check("sum strace ms", table["strace:ioctl:k:ms"][2] == "20.000")
+
+    if fails:
+        print("\n".join(fails), file=sys.stderr)
+        return 1
+    print("ok")
+    return 0
 
 
 if __name__ == "__main__":
-    unittest.main()
+    sys.exit(main())

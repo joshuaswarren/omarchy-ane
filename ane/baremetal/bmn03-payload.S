@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: MIT */
 /*
  * bmn03-payload.S — arm64 Image-format entry stub for the BMN-03 bare-metal
- * ANE power-up payload (t8103 / jwm1).
+ * ANE power-up payload (t8103 / t13).
  *
  * Two delivery paths share this entry contract (x0 = devicetree, MMU off):
  *  1. ESP `aura-try` marker names a trial stage2 (stock boot.bin + this Image
  *     appended); the stage2's payload scan treats the last kernel-format
- *     record as the kernel. Needs a post-Oct-31 stage1 — absent on jwm1.
+ *     record as the kernel. Needs a post-Oct-31 stage1 — absent on t13.
  *  2. `kexec -s -e` from the running Linux; cpu_soft_restart enters at the
  *     image base with MMU off. Works on the current install.
  * The payload arms the t8103 WDT itself first thing — the trial watchdog
@@ -30,7 +30,7 @@ _start:
 entry:
     msr     daifset, #0xf
 
-    /* Private stack at the top of jwm1's reserved isp-heap hole
+    /* Private stack at the top of t13's reserved isp-heap hole
      * (0xbd2bb0000 + 0x1ac000 = 0xbd2d5c000). Nothing else owns that DRAM. */
     movz    x10, #0xc000
     movk    x10, #0xd2d5, lsl #16
