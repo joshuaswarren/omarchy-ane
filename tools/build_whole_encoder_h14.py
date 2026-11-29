@@ -54,6 +54,9 @@ VERSION_OFFSET = 0x24
 HWX_SUBTYPE_H14 = 5
 MANIFEST_VERSION = 4
 BUNDLE_NAME = "parakeet-encoder-whole-h14"
+# ANEC element codes seen in converter output (hwx_h14_staged_to_anec).
+ELEMENT_BYTES = {5: 2}
+ELEMENT_NAMES = {5: "float16"}
 
 
 class BuildError(RuntimeError):
@@ -127,12 +130,19 @@ def _manifest(container: bytes, info: dict, hwx_sha: str, source_commit: str,
         elements = 1
         for dim in shape:
             elements *= dim
+        code = role.get("element_code")
+        element_bytes = ELEMENT_BYTES.get(code)
+        if element_bytes is None:
+            raise BuildError(
+                f"channel {ch} carries unknown element_code {code!r}; "
+                f"known codes: {sorted(ELEMENT_BYTES)}"
+            )
         return {
             "name": role.get("name") or f"ch{ch}",
             "channel": ch,
-            "dtype": "float16",
+            "dtype": ELEMENT_NAMES[code],
             "shape": shape,
-            "byte_size": elements * 2,
+            "byte_size": elements * element_bytes,
             "stride": alloc[ch],
             "allocation_bytes": alloc[ch],
         }
