@@ -120,6 +120,11 @@ module_param(pwgate_open, bool, 0444);
 MODULE_PARM_DESC(pwgate_open,
 		 "T8112 only: when PWGATE reads exactly 0x30000000, write 0 to it once and wait up to 100 ms for bits 29:28 to clear, as the vendor driver does; otherwise refuse (default 0: never write)");
 
+static bool stop_after_pwgate;
+module_param(stop_after_pwgate, bool, 0444);
+MODULE_PARM_DESC(stop_after_pwgate,
+		 "T8112 only (requires pwgate_open=1): after PWGATE opens and read-only CPU_STATUS/RVBAR reads complete, power down and return -ENODEV without staging firmware, starting the ASC, or attaching RTKit (default 0)");
+
 /* Boot-time module parameters — defaults are the proven add-path
  * parameter list (boot 3ab812a3 / load-run.sh), except fw_alias_reserved,
  * which defaults to own memory (receipts/2026-10-01-t602x-independent,
@@ -2728,6 +2733,7 @@ static int ane_rtclient_probe_inner(struct platform_device *pdev,
 				    bool *hardware_touched)
 {
 	struct device *dev = &pdev->dev;
+	const struct ane_t602x_soc *soc = ane_t6021_soc_for(dev);
 	struct resource *res, *eng;
 	struct ane_rtclient *ane;
 	struct ane_t6021 *a;
@@ -2747,19 +2753,31 @@ static int ane_rtclient_probe_inner(struct platform_device *pdev,
 		return -ENODEV;
 	}
 
-	/* Early, BEFORE any allocation/power: legacy_only must never be
+	/* Early, BEFORE any allocation/power: option conflicts must never be
 	 * rejected after the CPU release, where an unwind could drop
 	 * domains under a running ASC (lab probe order). */
-	if (legacy_only && (!fw_start || fw_start_rtb_mode)) {
+	switch (ane_probe_opts_check(stop_after_pwgate, pwgate_open,
+				     soc->pwgate_off, fw_start,
+				     fw_start_rtb_mode, legacy_only,
+				     legacy_query)) {
+	case ANE_PROBE_OPTS_OK:
+		break;
+	case ANE_PROBE_OPTS_STOP_NEEDS_PWGATE_OPEN:
+		dev_err(dev, "stop_after_pwgate=1 requires pwgate_open=1\n");
+		return -EINVAL;
+	case ANE_PROBE_OPTS_STOP_NO_PWGATE_SOC:
+		dev_err(dev,
+			"stop_after_pwgate=1 is only supported on SoCs with a PWGATE check (T8112); refusing before power access\n");
+		return -EINVAL;
+	case ANE_PROBE_OPTS_LEGACY_NEEDS_FW_START:
 		dev_err(dev,
 			"legacy_only=1 requires fw_start=1 and fw_start_rtb_mode=0\n");
 		return -EINVAL;
-	}
-	if (legacy_query && !legacy_only) {
+	case ANE_PROBE_OPTS_LEGACY_QUERY_NEEDS_LEGACY:
 		dev_err(dev, "legacy_query requires legacy_only=1\n");
 		return -EINVAL;
 	}
-	if (fw_start && ane_t6021_fwload_requested()) {
+	if (!stop_after_pwgate && fw_start && ane_t6021_fwload_requested()) {
 		ret = ane_t6021_fwload_check(dev);
 		if (ret)
 			return dev_err_probe(dev, ret, "firmware preflight failed\n");
@@ -2778,7 +2796,7 @@ static int ane_rtclient_probe_inner(struct platform_device *pdev,
 	if (!ane->legacy_buffers)
 		return -ENOMEM;
 	ane->dev = dev;
-	ane->soc = ane_t6021_soc_for(dev);
+	ane->soc = soc;
 	if (dyn_pg && ane->soc->fw != ane_t6021_soc.fw) {
 		dev_err(dev,
 			"dyn_pg=1 needs the selene 13.5 firmware (T602x); refusing before power access\n");
@@ -2833,18 +2851,34 @@ static int ane_rtclient_probe_inner(struct platform_device *pdev,
 		pm_runtime_disable(dev);
 		return -EPROBE_DEFER;
 	}
-	/* T8112: the kext (type 0x70) opens PWGATE (bits 29:28 = 0) before
-	 * the ps words. An engine read behind a closed gate is untested, so
-	 * the driver refuses first. With pwgate_open=1 and the word reading
-	 * exactly 0x30000000 it writes 0 once and waits for the bits to
-	 * clear (ane_pwgate_plan()); anything else refuses without a write. */
+	/* T8112: PWGATE (bits 29:28 = 0) gates the engine window. An engine
+	 * read behind a closed gate is untested, so the driver refuses first.
+	 * With pwgate_open=1 and the word reading exactly 0x30000000 it writes
+	 * 0 once and waits for the bits to clear (ane_pwgate_plan()); anything
+	 * else refuses without a write. Map non-posted explicitly with
+	 * ioremap_np: posted PWGATE writes reset Apple Silicon SoCs.
+	 */
 	if (ane->soc->pwgate_off) {
-		void __iomem *set = devm_of_iomap(dev, dev->of_node, 2, NULL);
-		u32 gate = IS_ERR(set) ? U32_MAX :
-			   readl(set + ane->soc->pwgate_off);
-		enum ane_pwgate_plan plan = ane_pwgate_plan(gate, pwgate_open);
+		struct resource *set_res =
+			platform_get_resource(pdev, IORESOURCE_MEM,
+					      ANE_T6021_REG_SET);
+		void __iomem *set = NULL;
+		u32 gate = U32_MAX;
+		enum ane_pwgate_plan plan;
+
+		if (set_res &&
+		    (u64)ane->soc->pwgate_off + 4 <= resource_size(set_res)) {
+			if (!(set_res->flags & IORESOURCE_MEM_NONPOSTED))
+				dev_warn(dev, "set window is not flagged non-posted\n");
+			set = ioremap_np(set_res->start, resource_size(set_res));
+		}
+		if (set)
+			gate = readl(set + ane->soc->pwgate_off);
+		plan = ane_pwgate_plan(gate, pwgate_open);
 
 		dev_dbg(dev, "PWGATE = 0x%x\n", gate);
+		if (plan == ANE_PWGATE_OPEN && stop_after_pwgate)
+			dev_info(dev, "PWGATE already open (word 0x%x)\n", gate);
 		if (plan == ANE_PWGATE_WRITE) {
 			dev_info(dev, "pwgate_open: PWGATE word 0x%x, writing 0 once\n", gate);
 			writel(0, set + ane->soc->pwgate_off);
@@ -2861,12 +2895,14 @@ static int ane_rtclient_probe_inner(struct platform_device *pdev,
 			} else
 				dev_info(dev, "PWGATE open (word 0x%x)\n", gate);
 		}
+		if (set)
+			iounmap(set);
 		if (plan == ANE_PWGATE_REFUSE) {
 			pm_runtime_put_sync_suspend(dev);
 			pm_runtime_disable(dev);
 			return dev_err_probe(dev, -ENODEV,
 					     "PWGATE closed (word 0x%x%s, ane_cpu 0x%x); refusing before any engine read\n",
-					     gate, IS_ERR(set) ? ", window not mapped" : "", ps_cpu);
+					     gate, !set ? ", window not mapped" : "", ps_cpu);
 		}
 	}
 
@@ -2875,6 +2911,15 @@ static int ane_rtclient_probe_inner(struct platform_device *pdev,
 	dev_dbg(dev,
 		"BOOT-PHASE engine reads ok: CPU_STATUS = 0x%x, RVBAR = %016llx (bit0=%u)\n",
 		cpu_status, rvbar, (u32)(rvbar & 1));
+
+	if (stop_after_pwgate) {
+		dev_info(dev,
+			 "stop_after_pwgate: engine reads ok (CPU_STATUS = 0x%x, RVBAR = %016llx, bit0=%u); stopping before firmware start\n",
+			 cpu_status, rvbar, (u32)(rvbar & 1));
+		pm_runtime_put_sync_suspend(dev);
+		pm_runtime_disable(dev);
+		return -ENODEV;
+	}
 
 	if (!(cpu_status & ANE_ASC_CPU_STATUS_RUNNING)) {
 		if (!fw_start) {

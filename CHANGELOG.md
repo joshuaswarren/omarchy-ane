@@ -7,6 +7,7 @@
   `EINVAL`-as-`DEVICE_LOST` admission behavior and the EBUSY-on-clean-boot
   data point, plus the `vulkan_tdt_loop.py` OOB defects they exposed
   (#488).
+- `ane_t6021` (T8112): add `stop_after_pwgate` (default 0; requires `pwgate_open=1` on a PWGATE-checked SoC) for a standalone gate-only probe. Previously `pwgate_open=1 fw_start=0` hit the early `legacy_only=1` `-EINVAL` guard before touching PWGATE, and overriding `legacy_only=0 legacy_query=0` still deferred with `-EPROBE_DEFER` when stopped or fell through to RTKit attach if `RUNNING` was set. With `pwgate_open=1 stop_after_pwgate=1`, the probe maps the PWGATE window explicitly non-posted (`ioremap_np`), opens the gate if it reads `0x30000000`, reads and logs `CPU_STATUS` and `RVBAR` at info level, powers down genpd, and returns `-ENODEV` without firmware staging, ASC release, RTKit attach, or deferred re-probe. Tested offline (host unit tests, source-order guard, out-of-tree build against Aurora 7.3.0 headers); not yet run on T8112 silicon.
 - README: the default-on measured-result rows name the driver release of record (T6000 0.4.3, T6002 die-0 community run 0.5.13 and die-1 on the 0.5.13 module with the 0.5.14 overlay fixes, T6020 0.5.9, T6022 0.5.6); the dt Overlay-state notes carry the same text so promote_chip round-trips regenerate the rows.
 - `ane`: a completed task that used more than 75% of `tm_timeout_ms` logs a ratelimited `tm completion slow` warning, so a valid-but-slow program shows up in the log before it becomes a timeout.
 
