@@ -98,10 +98,11 @@ def run_op(op, a):
     if op == "concat":
         if a["interleave"]:
             raise ValueError("concat interleave")
-        return np.concatenate(a["values"], axis=int(a["axis"]))
+        return np.concatenate(a["values"], axis=int(np.asarray(a["axis"]).item()))
     if op == "softmax":
-        x = a["x"] - a["x"].max(axis=int(a["axis"]), keepdims=True)
-        return np.exp(x) / np.exp(x).sum(axis=int(a["axis"]), keepdims=True)
+        axis = int(np.asarray(a["axis"]).item())
+        x = a["x"] - a["x"].max(axis=axis, keepdims=True)
+        return np.exp(x) / np.exp(x).sum(axis=axis, keepdims=True)
     raise ValueError(f"unsupported MIL op {op}")
 
 
