@@ -93,6 +93,7 @@ jobs:
           python3 tools/test_qwen_m2_decode.py
           python3 tools/test_hwx_ports_units.py
           python3 tools/test_mil_eval.py
+          python3 tools/test_qwen_resident_ab.py
 
   overlays:
     runs-on: ubuntu-24.04

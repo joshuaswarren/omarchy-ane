@@ -78,6 +78,8 @@ def step_records(out):
 
 def pct(values, q):
     values = sorted(values)
+    if not values:
+        return 0.0
     return values[min(int(q * len(values)), len(values) - 1)]
 
 
