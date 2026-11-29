@@ -9,7 +9,7 @@
 #   make sim-all                     everything above
 ifneq ($(KERNELRELEASE),)
 	obj-m := ane_h18.o
-	ane_h18-objs := ane_h18_main.o ane_h18_soc.o ane_h18_dt.o
+	ane_h18-objs := ane_h18_main.o ane_h18_soc.o ane_h18_dt.o ane_h18_accel.o
 	ccflags-y += -I$(src)
 else
 	KERNELDIR ?= /lib/modules/$(shell uname -r)/build
@@ -25,6 +25,13 @@ modules:
 
 sim/sim_h18: sim/sim_harness.c sim/shim.h ane_h18_main.c ane_h18_soc.c ane_h18.h ane_h18_dt.h ane_h18_progtab.h ane_h18_res_uapi.h
 	$(SIM_CC) $(SIM_CFLAGS) -I sim -I sim/inc -o $@ sim/sim_harness.c
+
+# NE-06: accel-node registration bookkeeping sim (no kernel accel framework)
+sim/sim_accel: ane_h18_accel_sim.c
+	$(SIM_CC) $(SIM_CFLAGS) -o $@ ane_h18_accel_sim.c
+
+sim-accel: sim/sim_accel
+	./sim/sim_accel
 
 sim/sim_dt_pmp: sim/test_dt_pmp.c ane_h18_dt.c ane_h18_dt.h ane_h18_dt_data.h ane_h18_dt_boot_data.h ane_h18_dt_t8132_data.h
 	$(SIM_CC) $(SIM_CFLAGS) -I sim -o $@ sim/test_dt_pmp.c
@@ -539,7 +546,7 @@ sim-mutation-pmcnodrop:
 sim-mutation-pmcnogate:
 	$(call mutant,pmcnogate,s/if (pmc_floor == 1 && (!soc_sel->pmc_voters_pa || !soc_sel->pmc_rails_pa)) {/if (0 \/* NEG: non-t8152 pmc gate off *\/) {/,NEG: non-t8152 pmc gate off,neg-args)
 
-sim-all: sim-test sim-matvec-check sim-positive-reads sim-negative-reads sim-dt-pmp sim-dt-lifecycle sim-dt-boot-profile sim-dt-align-check sim-negative-psd-never sim-negative-psd-wrong sim-negative-dt sim-negative-args sim-negative-boot \
+sim-all: sim-test sim-accel sim-matvec-check sim-positive-reads sim-negative-reads sim-dt-pmp sim-dt-lifecycle sim-dt-boot-profile sim-dt-align-check sim-negative-psd-never sim-negative-psd-wrong sim-negative-dt sim-negative-args sim-negative-boot \
 	sim-mutation-nopwrstateid sim-mutation-novotecheck sim-mutation-nopdattach sim-mutation-noconfirm sim-mutation-nowindow sim-mutation-noundo sim-mutation-noack sim-mutation-nogate \
 	sim-mutation-noconfirmboot sim-mutation-nopreflight sim-mutation-nohalt sim-mutation-nodomaingate sim-mutation-nosnapguard \
 	sim-mutation-nocredit sim-mutation-wronghalf sim-mutation-nover sim-mutation-dartgate sim-mutation-hellogate \
