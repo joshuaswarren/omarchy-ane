@@ -9,6 +9,7 @@ resolved_table's name mapping. Host-run.
 """
 import importlib.util
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -159,6 +160,23 @@ def main():
     check("rt dma", t["dma_coverage"][0]["port"] == "real")
     check("rt note", t["ambiguities"][0]["conform"] == "note")
     check("rt copies", table["ports"][0]["name"] == "p1")
+
+    # zero reference with a nonzero device side reports inf, not 0
+    mz2 = qc.compare(np.array([1.0]), np.array([0.0]))
+    check("zero ref inf", mz2["rel_l2"] == np.inf)
+
+    # fmt_map/parse_map round-trip
+    mp = {"b": "x", "d": "y"}
+    check("map round-trip", qc.parse_map(qc.fmt_map(mp)) == mp)
+
+    # m1_io stages a dump file under its port name
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        np.array([1, 2], np.float16).tofile(d / "a.f16")
+        io = qc.m1_io(d, {"inputs": [{"port": "x", "file": "a.f16"}]},
+                      "inputs")
+        check("m1_io", np.array_equal(io["x"][0], np.array([1, 2]))
+              and io["x"][1]["port"] == "x")
 
     if fails:
         print("\n".join(fails), file=sys.stderr)
