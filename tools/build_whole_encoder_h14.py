@@ -115,20 +115,36 @@ def _channel_plan(info: dict, container: bytes) -> dict[int, int]:
 def _manifest(container: bytes, info: dict, hwx_sha: str, source_commit: str,
               ports_doc: dict | None) -> dict:
     alloc = _channel_plan(info, container)
-    # Wire order is the H14 port order: first output, then the inputs, then
-    # the remaining outputs, in descriptor order (hwx_ports.py plan).
-    out_channels = [ch for ch, role in info["channels"].items() if role == "output"]
-    in_channels = [ch for ch, role in info["channels"].items() if role == "input"]
+    # info["channels"] maps channel -> detail dict with role/name/shape.
+    out_channels = [ch for ch, role in info["channels"].items()
+                    if role["role"] == "output"]
+    in_channels = [ch for ch, role in info["channels"].items()
+                   if role["role"] == "input"]
+
+    def entry(ch: int) -> dict:
+        role = info["channels"][ch]
+        shape = role.get("shape") or []
+        elements = 1
+        for dim in shape:
+            elements *= dim
+        return {
+            "name": role.get("name") or f"ch{ch}",
+            "channel": ch,
+            "dtype": "float16",
+            "shape": shape,
+            "byte_size": elements * 2,
+            "stride": alloc[ch],
+            "allocation_bytes": alloc[ch],
+        }
+
     facts = {
         "manifest_version": MANIFEST_VERSION,
         "name": BUNDLE_NAME,
         "graph_hash": hwx_sha,
         "task_descriptors": info["task_count"],
         "tile_shift": 14,
-        "inputs": [{"channel": ch, "allocation_bytes": alloc[ch]}
-                   for ch in in_channels],
-        "outputs": [{"channel": ch, "allocation_bytes": alloc[ch]}
-                    for ch in out_channels],
+        "inputs": [entry(ch) for ch in in_channels],
+        "outputs": [entry(ch) for ch in out_channels],
         "programs": [{
             "payload": "program-0.anec",
             "operation": "whole-encoder",
