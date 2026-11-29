@@ -1,128 +1,135 @@
 #!/usr/bin/env python3
-"""Self-test for tools/anec_compare.py — ANEC section comparator.
+"""Self-test for tools/anec_compare.py: ANEC package section comparison.
 
-Synthetic packages (header + stream + constants) exercise parse_anec's
-header checks, compare()'s per-section equality, the constants_contained
-subsequence check, public()'s channel list, and every AnecError path.
-Host-run (stdlib only).
+Builds synthetic ANEC packages (0x1000 header + aligned task stream +
+constant section, layout per hwx_h14_staged_to_anec.py) and covers the
+exit contract: 0 when every section is equal, 1 on any difference, 2 on
+an unreadable package; --constants-equal narrows the verdict; the
+constants-contained check passes a fold that keeps its weights; and
+tiles[0] (the content size in tiles) is excluded from the tile compare.
 """
-import hashlib
-import importlib.util
+import json
 import struct
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location(
-    "anec_compare", REPO / "tools/anec_compare.py")
-ac = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ac)
+TOOL = REPO / "tools/anec_compare.py"
+
+HEADER = 0x1000
 
 
-def anec(stream=b"", constants=b"", first_task=0, task_count=0,
-         input_count=0, version=1, tiles=None):
-    const_off = (len(stream) + 63) // 64 * 64
-    content = const_off + len(constants)
-    hdr = struct.pack("<QIIQQII", content, first_task, task_count,
-                      len(stream), len(constants), input_count, version)
-    hdr += b"\0" * (0x28 - len(hdr))
-    hdr += struct.pack("<32I", *(tiles or [0] * 32))
-    hdr += b"\0" * (0x1000 - len(hdr))
-    return hdr + stream + b"\0" * (const_off - len(stream)) + constants
+def anec(stream=b"", constants=b"", tiles=None, task_count=1, input_count=2, version=7):
+    stream = bytes(stream)
+    constants = bytes(constants)
+    content = (len(stream) + 63) // 64 * 64 + len(constants)
+    tiles = list(tiles) if tiles else [0] * 32
+    tiles[0] = content // 64
+    header = bytearray(HEADER)
+    struct.pack_into("<QIIQQII", header, 0, content, len(stream), task_count,
+                     len(stream), len(constants), input_count, version)
+    struct.pack_into(f"<{32}I", header, 0x28, *tiles)
+    body = stream.ljust((len(stream) + 63) // 64 * 64, b"\0") + constants
+    return bytes(header) + body
+
+
+def run(tmp, a, b, extra=()):
+    pa, pb = Path(tmp) / "a.anec", Path(tmp) / "b.anec"
+    pa.write_bytes(a)
+    pb.write_bytes(b)
+    return subprocess.run([sys.executable, str(TOOL), str(pa), str(pb), *extra],
+                          capture_output=True, text=True)
 
 
 def main():
     fails = []
 
-    def check(name, cond):
-        if not cond:
-            fails.append(name)
+    def check(name, got, want):
+        if got != want:
+            fails.append(f"{name}: wanted {want}, got {got}")
+            return
+        print(f"ok   {name}")
 
-    def raises(name, fn, frag=""):
-        try:
-            fn()
-            fails.append(f"{name}: no AnecError")
-        except ac.AnecError as e:
-            if frag and frag not in str(e):
-                fails.append(f"{name}: {e!r} lacks {frag!r}")
-
-    # parse_anec on a well-formed package
-    stream = bytes(range(256)) * 2            # 512 B
-    consts = b"WEIGHTS" * 100                 # 700 B
+    stream = bytes(range(64))
+    constants = b"WEIGHTS" * 32
     tiles = [0] * 32
-    tiles[3] = 7
-    blob = anec(stream, consts, first_task=0x20, task_count=4,
-                input_count=2, version=3, tiles=tiles)
-    info = ac.parse_anec(blob)
-    check("version", info["version"] == 3)
-    check("counts", (info["task_count"], info["first_task_bytes"],
-                     info["input_count"]) == (4, 0x20, 2))
-    check("sizes", (info["stream_bytes"], info["constant_bytes"]) ==
-          (512, 700))
-    check("stream sha", info["stream_sha256"] ==
-          hashlib.sha256(stream).hexdigest())
-    check("const sha", info["constants_sha256"] ==
-          hashlib.sha256(consts).hexdigest())
-    check("tiles", info["tiles"][3] == 7)
-    pub = ac.public(info)
-    check("pub channels", pub["channels_with_tiles"] == [3])
-    check("pub hides private", not any(k.startswith("_") for k in pub))
+    tiles[3], tiles[17] = 10, 4
 
-    # refusal paths
-    raises("short file", lambda: ac.parse_anec(b"x" * 100), "shorter")
-    bad = bytearray(anec(b"s" * 128, b"c" * 64))
-    struct.pack_into("<Q", bad, 0, 999)      # content wrong
-    raises("content mismatch", lambda: ac.parse_anec(bytes(bad)),
-           "content size")
-    raises("truncated", lambda: ac.parse_anec(anec(b"s" * 128, b"c" * 64)[:-8]),
-           "file holds")
-
-    # compare: identical packages
-    a = ac.parse_anec(anec(stream, consts, task_count=4, tiles=tiles))
-    b = ac.parse_anec(anec(stream, consts, task_count=4, tiles=tiles))
-    r = ac.compare(a, b)
-    check("equal all", all(r[k] for k in
-          ("counts_equal", "stream_equal", "constants_equal",
-           "constants_contained", "tiles_equal")))
-
-    # constants_contained: A's consts as a contiguous run inside B's
-    big_consts = b"PAD" + consts + b"PAD"
-    b2 = ac.parse_anec(anec(stream, big_consts, task_count=4, tiles=tiles))
-    r = ac.compare(a, b2)
-    check("contained", r["constants_contained"] is True)
-    check("not equal", r["constants_equal"] is False)
-    check("counts differ", r["counts_equal"] is False)
-    r = ac.compare(b2, a)
-    check("reverse not contained", r["constants_contained"] is False)
-
-    # differing stream and tiles
-    b3 = ac.parse_anec(anec(b"z" * 512, consts, task_count=4,
-                            tiles=[9] * 32))
-    r = ac.compare(a, b3)
-    check("stream differ", r["stream_equal"] is False)
-    check("tiles differ", r["tiles_equal"] is False)
-    check("tiles[0] ignored", ac.compare(
-        a, ac.parse_anec(anec(stream, consts, task_count=4,
-                              tiles=[99] + tiles[1:])))["tiles_equal"] is True)
-
-    # end-to-end via main()
     with tempfile.TemporaryDirectory() as tmp:
-        t = Path(tmp)
-        (t / "a.anec").write_bytes(anec(stream, consts, task_count=4))
-        (t / "b.anec").write_bytes(anec(stream, consts, task_count=4))
-        check("main equal rc", ac.main(
-            [str(t / "a.anec"), str(t / "b.anec")]) == 0)
-        (t / "c.anec").write_bytes(anec(b"other" * 40, consts))
-        check("main differ rc", ac.main(
-            [str(t / "a.anec"), str(t / "c.anec")]) == 1)
-        check("main bad rc", ac.main(
-            [str(t / "a.anec"), str(t / "missing.anec")]) == 2)
+        base = anec(stream, constants, tiles)
+
+        check("identical rc", run(tmp, base, base).returncode, 0)
+
+        changed_stream = anec(stream[:-1] + b"\xff", constants, tiles)
+        check("stream differs rc", run(tmp, base, changed_stream).returncode, 1)
+
+        changed_const = anec(stream, constants + b"!", tiles)
+        check("constants differ rc", run(tmp, base, changed_const).returncode, 1)
+
+        # --constants-equal: stream may differ, constants must not
+        check("constants-equal flag passes",
+              run(tmp, base, changed_stream, ("--constants-equal",)).returncode, 0)
+        check("constants-equal flag fails",
+              run(tmp, base, changed_const, ("--constants-equal",)).returncode, 1)
+
+        # a fold that keeps A's constants as one contiguous run in more bytes
+        folded = anec(stream, b"\xaa" * 16 + constants + b"\xbb" * 16, tiles)
+        result = run(tmp, base, folded, ("--json",))
+        report = json.loads(result.stdout)
+        check("fold contained", report["compare"]["constants_contained"], True)
+        check("fold not equal", report["compare"]["constants_equal"], False)
+        check("fold rc", result.returncode, 1)
+        # a scattered copy is not contained
+        scattered = anec(stream, constants[:100] + b"\xff" + constants[100:], tiles)
+        report = json.loads(run(tmp, base, scattered, ("--json",)).stdout)
+        check("scattered not contained", report["compare"]["constants_contained"], False)
+        # containment is directional: the larger fold's constants do not fit in
+        # the smaller package's section
+        report = json.loads(run(tmp, folded, base, ("--json",)).stdout)
+        check("reverse not contained", report["compare"]["constants_contained"], False)
+
+        # tile-table differences fail; tiles[0] (content size in tiles) does not
+        other_tiles = list(tiles)
+        other_tiles[3] = 11
+        check("tile differs rc", run(tmp, base, anec(stream, constants, other_tiles)).returncode, 1)
+        odd = bytearray(base)
+        struct.pack_into("<I", odd, 0x28, 9999)
+        check("tiles[0] ignored rc", run(tmp, base, bytes(odd)).returncode, 0)
+
+        # header-count differences fail even with identical bodies
+        check("task count differs rc",
+              run(tmp, base, anec(stream, constants, tiles, task_count=2)).returncode, 1)
+
+        # --json parses and names the channels that carry tiles
+        report = json.loads(run(tmp, base, base, ("--json",)).stdout)
+        check("json channels", report["a"]["channels_with_tiles"], [3, 17])
+        check("json task count", report["a"]["task_count"], 1)
+        check("json stream sha",
+              report["a"]["stream_sha256"],
+              __import__("hashlib").sha256(stream).hexdigest())
+        check("json hides private",
+              not any(k.startswith("_") for k in report["a"]), True)
+
+        # unreadable packages: short, bad content size, truncated, missing
+        check("short file rc", run(tmp, b"tiny", base).returncode, 2)
+        bad = bytearray(base)
+        struct.pack_into("<Q", bad, 0, 123)
+        check("bad content rc", run(tmp, bytes(bad), base).returncode, 2)
+        check("truncated rc", run(tmp, base[:HEADER + 40], base).returncode, 2)
+        result = subprocess.run([sys.executable, str(TOOL),
+                                 str(Path(tmp) / "a.anec"), str(Path(tmp) / "nope.anec")],
+                                capture_output=True, text=True)
+        check("missing file rc", result.returncode, 2)
 
     if fails:
-        print("\n".join(fails), file=sys.stderr)
+        print("---")
+        for fail in fails:
+            print(f"FAIL {fail}")
+        print(f"test_anec_compare: {len(fails)} failed")
         return 1
-    print("ok")
+    print("test_anec_compare: ok")
     return 0
 
 
