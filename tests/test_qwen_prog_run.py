@@ -7,6 +7,8 @@ import tempfile
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import numpy as np
@@ -70,6 +72,8 @@ def test_pack_follows_padded_descriptor_strides():
             raise AssertionError(f"overlapping or oversized strides {strides} in {size} B accepted")
 
 
+@pytest.mark.skipif(not (ROOT / "tools/ane-run").exists(),
+                    reason="needs tools/ane-run built")
 def test_ane_run_refuses_surface_larger_than_tile():
     """The port table sizes the io BOs; a surface that does not fit would
     let the task DMA run past its BO. Needs tools/ane-run built."""
