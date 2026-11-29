@@ -586,7 +586,7 @@ static int ane_h15_stage_idx(const char *name, unsigned int *out)
 
 /* ---- pmgr ACTUAL gate (always runs before any engine access) ---- */
 
-static void ane_h15_step(const char *fmt, ...);
+static void __attribute__((format(printf, 1, 2))) ane_h15_step(const char *fmt, ...);
 static u64 ane_first_ps_ns;
 
 static bool ane_h15_ps_on(struct ane_h15 *ane, unsigned int i, u32 *v)
@@ -1360,8 +1360,6 @@ static int ane_h15_plan_owned_map(struct ane_h15 *ane)
 
 	if (ret)
 		return ret;
-	const struct ane_h15_fw_layout *fwlay = ane->fwlay ? ane->fwlay
-		: &ane_h15_fw_layout_legacy;
 	dom = iommu_get_domain_for_dev(ane->dev);
 	for (off = 0; off < ANE_H15_FW_IMAGE_SIZE; off += SZ_16K) {
 		u64 pa = iommu_iova_to_phys(dom, ane->owned_fw.iova + off);
@@ -1514,7 +1512,7 @@ static int ane_h15_map_firmware(struct ane_h15 *ane)
  * hangs the machine leaves its last access in the file; the kmsg ring dies with RAM. */
 static struct file *ane_stepf;
 
-static void ane_h15_step(const char *fmt, ...);
+static void __attribute__((format(printf, 1, 2))) ane_h15_step(const char *fmt, ...);
 
 static int ane_h15_steplog_open(struct device *dev, unsigned int stg)
 {
