@@ -95,7 +95,6 @@ jobs:
           python3 tools/test_mil_eval.py
           python3 tools/test_qwen_resident_ab.py
           python3 tools/test_h13_qwen_decode.py
->>>>>>> 630792d4 (ci: wire test_h13_qwen_decode into the ane-soc-data run block)
 
   overlays:
     runs-on: ubuntu-24.04
