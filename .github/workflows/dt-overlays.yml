@@ -133,3 +133,4 @@ jobs:
           python3 tools/test_qwen_fold_set_compare.py
           python3 tools/test_pcore_mask.py
           python3 tools/test_hwx_ports.py
+          python3 tools/test_hwx2anep.py
