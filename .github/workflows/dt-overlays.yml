@@ -129,3 +129,4 @@ jobs:
           make -C ane/h15 sim-test
           # every promote_chip flip: the flip-sensitive suites above on each flipped tree
           ANE_DTBS="$RUNNER_TEMP/asahi/dtbs" python3 tools/test_promote_chip.py
+          python3 tools/test_ane_probe_doc.py
