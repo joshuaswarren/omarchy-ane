@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# stage-esp.sh — stage the BMN-03 one-shot trial boot on jwm1's ESP.
+# stage-esp.sh — stage the BMN-03 one-shot trial boot on the-13-inch-host's ESP.
 #
 # Creates:
 #   /boot/efi/m1n1/boot-try.bin  = stock stage2 image + bmn03-payload.bin appended
@@ -14,7 +14,7 @@
 # restore. If the stage1 predates aura-try (Oct 30), the marker is ignored and
 # still reads "armed" after the boot — the definitive support check.
 #
-# Run ON jwm1:  sudo ./stage-esp.sh /path/to/bmn03-payload.bin
+# Run ON the-13-inch-host:  sudo ./stage-esp.sh /path/to/bmn03-payload.bin
 
 set -eu
 ESP=/boot/efi
