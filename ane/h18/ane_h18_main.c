@@ -293,6 +293,12 @@ static uint pmgr_gate2_mask;
 module_param(pmgr_gate2_mask, uint, 0444);
 MODULE_PARM_DESC(pmgr_gate2_mask, "stage=reads: mask bits that must read as set in the second pmgr gate register. Required alongside pmgr_gate2_pa.");
 
+/* t8152: while the boot stage retains the engine, surfaces or the module pin, the
+ * device-tree overlay the nodes came from must not be removed (ane_h18_dt.c gates
+ * its remove on this). Set in probe before stage=boot, cleared when the stage
+ * leaves nothing behind. */
+bool ane_h18_boot_overlay_owned;
+
 /* The four ANE pmgr power-state registers (t6050-pmgr.dtsi): ane_sys 0x3a8, ane_mpm 0x3c0,
  * ane_cpu 0x3c8, ane_tdbase 0x3d0 - all in the pmgr1 page (0x280900000). The ADT hangs the
  * ANE power-gates under ANE_CPU and ANE_SYS (569/664 parent 223/219), so the genpd claims are
@@ -1129,6 +1135,7 @@ static int ane_h18_stage_power(struct ane_h18 *ane)
 	if (ret) {
 		if (!keep_on)
 			ane_h18_psd_off(ane);
+		ane_h18_dt_power_complete(!ane->psd_on[0] && !ane->psd_on[1] && !ane->rpm_held);
 		ane_h18_result(ane, "power", "FAIL", "read-refused");
 		return ret;
 	}
@@ -1140,9 +1147,11 @@ static int ane_h18_stage_power(struct ane_h18 *ane)
 		dev_info(ane->dev, "ane_h18 po_status ch%u=%#x ch%u=%#x ch%u=%#x\n", ane_h18_po_chan(s, 0), po[0], ane_h18_po_chan(s, 1),
 			 po[1], ane_h18_po_chan(s, 2), po[2]);
 	if (!keep_on && ane_h18_psd_off(ane)) {
+		ane_h18_dt_power_complete(false);
 		ane_h18_result(ane, "power", "FAIL", "psd-not-returned-to-state-6");
 		return -EIO;
 	}
+	ane_h18_dt_power_complete(!ane->psd_on[0] && !ane->psd_on[1] && !ane->rpm_held);
 	ane_h18_result(ane, "power", "PASS", "psd-acked+asc-read");
 	return 0;
 }
@@ -3947,7 +3956,15 @@ out_unmap_eng:
 		if (ret)
 			goto out;
 	}
+	if (stage_idx == ANE_H18_STAGE_BOOT)
+		ane_h18_boot_overlay_owned = true;
 	ret = stage_idx == ANE_H18_STAGE_BOOT ? ane_h18_stage_boot(ane) : ane_h18_stage_power(ane);
+	if (stage_idx == ANE_H18_STAGE_BOOT)
+		/* the overlay's nodes may only be removed once the boot left nothing behind: a
+		 * running core, retained mapping or domain, held RPM or PSD slot, a pinned
+		 * module or the resident keep_alive session all keep ownership */
+		ane_h18_boot_overlay_owned = ane->fw_started || ane->map_retained || ane->module_pinned || ane->rpm_held ||
+					   ane->psd_on[0] || ane->psd_on[1] || ane->owned_fw_img.va || (keep_alive && !ret);
 out:
 	/* a failed probe never reaches remove(); a stage that passed keeps its mappings until remove.
 	 * If the core may still be running, keep the mappings (the module cannot be removed after a failed bind anyway). */

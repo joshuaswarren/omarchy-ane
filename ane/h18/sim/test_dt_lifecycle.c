@@ -45,7 +45,8 @@ static void __module_get(struct module *m) { ++m->refs; }
 static void module_put(struct module *m) { assert(m->refs > 1); --m->refs; }
 static bool of_machine_is_compatible(const char *s)
 {
-	return !strcmp(s, "apple,k114c") ? machine_ok : !strcmp(s, "apple,t6050");
+	return !strcmp(s, "apple,k114c") ? machine_ok :
+	       !strcmp(s, "apple,t6050") || !strcmp(s, "apple,j873g") || !strcmp(s, "apple,t8152");
 }
 static struct device_node *of_find_node_by_path(const char *s) {
     struct device_node *node = !strcmp(s, "/soc") ? (soc_present ? &soc : NULL) :
@@ -100,6 +101,9 @@ static struct dentry *debugfs_create_file(const char *n, int mode, void *parent,
 }
 static void debugfs_remove(struct dentry *p) { assert(p == &entry); control = NULL; }
 static int copy_from_user(void *d, const void *s, size_t n) { memcpy(d, s, n); return 0; }
+bool ane_h18_boot_overlay_owned;
+#define smp_load_acquire(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define smp_store_release(p, value) __atomic_store_n((p), (value), __ATOMIC_RELEASE)
 #define ANE_H18_DT_TEST
 #include "../ane_h18_dt.c"
 
@@ -200,8 +204,8 @@ int main(void) {
     /* no opt-in: plain registration, no control */
     assert(ane_h18_dt_register(&d, NULL, "dt") == 0 && !control && !notifications);
     ane_h18_dt_unregister(&d, NULL, "dt");
-    /* the t8152 opt-in is not this module's opt-in: plain registration, no control */
-    assert(ane_h18_dt_register(&d, "t8152", "dt") == 0 && !control && !notifications);
+    /* the t8152 opt-in is this module's other profile: the control arms on its machine */
+    assert(ane_h18_dt_register(&d, "t8152", "dt") == 0 && control && notifications == 1);
     ane_h18_dt_unregister(&d, "t8152", "dt");
     /* the incomplete t8132 row admits dt and reads only: psd/power/boot register plainly */
     assert(ane_h18_dt_register(&d, "t8132", "psd") == 0 && !control && !notifications);

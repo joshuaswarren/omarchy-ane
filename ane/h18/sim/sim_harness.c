@@ -88,6 +88,9 @@ static struct ane_h18_soc ane_t8152_soc_shim;	/* reset_all() copies the row in: 
 #include "../ane_h18_main.c"
 /* no #undef: harness code above and below both mean the writable copy */
 
+/* the overlay lifecycle is exercised by the dt sims; the power stage only reports to it here */
+void ane_h18_dt_power_complete(bool safe) { (void)safe; }
+
 
 
 /* ---- hs_prog: the program file the harness hands to request_firmware, and a firmware that answers the program commands ---- */
