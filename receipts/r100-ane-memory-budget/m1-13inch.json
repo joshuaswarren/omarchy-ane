@@ -1,0 +1,40 @@
+{
+ "host": "m1-13-inch",
+ "model": "Apple MacBook Pro (13-inch, M1, 2020)",
+ "ane": {
+  "node": "soc/ane@26bc04000",
+  "compatible": "apple,t8103-ane",
+  "status": "okay",
+  "dart": {
+   "soc/iommu@26b800000": {
+    "node": "soc/iommu@26b800000",
+    "compatible": "apple,t8103-dart",
+    "ttbr_regs": 1
+   },
+   "soc/iommu@26b810000": {
+    "node": "soc/iommu@26b810000",
+    "compatible": "apple,t8103-dart",
+    "ttbr_regs": 1
+   },
+   "soc/iommu@26b820000": {
+    "node": "soc/iommu@26b820000",
+    "compatible": "apple,t8103-dart",
+    "ttbr_regs": 1
+   }
+  },
+  "reserved_carves": []
+ },
+ "driver": {
+  "machine": "aarch64",
+  "kernel": "7.3.0-2-20261110.1-lab-ARCH",
+  "accel_devices": [
+   "accel0"
+  ],
+  "driver": "ane",
+  "module_version": "0.5.13"
+ },
+ "selfcheck": {
+  "ran": false,
+  "reason": "ane-selfcheck not built on this host"
+ }
+}
