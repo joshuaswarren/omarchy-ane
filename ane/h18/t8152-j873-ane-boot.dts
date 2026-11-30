@@ -8,7 +8,7 @@
  * LOAD_PROGRAM and CREATE_PROCESS acked, PROCEDURE_CALL dispatched) and then the engine's task
  * DMA faulted: ~124 ms after the call the shared dart-ane interrupt 789 fired 100000 times on
  * the kernel's apple-dart fault handler ("irq 102: nobody cared" -> disabled), the task never
- * drained TQ(1), AbortTQ failed at CAneEngineExeLoopHx.cpp:1847 and the core stayed on. Read
+ * drained TQ(1), the abort path failed inside the engine exec loop and the core stayed on. Read
  * out live: dart instance 0 has only stream 0 armed (cfg 0x9, TTBR 0x1004b27d); streams 1 to
  * 15 read 0. On the M1 and M2 the engine's reads and writes go through the BRD and BWR
  * instances (stream 0) and every working ANE overlay lists all instances in iommus
