@@ -27,6 +27,14 @@
  * carry an enabled ane node skip this overlay; a kernel with #2331's
  * disabled nodes lets it apply, and its enabled ane node then replaces the
  * kernel's disabled one.
+ *
+ * memory-region names the ane-data-iova reserved-memory node: a 16 MiB
+ * IOVA reservation in the ane DART domain at 0x100000c8000, the DATA
+ * segment IOVA base macOS 27.2 (26B123) hands the ane node through the
+ * same property. ane_h15 reads the phandle's resource when a kernel tree
+ * carries a reg for it and otherwise keeps the pinned 0x100000c8000; the
+ * iommu-addresses form mirrors t602x-ane.dtsi's ane-alias-iova and names
+ * no physical firmware address.
  */
 /dts-v1/;
 /plugin/;
@@ -134,7 +142,18 @@
 						<&ps_ane_cpu>, <&ps_ane_td>,
 						<&ps_ane_base>;
 				apple,ane-type = <0xe0>;
+				memory-region = <&ane_data_iova>;
 				status = "okay";
+			};
+		};
+	};
+
+	fragment@7 {
+		target-path = "/reserved-memory";
+
+		__overlay__ {
+			ane_data_iova: ane-data-iova {
+				iommu-addresses = <&ane 0x100 0xc8000 0x0 0x1000000>;
 			};
 		};
 	};

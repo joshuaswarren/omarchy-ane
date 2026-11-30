@@ -26,6 +26,7 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -161,3 +162,16 @@ for prefix, source, state in (line.split() for line in (root / 'packaging/dt/ove
     assert len(lines) == 1, (source, lines)
     assert ('on by default' in lines[0]) == (state == 'enabled'), (source, lines[0], state)
 print('test_ane_overlays: overlay state lines ok')
+
+# iommu-addresses is opaque cells to dtc: pin the group shape (phandle +
+# iova_hi, iova_lo, size_hi, size_lo) the tree parsers decode, so a stray
+# cell can't silently shift a reserved IOVA base. Runs without ANE_DTBS.
+for source in sorted((root / 'packaging/dt').glob('*.dts*')):
+    iovas = []
+    for grp in re.findall(r'iommu-addresses = <([^>]+)>', source.read_text()):
+        words = grp.split()
+        assert len(words) == 5, f'{source.name}: iommu-addresses {grp!r} is not phandle + 4 cells'
+        iovas.append(int(words[1], 16) << 32 | int(words[2], 16))
+    if source.name == 't6031-ane-experimental.dts':
+        assert 0x100000c8000 in iovas, f'{source.name}: no region at the 27.2 DATA IOVA'
+print('test_ane_overlays: iommu-addresses groups ok')
