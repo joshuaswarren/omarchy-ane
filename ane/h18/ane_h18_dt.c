@@ -13,6 +13,8 @@
 #include <linux/uaccess.h>
 #endif
 #include "ane_h18_dt.h"
+#include "ane_h18_dt_data.h"
+#include "ane_h18_dt_boot_data.h"
 #include "ane_h18_dt_t8132_data.h"
 
 static DEFINE_MUTEX(dt_lock);
@@ -20,13 +22,33 @@ static const char *dt_optin, *dt_stage;
 static struct dentry *dt_control;
 static int dt_id;
 static bool dt_pinned, dt_applying;
+static bool dt_power_clear = true;
 
-static bool ane_h18_dt_stage_allowed(const char *stage)
+/* The t8152 boot profile references the AIC by its raw phandle; the retained Linux FDT pins
+ * /soc/interrupt-controller@301000000 at phandle 1 with three interrupt cells (verified against
+ * the real export before the blob was generated). */
+#define ANE_H18_DT_AIC_PHANDLE 1u
+
+void ane_h18_dt_power_complete(bool safe)
 {
-	/* the t8132 diagnostic row is incomplete: only the overlay apply (dt) and the
-	 * read-only register probe (reads) exist. psd would fight the PMP-managed plane,
-	 * and power/boot need windows the row does not describe. */
-	return stage && (!strcmp(stage, "dt") || !strcmp(stage, "reads"));
+	if (dt_stage && !strcmp(dt_stage, "power")) {
+		smp_store_release(&dt_power_clear, safe);
+		pr_info("ane_h18 power lifecycle %s\n", safe ? "clear" : "retained");
+	}
+}
+
+static bool ane_h18_dt_stage_allowed(const char *optin, const char *stage)
+{
+	if (!optin || !stage)
+		return false;
+	if (!strcmp(optin, "t8132"))
+		/* the t8132 diagnostic row is incomplete: only the overlay apply (dt) and the
+		 * read-only register probe (reads) exist. psd would fight the PMP-managed plane,
+		 * and power/boot need windows the row does not describe. */
+		return !strcmp(stage, "dt") || !strcmp(stage, "reads");
+	if (!strcmp(optin, "t8152"))
+		return !strcmp(stage, "dt") || !strcmp(stage, "psd") || !strcmp(stage, "power") || !strcmp(stage, "boot");
+	return false;
 }
 
 /* The t8132 overlay's power-domains cells are pinned to raw phandles: the live FDT carries
@@ -85,15 +107,35 @@ static int ane_h18_ps_targets_ok(void)
 	return 0;
 }
 
+/* Verify the live AIC the t8152 boot profile references by its raw phandle. The overlay is
+ * refused unless /soc/interrupt-controller@301000000 exists with phandle 1 and three
+ * interrupt cells, so a tree whose AIC moved or grew different cells can never receive a
+ * dangling reference. */
+static int ane_h18_dt_aic_ok(void)
+{
+	struct device_node *np = of_find_node_by_path("/soc/interrupt-controller@301000000");
+	u32 ph = 0, cells = 0;
+	int ret = -ENODEV;
+
+	if (np) {
+		if (!of_property_read_u32(np, "phandle", &ph) && !of_property_read_u32(np, "#interrupt-cells", &cells) &&
+		    ph == ANE_H18_DT_AIC_PHANDLE && cells == 3)
+			ret = 0;
+		of_node_put(np);
+	}
+	return ret;
+}
+
 static int ane_h18_dt_absent(void)
 {
 	struct device_node *np;
+	bool t8152 = dt_optin && !strcmp(dt_optin, "t8152");
 
-	/* the diagnostic overlay creates the ane node; refuse when the live tree already
+	/* the overlay creates the ane node; refuse when the live tree already
 	 * carries one (a second node would attach a second voter) */
-	np = of_find_compatible_node(NULL, NULL, "apple,t8132-ane");
+	np = of_find_compatible_node(NULL, NULL, t8152 ? "apple,t8152-ane" : "apple,t8132-ane");
 	if (!np)
-		np = of_find_node_by_path("/soc/ane@5080000000");
+		np = of_find_node_by_path(t8152 ? "/soc/ane@419600000" : "/soc/ane@5080000000");
 	if (!np)
 		return 0;
 	of_node_put(np);
@@ -112,10 +154,15 @@ static int ane_h18_dt_notify(struct notifier_block *nb, unsigned long action, vo
 		return NOTIFY_DONE;
 	if (of_property_read_string(nd->overlay->parent->parent, "omarchy,opt-in", &key))
 		return NOTIFY_DONE;
-	/* the diagnostic key is the only key this module accepts: a foreign or stale
-	 * overlay (a wrong key on a reused address) refuses the apply outright */
-	if (strcmp(key, "ane-t8132-diagnostic"))
+	/* each profile carries its own opt-in key; a foreign or stale overlay (a wrong key on
+	 * a reused address) refuses the apply outright, and the diagnostic key never
+	 * authorizes the boot overlay, nor vice versa */
+	if (!strcmp(dt_optin, "t8152")) {
+		if (!strcmp(dt_stage, "boot") ? strcmp(key, "ane-t8152-boot") : strcmp(key, "ane-t8152-diagnostic"))
+			return notifier_from_errno(-EPERM);
+	} else if (strcmp(key, "ane-t8132-diagnostic")) {
 		return notifier_from_errno(-EPERM);
+	}
 	soc = of_find_node_by_path("/soc");
 	ret = soc && nd->target == soc ? ane_h18_dt_absent() : -EPERM;
 	of_node_put(soc);
@@ -130,6 +177,12 @@ static int ane_h18_dt_remove(void)
 
 	if (!dt_pinned)
 		return -ENOENT;
+	if (dt_optin && !strcmp(dt_optin, "t8152")) {
+		if (ane_h18_boot_overlay_owned)
+			return -EBUSY;	/* unknown power or stop: the boot keeps the applied nodes owned until reboot recovery */
+		if (!smp_load_acquire(&dt_power_clear))
+			return -EBUSY;
+	}
 	ret = of_overlay_remove(&dt_id);
 	if (!ret && !dt_id) {
 		dt_pinned = false;
@@ -144,6 +197,8 @@ static int ane_h18_dt_remove(void)
 
 static int ane_h18_dt_command(const char *command)
 {
+	const u8 *blob;
+	u32 blob_size;
 	int ret;
 
 	if (THIS_MODULE->state != MODULE_STATE_LIVE)
@@ -154,20 +209,37 @@ static int ane_h18_dt_command(const char *command)
 		return -EINVAL;
 	if (dt_pinned)
 		return -EALREADY;
-	if (!dt_optin || strcmp(dt_optin, "t8132") || !ane_h18_dt_stage_allowed(dt_stage))
+	if (!dt_optin || (strcmp(dt_optin, "t8132") && strcmp(dt_optin, "t8152")) || !ane_h18_dt_stage_allowed(dt_optin, dt_stage))
 		return -EPERM;
-	if (!of_machine_is_compatible("apple,k114c") || !of_machine_is_compatible("apple,t6050"))
-		return -ENODEV;
-	/* before anything is pinned or applied: a shifted or dangling provider phandle
-	 * must refuse while the change is still bytes. The blob always carries the
-	 * providers, so the check is required and fails closed. */
-	ret = ane_h18_ps_targets_ok();
-	if (ret)
-		return ret;
+	if (!strcmp(dt_optin, "t8132")) {
+		if (!of_machine_is_compatible("apple,k114c") || !of_machine_is_compatible("apple,t6050"))
+			return -ENODEV;
+		/* before anything is pinned or applied: a shifted or dangling provider phandle
+		 * must refuse while the change is still bytes. The blob always carries the
+		 * providers, so the check is required and fails closed. */
+		ret = ane_h18_ps_targets_ok();
+		if (ret)
+			return ret;
+		blob = ane_h18_dt_t8132_blob;
+		blob_size = sizeof(ane_h18_dt_t8132_blob);
+	} else {
+		if (!of_machine_is_compatible("apple,j873g") || !of_machine_is_compatible("apple,t8152"))
+			return -ENODEV;
+		if (!strcmp(dt_stage, "boot")) {
+			if (ane_h18_boot_overlay_owned)
+				return -EBUSY;	/* the previous boot still owns the applied nodes */
+			if (ane_h18_dt_aic_ok()) {
+				pr_err("ane_h18 boot profile: the live AIC at /soc/interrupt-controller@301000000 does not carry phandle 1 with three interrupt cells\n");
+				return -ENODEV;
+			}
+		}
+		blob = !strcmp(dt_stage, "boot") ? ane_h18_dt_boot_blob : ane_h18_dt_blob;
+		blob_size = !strcmp(dt_stage, "boot") ? sizeof(ane_h18_dt_boot_blob) : sizeof(ane_h18_dt_blob);
+	}
 	__module_get(THIS_MODULE);
 	dt_pinned = true;
 	dt_applying = true;
-	ret = of_overlay_fdt_apply(ane_h18_dt_t8132_blob, sizeof(ane_h18_dt_t8132_blob), &dt_id, NULL);
+	ret = of_overlay_fdt_apply(blob, blob_size, &dt_id, NULL);
 	dt_applying = false;
 	if (ret) {
 		if (dt_id)
@@ -178,6 +250,8 @@ static int ane_h18_dt_command(const char *command)
 		}
 		return ret;
 	}
+	if (!strcmp(dt_optin, "t8152") && !strcmp(dt_stage, "power"))
+		smp_store_release(&dt_power_clear, false);
 	return dt_id ? 0 : -EIO;
 }
 
@@ -214,17 +288,24 @@ static const struct file_operations dt_fops = {
 
 int ane_h18_dt_register(struct platform_driver *driver, const char *optin, const char *stage)
 {
-	/* the control exists only for the t8132 diagnostic opt-in on a t6050 machine with
+	/* the control exists for a known opt-in with an allowed stage on its machine with
 	 * no live ane node; every other load registers the driver exactly as the plain
 	 * module_platform_driver macro would */
-	bool diagnostic = optin && !strcmp(optin, "t8132") && ane_h18_dt_stage_allowed(stage);
+	bool diagnostic = optin && (!strcmp(optin, "t8132") || !strcmp(optin, "t8152")) &&
+			  ane_h18_dt_stage_allowed(optin, stage);
 	int ret;
 
 	if (diagnostic) {
-		if (!of_machine_is_compatible("apple,k114c") || !of_machine_is_compatible("apple,t6050"))
+		if (!strcmp(optin, "t8132")) {
+			if (!of_machine_is_compatible("apple,k114c") || !of_machine_is_compatible("apple,t6050"))
+				return -ENODEV;
+		} else if (!of_machine_is_compatible("apple,j873g") || !of_machine_is_compatible("apple,t8152")) {
 			return -ENODEV;
+		}
 		ret = ane_h18_dt_absent();
-		if (ret)
+		if (ret == -EEXIST && !strcmp(optin, "t8152") && (!strcmp(stage, "power") || !strcmp(stage, "boot")))
+			diagnostic = false;	/* the node survives from an earlier stage's overlay: bind it directly */
+		else if (ret)
 			return ret;
 	}
 	ret = platform_driver_register(driver);

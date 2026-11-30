@@ -110,6 +110,9 @@ static int copy_from_user(void *d, const void *s, size_t n) { memcpy(d, s, n); r
 static const char *dt_optin;
 static const char *dt_stage;
 
+bool ane_h18_boot_overlay_owned;
+#define smp_load_acquire(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define smp_store_release(p, value) __atomic_store_n((p), (value), __ATOMIC_RELEASE)
 #define ANE_H18_DT_TEST
 #include "../ane_h18_dt.c"
 
@@ -182,11 +185,11 @@ int main(void)
 
 	/* T7: the stage gate - the t8132 opt-in admits dt and reads only */
 	dt_optin = "t8132";
-	chk(ane_h18_dt_stage_allowed("dt"), "T7 t8132 allows stage=dt");
-	chk(ane_h18_dt_stage_allowed("reads"), "T7 t8132 allows stage=reads");
-	chk(!ane_h18_dt_stage_allowed("boot"), "T7 t8132 refuses stage=boot");
-	chk(!ane_h18_dt_stage_allowed("psd"), "T7 t8132 refuses stage=psd");
-	chk(!ane_h18_dt_stage_allowed("power"), "T7 t8132 refuses stage=power");
+	chk(ane_h18_dt_stage_allowed("t8132", "dt"), "T7 t8132 allows stage=dt");
+	chk(ane_h18_dt_stage_allowed("t8132", "reads"), "T7 t8132 allows stage=reads");
+	chk(!ane_h18_dt_stage_allowed("t8132", "boot"), "T7 t8132 refuses stage=boot");
+	chk(!ane_h18_dt_stage_allowed("t8132", "psd"), "T7 t8132 refuses stage=psd");
+	chk(!ane_h18_dt_stage_allowed("t8132", "power"), "T7 t8132 refuses stage=power");
 
 	/* T9: a claimed ps phandle dangling in the live tree - refused pre-apply */
 	live_mpm_phandle = 0;
