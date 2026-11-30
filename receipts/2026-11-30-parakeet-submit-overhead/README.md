@@ -1,28 +1,39 @@
-# Parakeet encoder submit overhead: the submission-vs-kernel split from the driver timeline
+# Parakeet encoder: wall versus driver window on the ane_timeline ring
 
 Date: 2026-11-30. Owner lane: wAN. Machine: 13-inch M1 (T8103), kernel
 7.3.0-2-20261110.1-lab-ARCH, boot 3ae1af3f. Harness: the 2026-10-11
 parakeet-cell.sh protocol (one ane-run process, 20 timed calls, `--tile-shift
 9`, the shipped Parakeet whole-encoder program, 458,018,816 bytes), with the
-driver's `ane_timeline` debugfs ring captured before and after the run so each
-submission's `submit_ns / start_ns / end_ns` gives the split directly.
+driver's `ane_timeline` debugfs ring captured before and after the run.
 
-## The overhead table (20 encoder calls, one submit each)
+## What the ring can and cannot say
+
+The ring's three stamps do not measure a submission-vs-kernel split. Per
+ane_stats.h (the begin path, lines 305-316) and ane_drv.c (the hot path,
+line 667): `submit_ns` is the caller's ktime sample, `start_ns` is the
+busy-period latch (for the first submission of a period it equals the submit
+sample), and `end_ns` is initialized to the submit sample and stamped again at
+completion. No execution-start stamp exists anywhere in the path, so the
+window `submit_ns` to `end_ns` is the driver's busy-period accounting, not an
+execution interval, and the `submit_ns` to `start_ns` gap of 0.0 us on every
+row is a stamping artifact, not a measured zero.
+
+## The table (20 encoder calls, one submit each)
 
 | metric | value |
 | --- | --- |
 | wall per call (ane-run `--time`), median | 137.844 ms |
 | wall per call, min to max | 137.284 to 142.315 ms |
-| ANE kernel per call (timeline `start_ns` to `end_ns`), median | 137.7 ms |
-| submission gap per call (timeline `submit_ns` to `start_ns`) | 0.0 us on every row |
-| submission-vs-kernel ratio | below the ring's resolution; bounded by wall minus kernel, about 0.1 ms per call, under 0.5 percent |
+| driver window per call (`submit_ns` to `end_ns`), median | 137.7 ms |
+| wall minus driver window, per call | about 0.1 ms, under 0.5 percent of the wall |
+| `submit_ns` to `start_ns` | 0.0 us on every row (the stamping artifact above) |
 | busy_ns delta | 4,852,791,098 ns over 220 jobs (mixed with other lanes' rows on the shared ring) |
 
-Per-call rows, in call order (the encoder calls are the 137 to 142 ms rows;
-the 10 to 11 ms rows on the same ring are other lanes' small dispatches - the
-ring is system-wide):
+Per-call driver-window rows, in call order (the encoder calls are the 137 to
+142 ms rows; the 10 to 11 ms rows on the same ring are other lanes' small
+dispatches - the ring is system-wide):
 
-| call | kernel us (start to end) |
+| call | driver window us (`submit_ns` to `end_ns`) |
 | --- | ---: |
 | 1 | 137926.8 |
 | 2 | 137516.0 |
@@ -47,14 +58,15 @@ ring is system-wide):
 
 ## What this answers
 
-The RTFx wall on the 13-inch is kernel-dominated: the driver's own timeline
-puts the entire per-call time inside the ANE execution window, with the
-submit-to-start stamps coinciding on every row of ane.ko (the driver records
-them at the same point, so the submission overhead is not resolvable below the
-stamp granularity from the ring). The wall-minus-kernel bound - about 0.1 ms
-per call, under 0.5 percent of the 137.8 ms call - is the upper bound on the
-submission overhead in these RTFx runs. Nothing in the RTFx gap between Linux
-and macOS is explained by submit overhead on this chip.
+The driver window covers the wall within about 0.1 ms per call, under 0.5
+percent: the host-side cost of an encoder call that sits outside the driver's
+own accounting is at most half a millisecond. Whether any of the window is
+submission rather than execution is not measurable with the current stamps -
+the real split needs an execution-start stamp in the driver, taken where the
+firmware reports the job started, with a test that `submit_ns` and `start_ns`
+differ. That driver change is the follow-up; until it lands, nothing in the
+RTFx gap between Linux and macOS can be attributed to submit overhead from
+ring data.
 
 ## What this does not show
 
