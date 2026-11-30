@@ -290,7 +290,8 @@ static int ane_tm_poll_step(struct ane_device *ane, struct ane_request *req,
 	return ane_tm_collect_events(ane, req, finished);
 }
 
-int ane_tm_execute(struct ane_device *ane, struct ane_request *req)
+int ane_tm_execute(struct ane_device *ane, struct ane_request *req,
+			   u64 *push_ns)
 {
 	u32 finished = 0;
 	u32 fault_status = 0;
@@ -318,6 +319,11 @@ int ane_tm_execute(struct ane_device *ane, struct ane_request *req)
 	start = ktime_get();
 	deadline = ktime_add_ms(start, timeout_ms);
 	ane_tm_push_tq(ane, req);
+	/* The doorbell write is the execution start the driver can see: the
+	 * firmware begins the job here. Reported to the stats glue so start_ns
+	 * can carry a real stamp distinct from submit_ns. */
+	if (push_ns)
+		*push_ns = ktime_get();
 
 	for (;;) {
 		s64 remaining_us = ktime_us_delta(deadline, ktime_get());

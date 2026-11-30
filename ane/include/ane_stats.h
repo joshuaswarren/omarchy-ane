@@ -320,6 +320,30 @@ static inline uint64_t ane_stats_begin(struct ane_stats_counters *ctrs,
 	return ticket;
 }
 /*
+ * Execution start: stamp the slot's start_ns with the doorbell sample -
+ * the moment the driver rang TM_PUSH and the firmware took the job.
+ * ane_stats_begin() seeds start_ns with the busy-period latch so the
+ * union accounting has a valid window even for a submission that wedges
+ * before the bell; this call replaces that seed with the real bell
+ * sample. busy_ns accounting is untouched: periods stay
+ * latch-to-max_end, so a caller that never calls started() keeps the
+ * old coinciding shape and a caller that does gets
+ * submit_ns < start_ns <= end_ns when the samples are honest.
+ */
+static inline void ane_stats_started(struct ane_stats_counters *ctrs,
+				     struct ane_stats_ring *ring,
+				     uint64_t ticket, uint64_t start_ns)
+{
+	struct ane_stats_ring_entry *e =
+		&ring->slots[(size_t)(ticket - 1ull) & ring->mask];
+
+	/* Pair with the reader like complete() does: only an odd (in
+	 * flight) seq is a slot this ticket still owns. */
+	if (ane_stats_atomic64_read_acquire(&e->seq) & 1ull)
+		ane_stats_atomic64_set_release(&e->start_ns, start_ns);
+}
+
+/*
  * Hot-path submission completion. The last submission out of a busy
  * period closes it: under the transition sentinel it folds the whole
  * period span [last_busy_end, end_ns] into busy_ns before reopening

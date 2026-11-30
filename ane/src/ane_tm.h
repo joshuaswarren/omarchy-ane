@@ -12,7 +12,8 @@ u32 ane_ps_act(struct ane_device *ane);
 u32 ane_ps_act_probe(struct ane_device *ane);
 bool ane_tm_islands_on(struct ane_device *ane, u32 *act);
 int ane_tm_enqueue(struct ane_device *ane, struct ane_request *req);
-int ane_tm_execute(struct ane_device *ane, struct ane_request *req);
+int ane_tm_execute(struct ane_device *ane, struct ane_request *req,
+			   u64 *push_ns);
 int ane_tm_recover(struct ane_device *ane);
 int ane_tm_quiesce(struct ane_device *ane);
 #define ANE_PS_ALL_ON		  ((1U << (4 * 6)) - 1)

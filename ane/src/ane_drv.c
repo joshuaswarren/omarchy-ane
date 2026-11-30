@@ -663,18 +663,29 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 	 * for this driver, so the union rule reduces to (end - start). */
 	uint64_t stats_ticket = 0;
 	uint64_t stats_submit_ns = 0;
+	uint64_t stats_push_ns = 0;
 	if (stats) {
 		stats_submit_ns = ktime_get_ns();
 		stats_ticket = ane_stats_begin(&ane->stats_ctrs,
 					       &ane->stats_ring,
 					       stats_submit_ns, req.td_count);
 	}
-	err = ane_tm_execute(ane, &req);
-	if (stats)
+	err = ane_tm_execute(ane, &req, &stats_push_ns);
+	if (stats) {
+		/* The doorbell sample is the execution start the driver
+		 * can see: ane_tm_execute reports when it rang the TM_PUSH
+		 * bell (0 when it wedged before the bell, in which case
+		 * the stamp falls back to the submit sample and the ring
+		 * shows the old coinciding shape). */
+		ane_stats_started(&ane->stats_ctrs, &ane->stats_ring,
+				  stats_ticket,
+				  stats_push_ns ? stats_push_ns :
+						  stats_submit_ns);
 		ane_stats_complete(&ane->stats_ctrs, &ane->stats_ring,
 				   stats_ticket, ktime_get_ns(),
 				   err ? (uint32_t)err : 0u,
 				   ane_last_tmst);
+	}
 	ane_boost_end(ane);
 
 unlock:
