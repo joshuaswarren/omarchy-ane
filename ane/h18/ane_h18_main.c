@@ -60,6 +60,11 @@
 
 #include <crypto/sha2.h>
 
+#include <drm/drm_accel.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_file.h>
+#include <drm/drm_ioctl.h>
+
 #include "ane_h18.h"
 #include "ane_h18_dt.h"
 #include "ane_h18_fw_pins.h"
@@ -93,7 +98,7 @@ static bool keep_on;
 module_param(keep_on, bool, 0444);
 static bool keep_alive;
 module_param(keep_alive, bool, 0444);
-MODULE_PARM_DESC(keep_alive, "stage=boot with hs_start=1, rtkit_stop=1 or 2, owned_fw=0 and hs_prog=0: keep RTKit and CSNE channels live after probe and expose root-only debugfs resident session for N resident programs; shut down cleanly on rmmod. Default off.");
+MODULE_PARM_DESC(keep_alive, "stage=boot with hs_start=1, rtkit_stop=1 or 2, owned_fw=0 and hs_prog=0: keep RTKit and CSNE channels live after probe and expose a root-only debugfs resident session for N resident programs, plus a /dev/accel/accelN node when CONFIG_DRM_ACCEL; shut down cleanly on rmmod. Default off.");
 static bool wake_sleeping;
 module_param(wake_sleeping, bool, 0444);
 MODULE_PARM_DESC(wake_sleeping, "stage=boot: a core left in the post-shutdown state (CPU_STATUS bit 2, after an RTKit shutdown) is woken with RTKit IOP power ON after RUN instead of being refused. Default off.");
@@ -429,6 +434,7 @@ struct ane_h18 {
 	char res_reply[128];
 	size_t res_reply_len;
 	u8 res_cmd[ANE_H18_PROG_BLOCK];
+	struct drm_device *accel_dev;	/* CONFIG_DRM_ACCEL: the /dev/accel/accelN minor, set while live */
 };
 
 static void ane_h18_result(struct ane_h18 *ane, const char *stg, const char *verdict, const char *reason)
@@ -3612,21 +3618,43 @@ static int ane_h18_stage_boot(struct ane_h18 *ane)
 	ane_h18_result(ane, "boot", "PASS", handshake ? "core-handshook-and-stopped" : running_seen ? "core-ran-and-stopped" : "core-never-reported-running");
 	return 0;
 }
+/* optin=t8152 binds either engine: the bound node's own asc window base names it (ANE0
+ * 0x419600000, ANE1 0x481600000, the ane0/ane1 unit addresses of the j873g ADT). */
+static const struct ane_h18_soc *ane_h18_t8152_sel(struct platform_device *pdev)
+{
+	unsigned int i;
+
+	for (i = 0; ; i++) {
+		struct resource *r = platform_get_resource(pdev, IORESOURCE_MEM, i);
+
+		if (!r)
+			break;
+		if (r->start == ane_t8152_ane1_soc.asc_pa)
+			return &ane_t8152_ane1_soc;
+	}
+	return &ane_t8152_soc;
+}
+
 static int ane_h18_probe(struct platform_device *pdev)
 {
 	struct ane_h18 *ane;
 	unsigned int stage_idx, k;
 	int idx[3 + ANE_H18_NPSD];
-	const struct ane_h18_soc *soc_sel = &ane_t8152_soc;
+	const struct ane_h18_soc *soc_sel = NULL;
 	int ret;
 
-	if (optin && !strcmp(optin, ane_t8132_soc.name))
+	if (optin && !strcmp(optin, ane_t8152_soc.name))
+		soc_sel = ane_h18_t8152_sel(pdev);
+	else if (optin && !strcmp(optin, ane_t8132_soc.name))
 		soc_sel = &ane_t8132_soc;
-	if (!optin || strcmp(optin, soc_sel->name)) {
+	if (!soc_sel) {
 		dev_err(&pdev->dev, "not probing: load with optin=%s or optin=%s. EXPERIMENTAL: no hardware has run this module.\n",
 			ane_t8152_soc.name, ane_t8132_soc.name);
 		return -EPERM;
 	}
+	if (soc_sel == &ane_t8152_ane1_soc)
+		dev_info(&pdev->dev, "ane_h18 t8152: this node is engine ANE1 (asc %#llx); its row is incomplete, only stage=dt is allowed\n",
+			 (unsigned long long)ane_t8152_ane1_soc.asc_pa);
 	ret = ane_h18_stage_idx(stage, &stage_idx);
 	if (ret) {
 		dev_err(&pdev->dev, "unknown stage \"%s\" (dt, psd, power, boot or reads)\n", stage);
@@ -4486,26 +4514,46 @@ static int ane_h18_parse_hex_u64(const char *s, u64 *out)
 	return 0;
 }
 
+/* The exclusive resident session, shared by the debugfs fd and the accel node */
+static int ane_h18_res_claim(struct ane_h18 *ane)
+{
+	int ret = 0;
+
+	mutex_lock(&ane->res_lock);
+	if (!ane->live || ane->live_broken)
+		ret = -ESHUTDOWN;
+	else if (ane->res_open)
+		ret = -EBUSY;
+	else {
+		ane->res_open = true;
+		ane->res_reply_len = 0;
+		ane->res_reply[0] = '\0';
+	}
+	mutex_unlock(&ane->res_lock);
+	return ret;
+}
+
+static void ane_h18_res_unclaim(struct ane_h18 *ane)
+{
+	mutex_lock(&ane->res_lock);
+	ane_h18_res_teardown_all(ane);
+	ane->res_open = false;
+	ane->res_reply_len = 0;
+	ane->res_reply[0] = '\0';
+	mutex_unlock(&ane->res_lock);
+}
+
 static int ane_h18_res_open(struct inode *inode, struct file *file)
 {
 	struct ane_h18 *ane = inode ? inode->i_private : NULL;
+	int ret;
 
 	if (!ane)
 		return -ENODEV;
-	mutex_lock(&ane->res_lock);
-	if (!ane->live || ane->live_broken) {
-		mutex_unlock(&ane->res_lock);
-		return -ESHUTDOWN;
-	}
-	if (ane->res_open) {
-		mutex_unlock(&ane->res_lock);
-		return -EBUSY;
-	}
-	ane->res_open = true;
-	ane->res_reply_len = 0;
-	ane->res_reply[0] = '\0';
+	ret = ane_h18_res_claim(ane);
+	if (ret)
+		return ret;
 	file->private_data = ane;
-	mutex_unlock(&ane->res_lock);
 	return 0;
 }
 
@@ -4516,12 +4564,7 @@ static int ane_h18_res_release(struct inode *inode, struct file *file)
 	(void)inode;
 	if (!ane)
 		return 0;
-	mutex_lock(&ane->res_lock);
-	ane_h18_res_teardown_all(ane);
-	ane->res_open = false;
-	ane->res_reply_len = 0;
-	ane->res_reply[0] = '\0';
-	mutex_unlock(&ane->res_lock);
+	ane_h18_res_unclaim(ane);
 	return 0;
 }
 
@@ -4624,11 +4667,52 @@ static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, siz
 	return ret ? ret : (ssize_t)count;
 }
 
-static long ane_h18_res_ioctl_multi(struct ane_h18 *ane, void __user *argp,
-				    bool is_single)
+static void ane_h18_res_to_multi(const struct ane_h18_res_call_io *sreq,
+				 struct ane_h18_res_call_multi_io *mreq)
 {
-	struct ane_h18_res_call_io sreq;
-	struct ane_h18_res_call_multi_io mreq;
+	memset(mreq, 0, sizeof(*mreq));
+	mreq->version = sreq->version;
+	mreq->handle = sreq->handle;
+	mreq->in_count = 1;
+	mreq->out_count = 1;
+	mreq->inputs[0].surface_id = sreq->in_surface_id;
+	mreq->inputs[0].len = sreq->in_len;
+	mreq->inputs[0].ptr = sreq->in_ptr;
+	mreq->outputs[0].surface_id = sreq->out_surface_id;
+	mreq->outputs[0].len = sreq->out_len;
+	mreq->outputs[0].ptr = sreq->out_ptr;
+}
+
+static int ane_h18_res_check_multi(const struct ane_h18_res_call_multi_io *mreq)
+{
+	unsigned int j;
+
+	if (mreq->version != ANE_H18_RES_ABI_VERSION || mreq->flags || mreq->reserved || mreq->pad ||
+	    !mreq->in_count || mreq->in_count > ANE_H18_RES_MAX_USER_IO ||
+	    !mreq->out_count || mreq->out_count > ANE_H18_RES_MAX_USER_IO)
+		return -EINVAL;
+	for (j = 0; j < mreq->in_count; j++)
+		if (!mreq->inputs[j].len || !mreq->inputs[j].ptr)
+			return -EINVAL;
+	for (j = mreq->in_count; j < ANE_H18_RES_MAX_USER_IO; j++)
+		if (mreq->inputs[j].surface_id || mreq->inputs[j].len || mreq->inputs[j].ptr)
+			return -EINVAL;
+	for (j = 0; j < mreq->out_count; j++)
+		if (!mreq->outputs[j].len || !mreq->outputs[j].ptr)
+			return -EINVAL;
+	for (j = mreq->out_count; j < ANE_H18_RES_MAX_USER_IO; j++)
+		if (mreq->outputs[j].surface_id || mreq->outputs[j].len || mreq->outputs[j].ptr)
+			return -EINVAL;
+	return 0;
+}
+
+/*
+ * The resident call on a kernel copy of the request: inputs[].ptr and
+ * outputs[].ptr stay userspace payload pointers. On success latency_ns,
+ * digest and the zeroed reserved/pad words land back in *mreq.
+ */
+static int ane_h18_res_call_kreq(struct ane_h18 *ane, struct ane_h18_res_call_multi_io *mreq)
+{
 	struct ane_h18_res_slot *slot;
 	const struct ane_h18_pdesc *p;
 	struct ane_h18_res_io_req io;
@@ -4639,68 +4723,30 @@ static long ane_h18_res_ioctl_multi(struct ane_h18 *ane, void __user *argp,
 	int err = 0, ret;
 
 	memset(&io, 0, sizeof(io));
-	if (is_single) {
-		if (copy_from_user(&sreq, argp, sizeof(sreq)))
-			return -EFAULT;
-		if (sreq.version != ANE_H18_RES_ABI_VERSION || sreq.flags || sreq.reserved ||
-		    !sreq.in_len || !sreq.out_len || !sreq.in_ptr || !sreq.out_ptr)
-			return -EINVAL;
-		memset(&mreq, 0, sizeof(mreq));
-		mreq.version = sreq.version;
-		mreq.handle = sreq.handle;
-		mreq.in_count = 1;
-		mreq.out_count = 1;
-		mreq.inputs[0].surface_id = sreq.in_surface_id;
-		mreq.inputs[0].len = sreq.in_len;
-		mreq.inputs[0].ptr = sreq.in_ptr;
-		mreq.outputs[0].surface_id = sreq.out_surface_id;
-		mreq.outputs[0].len = sreq.out_len;
-		mreq.outputs[0].ptr = sreq.out_ptr;
-	} else {
-		if (copy_from_user(&mreq, argp, sizeof(mreq)))
-			return -EFAULT;
-		if (mreq.version != ANE_H18_RES_ABI_VERSION || mreq.flags || mreq.reserved || mreq.pad ||
-		    !mreq.in_count || mreq.in_count > ANE_H18_RES_MAX_USER_IO ||
-		    !mreq.out_count || mreq.out_count > ANE_H18_RES_MAX_USER_IO)
-			return -EINVAL;
-		for (j = 0; j < mreq.in_count; j++)
-			if (!mreq.inputs[j].len || !mreq.inputs[j].ptr)
-				return -EINVAL;
-		for (j = mreq.in_count; j < ANE_H18_RES_MAX_USER_IO; j++)
-			if (mreq.inputs[j].surface_id || mreq.inputs[j].len || mreq.inputs[j].ptr)
-				return -EINVAL;
-		for (j = 0; j < mreq.out_count; j++)
-			if (!mreq.outputs[j].len || !mreq.outputs[j].ptr)
-				return -EINVAL;
-		for (j = mreq.out_count; j < ANE_H18_RES_MAX_USER_IO; j++)
-			if (mreq.outputs[j].surface_id || mreq.outputs[j].len || mreq.outputs[j].ptr)
-				return -EINVAL;
-	}
-
 	mutex_lock(&ane->res_lock);
 	if (!ane->live || ane->live_broken) {
 		ret = -ESHUTDOWN;
 		goto out_unlock;
 	}
-	slot = ane_h18_res_lookup(&ane->res_tab, mreq.handle, &err);
+	slot = ane_h18_res_lookup(&ane->res_tab, mreq->handle, &err);
 	if (!slot) {
 		ret = err;
 		goto out_unlock;
 	}
 	p = &slot->pd;
-	io.in_count = mreq.in_count;
-	io.out_count = mreq.out_count;
+	io.in_count = mreq->in_count;
+	io.out_count = mreq->out_count;
 
-	for (j = 0; j < mreq.in_count; j++) {
+	for (j = 0; j < mreq->in_count; j++) {
 		int found = -1;
 
 		for (i = 0; i < p->nio; i++)
-			if (p->io[i].dir == 0 && p->io[i].id == mreq.inputs[j].surface_id && slot->pg_io[i].va) {
+			if (p->io[i].dir == 0 && p->io[i].id == mreq->inputs[j].surface_id && slot->pg_io[i].va) {
 				found = (int)i;
 				break;
 			}
 		if (found < 0 || p->io[found].doff || p->io[found].dsize ||
-		    mreq.inputs[j].len > p->io[found].size) {
+		    mreq->inputs[j].len > p->io[found].size) {
 			ret = -EINVAL;
 			goto out_unlock;
 		}
@@ -4711,15 +4757,15 @@ static long ane_h18_res_ioctl_multi(struct ane_h18 *ane, void __user *argp,
 			}
 		io.in_idx[j] = (unsigned int)found;
 	}
-	for (j = 0; j < mreq.out_count; j++) {
+	for (j = 0; j < mreq->out_count; j++) {
 		int found = -1;
 
 		for (i = 0; i < p->nio; i++)
-			if (p->io[i].dir == 1 && p->io[i].id == mreq.outputs[j].surface_id && slot->pg_io[i].va) {
+			if (p->io[i].dir == 1 && p->io[i].id == mreq->outputs[j].surface_id && slot->pg_io[i].va) {
 				found = (int)i;
 				break;
 			}
-		if (found < 0 || mreq.outputs[j].len > p->io[found].size) {
+		if (found < 0 || mreq->outputs[j].len > p->io[found].size) {
 			ret = -EINVAL;
 			goto out_unlock;
 		}
@@ -4731,27 +4777,27 @@ static long ane_h18_res_ioctl_multi(struct ane_h18 *ane, void __user *argp,
 		io.out_idx[j] = (unsigned int)found;
 	}
 
-	for (j = 0; j < mreq.in_count; j++) {
-		in_bufs[j] = kvmalloc(mreq.inputs[j].len, GFP_KERNEL);
+	for (j = 0; j < mreq->in_count; j++) {
+		in_bufs[j] = kvmalloc(mreq->inputs[j].len, GFP_KERNEL);
 		if (!in_bufs[j]) {
 			ret = -ENOMEM;
 			goto out_unlock;
 		}
-		if (copy_from_user(in_bufs[j], u64_to_user_ptr(mreq.inputs[j].ptr), mreq.inputs[j].len)) {
+		if (copy_from_user(in_bufs[j], u64_to_user_ptr(mreq->inputs[j].ptr), mreq->inputs[j].len)) {
 			ret = -EFAULT;
 			goto out_unlock;
 		}
 		io.in_buf[j] = in_bufs[j];
-		io.in_len[j] = mreq.inputs[j].len;
+		io.in_len[j] = mreq->inputs[j].len;
 	}
-	for (j = 0; j < mreq.out_count; j++) {
-		out_bufs[j] = kvmalloc(mreq.outputs[j].len, GFP_KERNEL);
+	for (j = 0; j < mreq->out_count; j++) {
+		out_bufs[j] = kvmalloc(mreq->outputs[j].len, GFP_KERNEL);
 		if (!out_bufs[j]) {
 			ret = -ENOMEM;
 			goto out_unlock;
 		}
 		io.out_buf[j] = out_bufs[j];
-		io.out_len[j] = mreq.outputs[j].len;
+		io.out_len[j] = mreq->outputs[j].len;
 	}
 
 	ret = ane_h18_res_call_exec(ane, slot, &io, &ns, &digest);
@@ -4759,28 +4805,17 @@ static long ane_h18_res_ioctl_multi(struct ane_h18 *ane, void __user *argp,
 out_unlock:
 	mutex_unlock(&ane->res_lock);
 	if (!ret) {
-		for (j = 0; j < mreq.out_count; j++) {
-			if (copy_to_user(u64_to_user_ptr(mreq.outputs[j].ptr), out_bufs[j], mreq.outputs[j].len)) {
+		for (j = 0; j < mreq->out_count; j++) {
+			if (copy_to_user(u64_to_user_ptr(mreq->outputs[j].ptr), out_bufs[j], mreq->outputs[j].len)) {
 				ret = -EFAULT;
 				break;
 			}
 		}
 		if (!ret) {
-			if (is_single) {
-				sreq.latency_ns = ns;
-				sreq.digest = digest;
-				sreq.output_bytes = sreq.out_len;
-				sreq.reserved = 0;
-				if (copy_to_user(argp, &sreq, sizeof(sreq)))
-					ret = -EFAULT;
-			} else {
-				mreq.latency_ns = ns;
-				mreq.digest = digest;
-				mreq.reserved = 0;
-				mreq.pad = 0;
-				if (copy_to_user(argp, &mreq, sizeof(mreq)))
-					ret = -EFAULT;
-			}
+			mreq->latency_ns = ns;
+			mreq->digest = digest;
+			mreq->reserved = 0;
+			mreq->pad = 0;
 		}
 	}
 	for (j = 0; j < ANE_H18_RES_MAX_USER_IO; j++) {
@@ -4788,6 +4823,44 @@ out_unlock:
 		kvfree(in_bufs[j]);
 	}
 	return ret;
+}
+
+static long ane_h18_res_ioctl_multi(struct ane_h18 *ane, void __user *argp,
+				    bool is_single)
+{
+	struct ane_h18_res_call_io sreq;
+	struct ane_h18_res_call_multi_io mreq;
+	int ret;
+
+	if (is_single) {
+		if (copy_from_user(&sreq, argp, sizeof(sreq)))
+			return -EFAULT;
+		if (sreq.version != ANE_H18_RES_ABI_VERSION || sreq.flags || sreq.reserved ||
+		    !sreq.in_len || !sreq.out_len || !sreq.in_ptr || !sreq.out_ptr)
+			return -EINVAL;
+		ane_h18_res_to_multi(&sreq, &mreq);
+	} else {
+		if (copy_from_user(&mreq, argp, sizeof(mreq)))
+			return -EFAULT;
+		ret = ane_h18_res_check_multi(&mreq);
+		if (ret)
+			return ret;
+	}
+	ret = ane_h18_res_call_kreq(ane, &mreq);
+	if (ret)
+		return ret;
+	if (is_single) {
+		sreq.latency_ns = mreq.latency_ns;
+		sreq.digest = mreq.digest;
+		sreq.output_bytes = sreq.out_len;
+		sreq.reserved = 0;
+		if (copy_to_user(argp, &sreq, sizeof(sreq)))
+			return -EFAULT;
+	} else {
+		if (copy_to_user(argp, &mreq, sizeof(mreq)))
+			return -EFAULT;
+	}
+	return 0;
 }
 
 static long ane_h18_res_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
@@ -4813,9 +4886,240 @@ static const struct file_operations ane_h18_res_fops = {
 	.unlocked_ioctl = ane_h18_res_ioctl,
 };
 
+#if IS_ENABLED(CONFIG_DRM_ACCEL)
+/*
+ * keep_alive=1 also registers a CONFIG_DRM_ACCEL node: the resident ioctls are
+ * then reachable on /dev/accel/accelN as DRM driver-private ioctls 0 and 1
+ * (struct ane_h18_res_call_io and struct ane_h18_res_call_multi_io, the same
+ * request layout as ANE_H18_IOC_CALL_IO / ANE_H18_IOC_CALL_MULTI_IO on the
+ * debugfs fd). DRIVER_COMPUTE_ACCEL puts the minor in accel_minors_xa, so the
+ * node lands under /dev/accel, not /dev/dri. One session serves both
+ * front-ends: whichever claims it first holds it alone.
+ */
+static int ane_h18_accel_call_io(struct drm_device *drm, void *data,
+				 struct drm_file *file)
+{
+	struct ane_h18 *ane;
+	struct ane_h18_res_call_io *sreq = data;
+	struct ane_h18_res_call_multi_io mreq;
+	int ret, idx;
+
+	(void)file;
+	if (!drm_dev_enter(drm, &idx))
+		return -ENODEV;
+	ane = drm->dev_private;
+	if (sreq->version != ANE_H18_RES_ABI_VERSION || sreq->flags || sreq->reserved ||
+	    !sreq->in_len || !sreq->out_len || !sreq->in_ptr || !sreq->out_ptr) {
+		ret = -EINVAL;
+		goto out;
+	}
+	ane_h18_res_to_multi(sreq, &mreq);
+	ret = ane_h18_res_call_kreq(ane, &mreq);
+	if (ret)
+		goto out;
+	sreq->latency_ns = mreq.latency_ns;
+	sreq->digest = mreq.digest;
+	sreq->output_bytes = sreq->out_len;
+	sreq->reserved = 0;
+out:
+	drm_dev_exit(idx);
+	return ret;
+}
+
+static int ane_h18_accel_call_multi_io(struct drm_device *drm, void *data,
+				       struct drm_file *file)
+{
+	struct ane_h18_res_call_multi_io *mreq = data;
+	int ret, idx;
+
+	(void)file;
+	if (!drm_dev_enter(drm, &idx))
+		return -ENODEV;
+	ret = ane_h18_res_check_multi(mreq);
+	if (!ret)
+		ret = ane_h18_res_call_kreq(drm->dev_private, mreq);
+	drm_dev_exit(idx);
+	return ret;
+}
+
+static int ane_h18_accel_retain(struct drm_device *drm, void *data,
+				struct drm_file *file)
+{
+	struct ane_h18 *ane;
+	struct ane_h18_res_retain_req *req = data;
+	struct ane_h18_res_opts opts;
+	char name[sizeof(req->name)];
+	u64 handle = 0;
+	int ret, idx;
+
+	(void)file;
+	if (!drm_dev_enter(drm, &idx))
+		return -ENODEV;
+	ane = drm->dev_private;
+	if (req->version != ANE_H18_RES_ABI_VERSION || req->flags ||
+	    req->reserved[0] || req->reserved[1] || req->kern_slot > 1) {
+		ret = -EINVAL;
+		goto out;
+	}
+	memset(&opts, 0, sizeof(opts));
+	opts.iova_bufs = req->iova_bufs;
+	opts.iova_text = req->iova_text;
+	opts.iova_kern = req->iova_kern;
+	opts.text_const = req->text_const;
+	opts.kern_slot = req->kern_slot != 0;
+	memcpy(name, req->name, sizeof(name));
+	name[sizeof(name) - 1] = '\0';
+	mutex_lock(&ane->res_lock);
+	ret = ane_h18_res_retain_one(ane, name, &opts, &handle);
+	mutex_unlock(&ane->res_lock);
+	if (ret)
+		goto out;
+	req->handle = handle;
+out:
+	drm_dev_exit(idx);
+	return ret;
+}
+
+static int ane_h18_accel_call_one(struct drm_device *drm, void *data,
+				  struct drm_file *file)
+{
+	struct ane_h18 *ane;
+	struct ane_h18_res_one_req *req = data;
+	int ret, idx;
+
+	(void)file;
+	if (!drm_dev_enter(drm, &idx))
+		return -ENODEV;
+	ane = drm->dev_private;
+	if (req->version != ANE_H18_RES_ABI_VERSION || req->flags || req->reserved) {
+		ret = -EINVAL;
+		goto out;
+	}
+	mutex_lock(&ane->res_lock);
+	ret = ane_h18_res_call_one(ane, req->handle, &req->latency_ns, &req->digest);
+	mutex_unlock(&ane->res_lock);
+out:
+	drm_dev_exit(idx);
+	return ret;
+}
+
+static int ane_h18_accel_free(struct drm_device *drm, void *data,
+			      struct drm_file *file)
+{
+	struct ane_h18 *ane;
+	struct ane_h18_res_one_req *req = data;
+	int ret, idx;
+
+	(void)file;
+	if (!drm_dev_enter(drm, &idx))
+		return -ENODEV;
+	ane = drm->dev_private;
+	if (req->version != ANE_H18_RES_ABI_VERSION || req->flags || req->reserved) {
+		ret = -EINVAL;
+		goto out;
+	}
+	mutex_lock(&ane->res_lock);
+	ret = ane_h18_res_free_one(ane, req->handle);
+	mutex_unlock(&ane->res_lock);
+out:
+	drm_dev_exit(idx);
+	return ret;
+}
+
+static int ane_h18_accel_open(struct drm_device *drm, struct drm_file *file)
+{
+	(void)file;
+	return ane_h18_res_claim(drm->dev_private);
+}
+
+static void ane_h18_accel_postclose(struct drm_device *drm, struct drm_file *file)
+{
+	int idx;
+
+	(void)file;
+	if (drm_dev_enter(drm, &idx)) {
+		ane_h18_res_unclaim(drm->dev_private);
+		drm_dev_exit(idx);
+	}
+}
+
+static const struct drm_ioctl_desc ane_h18_accel_ioctls[] = {
+	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_CALL_IO, ane_h18_accel_call_io, DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_CALL_MULTI_IO, ane_h18_accel_call_multi_io, DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_RETAIN, ane_h18_accel_retain, DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_CALL_ONE, ane_h18_accel_call_one, DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_FREE, ane_h18_accel_free, DRM_RENDER_ALLOW),
+};
+
+static const struct file_operations ane_h18_accel_fops = {
+	.owner = THIS_MODULE,
+	.open = accel_open,
+	.release = drm_release,
+	.unlocked_ioctl = drm_ioctl,
+	.compat_ioctl = drm_compat_ioctl,
+	.poll = drm_poll,
+	.read = drm_read,
+	.llseek = noop_llseek,
+};
+
+static const struct drm_driver ane_h18_accel_driver = {
+	.driver_features = DRIVER_COMPUTE_ACCEL,
+	.open = ane_h18_accel_open,
+	.postclose = ane_h18_accel_postclose,
+	.ioctls = ane_h18_accel_ioctls,
+	.num_ioctls = ARRAY_SIZE(ane_h18_accel_ioctls),
+	.fops = &ane_h18_accel_fops,
+	.name = "ane_h18",
+	.desc = "Apple H18 ANE experimental resident-call node",
+};
+
+static int ane_h18_accel_register(struct ane_h18 *ane)
+{
+	struct drm_device *d;
+	int ret;
+
+	d = drm_dev_alloc(&ane_h18_accel_driver, ane->dev);
+	if (IS_ERR(d))
+		return PTR_ERR(d);
+	d->dev_private = ane;
+	ret = drm_dev_register(d, 0);
+	if (ret) {
+		drm_dev_put(d);
+		return ret;
+	}
+	ane->accel_dev = d;
+	dev_info(ane->dev, "ane_h18 accel: resident ioctls registered as a /dev/accel/accelN minor\n");
+	return 0;
+}
+
+/* the node is unplugged before unregister so an open fd's ioctls and postclose
+ * stop reaching the resident state before the platform device can go away */
+static void ane_h18_accel_unregister(struct ane_h18 *ane)
+{
+	if (ane->accel_dev) {
+		drm_dev_unplug(ane->accel_dev);
+		drm_dev_unregister(ane->accel_dev);
+		drm_dev_put(ane->accel_dev);
+		ane->accel_dev = NULL;
+	}
+}
+#else
+static int ane_h18_accel_register(struct ane_h18 *ane)
+{
+	(void)ane;
+	return 0;
+}
+
+static void ane_h18_accel_unregister(struct ane_h18 *ane)
+{
+	(void)ane;
+}
+#endif
+
 static int ane_h18_res_dbg_init(struct ane_h18 *ane)
 {
 	const char *dir_name = (ane->soc && ane->soc->asc_pa == 0x419600000ULL) ? "ane" : dev_name(ane->dev);
+	int ret;
 
 	ane->res_dir = debugfs_create_dir(dir_name, NULL);
 	if (IS_ERR_OR_NULL(ane->res_dir)) {
@@ -4829,11 +5133,15 @@ static int ane_h18_res_dbg_init(struct ane_h18 *ane)
 		ane->res_file = NULL;
 		return -ENOMEM;
 	}
+	ret = ane_h18_accel_register(ane);
+	if (ret)
+		dev_warn(ane->dev, "ane_h18 accel: no /dev/accel node this session (%d); the debugfs fd still serves it\n", ret);
 	return 0;
 }
 
 static void ane_h18_res_dbg_exit(struct ane_h18 *ane)
 {
+	ane_h18_accel_unregister(ane);
 	if (ane->res_dir) {
 		debugfs_remove_recursive(ane->res_dir);
 		ane->res_dir = NULL;
@@ -4882,5 +5190,5 @@ static struct platform_driver ane_h18_driver = {
 module_driver(ane_h18_driver, ane_h18_dt_register, ane_h18_dt_unregister, optin, stage);
 
 MODULE_AUTHOR("Joshua Warren");
-MODULE_DESCRIPTION("OPT-IN EXPERIMENTAL Apple H18 ANE0 bring-up for the T8152 (dt, psd, power; no firmware path) and the T8132 diagnostic row (dt, reads)");
+MODULE_DESCRIPTION("OPT-IN EXPERIMENTAL Apple H18 ANE bring-up for the T8152 (dt, psd, power, boot and keep_alive resident stages; ANE0 and ANE1 engine select by node) and the T8132 diagnostic row (dt, reads)");
 MODULE_LICENSE("Dual MIT/GPL");

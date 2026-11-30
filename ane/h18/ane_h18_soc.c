@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR MIT
 /*
- * ane_h18_soc.c: the T8152 ANE0 row. Sources in ane_h18.h. ANE1 (ADT /arm-io/ane1: asc 0x481600000,
- * rvbar 0x481050000, engine 0x480000000, mailbox number 13, PSD slots 32 and 33) is not a row yet: the
- * overlay does not describe it and no stage has run on ANE0.
+ * ane_h18_soc.c: the T8152 rows (ANE0 complete, ANE1 named but incomplete) and the
+ * T8132 diagnostic row. Sources in ane_h18.h.
  */
 #include "ane_h18.h"
 
@@ -80,5 +79,49 @@ const struct ane_h18_soc ane_t8132_soc = {
 	.fw_seg = {
 		{ .pa = 0x10000de8000ULL, .size = 0xec000, .iova = 0x10000000000ULL, .write = false },
 		{ .pa = 0x100022c4000ULL, .size = 0x280000, .iova = 0x100000ec000ULL, .write = true },
+	},
+};
+
+/*
+ * T8152 ANE1 (ADT /arm-io/ane1, second engine on the same die). Every address
+ * below is a live ADT value from the j873g ane1 reg / dart-ane1 reg: the ane1
+ * node has the same ten-window shape as ane0 with asc at 0x481600000, rvbar at
+ * 0x481050000 and the engine block at 0x480000000; mbox is the shared
+ * Postoffice page and the mailbox channel is ADT msgbox-mailbox-num 13; the
+ * PSD slots are 32 and 33.
+ *
+ * row_complete stays false: the scratch page, the ane1 ane-type and the
+ * firmware segment map are not in the ADT notes, and no stage has run on ANE1
+ * yet. The probe binds this row by engine so stage=dt reports the node's
+ * windows for verification; every other stage is refused.
+ */
+const struct ane_h18_soc ane_t8152_ane1_soc = {
+	.name = "t8152-ane1",
+	.ane_type = 0,			/* the ADT notes do not record ane1's ane-type */
+	.row_complete = false,
+	.asc_pa = 0x481600000ULL,
+	.asc_size = 0x74000,
+	.rvbar_pa = 0x481050000ULL,
+	.rvbar_size = 0x4000,
+	.mbox_pa = 0x316000000ULL,	/* shared Postoffice window, same as ANE0 */
+	.mbox_size = 0x1c000,
+	.engine_pa = 0x480000000ULL,
+	.engine_size = 0x2000000,
+	.scratch_pa = 0,			/* not in the ADT notes */
+	.scratch_size = 0,
+	.dart_pa = 0x481800000ULL,	/* dart-ane1 reg[0], the default mapper */
+	.dart_size = 0xc000,
+	.pmc_voters_pa = ANE_H18_PMC_VOTERS_PA,	/* the PMC table is SoC-global, shared by both engines */
+	.pmc_voters_size = ANE_H18_PMC_VOTERS_SIZE,
+	.pmc_rails_pa = ANE_H18_PMC_RAILS_PA,
+	.pmc_rails_size = ANE_H18_PMC_RAILS_SIZE,
+	.pmc_dcs_level = ANE_H18_PMC_DCS_MAX,
+	.pmc_soc_level = ANE_H18_PMC_SOC_MAX,
+	.mbox_num = 13,
+	.rvbar_expect = 0x10000000001ULL,	/* the plain IOVA|valid convention; not measured on ANE1 */
+	.psd_slot = { 32, 33 },
+	.fw_seg = {
+		{ 0 },
+		{ 0 },
 	},
 };
