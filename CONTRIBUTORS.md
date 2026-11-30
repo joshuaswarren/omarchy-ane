@@ -8,12 +8,14 @@ registry are credited for the foundation their commits provide.
 - [@3j27](https://github.com/3j27)
 - [@chriskearney](https://github.com/chriskearney)
 - [@eiln](https://github.com/eiln)
+- [@invaliddayta](https://github.com/invaliddayta)
 - [@leifliddy](https://github.com/leifliddy)
 - [@lookevink](https://github.com/lookevink)
 - [@mattmireles](https://github.com/mattmireles)
 - [@mijuny](https://github.com/mijuny)
 - [@Ophuscado](https://github.com/Ophuscado)
 - [@techmore](https://github.com/techmore)
+- [@vivekpal1](https://github.com/vivekpal1)
 
 _Linked GitHub accounts only. Anonymous (unlinked) commit authors are
 enumerable through the API (anon=true) but are identified there only by
