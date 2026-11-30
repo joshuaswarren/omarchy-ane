@@ -70,6 +70,7 @@ u64 sim_gate_pa[2];			/* stage=reads seams: the pmgr gate-state pages */
 u32 sim_gate_val[2];
 bool sim_ps_on;				/* the four ANE ps registers read fully on when set */
 int sim_iomap_fail_at;
+int sim_accel_allocs, sim_accel_regs, sim_accel_unregs;
 struct sim_iocall sim_iocalls[SIM_NIOCALLS];
 int sim_n_iocalls, sim_io_fail, sim_n_dom_live;
 struct sim_iomap sim_iomaps[SIM_NIOMAPS];
@@ -1011,6 +1012,8 @@ static void reset_all(void)
 	sim_res_dir_entry.live = false;
 	sim_ps_on = false;
 	sim_iomap_fail_at = 0;
+	sim_accel_allocs = sim_accel_regs = sim_accel_unregs = 0;
+	sim_accel_dev.registered = false;
 	allow_reads = false;
 	confirm_power = false;
 	pmgr_gate_pa = 0;
@@ -4074,6 +4077,146 @@ static void pos_pmc(void)
 	}
 }
 
+static void pos_engine_sel(void)
+{
+	/* SEL1: optin=t8152 on an ANE1 node binds the named-but-incomplete ane1 row:
+	 * stage=dt runs and reports windows; every other stage is refused. */
+	struct ane_h18 *ane_p;
+	int ret;
+
+	reset_all();
+	node.reg_pa[0] = 0x481600000ULL;
+	node.reg_pa[1] = 0x481050000ULL;
+	stage = "dt";
+	ret = probe_now();
+	ane_p = platform_get_drvdata(&pdev);
+	chk(ret == 0 && ane_p && ane_p->soc == &ane_t8152_ane1_soc,
+	    "SEL1a an ANE1 node (asc 0x481600000) binds the t8152-ane1 row");
+	chk(result("dt", "PASS", "dt-windows-reported-unchecked") && log_count("ANE1") >= 1,
+	    "SEL1b the engine select is logged and dt reports unchecked windows");
+
+	reset_all();
+	node.reg_pa[0] = 0x481600000ULL;
+	stage = "psd";
+	ret = probe_now();
+	chk(ret == -EINVAL && sim_n_events == 0 && sim_n_iomap == 0,
+	    "SEL1c stage=psd on ANE1 is refused (incomplete row) before any bus access");
+
+	reset_all();
+	node.reg_pa[0] = 0x481600000ULL;
+	stage = "boot";
+	ret = probe_now();
+	chk(ret == -EINVAL && sim_n_events == 0,
+	    "SEL1d stage=boot on ANE1 is refused before any bus access");
+
+	/* SEL2: an ANE0 node still binds the complete row. */
+	reset_all();
+	stage = "dt";
+	ret = probe_now();
+	ane_p = platform_get_drvdata(&pdev);
+	chk(ret == 0 && ane_p && ane_p->soc == &ane_t8152_soc,
+	    "SEL2 the ANE0 node still binds the complete t8152 row");
+}
+
+static void pos_accel(void)
+{
+	/* ACCEL1: keep_alive registers a DRIVER_COMPUTE_ACCEL minor; the one
+	 * exclusive session serves both front-ends; the accel ioctls are
+	 * self-sufficient (retain, call_one, free). */
+	{
+		struct ane_h18 *ane_p;
+		struct drm_file af;
+		struct file df;
+		struct ane_h18_res_retain_req rreq;
+		struct ane_h18_res_one_req oreq;
+		const struct drm_driver *drv;
+		int ret, o_dbg, o_acc, w0;
+
+		res_boot_live();
+		ret = probe_now();
+		ane_p = platform_get_drvdata(&pdev);
+		drv = sim_accel_dev.driver;
+		chk(ret == 0 && sim_accel_allocs == 1 && sim_accel_regs == 1 &&
+		    sim_accel_dev.registered && sim_accel_dev.dev_private == ane_p &&
+		    drv && (drv->driver_features & DRIVER_COMPUTE_ACCEL) &&
+		    drv->num_ioctls == 5,
+		    "ACCEL1a keep_alive registers a DRIVER_COMPUTE_ACCEL minor bound to the resident ane");
+		o_dbg = res_open(&df);
+		o_acc = drv ? drv->open(&sim_accel_dev, &af) : -1;
+		chk(o_dbg == 0 && o_acc == -EBUSY,
+		    "ACCEL1b one session across front-ends: accel open gets -EBUSY while the debugfs fd holds it");
+		res_close(&df);
+		o_acc = drv->open(&sim_accel_dev, &af);
+		o_dbg = res_open(&df);
+		chk(o_acc == 0 && o_dbg == -EBUSY,
+		    "ACCEL1c accel claims the session: a debugfs open then gets -EBUSY");
+
+		memset(&rreq, 0, sizeof(rreq));
+		rreq.version = ANE_H18_RES_ABI_VERSION;
+		snprintf(rreq.name, sizeof(rreq.name), "sim.bin");
+		ret = drv->ioctls[2].func(&sim_accel_dev, &rreq, &af);
+		chk(ret == 0 && rreq.handle,
+		    "ACCEL1d RETAIN ioctl loads the program and returns a handle");
+		memset(&oreq, 0, sizeof(oreq));
+		oreq.version = ANE_H18_RES_ABI_VERSION;
+		oreq.handle = rreq.handle;
+		ret = ret ? ret : drv->ioctls[3].func(&sim_accel_dev, &oreq, &af);
+		chk(ret == 0 && oreq.latency_ns > 0 && oreq.digest,
+		    "ACCEL1e CALL_ONE ioctl runs the program and reports latency + digest");
+		ret = ret ? ret : drv->ioctls[4].func(&sim_accel_dev, &oreq, &af);
+		chk(ret == 0, "ACCEL1f FREE ioctl tears the program down");
+		ane_h18_remove(&pdev);
+		chk(sim_accel_unregs == 1 && !sim_accel_dev.registered && res_live_dma() == 0,
+		    "ACCEL1g remove unregisters the accel node with zero DMA leak");
+		w0 = writes();
+		ret = drv->ioctls[4].func(&sim_accel_dev, &oreq, &af);
+		drv->postclose(&sim_accel_dev, &af);
+		chk(ret == -ENODEV && writes() == w0,
+		    "ACCEL1h an ioctl and postclose on the still-open fd hit -ENODEV/skip after remove, not the freed ane");
+	}
+
+	/* ACCEL2: accel ioctl validation matches the debugfs fd (version, flags,
+	 * reserved, bad handle) and no bus access happens before it. */
+	{
+		struct drm_file af;
+		struct ane_h18_res_retain_req rreq;
+		struct ane_h18_res_one_req oreq;
+		const struct drm_driver *drv;
+		int ret, bad_ret, w0;
+
+		res_boot_live();
+		probe_now();
+		drv = sim_accel_dev.driver;
+		if (!drv || drv->open(&sim_accel_dev, &af)) {
+			chk(0, "ACCEL2 accel session open for validation");
+			return;
+		}
+		memset(&rreq, 0, sizeof(rreq));
+		snprintf(rreq.name, sizeof(rreq.name), "sim.bin");
+		w0 = writes();
+		bad_ret = drv->ioctls[2].func(&sim_accel_dev, &rreq, &af);
+		chk(bad_ret == -EINVAL && writes() == w0,
+		    "ACCEL2a RETAIN refuses version 0 before any bus write");
+		rreq.version = ANE_H18_RES_ABI_VERSION;
+		rreq.flags = 1;
+		bad_ret = drv->ioctls[2].func(&sim_accel_dev, &rreq, &af);
+		chk(bad_ret == -EINVAL, "ACCEL2b RETAIN refuses nonzero flags");
+		rreq.flags = 0;
+		rreq.kern_slot = 7;
+		bad_ret = drv->ioctls[2].func(&sim_accel_dev, &rreq, &af);
+		chk(bad_ret == -EINVAL, "ACCEL2c RETAIN refuses kern_slot > 1");
+		memset(&oreq, 0, sizeof(oreq));
+		oreq.version = ANE_H18_RES_ABI_VERSION;
+		oreq.handle = 0xdead;
+		ret = drv->ioctls[3].func(&sim_accel_dev, &oreq, &af);
+		bad_ret = drv->ioctls[4].func(&sim_accel_dev, &oreq, &af);
+		chk(ret == -ENOENT && bad_ret == -ENOENT,
+		    "ACCEL2d CALL_ONE and FREE refuse an unknown handle");
+		drv->postclose(&sim_accel_dev, &af);
+		ane_h18_remove(&pdev);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = argc > 1 ? argv[1] : "pos";
@@ -4088,6 +4231,8 @@ int main(int argc, char **argv)
 		pos_prog_parse();
 		pos_residency();
 		pos_pmc();
+		pos_engine_sel();
+		pos_accel();
 		printf("%s\n", fails ? "SIM-TEST: FAILED" : "SIM-TEST: all positive controls PASS");
 	} else if (!strcmp(mode, "neg-psd-never")) {
 		fails = neg_never();

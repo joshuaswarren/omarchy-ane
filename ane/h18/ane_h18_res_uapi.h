@@ -2,6 +2,7 @@
 #ifndef _ANE_H18_RES_UAPI_H
 #define _ANE_H18_RES_UAPI_H
 
+#include <drm/drm.h>
 #include <linux/ioctl.h>
 #include <linux/types.h>
 
@@ -58,6 +59,15 @@ struct ane_h18_res_call_io {
 #define ANE_H18_IOC_CALL_IO	_IOWR(ANE_H18_RES_IOC_MAGIC, 1, struct ane_h18_res_call_io)
 
 /*
+ * The same requests are reachable on the /dev/accel/accelN node the module
+ * registers under CONFIG_DRM_ACCEL while a keep_alive session is live: DRM
+ * driver-private ioctls 0 and 1 carry struct ane_h18_res_call_io and struct
+ * ane_h18_res_call_multi_io (ioctl base 'd', command numbers
+ * DRM_COMMAND_BASE + 0 and + 1), and ioctls 2..4 below carry retain/call/free.
+ * Field semantics are identical; only the ioctl number space differs.
+ */
+
+/*
  * ANE_H18_IOC_CALL_MULTI_IO: execute one retained resident program with
  * 1..ANE_H18_RES_MAX_USER_IO explicit writable input surfaces and
  * 1..ANE_H18_RES_MAX_USER_IO explicit output surfaces on the resident fd.
@@ -90,5 +100,55 @@ struct ane_h18_res_call_multi_io {
 };
 
 #define ANE_H18_IOC_CALL_MULTI_IO	_IOWR(ANE_H18_RES_IOC_MAGIC, 2, struct ane_h18_res_call_multi_io)
+
+/*
+ * Accel-node management ioctls (DRM driver-private ioctls 2..4 on
+ * /dev/accel/accelN). They carry the same work as the "retain <name>
+ * iova_bufs iova_text text_const iova_kern kern_slot", "call <handle>" and
+ * "free <handle>" ASCII commands on the debugfs fd, so an accel session is
+ * self-sufficient. version must equal ANE_H18_RES_ABI_VERSION (1); flags and
+ * reserved must be 0.
+ */
+
+/* name is the firmware basename as in "retain"; kern_slot is 0 or 1. */
+struct ane_h18_res_retain_req {
+	__u32 version;
+	__u32 flags;
+	__u64 iova_bufs;
+	__u64 iova_text;
+	__u64 iova_kern;
+	__u64 handle;		/* out: 64-bit resident handle */
+	__u32 text_const;
+	__u32 kern_slot;
+	char name[64];
+	__u64 reserved[2];
+};
+
+/* IOCTL 3: latency_ns and digest are CALL_ONE outputs only. */
+struct ane_h18_res_one_req {
+	__u32 version;
+	__u32 flags;
+	__u64 handle;
+	__u64 latency_ns;
+	__u64 digest;
+	__u64 reserved;
+};
+
+#define DRM_ANE_H18_ACCEL_CALL_IO	0x00
+#define DRM_ANE_H18_ACCEL_CALL_MULTI_IO	0x01
+#define DRM_ANE_H18_ACCEL_RETAIN	0x02
+#define DRM_ANE_H18_ACCEL_CALL_ONE	0x03
+#define DRM_ANE_H18_ACCEL_FREE		0x04
+
+#define DRM_IOCTL_ANE_H18_ACCEL_CALL_IO \
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_CALL_IO, struct ane_h18_res_call_io)
+#define DRM_IOCTL_ANE_H18_ACCEL_CALL_MULTI_IO \
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_CALL_MULTI_IO, struct ane_h18_res_call_multi_io)
+#define DRM_IOCTL_ANE_H18_ACCEL_RETAIN \
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_RETAIN, struct ane_h18_res_retain_req)
+#define DRM_IOCTL_ANE_H18_ACCEL_CALL_ONE \
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_CALL_ONE, struct ane_h18_res_one_req)
+#define DRM_IOCTL_ANE_H18_ACCEL_FREE \
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_FREE, struct ane_h18_res_one_req)
 
 #endif /* _ANE_H18_RES_UAPI_H */

@@ -902,6 +902,9 @@ struct file_operations {
 	ssize_t (*read)(struct file *, char *, size_t, loff_t *);
 	ssize_t (*write)(struct file *, const char *, size_t, loff_t *);
 	long (*unlocked_ioctl)(struct file *, unsigned int, unsigned long);
+	long (*compat_ioctl)(struct file *, unsigned int, unsigned long);
+	unsigned int (*poll)(struct file *, void *);
+	loff_t (*llseek)(struct file *, loff_t, int);
 };
 struct dentry { void *data; const struct file_operations *ops; bool live; int mode; };
 extern int sim_rd_ready, sim_res_ready;
@@ -943,6 +946,87 @@ static inline void debugfs_remove_recursive(struct dentry *entry)
 	}
 }
 #define IS_ERR_OR_NULL(p) (!(p) || IS_ERR(p))
+
+/* ---- DRM/accel: the sim always has CONFIG_DRM_ACCEL; drm_dev_* records the lifecycle ---- */
+#define CONFIG_DRM_ACCEL 1
+#ifndef IS_ENABLED
+#define IS_ENABLED(x) (x)
+#endif
+
+#define DRIVER_COMPUTE_ACCEL (1U << 7)
+#define DRM_RENDER_ALLOW (1U << 4)
+
+struct drm_device;
+struct drm_file { void *driver_priv; };
+struct drm_ioctl_desc {
+	int (*func)(struct drm_device *dev, void *data, struct drm_file *file);
+	unsigned int flags;
+};
+struct drm_driver {
+	u32 driver_features;
+	int (*open)(struct drm_device *dev, struct drm_file *file);
+	void (*postclose)(struct drm_device *dev, struct drm_file *file);
+	const struct drm_ioctl_desc *ioctls;
+	int num_ioctls;
+	const struct file_operations *fops;
+	const char *name;
+	const char *desc;
+};
+struct drm_device {
+	void *dev_private;
+	const struct drm_driver *driver;
+	struct device *dev;
+	bool registered;
+	bool unplugged;
+};
+
+#define DRM_IOCTL_NR(n)	_IOC_NR(n)
+#define DRM_IOCTL_DEF_DRV(ioctl, _func, _flags) [DRM_IOCTL_NR(DRM_IOCTL_##ioctl) - DRM_COMMAND_BASE] = { .func = _func, .flags = _flags }
+
+extern int sim_accel_allocs, sim_accel_regs, sim_accel_unregs;
+static struct drm_device sim_accel_dev;
+static inline struct drm_device *drm_dev_alloc(const struct drm_driver *driver, struct device *parent)
+{
+	(void)parent;
+	sim_accel_allocs++;
+	sim_accel_dev = (struct drm_device){ .driver = driver, .dev = parent };
+	return &sim_accel_dev;
+}
+static inline int drm_dev_register(struct drm_device *d, unsigned long flags)
+{
+	(void)flags;
+	if (!d->driver || !(d->driver->driver_features & DRIVER_COMPUTE_ACCEL))
+		return -EINVAL;
+	d->registered = true;
+	sim_accel_regs++;
+	return 0;
+}
+static inline void drm_dev_unregister(struct drm_device *d)
+{
+	if (d && d->registered) {
+		d->registered = false;
+		sim_accel_unregs++;
+	}
+}
+static inline void drm_dev_put(struct drm_device *d) { (void)d; }
+static inline bool drm_dev_enter(struct drm_device *d, int *idx)
+{
+	*idx = 0;
+	return d && !d->unplugged;
+}
+static inline void drm_dev_exit(int idx) { (void)idx; }
+static inline void drm_dev_unplug(struct drm_device *d)
+{
+	if (d)
+		d->unplugged = true;
+}
+static inline int accel_open(struct inode *inode, struct file *file) { (void)inode; (void)file; return 0; }
+static inline int drm_release(struct inode *inode, struct file *file) { (void)inode; (void)file; return 0; }
+static inline long drm_ioctl(struct file *file, unsigned int cmd, unsigned long arg) { (void)file; (void)cmd; (void)arg; return -ENOTTY; }
+static inline long drm_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg) { return drm_ioctl(file, cmd, arg); }
+static inline unsigned int drm_poll(struct file *file, void *wait) { (void)file; (void)wait; return 0; }
+static inline ssize_t drm_read(struct file *file, char *ubuf, size_t count, loff_t *ppos) { (void)file; (void)ubuf; (void)count; (void)ppos; return 0; }
+#define noop_llseek NULL
 
 #define IOMMU_READ 1
 #define IOMMU_WRITE 2

@@ -229,6 +229,7 @@ struct ane_h18_soc {
 };
 
 extern const struct ane_h18_soc ane_t8152_soc;
+extern const struct ane_h18_soc ane_t8152_ane1_soc;
 extern const struct ane_h18_soc ane_t8132_soc;
 
 #endif /* __ANE_H18_H__ */

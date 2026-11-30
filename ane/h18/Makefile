@@ -476,7 +476,7 @@ sim-mutation-resfreeonfail:
 
 # second concurrent open on resident debugfs session is allowed
 sim-mutation-resnoexcl:
-	$(call mutant,resnoexcl,s/if (ane->res_open) {/if (0 \/* NEG: exclusive open off *\/) {/,NEG: exclusive open off,pos)
+	$(call mutant,resnoexcl,s/else if (ane->res_open)/else if (0 \/* NEG: exclusive open off *\/)/,NEG: exclusive open off,pos)
 
 # finish event matching ignores prog_id/proc_id on resident calls
 sim-mutation-resnomatchid:
@@ -500,7 +500,7 @@ sim-mutation-resionotailzero:
 
 # CALL_IO / CALL_MULTI_IO skips bounding in_len against ANEP-mapped surface sizes
 sim-mutation-resionobounds:
-	$(call mutant,resionobounds,s/mreq.inputs\[j\].len > p->io\[found\].size/0 \/* NEG: ioctl len bounds off *\//,NEG: ioctl len bounds off,pos)
+	$(call mutant,resionobounds,s/mreq->inputs\[j\].len > p->io\[found\].size/0 \/* NEG: ioctl len bounds off *\//,NEG: ioctl len bounds off,pos)
 
 # CALL_IO skips ABI version/flags/reserved validation
 sim-mutation-resionoverflag:
@@ -508,7 +508,7 @@ sim-mutation-resionoverflag:
 
 # CALL_IO / CALL_MULTI_IO ignores surface direction (dir==0 vs dir==1) when resolving surface IDs
 sim-mutation-resionodir:
-	$(call mutant,resionodir,s/p->io\[i\].dir == 1 && p->io\[i\].id == mreq.outputs\[j\].surface_id/p->io[i].id == mreq.outputs[j].surface_id \/* NEG: out dir off *\//,NEG: out dir off,pos)
+	$(call mutant,resionodir,s/p->io\[i\].dir == 1 && p->io\[i\].id == mreq->outputs\[j\].surface_id/p->io[i].id == mreq->outputs[j].surface_id \/* NEG: out dir off *\//,NEG: out dir off,pos)
 
 # CALL_IO / CALL_MULTI_IO copies output back to userspace even after a failed firmware call
 sim-mutation-resiocopyonerr:
