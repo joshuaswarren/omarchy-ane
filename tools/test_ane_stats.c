@@ -625,6 +625,55 @@ static int test_randomized_stress(void)
  * max_end)); a reference union built from raw caller samples
  * overcounts by exactly the sample-to-latch gap.
  */
+static int test_execution_start_differs_from_submit(void)
+{
+	struct fixture f;
+
+	fx_init(&f);
+	/* The driver sequence: begin stamps submit_ns at the ioctl
+	 * entry, started() stamps start_ns at the TM_PUSH doorbell, and
+	 * complete() stamps end_ns at the firmware completion. The slot
+	 * must carry submit_ns != start_ns <= end_ns, and busy_ns stays
+	 * on the latch-to-max_end union (1000 to 2500 = 1500), not the
+	 * shifted start. */
+	uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1);
+	ane_stats_started(&f.ctrs, &f.ring, idx, 1200ull);
+	ane_stats_complete(&f.ctrs, &f.ring, idx, 2500ull, 0, 0);
+	uint64_t busy = ane_stats_atomic64_read(&f.ctrs.busy_ns);
+	uint64_t jobs = ane_stats_atomic64_read(&f.ctrs.jobs);
+
+	/* Re-read the committed slot through a fresh timeline read. */
+	struct ane_stats_ring_entry *e = &f.ring.slots[(size_t)(idx - 1ull) & f.ring.mask];
+	uint64_t sub = ane_stats_atomic64_read(&e->submit_ns);
+	uint64_t start = ane_stats_atomic64_read(&e->start_ns);
+	uint64_t end = ane_stats_atomic64_read(&e->end_ns);
+	printf("execution_start: submit=%lu start=%lu end=%lu busy_ns=%lu jobs=%lu (want 1000/1200/2500/1500/1)\n",
+	       (unsigned long)sub, (unsigned long)start, (unsigned long)end,
+	       (unsigned long)busy, (unsigned long)jobs);
+	return (sub == 1000ull && start == 1200ull && end == 2500ull &&
+		sub != start && busy == 1500ull && jobs == 1ull) ? 0 : 1;
+}
+
+static int test_started_wedge_falls_back(void)
+{
+	struct fixture f;
+
+	fx_init(&f);
+	/* A wedge before the bell leaves push_ns == 0: the glue falls
+	 * back to the submit sample, so start_ns keeps the old
+	 * coinciding shape (submit_ns == start_ns) and nothing shifts. */
+	uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1);
+	ane_stats_started(&f.ctrs, &f.ring, idx, 0ull);
+	ane_stats_complete(&f.ctrs, &f.ring, idx, 2500ull, 0, 0);
+	struct ane_stats_ring_entry *e = &f.ring.slots[(size_t)(idx - 1ull) & f.ring.mask];
+	uint64_t sub = ane_stats_atomic64_read(&e->submit_ns);
+	uint64_t start = ane_stats_atomic64_read(&e->start_ns);
+	uint64_t busy = ane_stats_atomic64_read(&f.ctrs.busy_ns);
+	printf("wedge_fallback: submit=%lu start=%lu busy_ns=%lu (want equal stamps/1500)\n",
+	       (unsigned long)sub, (unsigned long)start, (unsigned long)busy);
+	return (sub == start && sub == 1000ull && busy == 1500ull) ? 0 : 1;
+}
+
 static int test_stale_submit_sample(void)
 {
 	struct fixture f;
@@ -847,6 +896,8 @@ int main(void)
 	rc |= test_emit_live_tail();
 	rc |= test_period_gap_no_accrual();
 	rc |= test_fold_only_at_drain();
+	rc |= test_execution_start_differs_from_submit();
+	rc |= test_started_wedge_falls_back();
 	rc |= test_stale_submit_sample();
 	rc |= test_drain_inside_begin();
 	rc |= test_model_check();
