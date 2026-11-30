@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright 2026 Joshua Warren
-"""Q-92: golden .hwx fixtures for add/mul/matvec on h15 and h18, plus the
+"""Q-92: golden .hwx fixtures for add/elu/mul/matvec on h15 and h18, plus the
 drift gate that keeps them honest.
 
 Three legs, no silicon:
@@ -37,7 +37,7 @@ H15_DIR = ROOT / "fixtures" / "h15-hwx"
 H18_DIR = ROOT / "tests" / "fixtures"
 H15_SUBTYPE = 6
 H18_SUBTYPE = 10
-H18_FAMILIES = ("h18-add", "h18-mul", "h18-matvec")
+H18_FAMILIES = ("h18-add", "h18-elu", "h18-mul", "h18-matvec")
 
 
 def _sha256(path):
@@ -142,13 +142,14 @@ def test_h18_matvec_regen(tmp_path):
         "h18-matvec: recompiled output drifted from the shipped golden"
 
 
-def test_h18_add_regen(tmp_path):
-    """h18-add ships the mil-hwxc package; the regen path re-runs mil-hwxc."""
+@pytest.mark.parametrize("family", ("h18-add", "h18-elu"))
+def test_h18_milhwxc_regen(family, tmp_path):
+    """The mil-hwxc package families; the regen path re-runs mil-hwxc."""
     if not REGEN:
         pytest.skip("set ANE_HWX_REGEN=1 to rebuild fixtures and fail on drift")
-    d = H18_DIR / "h18-add"
+    d = H18_DIR / family
     if not (d / "model.mil").exists():
-        pytest.skip("h18-add model.mil not shipped")
+        pytest.skip(f"{family} model.mil not shipped")
     r = subprocess.run([MILHWXC, "--mil", str(d / "model.mil"),
                         "--model-root", str(tmp_path / "mr"),
                         "--output", str(tmp_path / "pk"), "--target", "H18"],
@@ -158,4 +159,4 @@ def test_h18_add_regen(tmp_path):
     assert r.returncode == 0, f"mil-hwxc regen failed: {r.stdout}{r.stderr}"
     got = tmp_path / "pk" / "program-0.hwx"
     assert got.read_bytes() == (d / "program-0.hwx").read_bytes(), \
-        "h18-add: mil-hwxc recompile drifted from the shipped golden"
+        f"{family}: mil-hwxc recompile drifted from the shipped golden"

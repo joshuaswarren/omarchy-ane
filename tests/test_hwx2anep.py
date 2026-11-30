@@ -28,7 +28,17 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CONVERTER = ROOT / "tools" / "hwx2anep.py"
-FIXTURE = ROOT / "tests" / "fixtures" / "h18-mul"
+FIXTURE_DIR = ROOT / "tests" / "fixtures"
+FIXTURE = FIXTURE_DIR / "h18-mul"
+
+# Per-family loader expectations from each golden's HWX layout:
+#   text_bytes — the __TEXT/__text task stream size
+#   kern_tail  — bytes behind the section-2 const window (0 = no __KERN_0,
+#                so prog_iova_kern stays unset)
+FAMILIES = {
+    "h18-mul": {"text_bytes": 0x13C, "kern_tail": 0},
+    "h18-elu": {"text_bytes": 0x128, "kern_tail": 0x80},
+}
 
 ANEP_MAGIC = 0x50454E41
 ANEP_VERSION = 1
@@ -78,26 +88,34 @@ def parse_anep(data):
     return secs, ios
 
 
+@pytest.fixture(scope="module", params=sorted(FAMILIES))
+def family(request):
+    return request.param
+
+
 @pytest.fixture(scope="module")
-def converted(tmp_path_factory):
-    out = tmp_path_factory.mktemp("anep")
+def converted(tmp_path_factory, family):
+    d = FIXTURE_DIR / family
+    out = tmp_path_factory.mktemp("anep-" + family)
     target = out / "prog.bin"
     result = subprocess.run(
         [sys.executable, str(CONVERTER),
-         "--hwx", str(FIXTURE / "program-0.hwx"),
-         "--manifest", str(FIXTURE / "manifest.json"),
+         "--hwx", str(d / "program-0.hwx"),
+         "--manifest", str(d / "manifest.json"),
          "-o", str(target)],
         capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     return target.read_bytes()
 
 
-def test_the_driver_parser_accepts_the_file(converted):
+def test_the_driver_parser_accepts_the_file(converted, family):
     secs, ios = parse_anep(converted)
-    assert len(secs) == 2 and len(ios) == 3
+    manifest = json.loads((FIXTURE_DIR / family / "manifest.json").read_text())
+    assert len(secs) == 2
+    assert len(ios) == len(manifest["inputs"]) + len(manifest["outputs"])
 
 
-def test_the_loader_shape_conditions_hold(converted):
+def test_the_loader_shape_conditions_hold(converted, family):
     secs, ios = parse_anep(converted)
     by_id = {sid: (size, off) for sid, size, off in secs}
     assert 2 in by_id, "the loader needs section 2 for the const window"
@@ -111,13 +129,14 @@ def test_the_loader_shape_conditions_hold(converted):
     assert PROG_TEXT_CONST + CONST_BYTES <= 0x8000, \
         "the const copy does not fit the text region"
     # prog_iova_kern is only valid when section 2 has bytes behind the const
-    # window; this fixture has no weights, so the loader must not set it.
-    assert const_size == CONST_BYTES, "unexpected bytes behind the const window"
+    # window: mul ships no __KERN_0 (kern_tail 0), elu's LUT does (0x80).
+    assert const_size == CONST_BYTES + FAMILIES[family]["kern_tail"], \
+        "unexpected bytes behind the const window"
 
 
-def test_the_buffers_are_the_hwx_buffers_in_order(converted):
+def test_the_buffers_are_the_hwx_buffers_in_order(converted, family):
     secs, ios = parse_anep(converted)
-    manifest = json.loads((FIXTURE / "manifest.json").read_text())
+    manifest = json.loads((FIXTURE_DIR / family / "manifest.json").read_text())
     expected = sorted(manifest["inputs"], key=lambda i: i["index"])
     expected += sorted(manifest["outputs"], key=lambda o: o["index"])
     assert len(ios) == len(expected)
@@ -128,12 +147,13 @@ def test_the_buffers_are_the_hwx_buffers_in_order(converted):
         + [1] * len(manifest["outputs"])
 
 
-def test_the_text_region_holds_the_task_stream(converted):
+def test_the_text_region_holds_the_task_stream(converted, family):
     secs, _ = parse_anep(converted)
     text = [off for sid, _, off in secs if sid == 3][0]
     size = [sz for sid, sz, _ in secs if sid == 3][0]
-    assert size == 0x13C, "the H18 mul task stream is 0x13c bytes"
-    hwx = (FIXTURE / "program-0.hwx").read_bytes()
+    want = FAMILIES[family]["text_bytes"]
+    assert size == want, f"the {family} task stream is 0x{want:x} bytes"
+    hwx = (FIXTURE_DIR / family / "program-0.hwx").read_bytes()
     # The task stream in the file must be byte-identical to the HWX's
     # __TEXT/__text bytes.
     assert converted[text:text + size] == hwx[0x4000:0x4000 + size]
