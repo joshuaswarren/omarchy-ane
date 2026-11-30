@@ -132,18 +132,23 @@ def match_buffers(refs, inputs, outputs, sections):
             for info in infos:
                 surfaces[info["addr"]] = info["size"]
 
+    entries = [(entry, 0) for entry in inputs] + [(entry, 1) for entry in outputs]
+    by_name = {}
+    for entry, kind in entries:
+        by_name.setdefault(entry.get("name", ""), []).append((entry, kind))
+
     def kind_of(ref_name):
         lowered = ref_name.lower()
         if lowered.startswith("input"):
             return 0
         if lowered.startswith("output"):
             return 1
+        # mil-hwxc packages name buffers positionally, but direct captures
+        # keep the MIL tensor names; the manifest resolves the direction.
+        named = by_name.get(ref_name)
+        if named:
+            return named[0][1]
         raise ValueError("buffer reference %r names no direction" % ref_name)
-
-    entries = [(entry, 0) for entry in inputs] + [(entry, 1) for entry in outputs]
-    by_name = {}
-    for entry, kind in entries:
-        by_name.setdefault(entry.get("name", ""), []).append((entry, kind))
 
     ios = []
     used = set()

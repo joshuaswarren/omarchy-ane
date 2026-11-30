@@ -120,6 +120,21 @@ def main():
         check("io recs", [(i[0], i[1], i[2]) for i in ios], [(1, 0, 0x4000), (4, 1, 0x8000)])
         check("io data sizes zero", all(i[4] == 0 for i in ios), True)
 
+        # Direct-capture naming: refs keep the MIL tensor names and the
+        # manifest resolves the direction (the h18-elu fixture's shape).
+        hp, mp = stage(
+            tmp,
+            refs=[(IN_OFF, "a"), (OUT_OFF, "y")],
+            manifest={"inputs": [{"index": 1, "allocationBytes": 0x4000, "name": "a"}],
+                      "outputs": [{"index": 4, "allocationBytes": 0x8000, "name": "y"}]})
+        out = Path(tmp) / "p3.bin"
+        result = run(hp, mp, ("-o", str(out)))
+        check("mil-name refs rc", result.returncode, 0)
+        magic, version, secs, ios = parse_anep(out.read_bytes())
+        check("mil-name io recs",
+              [(i[0], i[1], i[2]) for i in ios],
+              [(1, 0, 0x4000), (4, 1, 0x8000)])
+
         # with a __KERN_0 section, section 2 carries the weights behind the const
         sections = base_sections(kern=True)
         payloads = {TEXT_OFF: b"TASKSTREAM".ljust(0x100, b"\x11"),
