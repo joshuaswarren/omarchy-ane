@@ -1,23 +1,35 @@
 // SPDX-License-Identifier: GPL-2.0+ OR MIT
 /*
- * Apple T8152 (M6) J873: the boot-capable transient ANE0 profile for the ane_h18 owned-image trial.
+ * Apple T8152 (M6) J873: the boot-capable transient ANE0 profile with all four ANE DART
+ * instances armed — the verified fix for the M6 engine-path fault.
  *
- * Reviewed sources combined: t8152-j873-ane.dtsi (the ANE0 windows) and t8152-j873-ane-dart.dtsi
- * (the PSD slot group, the ANE DART with its tunables, and the iommu/power links), with the two
- * provider links the boot stage needs added to the ane0 node: power-domains = <&psd_ane0> and
- * iommus = <&dart_ane0 0> (ADT /arm-io/dart-ane/mapper-ane reg 0, stream 0).
+ * Board evidence (boots 89dd5a30 and 67abd12c, 2026-11-30): with iommus = <&dart_ane0 0> alone,
+ * the known-good mv18r matvec pack ran the full ladder cleanly (PREMAP_BUFFER 0x20d accepted,
+ * LOAD_PROGRAM and CREATE_PROCESS acked, PROCEDURE_CALL dispatched) and then the engine's task
+ * DMA faulted: ~124 ms after the call the shared dart-ane interrupt 789 fired 100000 times on
+ * the kernel's apple-dart fault handler ("irq 102: nobody cared" -> disabled), the task never
+ * drained TQ(1), the abort path failed inside the engine exec loop and the core stayed on. Read
+ * out live: dart instance 0 has only stream 0 armed (cfg 0x9, TTBR 0x1004b27d); streams 1 to
+ * 15 read 0. On the M1 and M2 the engine's reads and writes go through the BRD and BWR
+ * instances (stream 0) and every working ANE overlay lists all instances in iommus
+ * (README-bringup.md); the shipped path copies TTBR0 into dart_regs[0..2] and sets
+ * UNK_CONFIG_68/6c on every DART (kext-re/DART-DECODE.md). This file arms instances 0 to 3 at
+ * stream 0, the same table shared across them by the single attached domain.
  *
- * The retained Linux FDT has no __symbols__, so the AIC is referenced by its actual phandle,
- * verified against the real export: /soc/interrupt-controller@301000000, phandle 1,
- * #interrupt-cells 3, compatible apple,t8152-aic3. The interrupt uses the same three-cell
- * encoding every retained apple,t8152-dart node uses (interrupt-parent <0x1>,
- * interrupts <0 irq type>): ADT irq 789 = 0x315, LEVEL_HIGH.
+ * Verified on hardware (boot 67abd12c): an ane_h18 build embedding this blob ran the same
+ * matvec to verdict=PASS reason=core-handshook-and-stopped — 5/5 PROCEDURE_CALLs completed
+ * (~310 us each), the output digest matches, all four iommu@4198* nodes probe as platform
+ * devices, and no apple-dart fault interrupt fires.
  *
- * The module applies this profile only for optin=t8152 stage=boot after verifying the live AIC
- * phandle, refuses when the ANE0 node already exists, and keeps the applied nodes owned until
- * the module-owned overlay is removed; on unknown power or stop the nodes stay (removal is
- * refused while the boot owns them). The diagnostic profile is unchanged.
+ * Node contents are the reviewed records of t8152-j873-ane-dart.dtsi (reg windows, the shared
+ * ADT interrupt 789 on one handler, per-instance apple,tunable sets). The AIC phandle <0x1> and
+ * the three-cell interrupt encoding are the ones this file's single-instance form verified
+ * against the retained FDT. mapper-ane-mpm (stream 11) stays out of this variant so the run
+ * isolates the instance set; t8152-j873-ane-boot-sid11.dts adds it if stream 11 proves needed.
+ *
+ * Build: ane/h18/gen-boot-overlay.py (validates, then renders ane_h18_dt_boot_data.h)
  */
+
 /dts-v1/;
 /plugin/;
 
@@ -61,6 +73,134 @@
 						<0x4600 0x00000002 0x00000002>;
 			};
 
+			dart_ane1: iommu@419820000 {
+				compatible = "apple,t8152-dart";
+				reg = <0x4 0x19820000 0x0 0xc000>,
+				      <0x2 0x00000000 0x0 0x10>;
+				interrupt-parent = <0x1>;
+				interrupts = <0x0 0x315 0x4>;
+				#iommu-cells = <1>;
+				apple,static-topology;
+				apple,num-streams = <16>;
+				power-domains = <&psd_ane0>;
+				apple,dma-range = /bits/ 64 <0x10000000000 0x30000000000>;
+				/* ADT dart-tunables-instance-1 as (offset, mask, value) */
+				apple,tunable = <0x20c 0x80000121 0x80000121>,
+						<0x220 0x00000f0f 0x00000f0f>,
+						<0x224 0x0000ffff 0x00000909>,
+						<0x300 0x00001f31 0x00000001>,
+						<0x308 0x3ffffffc 0x10000000>,
+						<0x310 0x3ffffffc 0x3ffffffc>,
+						<0x800 0x000f007f 0x00050000>,
+						<0x804 0x000f007f 0x00050000>,
+						<0x808 0x000f007f 0x00050020>,
+						<0x80c 0x000f007f 0x00050020>,
+						<0x810 0x000f007f 0x00010040>,
+						<0x814 0x000f007f 0x00010040>,
+						<0x818 0x000f007f 0x00010042>,
+						<0x81c 0x000f007f 0x00010042>,
+						<0x820 0x000f007f 0x00010042>,
+						<0x824 0x000f007f 0x00010042>,
+						<0x828 0x000f007f 0x00010042>,
+						<0x82c 0x000f007f 0x00010042>,
+						<0x830 0x000f007f 0x00010042>,
+						<0x834 0x000f007f 0x00010042>,
+						<0x838 0x000f007f 0x00010042>,
+						<0x83c 0x000f007f 0x00010042>,
+						<0x4600 0x00000002 0x00000002>,
+						<0x4708 0x3ffffffc 0x104d8020>,
+						<0x4718 0x3ffffffc 0x3a8ba840>,
+						<0x4728 0x3ffffffc 0x1af34080>,
+						<0x4738 0x3ffffffc 0x1985d100>,
+						<0x4748 0x3ffffffc 0x3cefea00>,
+						<0x4758 0x3ffffffc 0x02123400>;
+			};
+
+			dart_ane2: iommu@419840000 {
+				compatible = "apple,t8152-dart";
+				reg = <0x4 0x19840000 0x0 0xc000>,
+				      <0x2 0x00000000 0x0 0x10>;
+				interrupt-parent = <0x1>;
+				interrupts = <0x0 0x315 0x4>;
+				#iommu-cells = <1>;
+				apple,static-topology;
+				apple,num-streams = <16>;
+				power-domains = <&psd_ane0>;
+				apple,dma-range = /bits/ 64 <0x10000000000 0x30000000000>;
+				/* ADT dart-tunables-instance-2 as (offset, mask, value) */
+				apple,tunable = <0x20c 0x80000121 0x80000121>,
+						<0x220 0x00000f0f 0x00000f0f>,
+						<0x224 0x0000ffff 0x00000909>,
+						<0x300 0x00001f31 0x00000001>,
+						<0x308 0x3ffffffc 0x10000000>,
+						<0x310 0x3ffffffc 0x3ffffffc>,
+						<0x800 0x000f007f 0x00050000>,
+						<0x804 0x000f007f 0x00050000>,
+						<0x808 0x000f007f 0x00050020>,
+						<0x80c 0x000f007f 0x00050020>,
+						<0x810 0x000f007f 0x00010040>,
+						<0x814 0x000f007f 0x00010040>,
+						<0x818 0x000f007f 0x00010042>,
+						<0x81c 0x000f007f 0x00010042>,
+						<0x820 0x000f007f 0x00010042>,
+						<0x824 0x000f007f 0x00010042>,
+						<0x828 0x000f007f 0x00010042>,
+						<0x82c 0x000f007f 0x00010042>,
+						<0x830 0x000f007f 0x00010042>,
+						<0x834 0x000f007f 0x00010042>,
+						<0x838 0x000f007f 0x00010042>,
+						<0x83c 0x000f007f 0x00010042>,
+						<0x4600 0x00000002 0x00000002>,
+						<0x4708 0x3ffffffc 0x104d8020>,
+						<0x4718 0x3ffffffc 0x3a8ba840>,
+						<0x4728 0x3ffffffc 0x1af34080>,
+						<0x4738 0x3ffffffc 0x1985d100>,
+						<0x4748 0x3ffffffc 0x3cefea00>,
+						<0x4758 0x3ffffffc 0x02123400>;
+			};
+
+			dart_ane3: iommu@419860000 {
+				compatible = "apple,t8152-dart";
+				reg = <0x4 0x19860000 0x0 0xc000>,
+				      <0x2 0x00000000 0x0 0x10>;
+				interrupt-parent = <0x1>;
+				interrupts = <0x0 0x315 0x4>;
+				#iommu-cells = <1>;
+				apple,static-topology;
+				apple,num-streams = <16>;
+				power-domains = <&psd_ane0>;
+				apple,dma-range = /bits/ 64 <0x10000000000 0x30000000000>;
+				/* ADT dart-tunables-instance-3 as (offset, mask, value) */
+				apple,tunable = <0x20c 0x80000121 0x80000121>,
+						<0x220 0x00000f0f 0x00000f0f>,
+						<0x224 0x0000ffff 0x00000909>,
+						<0x300 0x00001f31 0x00000001>,
+						<0x308 0x3ffffffc 0x10000000>,
+						<0x310 0x3ffffffc 0x3ffffffc>,
+						<0x800 0x000f003f 0x00050000>,
+						<0x804 0x000f003f 0x00050000>,
+						<0x808 0x000f003f 0x00010020>,
+						<0x80c 0x000f003f 0x00010020>,
+						<0x810 0x000f003f 0x00010020>,
+						<0x814 0x000f003f 0x00010020>,
+						<0x818 0x000f003f 0x00010020>,
+						<0x81c 0x000f003f 0x00010020>,
+						<0x820 0x000f003f 0x00010020>,
+						<0x824 0x000f003f 0x00010020>,
+						<0x828 0x000f003f 0x00010020>,
+						<0x82c 0x000f003f 0x00010020>,
+						<0x830 0x000f003f 0x00010020>,
+						<0x834 0x000f003f 0x00010020>,
+						<0x838 0x000f003f 0x00010020>,
+						<0x83c 0x000f003f 0x00010020>,
+						<0x4600 0x00000002 0x00000002>,
+						<0x4708 0x3ffffffc 0x104d8020>,
+						<0x4718 0x3ffffffc 0x3a8ba840>,
+						<0x4728 0x3ffffffc 0x1af34080>,
+						<0x4738 0x3ffffffc 0x1985d100>,
+						<0x4748 0x3ffffffc 0x3cefea00>;
+			};
+
 			ane@419600000 {
 				compatible = "apple,t8152-ane";
 				reg = <0x4 0x19600000 0x0 0x74000>,
@@ -73,7 +213,9 @@
 				msgbox-mailbox-num = <12>;
 				msgbox-using-postoffice;
 				power-domains = <&psd_ane0>;
-				iommus = <&dart_ane0 0>;
+				/* ADT /arm-io/dart-ane/mapper-ane reg 0 on all four instances: the engine's
+				 * reads and writes go through the BRD and BWR instances at stream 0 */
+				iommus = <&dart_ane0 0>, <&dart_ane1 0>, <&dart_ane2 0>, <&dart_ane3 0>;
 				status = "okay";
 			};
 		};
