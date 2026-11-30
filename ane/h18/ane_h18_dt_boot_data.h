@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only OR MIT */
-/* Generated from the reviewed boot-capable DTS by gen-boot-overlay.py (sibling of gen-diagnostic-overlay.py). */
-/* of_overlay_fdt_apply reads the FDT magic as an aligned word, so the blob carries 8-byte alignment. */
+/* Generated from the reviewed boot-capable DTS by gen-boot-overlay.py. */
 static const u8 ane_h18_dt_boot_blob[] __attribute__((aligned(8))) = {
 	0xd0, 0x0d, 0xfe, 0xed, 0x00, 0x00, 0x05, 0xc4, 0x00, 0x00, 0x00, 0x38,
 	0x00, 0x00, 0x04, 0x98, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x11,

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Compile and validate the boot-capable transient ANE0 overlay, then render ane_h18_dt_boot_data.h.
 
-Validation mirrors gen-diagnostic-overlay.py but for the boot profile: exactly one /soc-targeted
-fragment carrying the PSD slot group, the ANE DART (with its seven tunables and the verified
-AIC phandle 1) and the ANE0 node with both provider links; root opt-in ane-t8152-boot; no
-external fixups (the retained Linux FDT has no __symbols__, so every reference must resolve
-inside the overlay or to the verified raw AIC phandle).
+Validation for the boot profile: exactly one /soc-targeted fragment carrying the PSD slot group,
+the ANE DART (with its seven tunables and the verified AIC phandle 1) and the ANE0 node with both
+provider links; root opt-in ane-t8152-boot; no external fixups (the retained Linux FDT has no
+__symbols__, so every reference must resolve inside the overlay or to the verified raw AIC
+phandle). The t8152 diagnostic blob ane_h18_dt_data.h has no in-tree generator.
 """
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -15,7 +15,7 @@ import tempfile
 import sys
 
 HERE = Path(__file__).resolve().parent
-loader = SourceFileLoader("ane_dt", str(Path("/home/joshuawarren/scratch/M6AneBringupOwner/omarchy-ane/packaging/omarchy-ane-dt")))
+loader = SourceFileLoader("ane_dt", str(HERE.parent.parent / "packaging" / "omarchy-ane-dt"))
 spec = spec_from_loader(loader.name, loader)
 module = module_from_spec(spec)
 loader.exec_module(module)
@@ -107,7 +107,7 @@ def compile_blob():
 def render():
     blob = compile_blob()
     lines = ["/* SPDX-License-Identifier: GPL-2.0-only OR MIT */",
-             "/* Generated from the reviewed boot-capable DTS by gen-boot-overlay.py (sibling of gen-diagnostic-overlay.py). */",
+             "/* Generated from the reviewed boot-capable DTS by gen-boot-overlay.py. */",
              "static const u8 ane_h18_dt_boot_blob[] __attribute__((aligned(8))) = {"]
     lines.extend("\t" + ", ".join(f"0x{x:02x}" for x in blob[i:i + 12]) + "," for i in range(0, len(blob), 12))
     return "\n".join(lines + ["};", ""])

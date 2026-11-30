@@ -239,8 +239,6 @@ static int ane_h18_dt_command(const char *command)
 	__module_get(THIS_MODULE);
 	dt_pinned = true;
 	dt_applying = true;
-	if (!strcmp(dt_optin, "t8152") && !strcmp(dt_stage, "power"))
-		smp_store_release(&dt_power_clear, false);
 	ret = of_overlay_fdt_apply(blob, blob_size, &dt_id, NULL);
 	dt_applying = false;
 	if (ret) {
@@ -252,6 +250,8 @@ static int ane_h18_dt_command(const char *command)
 		}
 		return ret;
 	}
+	if (!strcmp(dt_optin, "t8152") && !strcmp(dt_stage, "power"))
+		smp_store_release(&dt_power_clear, false);
 	return dt_id ? 0 : -EIO;
 }
 
