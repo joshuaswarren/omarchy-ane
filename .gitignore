@@ -75,6 +75,7 @@ ane/h15/test_t8122_start
 ane/h15/test_prog_submit
 ane/h15/sim_prog.bin
 ane/h18/sim/sim_h18
+ane/h18/sim/sim_dt_boot_profile
 ane/h18/sim/sim_dt_pmp
 ane/h18/sim/sim_dt_lifecycle
 
