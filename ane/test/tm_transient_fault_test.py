@@ -90,49 +90,49 @@ int main(void) {
     struct ane_request req = {.qid = 4, .nid = 4};
     int result;
     scenario = 0; reads = 0; recovery = 0;
-    result = ane_tm_execute(&dev, &req);
+    result = ane_tm_execute(&dev, &req, None);
     if (result != 0 || recovery != 0) { fprintf(stderr, "normal completion failed: %d\n", result); return 1; }
     scenario = 1; reads = 0; recovery = 0;
-    result = ane_tm_execute(&dev, &req);
+    result = ane_tm_execute(&dev, &req, None);
     if (result == 0 || recovery != 1) {
         fprintf(stderr, "transient DART fault returned %d; recovery=%d\n", result, recovery);
         return 1;
     }
     scenario = 3; reads = 0; recovery = 0; pages_released = 0;
-    result = ane_tm_execute(&dev, &req);
+    result = ane_tm_execute(&dev, &req, None);
     if (result != -EIO || pages_released != 1 || recovery || dev.scratch_retained) {
         fprintf(stderr, "completed drain: rc=%d released=%d recovery=%d\n", result, pages_released, recovery);
         return 1;
     }
     scenario = 2; reads = 0; recovery = 0; pages_released = 0; released_before_recovery = 0;
-    result = ane_tm_execute(&dev, &req);
+    result = ane_tm_execute(&dev, &req, None);
     if (result != -EIO || pages_released || recovery || !dev.scratch_retained) {
         fprintf(stderr, "fault after scratch: rc=%d released=%d recovery=%d retained=%d\n",
                 result, pages_released, recovery, dev.scratch_retained);
         return 1;
     }
     dev.scratch_retained = false; dev.wedged = 0; scenario = 4; reads = drains = recovery = pages_released = 0;
-    result = ane_tm_execute(&dev, &req);
+    result = ane_tm_execute(&dev, &req, None);
     if (result != -ENOMEM || drains != 2 || pages_released || recovery || !dev.scratch_retained) {
         fprintf(stderr, "second drain failed: rc=%d drains=%d released=%d retained=%d\n",
                 result, drains, pages_released, dev.scratch_retained);
         return 1;
     }
     dev.scratch_retained = false; dev.wedged = 0; scenario = 5; reads = drains = recovery = pages_released = 0;
-    result = ane_tm_execute(&dev, &req);
+    result = ane_tm_execute(&dev, &req, None);
     if (result != -EIO || drains != ANE_DART_SCRATCH_MAX || pages_released || recovery || !dev.scratch_retained) {
         fprintf(stderr, "scratch cap: rc=%d drains=%d released=%d retained=%d\n",
                 result, drains, pages_released, dev.scratch_retained);
         return 1;
     }
     dev = (struct ane_device){0}; scenario = 0; recovery = 0; submit_us = 2500000;
-    result = ane_tm_execute(&dev, &req);
+    result = ane_tm_execute(&dev, &req, None);
     if (result != -ETIMEDOUT || recovery != 1) {
         fprintf(stderr, "default deadline: rc=%d recovery=%d\n", result, recovery);
         return 1;
     }
     dev = (struct ane_device){0}; recovery = 0; tm_timeout_ms = 5000;
-    result = ane_tm_execute(&dev, &req);
+    result = ane_tm_execute(&dev, &req, None);
     if (result || recovery) {
         fprintf(stderr, "extended deadline: rc=%d recovery=%d\n", result, recovery);
         return 1;
@@ -143,7 +143,7 @@ int main(void) {
     }
     dev = (struct ane_device){0}; recovery = 0; warns = 0; tm_timeout_ms = 5000;
     submit_us = 4000000;
-    result = ane_tm_execute(&dev, &req);
+    result = ane_tm_execute(&dev, &req, None);
     if (result || warns != 1) {
         fprintf(stderr, "slow completion: rc=%d warns=%d\n", result, warns);
         return 1;
@@ -151,7 +151,7 @@ int main(void) {
     dev = (struct ane_device){0}; tm_timeout_ms = 5000;
     scenario = 3; reads = polls = pages_released = 0; submit_us = 0;
     drain_us = 1000 * (s64)tm_timeout_ms;
-    result = ane_tm_execute(&dev, &req);
+    result = ane_tm_execute(&dev, &req, None);
     if (result != -ETIMEDOUT || polls != 1 || pages_released || !dev.scratch_retained) {
         fprintf(stderr, "expired retry: rc=%d polls=%d released=%d retained=%d\n",
                 result, polls, pages_released, dev.scratch_retained);
