@@ -659,11 +659,17 @@ static int test_started_wedge_falls_back(void)
 	struct fixture f;
 
 	fx_init(&f);
-	/* A wedge before the bell leaves push_ns == 0: the glue falls
-	 * back to the submit sample, so start_ns keeps the old
-	 * coinciding shape (submit_ns == start_ns) and nothing shifts. */
+	/* The glue sequence for a pre-bell wedge: ane_tm_execute reports
+	 * push_ns == 0 and the drv passes the submit sample to
+	 * started(), so start_ns keeps the submit sample and the old
+	 * coinciding shape. The test models the glue's ternary, because
+	 * the fallback lives in the caller, not in ane_stats_started()
+	 * itself. */
 	uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1);
-	ane_stats_started(&f.ctrs, &f.ring, idx, 0ull);
+	uint64_t push_ns = 0ull; /* the wedge: the bell never rang */
+	uint64_t submit_ns = 1000ull;
+	ane_stats_started(&f.ctrs, &f.ring, idx,
+			  push_ns ? push_ns : submit_ns);
 	ane_stats_complete(&f.ctrs, &f.ring, idx, 2500ull, 0, 0);
 	struct ane_stats_ring_entry *e = &f.ring.slots[(size_t)(idx - 1ull) & f.ring.mask];
 	uint64_t sub = ane_stats_atomic64_read(&e->submit_ns);
