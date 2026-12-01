@@ -1,0 +1,25 @@
+{
+  "artifact": "program-0.anec",
+  "bytes": 529024,
+  "sha256": "3128f95559d3b758c416e34728aa534fc93d2b3d9e6c9875d64d75718daabd9a",
+  "provenance": {
+    "compiler": "mil-hwx-compiler",
+    "encoder": "h13-source-qualified",
+    "operation": "matmul x[1,512] x w[512,512] transpose_y",
+    "weights": "embedded in constant section (seed K*100003+N)",
+    "apple_compiler_bytes": false,
+    "device_receipt": "mil-hwx-compiler receipts/2026-10-13-h13-matvec-k512-m1max (M1 Max, T6001, 512/512 lanes in band)"
+  },
+  "shape": [1, 512],
+  "reduction": 512,
+  "output_channels": 512,
+  "logical_elements": 512,
+  "input_channel": 5,
+  "output_channel": 4,
+  "nchw": [1, 512, 1, 1, 64, 64],
+  "surface_bytes_per_tensor": 32768,
+  "constant_section_bytes": 524288,
+  "task_descriptors": 1,
+  "output_type": "fp16",
+  "check": "tests/hardware/gate_h13_matvec.py (channel layout; not ane-run --check matvec)"
+}
