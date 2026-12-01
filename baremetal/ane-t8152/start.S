@@ -10,10 +10,9 @@
 	.section .text._start
 	.globl _start
 _start:
-	/* x0 survives into C as fdt_ptr */
-	adrp	x1, fdt_ptr
-	add	x1, x1, :lo12:fdt_ptr
-	str	x0, [x1]
+	/* x0 (FDT or 0) goes to x19 while the bss clear clobbers x0/x1/x9;
+	 * fdt_ptr itself sits in .bss, so the store must run after the clear. */
+	mov	x19, x0
 
 	adrp	x0, stack_top
 	add	x0, x0, :lo12:stack_top
@@ -31,6 +30,10 @@ _start:
 	add	x9, x9, #8
 	b	1b
 2:
+	adrp	x1, fdt_ptr
+	add	x1, x1, :lo12:fdt_ptr
+	str	x19, [x1]
+
 	bl	payload_main
 
 3:	wfe

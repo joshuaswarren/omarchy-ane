@@ -161,7 +161,7 @@ static void rung0_adt(void)
 	}
 	put_hex("rung0: fdt @", fdt_ptr);
 	tok = (uint32_t *)(fdt + be32(fdt + 8));
-	end = (uint32_t *)(fdt + be32(fdt + 8) + be32(fdt + 20));
+	end = (uint32_t *)(fdt + be32(fdt + 8) + be32(fdt + 36));	/* size_dt_struct */
 	strs = (const char *)fdt + be32(fdt + 12);
 
 	while (tok < end) {
