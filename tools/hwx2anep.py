@@ -194,8 +194,24 @@ def match_buffers(refs, inputs, outputs, sections):
     return ios
 
 
-def build(hwx, manifest):
-    """Build the ANEP bytes from an HWX image and its compile manifest."""
+def build(hwx, manifest, input_data=None, h18g=False):
+    """Build the ANEP bytes from an HWX image and its compile manifest.
+
+    input_data: raw bytes embedded into the input buffers' data regions
+    (little-endian fp16 order); without it input buffers are zero filled.
+
+    h18g: retarget the task stream's H18 PE-write records from 0x4904/0x4910
+    to the H18G registers 0x4908/0x4914 (the mil-hwx-compiler H18G encoder
+    writes 0x80020000 | reg/4 at the same slots; the M6 engine's exec queue
+    hangs on the H18 addresses - CAneEngineExeLoopHx.cpp:1847), bind the
+    operation section's slots to the H18-emitted task's io ports (loads on
+    slot 6, stores on slot 7 - the H14 fixture's 4/5 leave the call a
+    zero-io no-op), and write embedded input in the engine's tile layout
+    (one fp16 element per 64-byte sector, element k at byte k*64, which is
+    why the manifest's allocationBytes is 64x an fp16). Proven end to end
+    on relu-c512 (m6 boot 23a8dae9, digest 5af9122c92e63d25, bit-exact
+    against the CPU reference).
+    """
     subtype, sections, refs = parse_hwx(hwx)
     if subtype not in SUPPORTED_SUBTYPES:
         raise ValueError("HWX subtype 0x%04x is not H18/H18G (0x%04x, 0x%04x)"
@@ -217,13 +233,122 @@ def build(hwx, manifest):
     if kern is not None:
         sec2 += hwx[kern["offset"]:kern["offset"] + kern["size"]]
     # Section 3: the task stream.
-    sec3 = hwx[text["offset"]:text["offset"] + text["size"]]
+    sec3 = bytearray(hwx[text["offset"]:text["offset"] + text["size"]])
+    if h18g:
+        patched = 0
+        for off in range(0, len(sec3) - 3, 4):
+            word, = struct.unpack_from("<I", sec3, off)
+            if word & 0xffff0000 != 0x80020000:
+                continue
+            reg = (word & 0xffff) * 4
+            if reg == 0x4904:
+                struct.pack_into("<I", sec3, off, word + 1)
+                patched += 1
+            elif reg == 0x4910:
+                struct.pack_into("<I", sec3, off, word + 1)
+                patched += 1
+        if not patched:
+            # mul/add-shaped streams carry no scatter write at all and run
+            # unpatched; only warn, do not fail the conversion.
+            print("hwx2anep: --h18g: no H18 PE-write records "
+                  "(0x4904/0x4910) in the task stream, left as is",
+                  file=sys.stderr)
 
     inputs = sorted(manifest["inputs"], key=lambda i: i["index"])
     outputs = sorted(manifest["outputs"], key=lambda o: o["index"])
     ios = match_buffers(refs, inputs, outputs, sections)
 
-    nsec, nio = 2, len(ios)
+    # The firmware's program parser walks the LOAD_PROGRAM section table and
+    # asserts pbuf->size != 0 on a record the task stream expects but that was
+    # sent empty (m6 boot a6e894f6: CAneProgramHx.cpp:281). The proven packs
+    # always carry the four skeleton sections around const+stream: generic
+    # (id 1, the io records), operation (4), procedure (5) and tdprop (7).
+    # Emit them with the layout the mil-hwx-compiler H18G encoder writes.
+    in_buf = next((e["id"] for e in ios if e["dir"] == 0), 5)
+    out_buf = next((e["id"] for e in ios if e["dir"] == 1), 4)
+
+    sec1 = bytearray(0x208 + len(ios) * 0x30)
+    struct.pack_into("<II", sec1, 0, 1, 0x10)
+    struct.pack_into("<I", sec1, 0x204, len(ios))
+    for index, entry in enumerate(
+            sorted(ios, key=lambda e: e["dir"])):
+        struct.pack_into("<IIIIIIIIIII", sec1, 0x208 + index * 0x30,
+                         1, entry["id"], entry["dir"], 0, index + 1,
+                         0, 0, 0, entry["size"], 0, 0xffff)
+
+    # The operation section binds task-stream BAR slots to buffer ids.
+    # Fixture shapes (fixtures/h14-anec/*/operation.bin): slot 1 is the
+    # kern surface (buffer id 2); elementwise ops bind input at slot 4 and
+    # output at slot 5, a second input takes slot 6. Wrong slot numbers
+    # leave the task's loads and stores unbound: the procedure call then
+    # succeeds but reads and writes nothing (m6 boot 71414f7e).
+    ins = [e for e in sorted(ios, key=lambda e: e["id"]) if e["dir"] == 0]
+    outs = [e for e in sorted(ios, key=lambda e: e["id"]) if e["dir"] == 1]
+    if h18g:
+        # The slot numbers are the task stream's own io ports, an emitter
+        # property: the H18 elementwise stream loads through port 6 and
+        # stores through port 7 (proven on relu-c512, m6 boot 23a8dae9 -
+        # fixture slots 4/5 left the call a zero-io no-op). Extra inputs
+        # take the following ports; kern binds at port 8, the binding the
+        # proven H18G matvec uses.
+        pairs = [(6, ins[0]["id"]), (7, outs[0]["id"])]
+        pairs += [(8 + i, e["id"]) for i, e in enumerate(ins[1:])]
+        if kern is not None:
+            pairs.insert(0, (8, 2))
+    else:
+        pairs = [(4, ins[0]["id"]), (5, outs[0]["id"])]
+        pairs += [(6 + i, e["id"]) for i, e in enumerate(ins[1:])]
+        if kern is not None:
+            pairs.insert(0, (1, 2))
+    sec4 = bytearray(0x410)
+    struct.pack_into("<4I", sec4, 0, 1, 0, 0, len(pairs))
+    for i, (slot, bid) in enumerate(pairs):
+        struct.pack_into("<II", sec4, 0x10 + i * 8, slot, bid)
+
+    sec5 = bytearray(0x38)
+    struct.pack_into("<14I", sec5, 0, 1, 0, 0x18, 0, 0x20, 0, 1, 3,
+                     0, 0, 1, 0, 0xffffffff, out_buf)
+
+    sec7 = bytearray(0x28)
+    task_count = manifest.get("taskDescriptors") or 1
+    struct.pack_into("<9I", sec7, 0, 1, 0, 0, task_count,
+                     0, 0, 0, 0, len(sec3))
+
+    payload = [(1, bytes(sec1)), (2, sec2), (3, sec3),
+               (4, bytes(sec4)), (5, bytes(sec5)), (7, bytes(sec7))]
+
+    # Embedded input payload: the driver copies a buffer record's data region
+    # into the buffer surface before the call, which is how the proven packs
+    # carry their test vectors. Zero-fill without one.
+    embedded = {}
+    if input_data is not None:
+        cursor = 0
+        for entry in sorted(ios, key=lambda e: e["dir"]):
+            if entry["dir"] != 0:
+                continue
+            if h18g:
+                # H18G io is tile-strided: one fp16 element per 64-byte
+                # sector, element k at byte k*64 (decoded from the proven
+                # mul pack's embedded blob; a dense vector feeds a few
+                # tile lines only). The manifest's allocationBytes already
+                # counts the stride.
+                take = min(entry["size"] // 64,
+                           max(0, len(input_data) - cursor) // 2)
+                body = bytearray(take * 64)
+                for k in range(take):
+                    body[k * 64:k * 64 + 2] = \
+                        input_data[cursor + 2 * k:cursor + 2 * k + 2]
+                embedded[entry["id"]] = bytes(body)
+                cursor += take * 2
+            else:
+                take = min(entry["size"], max(0, len(input_data) - cursor))
+                embedded[entry["id"]] = input_data[cursor:cursor + take]
+                cursor += take
+        if cursor < len(input_data):
+            raise ValueError("input data is %d bytes, the input buffers take "
+                             "%d" % (len(input_data), cursor))
+
+    nsec, nio = len(payload), len(ios)
     if nsec > ANEP_MAX_SECS or nio > ANEP_MAX_IO:
         raise ValueError("too many sections or buffers")
     for entry in ios:
@@ -231,38 +356,43 @@ def build(hwx, manifest):
             raise ValueError("buffer %d is larger than the loader allows"
                              % entry["id"])
     pos = 0x20 + (nsec + nio) * 0x20
-    payload = []
-    for blob in (sec2, sec3):
-        payload.append((len(blob), blob))
     total = pos
-    for size, _ in payload:
-        total += (size + 15) & ~15
-    total = (total + 15) & ~15
+    for _, blob in payload:
+        total += (len(blob) + 15) & ~15
+    data_pos = total
+    for blob in embedded.values():
+        data_pos += (len(blob) + 15) & ~15
+    total = (data_pos + 15) & ~15
     out = bytearray(total)
     struct.pack_into("<IIII", out, 0, ANEP_MAGIC, ANEP_VERSION, nsec, nio)
     struct.pack_into("<Q", out, 16, total)
     r = 0x20
-    offsets = []
     cur = pos
-    for index, (size, blob) in enumerate(payload):
-        sid = 2 + index
+    for sid, blob in payload:
         struct.pack_into("<I", out, r, sid)
-        struct.pack_into("<Q", out, r + 8, size)
+        struct.pack_into("<Q", out, r + 8, len(blob))
         struct.pack_into("<Q", out, r + 16, cur)
-        out[cur:cur + size] = blob
-        cur += (size + 15) & ~15
-        offsets.append(cur)
+        out[cur:cur + len(blob)] = blob
+        cur += (len(blob) + 15) & ~15
         r += 0x20
     for entry in ios:
+        blob = embedded.get(entry["id"])
         struct.pack_into("<I", out, r, entry["id"])
         struct.pack_into("<I", out, r + 4, entry["dir"])
         struct.pack_into("<Q", out, r + 8, entry["size"])
-        struct.pack_into("<Q", out, r + 16, 0)     # data offset (unused)
-        struct.pack_into("<Q", out, r + 24, 0)     # data size: zero filled
+        if blob is None:
+            struct.pack_into("<Q", out, r + 16, 0)
+            struct.pack_into("<Q", out, r + 24, 0)
+        else:
+            struct.pack_into("<Q", out, r + 16, cur)
+            struct.pack_into("<Q", out, r + 24, len(blob))
+            out[cur:cur + len(blob)] = blob
+            cur += (len(blob) + 15) & ~15
         r += 0x20
     return bytes(out), {
         "subtype": subtype,
-        "sections": [{"id": 2, "size": len(sec2)}, {"id": 3, "size": len(sec3)}],
+        "sections": [{"id": sid, "size": len(blob)}
+                     for sid, blob in payload],
         "buffers": ios,
         "text_addr": text["addr"],
         "const_addr": const["addr"],
@@ -279,13 +409,21 @@ def main():
     ap.add_argument("-o", "--output",
                     help="the program file to write (not needed with "
                          "--print-plan)")
+    ap.add_argument("--h18g", action="store_true",
+                    help="retarget the stream's H18 PE writes to the "
+                         "H18G registers (M6)")
+    ap.add_argument("--input",
+                    help="raw fp16 input data embedded into the input "
+                         "buffers (the run's test vector)")
     ap.add_argument("--print-plan", action="store_true",
                     help="print the loader's fixed-IOVA plan and write nothing")
     args = ap.parse_args()
     if not args.print_plan and not args.output:
         ap.error("an output path is needed unless --print-plan is given")
+    input_data = open(args.input, "rb").read() if args.input else None
     blob, plan = build(open(args.hwx, "rb").read(),
-                        json.load(open(args.manifest)))
+                        json.load(open(args.manifest)), input_data,
+                        h18g=args.h18g)
     if args.print_plan:
         print("text IOVA      0x%x" % plan["text_addr"])
         print("const IOVA     0x%x (copy at +0x%x in the text region)"

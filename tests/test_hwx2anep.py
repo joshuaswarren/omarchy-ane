@@ -111,7 +111,11 @@ def converted(tmp_path_factory, family):
 def test_the_driver_parser_accepts_the_file(converted, family):
     secs, ios = parse_anep(converted)
     manifest = json.loads((FIXTURE_DIR / family / "manifest.json").read_text())
-    assert len(secs) == 2
+    # Section 2 alone wedges LOAD_PROGRAM on an empty-record assert
+    # (CAneProgramHx.cpp:281): the pack always carries the four skeleton
+    # sections around const+stream: generic 1, operation 4, procedure 5,
+    # tdprop 7.
+    assert [s[0] for s in secs] == [1, 2, 3, 4, 5, 7]
     assert len(ios) == len(manifest["inputs"]) + len(manifest["outputs"])
 
 
@@ -324,6 +328,54 @@ def test_unsupported_subtype_is_refused(tmp_path):
         capture_output=True, text=True)
     assert result.returncode != 0, "an unsupported HWX subtype was accepted"
     assert "not H18/H18G" in result.stderr, result.stderr
+
+
+def test_h18g_pack_recipe(tmp_path):
+    """--h18g: PE-write retarget, sec4 binds the task's H18 io ports
+    (6=load, 7=store), embedded input is written one fp16 per 64-byte
+    sector. Proven on relu-c512 (m6 boot 23a8dae9, bit-exact output)."""
+    hwx, manifest, _, _, _ = _build_synthetic_h18g_hwx()
+    # Two H18 PE-write records in the stream: 0x4904 and 0x4910.
+    words = struct.unpack("<%dI" % (0x200 // 4), hwx[0x4000:0x4200])
+    words = list(words)
+    words[3] = 0x80020000 | (0x4904 // 4)
+    words[4] = 0x80020000 | (0x4910 // 4)
+    hwx = hwx[:0x4000] + struct.pack("<%dI" % len(words), *words) + hwx[0x4200:]
+    hwx_path = tmp_path / "h18g.hwx"
+    man_path = tmp_path / "manifest.json"
+    out_path = tmp_path / "prog.bin"
+    hwx_path.write_bytes(hwx)
+    man_path.write_text(json.dumps(manifest))
+    inp = b"".join(struct.pack("<e", i * 0.5) for i in range(0x100))
+    inp_path = tmp_path / "input.f16"
+    inp_path.write_bytes(inp)
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path),
+         "--h18g", "--input", str(inp_path), "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    blob = out_path.read_bytes()
+    secs, ios = parse_anep(blob)
+    by_id = {sid: (size, off) for sid, size, off in secs}
+    # 0x4904 -> 0x4908, 0x4910 -> 0x4914 (word + 1 in the reg/4 field).
+    stream = struct.unpack("<%dI" % (by_id[3][0] // 4),
+                           blob[by_id[3][1]:by_id[3][1] + by_id[3][0]])
+    assert stream[3] == 0x80020000 | (0x4908 // 4)
+    assert stream[4] == 0x80020000 | (0x4914 // 4)
+    # sec4 binds load port 6 -> input buffer 5, store port 7 -> output
+    # buffer 4 (and kern at port 8 when the HWX has weights - it does).
+    s4 = struct.unpack("<%dI" % (by_id[4][0] // 4),
+                       blob[by_id[4][1]:by_id[4][1] + by_id[4][0]])
+    pairs = [(s4[4 + 2 * i], s4[5 + 2 * i]) for i in range(s4[3])]
+    assert (6, 5) in pairs and (7, 4) in pairs
+    # Input is sector-strided: fp16 k at byte k*64.
+    buf5 = [b for b in ios if b[0] == 5][0]
+    doff, dsize = buf5[3], buf5[4]
+    assert dsize == 0x100 * 64
+    for k in (0, 1, 0xff):
+        got = struct.unpack_from("<e", blob, doff + k * 64)[0]
+        assert got == pytest.approx(k * 0.5)
 
 
 def test_h18g_compiled_pack_sha_is_pinned():
