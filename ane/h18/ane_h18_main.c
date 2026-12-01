@@ -3687,9 +3687,19 @@ static int ane_h18_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 	if (!soc_sel->row_complete && stage_idx != ANE_H18_STAGE_DT && stage_idx != ANE_H18_STAGE_READS) {
-		dev_err(&pdev->dev, "ane_h18 %s: row incomplete, refusing %s: only stage=dt and stage=reads are allowed (asc/rvbar/mbox/scratch/mailbox/rvbar_expect/fw_seg need hardware verification; see ane_h18_soc.c)\n",
-			soc_sel->name, stage);
-		return -EINVAL;
+		/* the t8152 ane1 row shares the package conf with ane0 (one modprobe param
+		 * set covers every ane* node), so a stage it cannot run degrades to the dt
+		 * probe and still registers its accel node; every other incomplete row
+		 * keeps the hard refusal - its stage ask is a mistake, not a shared conf */
+		if (soc_sel == &ane_t8152_ane1_soc) {
+			dev_warn(&pdev->dev, "ane_h18 %s: row incomplete, %s is not allowed (asc/rvbar/mbox/scratch/mailbox/rvbar_expect/fw_seg need hardware verification; see ane_h18_soc.c); running the dt stage instead\n",
+				 soc_sel->name, stage);
+			stage_idx = ANE_H18_STAGE_DT;
+		} else {
+			dev_err(&pdev->dev, "ane_h18 %s: row incomplete, refusing %s: only stage=dt and stage=reads are allowed (asc/rvbar/mbox/scratch/mailbox/rvbar_expect/fw_seg need hardware verification; see ane_h18_soc.c)\n",
+				soc_sel->name, stage);
+			return -EINVAL;
+		}
 	}
 	if (stage_idx == ANE_H18_STAGE_READS && !allow_reads) {
 		dev_err(&pdev->dev, "ane_h18 %s: stage=reads needs allow_reads=1 (read-only register probe: IORVBAR, SCRATCH7 candidates, doorbell words; no writes)\n",

@@ -24,7 +24,7 @@ options=(!strip !debug)
 _krel=7.1.12-aurora-m6usb-ARCH
 _repo=$startdir/../../..
 source=('omarchy-ane-h18-m6.conf')
-sha256sums=('fc7b8e60971c7efcc41239f3a1b9b2f7540e188e5cd560a8dd218a18381d22ea')
+sha256sums=('7a27b18021c980348d8b72b6c131520a8d5e12c7703b5592ab404e14763d74ba')
 
 prepare() {
 	[ -d "/usr/lib/modules/$_krel/build" ] || { echo "no kernel headers for $_krel" >&2; return 1; }

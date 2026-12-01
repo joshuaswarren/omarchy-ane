@@ -4083,7 +4083,8 @@ static void pos_pmc(void)
 static void pos_engine_sel(void)
 {
 	/* SEL1: optin=t8152 on an ANE1 node binds the named-but-incomplete ane1 row:
-	 * stage=dt runs and reports windows; every other stage is refused. */
+	 * stage=dt runs and reports windows; every other stage clamps to the dt
+	 * probe so the engine still registers its accel node. */
 	struct ane_h18 *ane_p;
 	int ret;
 
@@ -4102,15 +4103,17 @@ static void pos_engine_sel(void)
 	node.reg_pa[0] = 0x481600000ULL;
 	stage = "psd";
 	ret = probe_now();
-	chk(ret == -EINVAL && sim_n_events == 0 && sim_n_iomap == 0,
-	    "SEL1c stage=psd on ANE1 is refused (incomplete row) before any bus access");
+	chk(ret == 0 && sim_n_events == 0 && sim_n_iomap == 0 && sim_accel_regs == 1 &&
+	    result("psd", "PASS", "dt-windows-reported-unchecked"),
+	    "SEL1c stage=psd on ANE1 clamps to the dt probe (unchecked windows, accel node) before any bus access");
 
 	reset_all();
 	node.reg_pa[0] = 0x481600000ULL;
 	stage = "boot";
 	ret = probe_now();
-	chk(ret == -EINVAL && sim_n_events == 0,
-	    "SEL1d stage=boot on ANE1 is refused before any bus access");
+	chk(ret == 0 && sim_n_events == 0 && sim_accel_regs == 1 &&
+	    result("boot", "PASS", "dt-windows-reported-unchecked"),
+	    "SEL1d stage=boot on ANE1 clamps to the dt probe (unchecked windows, accel node) before any bus access");
 
 	/* SEL2: an ANE0 node still binds the complete row. */
 	reset_all();
