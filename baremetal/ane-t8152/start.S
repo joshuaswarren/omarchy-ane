@@ -32,7 +32,7 @@ _start:
 2:
 	adrp	x1, fdt_ptr
 	add	x1, x1, :lo12:fdt_ptr
-	str	x19, [x1]
+	str	x19, [x1, #0]
 
 	bl	payload_main
 
