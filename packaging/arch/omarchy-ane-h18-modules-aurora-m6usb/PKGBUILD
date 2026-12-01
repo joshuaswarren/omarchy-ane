@@ -7,8 +7,9 @@
 # PAC-only .ko whose indirect calls fault (found 2026-11-11 on ane_h18 f385cfa).
 # On a host whose default clang is too old for the kernel's hardening flags,
 # pin the toolchain suffix instead: ANE_H18_LLVM=-19 makepkg -f.
-# Build on a host with the m6usb kernel headers, from a checkout of the
-# omarchy-ane repository:
+# Build on a host with the m6usb kernel headers (or any prepared O= tree via
+# ANE_H18_KERNEL_BUILD=/path/to/out), from a checkout of the omarchy-ane
+# repository:
 #   cd packaging/arch/omarchy-ane-h18-modules-aurora-m6usb && OMARCHY_ANE_PKGVER=<version> makepkg -f
 pkgname=omarchy-ane-h18-modules-aurora-m6usb
 pkgver=${OMARCHY_ANE_PKGVER:-0.4.6.acceldt}
@@ -23,18 +24,30 @@ install=omarchy-ane-h18-m6usb.install
 options=(!strip !debug)
 _krel=7.1.12-aurora-m6usb-ARCH
 _repo=$startdir/../../..
+# sha256 of the ane_h18.ko this recipe builds from the pinned source with the
+# m6usb kernel tree and clang-19 (ANE_H18_LLVM=-19). A mismatch means the
+# source, the kernel headers, or the toolchain drifted - do not bypass it,
+# measure the drift first. Bump the pin with the source change that moves it.
+_mod_sha=728f66bbec589e30a1e895450c773324643cc5bba739b79491e9b6522037f7da
 source=('omarchy-ane-h18-m6.conf')
 sha256sums=('7a27b18021c980348d8b72b6c131520a8d5e12c7703b5592ab404e14763d74ba')
 
+# Kernel build tree the module compiles against: the installed headers of
+# $_krel by default, or any prepared kernel O= tree via ANE_H18_KERNEL_BUILD
+# (needed on build hosts whose /usr/lib/modules headers are pruned or absent).
+_kbuild=${ANE_H18_KERNEL_BUILD:-/usr/lib/modules/$_krel/build}
+
 prepare() {
-	[ -d "/usr/lib/modules/$_krel/build" ] || { echo "no kernel headers for $_krel" >&2; return 1; }
+	[ -d "$_kbuild" ] || { echo "no kernel build tree: $_kbuild" >&2; return 1; }
 	mkdir -p ane_h18
 	cp -r "$_repo/ane/h18/." ane_h18/
 }
 
 build() {
-	make -C /usr/lib/modules/$_krel/build M="$srcdir/ane_h18" ARCH=arm64 LLVM=${ANE_H18_LLVM:-1} modules
+	make -C "$_kbuild" M="$srcdir/ane_h18" ARCH=arm64 LLVM=${ANE_H18_LLVM:-1} modules
 	modinfo -F vermagic "$srcdir/ane_h18/ane_h18.ko" | grep -q "^$_krel " || { echo "ane_h18.ko vermagic is not $_krel" >&2; return 1; }
+	_mod_actual=$(sha256sum "$srcdir/ane_h18/ane_h18.ko" | awk '{print $1}')
+	[ "$_mod_actual" = "$_mod_sha" ] || { echo "ane_h18.ko sha256 $_mod_actual, expected $_mod_sha" >&2; return 1; }
 }
 
 package() {
