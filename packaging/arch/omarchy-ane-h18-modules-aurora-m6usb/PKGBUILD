@@ -1,0 +1,43 @@
+# Maintainer: omarchy-ane
+# The omarchy-ane H18 driver (ane_h18.ko, ane/h18/) for the linux-aurora kernel
+# 7.1.12-aurora-m6usb-ARCH, installed in updates/ so that depmod prefers it over
+# anything under kernel/drivers/. Built against the headers of the one kernel it
+# names and refused against another. The m6usb kernel enforces arm64 BTI, so the
+# module must be built with clang LLVM=1: a default-toolchain build produces a
+# PAC-only .ko whose indirect calls fault (found 2026-11-11 on ane_h18 f385cfa).
+# On a host whose default clang is too old for the kernel's hardening flags,
+# pin the toolchain suffix instead: ANE_H18_LLVM=-19 makepkg -f.
+# Build on a host with the m6usb kernel headers, from a checkout of the
+# omarchy-ane repository:
+#   cd packaging/arch/omarchy-ane-h18-modules-aurora-m6usb && OMARCHY_ANE_PKGVER=<version> makepkg -f
+pkgname=omarchy-ane-h18-modules-aurora-m6usb
+pkgver=${OMARCHY_ANE_PKGVER:-0.4.6.acceldt}
+pkgrel=1
+pkgdesc="omarchy-ane ane_h18.ko with /dev/accel/accelN registration for linux-aurora 7.1.12-aurora-m6usb-ARCH"
+arch=('aarch64')
+url="https://github.com/joshuaswarren/omarchy-ane"
+license=('GPL-2.0-only OR MIT')
+depends=('linux-aurora' 'kmod')
+makedepends=('clang' 'lld' 'llvm')
+install=omarchy-ane-h18-m6usb.install
+options=(!strip !debug)
+_krel=7.1.12-aurora-m6usb-ARCH
+_repo=$startdir/../../..
+source=('omarchy-ane-h18-m6.conf')
+sha256sums=('fc7b8e60971c7efcc41239f3a1b9b2f7540e188e5cd560a8dd218a18381d22ea')
+
+prepare() {
+	[ -d "/usr/lib/modules/$_krel/build" ] || { echo "no kernel headers for $_krel" >&2; return 1; }
+	mkdir -p ane_h18
+	cp -r "$_repo/ane/h18/." ane_h18/
+}
+
+build() {
+	make -C /usr/lib/modules/$_krel/build M="$srcdir/ane_h18" ARCH=arm64 LLVM=${ANE_H18_LLVM:-1} modules
+	modinfo -F vermagic "$srcdir/ane_h18/ane_h18.ko" | grep -q "^$_krel " || { echo "ane_h18.ko vermagic is not $_krel" >&2; return 1; }
+}
+
+package() {
+	install -Dm644 "$srcdir/ane_h18/ane_h18.ko" "$pkgdir/usr/lib/modules/$_krel/updates/ane_h18.ko"
+	install -Dm644 "$srcdir/omarchy-ane-h18-m6.conf" "$pkgdir/etc/modprobe.d/omarchy-ane-h18-m6.conf"
+}

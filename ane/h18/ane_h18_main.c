@@ -440,7 +440,7 @@ struct ane_h18 {
 	char res_reply[128];
 	size_t res_reply_len;
 	u8 res_cmd[ANE_H18_PROG_BLOCK];
-	struct drm_device *accel_dev;	/* CONFIG_DRM_ACCEL: the /dev/accel/accelN minor, set while live */
+	struct drm_device *accel_dev;	/* CONFIG_DRM_ACCEL: the /dev/accel/accelN minor, set while live or bound at stage=dt */
 };
 
 static void ane_h18_result(struct ane_h18 *ane, const char *stg, const char *verdict, const char *reason)
@@ -3292,6 +3292,8 @@ static int ane_h18_res_dbg_init(struct ane_h18 *ane);
 static void ane_h18_res_dbg_exit(struct ane_h18 *ane);
 static int ane_h18_res_teardown_all(struct ane_h18 *ane);
 static void ane_h18_live_shutdown(struct ane_h18 *ane);
+static int ane_h18_accel_register(struct ane_h18 *ane);
+static void ane_h18_accel_unregister(struct ane_h18 *ane);
 
 static int ane_h18_stage_boot(struct ane_h18 *ane)
 {
@@ -3738,9 +3740,12 @@ static int ane_h18_probe(struct platform_device *pdev)
 			/* the windows were reported above, not checked: the row has no verified
 			 * window map yet, so the checked verdict would be a false PASS */
 			ane_h18_result(ane, stage, "PASS", "dt-windows-reported-unchecked");
-			return 0;
+			return ane_h18_accel_register(ane);
 		}
-		return ane_h18_stage_dt(ane, idx);
+		ret = ane_h18_stage_dt(ane, idx);
+		if (!ret)
+			ret = ane_h18_accel_register(ane);
+		return ret;
 	}
 
 	if (stage_idx == ANE_H18_STAGE_READS) {
@@ -5095,6 +5100,8 @@ static int ane_h18_accel_register(struct ane_h18 *ane)
 	struct drm_device *d;
 	int ret;
 
+	if (ane->accel_dev)
+		return 0;
 	d = drm_dev_alloc(&ane_h18_accel_driver, ane->dev);
 	if (IS_ERR(d))
 		return PTR_ERR(d);
@@ -5171,6 +5178,7 @@ static void ane_h18_remove(struct platform_device *pdev)
 	struct ane_h18 *ane = platform_get_drvdata(pdev);
 
 	if (ane) {
+		ane_h18_accel_unregister(ane);
 		if (ane->live) {
 			ane_h18_res_dbg_exit(ane);
 			mutex_lock(&ane->res_lock);
