@@ -111,10 +111,10 @@ def converted(tmp_path_factory, family):
 def test_the_driver_parser_accepts_the_file(converted, family):
     secs, ios = parse_anep(converted)
     manifest = json.loads((FIXTURE_DIR / family / "manifest.json").read_text())
-    # Section 2 alone wedges LOAD_PROGRAM on an empty-record assert
-    # (CAneProgramHx.cpp:281): the pack always carries the four skeleton
-    # sections around const+stream: generic 1, operation 4, procedure 5,
-    # tdprop 7.
+    # Section 2 alone wedges LOAD_PROGRAM (an expected-but-empty record
+    # trips the loader's non-empty assert): the pack always carries the
+    # four skeleton sections around const+stream: generic 1, operation 4,
+    # procedure 5, tdprop 7.
     assert [s[0] for s in secs] == [1, 2, 3, 4, 5, 7]
     assert len(ios) == len(manifest["inputs"]) + len(manifest["outputs"])
 

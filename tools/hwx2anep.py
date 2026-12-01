@@ -203,7 +203,7 @@ def build(hwx, manifest, input_data=None, h18g=False):
     h18g: retarget the task stream's H18 PE-write records from 0x4904/0x4910
     to the H18G registers 0x4908/0x4914 (the mil-hwx-compiler H18G encoder
     writes 0x80020000 | reg/4 at the same slots; the M6 engine's exec queue
-    hangs on the H18 addresses - CAneEngineExeLoopHx.cpp:1847), bind the
+    hangs on the H18 addresses), bind the
     operation section's slots to the H18-emitted task's io ports (loads on
     slot 6, stores on slot 7 - the H14 fixture's 4/5 leave the call a
     zero-io no-op), and write embedded input in the engine's tile layout
@@ -260,7 +260,8 @@ def build(hwx, manifest, input_data=None, h18g=False):
 
     # The firmware's program parser walks the LOAD_PROGRAM section table and
     # asserts pbuf->size != 0 on a record the task stream expects but that was
-    # sent empty (m6 boot a6e894f6: CAneProgramHx.cpp:281). The proven packs
+    # sent empty (proven on the M6: an empty record aborts the load). The
+    # proven packs
     # always carry the four skeleton sections around const+stream: generic
     # (id 1, the io records), operation (4), procedure (5) and tdprop (7).
     # Emit them with the layout the mil-hwx-compiler H18G encoder writes.
@@ -328,10 +329,9 @@ def build(hwx, manifest, input_data=None, h18g=False):
                 continue
             if h18g:
                 # H18G io is tile-strided: one fp16 element per 64-byte
-                # sector, element k at byte k*64 (decoded from the proven
-                # mul pack's embedded blob; a dense vector feeds a few
-                # tile lines only). The manifest's allocationBytes already
-                # counts the stride.
+                # sector, element k at byte k*64 (observed on a working
+                # pack: a dense vector feeds a few tile lines only). The
+                # manifest's allocationBytes already counts the stride.
                 take = min(entry["size"] // 64,
                            max(0, len(input_data) - cursor) // 2)
                 body = bytearray(take * 64)
