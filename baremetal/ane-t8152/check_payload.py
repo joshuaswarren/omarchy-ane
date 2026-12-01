@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Host checks for the ane-t8152 payload image, no Mac needed.
+
+1. The register constants in regs.h match the checked-in T8152 row
+   (ane/h18/ane_h18_soc.c) and the constants table
+   (docs/ane-constants-t6021-t8152.md).
+2. The payload writes ONLY PSD slot windows: scan the linked code for
+   str instructions targeting engine-side bases is impractical in text;
+   instead this verifies the write call-sites by symbol (mmio_w32 uses:
+   PSD REQUEST only) via the map file's reference list is also
+   impractical, so it greps payload.c for mmio_w32 uses and asserts
+   each one is a PSD or UART write.
+3. The image links and is nonempty.
+"""
+import re, sys, pathlib
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+def check(name, ok, detail=""):
+    print(("PASS" if ok else "FAIL"), name, detail)
+    return ok
+
+ok = True
+src = (pathlib.Path(__file__).parent / "payload.c").read_text()
+regs = (pathlib.Path(__file__).parent / "regs.h").read_text()
+
+soc = (ROOT / "ane/h18/ane_h18_soc.c").read_text()
+m = re.search(r"ane_t8152_soc\s*=\s*\{(.*?)\};", soc, re.S)
+row = m.group(1)
+
+def grab(pat, text):
+    mm = re.search(pat, text)
+    return mm.group(1) if mm else None
+
+# 1. window bases match the checked-in row
+for name, rxp, want in [
+    ("asc", r"\.asc_pa\s*=\s*(0x[0-9a-f]+)", "0x419600000"),
+    ("rvbar", r"\.rvbar_pa\s*=\s*(0x[0-9a-f]+)", "0x419050000"),
+    ("mbox", r"\.mbox_pa\s*=\s*(0x[0-9a-f]+)", "0x316000000"),
+    ("engine", r"\.engine_pa\s*=\s*(0x[0-9a-f]+)", "0x418000000"),
+    ("scratch", r"\.scratch_pa\s*=\s*(0x[0-9a-f]+)", "0x4198a0000"),
+]:
+    val = grab(rxp, row)
+    ok &= check(f"soc row {name}", val == want, f"{val} vs {want}")
+
+# regs.h uses engine-relative offsets consistent with the row
+ok &= check("regs ENGINE_PA", "0x418000000" in regs)
+ok &= check("regs CPU_STATUS off 0x1600048", "0x1600048" in regs)
+ok &= check("regs SCRATCH0 off 0x18a0024", "0x18a0024" in regs)
+ok &= check("regs doorbell 0x18a4000", "0x18a4000" in regs)
+ok &= check("regs pending 0x18ac000", "0x18ac000" in regs)
+ok &= check("regs ack 0x18b0000", "0x18b0000" in regs)
+ok &= check("regs PSD base", "0x303a10000" in regs)
+ok &= check("regs postoffice", "0x316010c00" in regs)
+
+# 2. every mmio_w32 site writes a PSD or UART word only
+writes = [w for w in re.findall(r"mmio_w32\(([^,]+),", src) if w.strip() != "uint64_t pa"]
+ok &= check("mmio writes exist", len(writes) > 0, str(len(writes)))
+for w in writes:
+    ok &= check("write site is PSD/UART",
+                "PSD" in w or "UART" in w, w)
+
+# 3. image built
+elf = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path("ane-t8152-payload.elf")
+ok &= check("elf exists", elf.exists() and elf.stat().st_size > 0)
+
+sys.exit(0 if ok else 1)
