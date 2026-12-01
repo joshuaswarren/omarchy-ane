@@ -109,14 +109,15 @@ def main():
         check("build rc", result.returncode, 0)
         data = out.read_bytes()
         magic, version, secs, ios = parse_anep(data)
+        sec = {s[0]: s for s in secs}
         check("magic", magic, 0x50454E41)
         check("version", version, 1)
-        check("nsec ids", [s[0] for s in secs], [2, 3])
-        check("sec2 size", secs[0][2], 0x4000)
-        check("sec3 size", secs[1][2], 0x100)
+        check("nsec ids", [s[0] for s in secs], [1, 2, 3, 4, 5, 7])
+        check("sec2 size", sec[2][2], 0x4000)
+        check("sec3 size", sec[3][2], 0x100)
         check("sec offsets aligned", all(s[3] % 16 == 0 for s in secs), True)
-        check("sec2 payload", data[secs[0][3]:secs[0][3] + 5], b"CONST")
-        check("sec3 payload", data[secs[1][3]:secs[1][3] + 10], b"TASKSTREAM")
+        check("sec2 payload", data[sec[2][3]:sec[2][3] + 5], b"CONST")
+        check("sec3 payload", data[sec[3][3]:sec[3][3] + 10], b"TASKSTREAM")
         check("io recs", [(i[0], i[1], i[2]) for i in ios], [(1, 0, 0x4000), (4, 1, 0x8000)])
         check("io data sizes zero", all(i[4] == 0 for i in ios), True)
 
@@ -145,8 +146,9 @@ def main():
         result = run(hp, mp, ("-o", str(out)))
         check("kern rc", result.returncode, 0)
         magic, version, secs, ios = parse_anep(out.read_bytes())
-        check("sec2 with kern", secs[0][2], 0x4000 + 0x80)
-        check("kern payload", out.read_bytes()[secs[0][3] + 0x4000:secs[0][3] + 0x4007], b"WEIGHTS")
+        sec = {s[0]: s for s in secs}
+        check("sec2 with kern", sec[2][2], 0x4000 + 0x80)
+        check("kern payload", out.read_bytes()[sec[2][3] + 0x4000:sec[2][3] + 0x4007], b"WEIGHTS")
 
         # --print-plan writes nothing and lists the buffers
         result = run(hp, mp, ("--print-plan",))
