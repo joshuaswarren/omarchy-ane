@@ -48,6 +48,9 @@
 #include <linux/platform_device.h>
 #include <linux/sizes.h>
 #include <linux/string.h>
+#if !defined(SIM)
+#include <linux/sysfs.h>
+#endif
 #include <linux/types.h>
 #include <linux/debugfs.h>
 #include <linux/fs.h>
@@ -440,7 +443,8 @@ struct ane_h18 {
 	char res_reply[128];
 	size_t res_reply_len;
 	u8 res_cmd[ANE_H18_PROG_BLOCK];
-	struct drm_device *accel_dev;	/* CONFIG_DRM_ACCEL: the /dev/accel/accelN minor, set while live */
+	struct drm_device *accel_dev;	/* CONFIG_DRM_ACCEL: the /dev/accel/accelN minor, set while live or bound at stage=dt */
+	u64 stats_jobs, stats_busy_ns;	/* ane_stats producer counters: resident calls and their engine-measured ns */
 };
 
 static void ane_h18_result(struct ane_h18 *ane, const char *stg, const char *verdict, const char *reason)
@@ -3292,6 +3296,8 @@ static int ane_h18_res_dbg_init(struct ane_h18 *ane);
 static void ane_h18_res_dbg_exit(struct ane_h18 *ane);
 static int ane_h18_res_teardown_all(struct ane_h18 *ane);
 static void ane_h18_live_shutdown(struct ane_h18 *ane);
+static int ane_h18_accel_register(struct ane_h18 *ane);
+static void ane_h18_accel_unregister(struct ane_h18 *ane);
 
 static int ane_h18_stage_boot(struct ane_h18 *ane)
 {
@@ -3685,9 +3691,19 @@ static int ane_h18_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 	if (!soc_sel->row_complete && stage_idx != ANE_H18_STAGE_DT && stage_idx != ANE_H18_STAGE_READS) {
-		dev_err(&pdev->dev, "ane_h18 %s: row incomplete, refusing %s: only stage=dt and stage=reads are allowed (asc/rvbar/mbox/scratch/mailbox/rvbar_expect/fw_seg need hardware verification; see ane_h18_soc.c)\n",
-			soc_sel->name, stage);
-		return -EINVAL;
+		/* the t8152 ane1 row shares the package conf with ane0 (one modprobe param
+		 * set covers every ane* node), so a stage it cannot run degrades to the dt
+		 * probe and still registers its accel node; every other incomplete row
+		 * keeps the hard refusal - its stage ask is a mistake, not a shared conf */
+		if (soc_sel == &ane_t8152_ane1_soc) {
+			dev_warn(&pdev->dev, "ane_h18 %s: row incomplete, %s is not allowed (asc/rvbar/mbox/scratch/mailbox/rvbar_expect/fw_seg need hardware verification; see ane_h18_soc.c); running the dt stage instead\n",
+				 soc_sel->name, stage);
+			stage_idx = ANE_H18_STAGE_DT;
+		} else {
+			dev_err(&pdev->dev, "ane_h18 %s: row incomplete, refusing %s: only stage=dt and stage=reads are allowed (asc/rvbar/mbox/scratch/mailbox/rvbar_expect/fw_seg need hardware verification; see ane_h18_soc.c)\n",
+				soc_sel->name, stage);
+			return -EINVAL;
+		}
 	}
 	if (stage_idx == ANE_H18_STAGE_READS && !allow_reads) {
 		dev_err(&pdev->dev, "ane_h18 %s: stage=reads needs allow_reads=1 (read-only register probe: IORVBAR, SCRATCH7 candidates, doorbell words; no writes)\n",
@@ -3738,9 +3754,12 @@ static int ane_h18_probe(struct platform_device *pdev)
 			/* the windows were reported above, not checked: the row has no verified
 			 * window map yet, so the checked verdict would be a false PASS */
 			ane_h18_result(ane, stage, "PASS", "dt-windows-reported-unchecked");
-			return 0;
+			return ane_h18_accel_register(ane);
 		}
-		return ane_h18_stage_dt(ane, idx);
+		ret = ane_h18_stage_dt(ane, idx);
+		if (!ret)
+			ret = ane_h18_accel_register(ane);
+		return ret;
 	}
 
 	if (stage_idx == ANE_H18_STAGE_READS) {
@@ -4358,6 +4377,8 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 	}
 	*ns_out = ane->call_t1 ? ane->call_t1 - ane->call_t0 : 0;
 	*digest_out = out_hash;
+	ane->stats_busy_ns += *ns_out;
+	ane->stats_jobs++;
 	return 0;
 }
 
@@ -5090,11 +5111,45 @@ static const struct drm_driver ane_h18_accel_driver = {
 	.desc = "Apple H18 ANE experimental resident-call node",
 };
 
+/* coreglass producer contract (ane/include/ane_stats.h): consumers probe
+ * /sys/class/accel/accelN/device/ane_stats for "key value" integer lines.
+ * The accel node's device link resolves to this platform device, so the file
+ * lands at the contract path. busy_ns is the sum of engine-measured call
+ * spans - right for a serialized engine. */
+#if !defined(SIM)
+static ssize_t ane_stats_show(struct device *dev, struct device_attribute *attr,
+			      char *buf)
+{
+	struct ane_h18 *ane = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "busy_ns %llu\njobs %llu\n",
+			  (unsigned long long)ane->stats_busy_ns,
+			  (unsigned long long)ane->stats_jobs);
+}
+static DEVICE_ATTR_RO(ane_stats);
+
+static void ane_h18_stats_attach(struct ane_h18 *ane)
+{
+	if (device_create_file(ane->dev, &dev_attr_ane_stats))
+		dev_warn(ane->dev, "ane_h18 accel: ane_stats sysfs not registered\n");
+}
+
+static void ane_h18_stats_detach(struct ane_h18 *ane)
+{
+	device_remove_file(ane->dev, &dev_attr_ane_stats);
+}
+#else
+static void ane_h18_stats_attach(struct ane_h18 *ane) { (void)ane; }
+static void ane_h18_stats_detach(struct ane_h18 *ane) { (void)ane; }
+#endif
+
 static int ane_h18_accel_register(struct ane_h18 *ane)
 {
 	struct drm_device *d;
 	int ret;
 
+	if (ane->accel_dev)
+		return 0;
 	d = drm_dev_alloc(&ane_h18_accel_driver, ane->dev);
 	if (IS_ERR(d))
 		return PTR_ERR(d);
@@ -5105,17 +5160,20 @@ static int ane_h18_accel_register(struct ane_h18 *ane)
 		return ret;
 	}
 	ane->accel_dev = d;
+	ane_h18_stats_attach(ane);
 	dev_info(ane->dev, "ane_h18 accel: resident ioctls registered as a /dev/accel/accelN minor\n");
 	return 0;
 }
 
-/* the node is unplugged before unregister so an open fd's ioctls and postclose
- * stop reaching the resident state before the platform device can go away */
+/* the node is unplugged so an open fd's ioctls and postclose stop reaching the
+ * resident state before the platform device can go away; unplug already runs
+ * the client/sysfs unregister, so calling drm_dev_unregister too double-frees
+ * the sysrq client (rmmod NULL deref in drm_client_sysrq_unregister) */
 static void ane_h18_accel_unregister(struct ane_h18 *ane)
 {
 	if (ane->accel_dev) {
+		ane_h18_stats_detach(ane);
 		drm_dev_unplug(ane->accel_dev);
-		drm_dev_unregister(ane->accel_dev);
 		drm_dev_put(ane->accel_dev);
 		ane->accel_dev = NULL;
 	}
@@ -5171,6 +5229,7 @@ static void ane_h18_remove(struct platform_device *pdev)
 	struct ane_h18 *ane = platform_get_drvdata(pdev);
 
 	if (ane) {
+		ane_h18_accel_unregister(ane);
 		if (ane->live) {
 			ane_h18_res_dbg_exit(ane);
 			mutex_lock(&ane->res_lock);

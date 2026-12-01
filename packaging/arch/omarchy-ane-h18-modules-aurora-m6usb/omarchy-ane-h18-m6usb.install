@@ -1,0 +1,16 @@
+_krel=7.1.12-aurora-m6usb-ARCH
+
+post_install() {
+	depmod -a "$_krel"
+	echo "omarchy-ane-h18-modules-aurora-m6usb: updates/ane_h18.ko is used from the next modprobe or boot of $_krel; a loaded module is not replaced."
+	echo "  check: modinfo -n ane_h18   (must name .../updates/ane_h18.ko)"
+	echo "  check: ls /dev/accel/     (accel0 and accel1 after the module binds both engines)"
+}
+
+post_upgrade() {
+	post_install
+}
+
+post_remove() {
+	depmod -a "$_krel"
+}

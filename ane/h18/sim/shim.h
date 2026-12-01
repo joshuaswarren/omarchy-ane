@@ -1015,10 +1015,15 @@ static inline bool drm_dev_enter(struct drm_device *d, int *idx)
 	return d && !d->unplugged;
 }
 static inline void drm_dev_exit(int idx) { (void)idx; }
+/* drm_dev_unplug() unregisters the device and marks it unplugged: drivers
+ * must not call drm_dev_unregister() afterwards (the real unregister is not
+ * idempotent - double calls trip the sysrq client NULL deref) */
 static inline void drm_dev_unplug(struct drm_device *d)
 {
-	if (d)
+	if (d) {
+		drm_dev_unregister(d);
 		d->unplugged = true;
+	}
 }
 static inline int accel_open(struct inode *inode, struct file *file) { (void)inode; (void)file; return 0; }
 static inline int drm_release(struct inode *inode, struct file *file) { (void)inode; (void)file; return 0; }
