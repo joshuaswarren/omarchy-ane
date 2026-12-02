@@ -26,6 +26,7 @@
  * Nothing autoloads: there is no MODULE_DEVICE_TABLE, and probe returns -EPERM unless optin=t8152.
  *   insmod ane_h18.ko optin=t8152 stage=psd
  */
+#include <linux/capability.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/device.h>
@@ -101,7 +102,7 @@ static bool keep_on;
 module_param(keep_on, bool, 0444);
 static bool keep_alive;
 module_param(keep_alive, bool, 0444);
-MODULE_PARM_DESC(keep_alive, "stage=boot with hs_start=1, rtkit_stop=1 or 2, owned_fw=0 and hs_prog=0: keep RTKit and CSNE channels live after probe and expose a root-only debugfs resident session for N resident programs, plus a /dev/accel/accelN node when CONFIG_DRM_ACCEL; shut down cleanly on rmmod. Default off.");
+MODULE_PARM_DESC(keep_alive, "stage=boot with hs_start=1, rtkit_stop=1 or 2 and hs_prog=0 (with owned_fw=0 or owned_fw=1): keep RTKit and CSNE channels live after probe and expose a root-only debugfs resident session for N resident programs, plus a /dev/accel/accelN node when CONFIG_DRM_ACCEL; shut down cleanly on rmmod. Default off.");
 static bool wake_sleeping;
 module_param(wake_sleeping, bool, 0444);
 MODULE_PARM_DESC(wake_sleeping, "stage=boot: a core left in the post-shutdown state (CPU_STATUS bit 2, after an RTKit shutdown) is woken with RTKit IOP power ON after RUN instead of being refused. Default off.");
@@ -221,11 +222,15 @@ MODULE_PARM_DESC(psd_timeout_ms, "Stage=power: per-slot acknowledge wait, ms. De
 
 static bool owned_fw;
 module_param(owned_fw, bool, 0444);
-MODULE_PARM_DESC(owned_fw, "Stage=boot with map_fw=1: stage the exact pinned payload from fw_path into Linux-owned coherent memory and DART-map those pages at the fixed TEXT/DATA IOVAs instead of the iBoot DRAM segments. One attempt per module instance; a short unmap or a post-RUN failure retains the image and the module pin. No program submission. Default off.");
+MODULE_PARM_DESC(owned_fw, "Stage=boot with map_fw=1: stage the exact pinned payload from fw_path (or per-engine default when fw_path=auto) into Linux-owned coherent memory and DART-map those pages at the fixed TEXT/DATA IOVAs instead of the iBoot DRAM segments. Compatible with keep_alive=1 resident sessions; incompatible with one-shot hs_prog=1. Default off.");
 
 static char *fw_path;
 module_param(fw_path, charp, 0444);
-MODULE_PARM_DESC(fw_path, "owned_fw=1: firmware-loader file name without a path holding the exact pinned payload (1572864 bytes, sha256-pinned in ane_h18_fw_pins.h). Required for owned_fw=1; there is no fallback to the iBoot DRAM segments.");
+MODULE_PARM_DESC(fw_path, "owned_fw=1: firmware-loader file name without a path holding the exact pinned payload (1572864 bytes, sha256-pinned in ane_h18_fw_pins.h), or \"auto\" to select each engine's default path under apple/. Required for owned_fw=1; there is no fallback to the iBoot DRAM segments.");
+
+static unsigned int engine_mask = 3;
+module_param(engine_mask, uint, 0444);
+MODULE_PARM_DESC(engine_mask, "T8152 engine bitmask to bind (bit 0 = ANE0, bit 1 = ANE1). Default 3 (both engines).");
 
 static unsigned long long prog_iova_bufs;
 module_param(prog_iova_bufs, ullong, 0444);
@@ -3338,10 +3343,26 @@ static int ane_h18_stage_boot(struct ane_h18 *ane)
 			ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 needs map_fw=1 (the owned pages are DART-mapped at the fixed TEXT/DATA IOVAs)");
 			return -EINVAL;
 		}
-		if (!fw_path || !fw_path[0] || strchr(fw_path, '/') || strstr(fw_path, "..")) {
+		if (!ane_h18_fw_pin_for(s)) {
+			ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 has no pinned firmware record for this engine");
+			return -EINVAL;
+		}
+		if (!fw_path || !fw_path[0]) {
 			ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 needs fw_path, a firmware-loader file name without a path, holding the exact pinned payload");
 			return -EINVAL;
 		}
+		if (strcmp(fw_path, "auto") == 0) {
+			if (!s->default_fw_path || !s->default_fw_path[0]) {
+				ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 fw_path=auto has no default firmware path for this engine");
+				return -EINVAL;
+			}
+		} else if (strchr(fw_path, '/') || strstr(fw_path, "..")) {
+			ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 needs fw_path, a firmware-loader file name without a path, holding the exact pinned payload");
+			return -EINVAL;
+		}
+	} else if (map_fw && (!s->fw_seg[0].pa || !s->fw_seg[1].pa)) {
+		ane_h18_result(ane, "boot", "REFUSED", "map_fw=1 without owned_fw=1 needs static fw_seg addresses; pass owned_fw=1 fw_path=auto");
+		return -EINVAL;
 	}
 	if (psd_state >= ANE_H18_PSD_P6_RAIL || psd_slots < 1 || psd_slots > ANE_H18_NPSD || boot_wait_ms < 10 || boot_wait_ms > 2000) {
 		ane_h18_result(ane, "boot", "REFUSED", "psd_state 0 to 5, psd_slots 1 or 2, boot_wait_ms 10 to 2000");
@@ -3383,8 +3404,8 @@ static int ane_h18_stage_boot(struct ane_h18 *ane)
 		ane_h18_result(ane, "boot", "REFUSED", "prog_kern_slot=1 needs hs_prog=1 and prog_iova_kern");
 		return -EINVAL;
 	}
-	if (keep_alive && (!hs_start || !rtkit_stop || owned_fw || hs_prog)) {
-		ane_h18_result(ane, "boot", "REFUSED", "keep_alive=1 needs hs_start=1, rtkit_stop=1 or 2, owned_fw=0 and hs_prog=0");
+	if (keep_alive && (!hs_start || !rtkit_stop || hs_prog)) {
+		ane_h18_result(ane, "boot", "REFUSED", "keep_alive=1 needs hs_start=1, rtkit_stop=1 or 2, and hs_prog=0");
 		return -EINVAL;
 	}
 	if (hs_prog) {
@@ -3689,8 +3710,20 @@ static int ane_h18_probe(struct platform_device *pdev)
 			ane_t8152_soc.name, ane_t8132_soc.name);
 		return -EPERM;
 	}
+	if (soc_sel == &ane_t8152_soc || soc_sel == &ane_t8152_ane1_soc) {
+		if (engine_mask & ~0x3u) {
+			dev_err(&pdev->dev, "ane_h18 %s: engine_mask=%#x has invalid bits (valid: 0..3)\n",
+				soc_sel->name, engine_mask);
+			return -EINVAL;
+		}
+		if (!(engine_mask & BIT(soc_sel->engine_idx))) {
+			dev_info(&pdev->dev, "ane_h18 %s: skipped by engine_mask=%#x\n",
+				 soc_sel->name, engine_mask);
+			return -ENODEV;
+		}
+	}
 	if (soc_sel == &ane_t8152_ane1_soc)
-		dev_info(&pdev->dev, "ane_h18 t8152: this node is engine ANE1 (asc %#llx); its row is incomplete, only stage=dt is allowed\n",
+		dev_info(&pdev->dev, "ane_h18 t8152: this node is engine ANE1 (asc %#llx)\n",
 			 (unsigned long long)ane_t8152_ane1_soc.asc_pa);
 	ret = ane_h18_stage_idx(stage, &stage_idx);
 	if (ret) {
@@ -3713,19 +3746,18 @@ static int ane_h18_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 	if (!soc_sel->row_complete && stage_idx != ANE_H18_STAGE_DT && stage_idx != ANE_H18_STAGE_READS) {
-		/* the t8152 ane1 row shares the package conf with ane0 (one modprobe param
-		 * set covers every ane* node), so a stage it cannot run degrades to the dt
-		 * probe and still registers its accel node; every other incomplete row
-		 * keeps the hard refusal - its stage ask is a mistake, not a shared conf */
-		if (soc_sel == &ane_t8152_ane1_soc) {
-			dev_warn(&pdev->dev, "ane_h18 %s: row incomplete, %s is not allowed (asc/rvbar/mbox/scratch/mailbox/rvbar_expect/fw_seg need hardware verification; see ane_h18_soc.c); running the dt stage instead\n",
-				 soc_sel->name, stage);
-			stage_idx = ANE_H18_STAGE_DT;
-		} else {
-			dev_err(&pdev->dev, "ane_h18 %s: row incomplete, refusing %s: only stage=dt and stage=reads are allowed (asc/rvbar/mbox/scratch/mailbox/rvbar_expect/fw_seg need hardware verification; see ane_h18_soc.c)\n",
-				soc_sel->name, stage);
-			return -EINVAL;
-		}
+		dev_err(&pdev->dev, "ane_h18 %s: row incomplete, refusing %s: only stage=dt and stage=reads are allowed (asc/rvbar/mbox/scratch/mailbox/rvbar_expect/fw_seg need hardware verification; see ane_h18_soc.c)\n",
+			soc_sel->name, stage);
+		return -EINVAL;
+	}
+	if (soc_sel == &ane_t8152_ane1_soc && stage_idx == ANE_H18_STAGE_BOOT &&
+	    !owned_fw && (!soc_sel->fw_seg[0].pa || !soc_sel->fw_seg[1].pa)) {
+		/* Shared package confs that load stage=boot with owned_fw=0 target ANE0's
+		 * static iBoot segments; degrade ANE1 to the dt probe so its accel node
+		 * still registers unless owned_fw=1 is passed. */
+		dev_warn(&pdev->dev, "ane_h18 %s: owned_fw=0 and no static iBoot fw_seg for ANE1; pass owned_fw=1 fw_path=auto to boot ANE1; running the dt stage instead\n",
+			 soc_sel->name);
+		stage_idx = ANE_H18_STAGE_DT;
 	}
 	if (stage_idx == ANE_H18_STAGE_READS && !allow_reads) {
 		dev_err(&pdev->dev, "ane_h18 %s: stage=reads needs allow_reads=1 (read-only register probe: IORVBAR, SCRATCH7 candidates, doorbell words; no writes)\n",
@@ -4084,14 +4116,14 @@ static bool ane_h18_res_valid_name(const char *s)
 	return true;
 }
 
-static int ane_h18_res_retain_one(struct ane_h18 *ane, const char *fw_name,
+static int ane_h18_res_retain_buf(struct ane_h18 *ane, const char *tag,
+				  const u8 *data, size_t size,
 				  const struct ane_h18_res_opts *opts, u64 *handle_out)
 {
 	struct ane_h18_iova_range ranges[ANE_H18_SLOT_MAX_RANGES];
 	struct ane_h18_iova_range leaked[ANE_H18_SLOT_MAX_RANGES];
 	struct ane_h18_pdesc pd;
 	struct ane_h18_res_slot *slot;
-	const struct firmware *blob = NULL;
 	const char *why = "";
 	u8 *cmd = ane->res_cmd, *blk;
 	unsigned int idx = 0, nranges = 0, nleaked = 0, i;
@@ -4101,29 +4133,20 @@ static int ane_h18_res_retain_one(struct ane_h18 *ane, const char *fw_name,
 
 	if (!ane->live || ane->live_broken)
 		return -ESHUTDOWN;
-	if (!ane_h18_res_valid_name(fw_name))
-		return -EINVAL;
 	slot = ane_h18_res_alloc_slot(&ane->res_tab, &idx);
 	if (!slot)
 		return -ENOSPC;
-	ret = request_firmware(&blob, fw_name, ane->dev);
-	if (ret)
-		return -ENOENT;
-	ret = ane_h18_prog_parse(blob->data, blob->size, &pd, &why);
+	ret = ane_h18_prog_parse(data, size, &pd, &why);
 	if (ret) {
-		dev_err(ane->dev, "ane_h18 resident retain %s: %s\n", fw_name, why);
-		release_firmware(blob);
+		dev_err(ane->dev, "ane_h18 resident retain %s: %s\n", tag, why);
 		return -EINVAL;
 	}
 	ret = ane_h18_res_plan_ranges(&pd, opts, ranges, &nranges);
-	if (ret) {
-		release_firmware(blob);
+	if (ret)
 		return ret;
-	}
 	ret = ane_h18_res_check_overlap(&ane->res_tab, ranges, nranges);
 	if (ret) {
-		dev_err(ane->dev, "ane_h18 resident retain %s: fixed IOVA overlaps a LIVE or HELD slot\n", fw_name);
-		release_firmware(blob);
+		dev_err(ane->dev, "ane_h18 resident retain %s: fixed IOVA overlaps a LIVE or HELD slot\n", tag);
 		return ret;
 	}
 
@@ -4144,18 +4167,18 @@ static int ane_h18_res_retain_one(struct ane_h18 *ane, const char *fw_name,
 					  ALIGN(pd.sec[i].size, opts->iova_text && pd.sec[i].id == 3 ? 0x8000 : SZ_16K),
 					  nm, opts->iova_text && pd.sec[i].id == 3 ? opts->iova_text : 0);
 		if (ret)
-			goto err_free_blob;
-		memcpy(slot->pg_sec[i].va, blob->data + pd.sec[i].off, pd.sec[i].size);
+			goto err_unwind_surfaces;
+		memcpy(slot->pg_sec[i].va, data + pd.sec[i].off, pd.sec[i].size);
 	}
 	if (opts->text_const)
-		memcpy((u8 *)slot->pg_sec[s3].va + opts->text_const, blob->data + pd.sec[s2].off, 0x4000);
+		memcpy((u8 *)slot->pg_sec[s3].va + opts->text_const, data + pd.sec[s2].off, 0x4000);
 	if (opts->iova_kern) {
 		u64 ksz = pd.sec[s2].size - 0x4000;
 
 		ret = ane_h18_hs_alloc_at(ane, &slot->pg_kern, ALIGN(ksz, SZ_16K), "RES kern", opts->iova_kern);
 		if (ret)
-			goto err_free_blob;
-		memcpy(slot->pg_kern.va, blob->data + pd.sec[s2].off + 0x4000, ksz);
+			goto err_unwind_surfaces;
+		memcpy(slot->pg_kern.va, data + pd.sec[s2].off + 0x4000, ksz);
 	}
 	for (i = 0; i < pd.nio; i++) {
 		char nm[24];
@@ -4164,17 +4187,15 @@ static int ane_h18_res_retain_one(struct ane_h18 *ane, const char *fw_name,
 		ret = ane_h18_hs_alloc_at(ane, &slot->pg_io[i], ALIGN(pd.io[i].size, SZ_16K), nm,
 					  ane_h18_res_io_at(&pd, opts->iova_bufs, i));
 		if (ret)
-			goto err_free_blob;
+			goto err_unwind_surfaces;
 		if (pd.io[i].dsize)
-			memcpy(slot->pg_io[i].va, blob->data + pd.io[i].doff, pd.io[i].dsize);
+			memcpy(slot->pg_io[i].va, data + pd.io[i].doff, pd.io[i].dsize);
 		ane_h18_hs_buf_sync_dev(ane, &slot->pg_io[i]);
 	}
 	for (i = 0; i < pd.nsec; i++)
 		ane_h18_hs_buf_sync_dev(ane, &slot->pg_sec[i]);
 	if (opts->iova_kern)
 		ane_h18_hs_buf_sync_dev(ane, &slot->pg_kern);
-	release_firmware(blob);
-	blob = NULL;
 	wmb();
 
 	/* LOAD_PROGRAM (0x200) */
@@ -4204,7 +4225,7 @@ static int ane_h18_res_retain_one(struct ane_h18 *ane, const char *fw_name,
 	}
 	memcpy(&prog, (u8 *)ane->hs_cmd.va + 0x1b8, 4);
 	if (prog == ANE_H18_RES_NOID || ane_h18_res_has_prog_id(&ane->res_tab, prog)) {
-		dev_err(ane->dev, "ane_h18 resident retain %s: invalid or duplicate prog_id %#x; quarantining engine\n", fw_name, prog);
+		dev_err(ane->dev, "ane_h18 resident retain %s: invalid or duplicate prog_id %#x; quarantining engine\n", tag, prog);
 		ane_h18_res_mark_held(slot, ranges, nranges);
 		ane_h18_pin_module(ane);
 		ane->live_broken = true;
@@ -4244,18 +4265,36 @@ static int ane_h18_res_retain_one(struct ane_h18 *ane, const char *fw_name,
 
 	*handle_out = ane_h18_res_activate(&ane->res_tab, idx, prog, proc, ranges, nranges);
 	dev_info(ane->dev, "ane_h18 resident retain %s -> handle=%016llx slot=%u prog=%#x proc=%#x\n",
-		 fw_name, *handle_out, idx, prog, proc);
+		 tag, *handle_out, idx, prog, proc);
 	return 0;
 
-err_free_blob:
-	if (blob)
-		release_firmware(blob);
 err_unwind_surfaces:
 	if (!ane_h18_res_free_slot_surfaces(ane, slot, leaked, &nleaked))
 		ane_h18_res_mark_held(slot, leaked, nleaked);
 	else
 		ane_h18_res_mark_free(slot);
 	return ret == -EREMOTEIO ? -EIO : ret;
+}
+
+static int ane_h18_res_retain_one(struct ane_h18 *ane, const char *fw_name,
+				  const struct ane_h18_res_opts *opts, u64 *handle_out)
+{
+	const struct firmware *blob = NULL;
+	unsigned int idx = 0;
+	int ret;
+
+	if (!ane->live || ane->live_broken)
+		return -ESHUTDOWN;
+	if (!ane_h18_res_valid_name(fw_name))
+		return -EINVAL;
+	if (!ane_h18_res_alloc_slot(&ane->res_tab, &idx))
+		return -ENOSPC;
+	ret = request_firmware(&blob, fw_name, ane->dev);
+	if (ret)
+		return -ENOENT;
+	ret = ane_h18_res_retain_buf(ane, fw_name, blob->data, blob->size, opts, handle_out);
+	release_firmware(blob);
+	return ret;
 }
 
 struct ane_h18_res_io_req {
@@ -4541,8 +4580,12 @@ static void ane_h18_live_shutdown(struct ane_h18 *ane)
 	ane->fw_started = false;
 	if (!ane->map_retained) {
 		ane_h18_hs_free(ane);
-		if (!ane_h18_res_count_state(&ane->res_tab, ANE_H18_SLOT_HELD))
-			ane_h18_unmap_firmware(ane, ARRAY_SIZE(s->fw_seg));
+		if (!ane_h18_res_count_state(&ane->res_tab, ANE_H18_SLOT_HELD)) {
+			if (owned_fw)
+				ane_h18_unmap_owned_firmware(ane);
+			else
+				ane_h18_unmap_firmware(ane, ARRAY_SIZE(s->fw_seg));
+		}
 	}
 	if (!keep_on)
 		ane_h18_psd_off(ane);
@@ -5044,6 +5087,59 @@ out:
 	return ret;
 }
 
+static int ane_h18_accel_retain_mem(struct drm_device *drm, void *data,
+				    struct drm_file *file)
+{
+	struct ane_h18 *ane;
+	struct ane_h18_res_retain_mem_req *req = data;
+	struct ane_h18_res_opts opts;
+	u8 *buf = NULL;
+	u64 handle = 0;
+	int ret, idx;
+
+	(void)file;
+	/* The blob's task descriptors choose the engine's DMA addresses in the DART
+	 * domain every slot, hs surface and the owned firmware share, so a caller-built
+	 * program needs the trust of the root-owned /lib/firmware path. */
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!drm_dev_enter(drm, &idx))
+		return -ENODEV;
+	ane = drm->dev_private;
+	if (req->version != ANE_H18_RES_ABI_VERSION || req->flags ||
+	    req->reserved[0] || req->reserved[1] || req->kern_slot > 1 ||
+	    !req->prog_ptr || !req->prog_size ||
+	    req->prog_size > ANE_H18_RES_MAX_PROG_BLOB) {
+		ret = -EINVAL;
+		goto out;
+	}
+	buf = kvmalloc(req->prog_size, GFP_KERNEL | __GFP_NOWARN);
+	if (!buf) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	if (copy_from_user(buf, u64_to_user_ptr(req->prog_ptr), req->prog_size)) {
+		ret = -EFAULT;
+		goto free_buf;
+	}
+	memset(&opts, 0, sizeof(opts));
+	opts.iova_bufs = req->iova_bufs;
+	opts.iova_text = req->iova_text;
+	opts.iova_kern = req->iova_kern;
+	opts.text_const = req->text_const;
+	opts.kern_slot = req->kern_slot != 0;
+	mutex_lock(&ane->res_lock);
+	ret = ane_h18_res_retain_buf(ane, "<mem>", buf, req->prog_size, &opts, &handle);
+	mutex_unlock(&ane->res_lock);
+	if (!ret)
+		req->handle = handle;
+free_buf:
+	kvfree(buf);
+out:
+	drm_dev_exit(idx);
+	return ret;
+}
+
 static int ane_h18_accel_call_one(struct drm_device *drm, void *data,
 				  struct drm_file *file)
 {
@@ -5113,6 +5209,7 @@ static const struct drm_ioctl_desc ane_h18_accel_ioctls[] = {
 	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_RETAIN, ane_h18_accel_retain, DRM_RENDER_ALLOW),
 	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_CALL_ONE, ane_h18_accel_call_one, DRM_RENDER_ALLOW),
 	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_FREE, ane_h18_accel_free, DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_RETAIN_MEM, ane_h18_accel_retain_mem, 0),
 };
 
 static const struct file_operations ane_h18_accel_fops = {

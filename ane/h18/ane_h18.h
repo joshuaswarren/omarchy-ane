@@ -202,8 +202,10 @@ struct ane_h18_fw_seg {
 
 struct ane_h18_soc {
 	const char *name;
+	u8 engine_idx;		/* 0 = ANE0, 1 = ANE1 */
 	u32 ane_type;
 	bool row_complete;	/* false: windows not yet mapped from the SoC ADT/kext; probe refuses every stage but dt, and reads is the one MMIO stage it allows */
+	const char *default_fw_path;	/* default firmware path used when owned_fw=1 and fw_path=auto */
 	u64 asc_pa;
 	u32 asc_size;
 	u64 rvbar_pa;

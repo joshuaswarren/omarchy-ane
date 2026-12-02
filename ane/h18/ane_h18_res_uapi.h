@@ -134,11 +134,34 @@ struct ane_h18_res_one_req {
 	__u64 reserved;
 };
 
+/*
+ * IOCTL 5: retain an ANEP program directly from a userspace memory buffer
+ * without staging a file under /lib/firmware. The program's task descriptors
+ * choose engine DMA addresses, so the caller needs CAP_SYS_ADMIN (-EPERM
+ * otherwise), the same trust as the root-owned firmware path of IOCTL 2.
+ */
+#define ANE_H18_RES_MAX_PROG_BLOB	(64U * 1024U * 1024U)
+
+struct ane_h18_res_retain_mem_req {
+	__u32 version;
+	__u32 flags;
+	__u64 iova_bufs;
+	__u64 iova_text;
+	__u64 iova_kern;
+	__u64 handle;		/* out: 64-bit resident handle */
+	__u32 text_const;
+	__u32 kern_slot;
+	__u64 prog_ptr;		/* in: userspace pointer to ANEP blob */
+	__u64 prog_size;	/* in: ANEP blob byte length */
+	__u64 reserved[2];
+};
+
 #define DRM_ANE_H18_ACCEL_CALL_IO	0x00
 #define DRM_ANE_H18_ACCEL_CALL_MULTI_IO	0x01
 #define DRM_ANE_H18_ACCEL_RETAIN	0x02
 #define DRM_ANE_H18_ACCEL_CALL_ONE	0x03
 #define DRM_ANE_H18_ACCEL_FREE		0x04
+#define DRM_ANE_H18_ACCEL_RETAIN_MEM	0x05
 
 #define DRM_IOCTL_ANE_H18_ACCEL_CALL_IO \
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_CALL_IO, struct ane_h18_res_call_io)
@@ -150,5 +173,7 @@ struct ane_h18_res_one_req {
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_CALL_ONE, struct ane_h18_res_one_req)
 #define DRM_IOCTL_ANE_H18_ACCEL_FREE \
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_FREE, struct ane_h18_res_one_req)
+#define DRM_IOCTL_ANE_H18_ACCEL_RETAIN_MEM \
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_RETAIN_MEM, struct ane_h18_res_retain_mem_req)
 
 #endif /* _ANE_H18_RES_UAPI_H */

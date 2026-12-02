@@ -20,6 +20,8 @@ u32 sim_psd_state[SIM_NPSD];
 u32 sim_psd_valid[SIM_NPSD];
 u32 sim_psd_initial_valid[SIM_NPSD];
 u64 sim_asc_pa = 0x419600000ULL, sim_rvbar_pa = 0x419050000ULL, sim_mbox_pa = 0x316000000ULL;
+u64 sim_dart_pa = 0x419800000ULL, sim_scratch_pa = 0x4198a0000ULL;
+u64 sim_db_pa = 0x4198a4000ULL, sim_pend_pa = 0x4198ac000ULL, sim_ack_pa = 0x4198b0000ULL;
 u32 sim_asc_size = 0x74000, sim_rvbar_size = 0x4000, sim_mbox_size = 0x1c000;
 unsigned long sim_jiffies;
 u32 sim_cpu_status = 0xa, sim_cpu_ctrl, sim_run_status = 0x9;
@@ -78,7 +80,7 @@ int sim_n_iomaps;
 unsigned long sim_op_seq, sim_last_dmafree_seq;
 u64 sim_unmap_short_iova;
 static u8 sim_owned_fw[1572864];	/* the owned_fw trial payload: zeroed, matching the zeroed sim pin (sha256 stub returns zeros) */
-int sim_start_chan = -1, sim_start_msgs, sim_start_hello;
+int sim_start_chan = -1, sim_alias_ch = 536, sim_start_msgs, sim_start_hello;
 u32 sim_po_out_off, sim_alias_credits = 1, sim_hello_min = 11, sim_hello_max = 12, sim_hello_ep, sim_hello_type = 1;
 
 #define ane_t8152_soc sim_soc_t8152_orig	/* the const row keeps its data; the probe sees the writable copy below */
@@ -132,6 +134,7 @@ static u32 sim_res_dup_prog;				/* nonzero: force next LOAD_PROGRAM to return th
 static int sim_res_malformed_create;			/* nonzero: next CREATE_PROCESS leaves proc_id at 0xffffffff */
 int sim_cfu_fail_at, sim_cfu_calls;
 int sim_ctu_fail_at, sim_ctu_calls;
+int sim_capable = 1;	/* capable(CAP_SYS_ADMIN) answer: 0 models an unprivileged render-group caller */
 unsigned long sim_cfu_partial, sim_ctu_partial;
 int sim_kvmalloc_fail_at, sim_kvmalloc_calls, sim_kv_live;
 static int sim_res_io_echo;				/* nonzero: firmware echoes 512B id5^0x5a into id4 + checks zero pre-state */
@@ -428,7 +431,7 @@ static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 		struct sim_fw_prog *fp = sim_fw_find(prog);
 		u32 cnt, prio;
 		u64 *ring = (u64 *)((u8 *)sim_dma[sim_ipc_i].va + 0xb000);
-		u8 *pool = sim_dma[0].va;
+		u8 *pool = sim_dma[sim_ipc_i - 1].va;
 		unsigned int si;
 
 		sim_pmc_call_floor = sim_pmc_agent1_floor;
@@ -547,7 +550,7 @@ static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 				sim_pub_wait = 5;
 				continue;
 			}
-			ring[sl * 8] = sim_dma[0].iova + 0x1000 + sl * 0x40;
+			ring[sl * 8] = sim_dma[sim_ipc_i - 1].iova + 0x1000 + sl * 0x40;
 			sim_t2h_posted++;
 		}
 		return 0;
@@ -930,6 +933,18 @@ static void reset_all(void)
 	pmc_hold_ms = 100;
 	quiet_calls = true;
 	pmc_bypass = false;
+	engine_mask = 3;
+	sim_asc_pa = 0x419600000ULL;
+	sim_rvbar_pa = 0x419050000ULL;
+	sim_mbox_pa = 0x316000000ULL;
+	sim_dart_pa = 0x419800000ULL;
+	sim_scratch_pa = 0x4198a0000ULL;
+	sim_db_pa = 0x4198a4000ULL;
+	sim_pend_pa = 0x4198ac000ULL;
+	sim_ack_pa = 0x4198b0000ULL;
+	sim_psd_slot[0] = 30;
+	sim_psd_slot[1] = 31;
+	sim_alias_ch = 536;
 	sim_pmc_agent1_floor = 0;
 	memset(sim_pmc_rail_en, 0, sizeof(sim_pmc_rail_en));
 	sim_pmc_floor_writes = sim_pmc_rail_writes = sim_pmc_disp_writes = 0;
@@ -955,6 +970,7 @@ static void reset_all(void)
 	sim_cfu_fail_at = sim_cfu_calls = 0;
 	sim_ctu_fail_at = sim_ctu_calls = 0;
 	sim_cfu_partial = sim_ctu_partial = 0;
+	sim_capable = 1;
 	sim_kvmalloc_fail_at = sim_kvmalloc_calls = sim_kv_live = 0;
 	sim_res_io_echo = 0;
 	sim_res_io_last_in_sz = 0;
@@ -3017,6 +3033,12 @@ static u8 sim_blob_bad[32];
 
 static int sim_res_fw_hook(const char *name, const u8 **data, size_t *size)
 {
+	if (!strcmp(name, "apple/h18_ane0_fw_kirkland_j8xx.payload.bin") ||
+	    !strcmp(name, "apple/h18_ane1_fw_kirkland_j8xx.payload.bin")) {
+		*data = sim_owned_fw;
+		*size = sizeof(sim_owned_fw);
+		return 0;
+	}
 	if (!strcmp(name, "missing.bin"))
 		return -ENOENT;
 	if (!strcmp(name, "bad.bin")) {
@@ -3105,6 +3127,15 @@ static ssize_t res_cmd(struct file *f, const char *cmd, char *reply, size_t rsz)
 		return r;
 	}
 	return w;
+}
+
+static int res_live_iomaps(void)
+{
+	int i, live = 0;
+
+	for (i = 0; i < sim_n_iomaps; i++)
+		live += sim_iomaps[i].live;
+	return live;
 }
 
 static int res_live_dma(void)
@@ -3379,8 +3410,31 @@ static void pos_residency(void)
 		keep_alive = true;
 		rtkit_stop = 1;
 		ret_ka = probe_now();
-		chk(ret_ka == -EINVAL && result("boot", "REFUSED", "keep_alive=1 needs hs_start=1, rtkit_stop=1 or 2, owned_fw=0 and hs_prog=0") && writes() == 0,
+		chk(ret_ka == -EINVAL && result("boot", "REFUSED", "keep_alive=1 needs hs_start=1, rtkit_stop=1 or 2, and hs_prog=0") && writes() == 0,
 		    "RP7b keep_alive=1 without hs_start=1 is refused before any write");
+
+		/* RP7d: keep_alive=1 + owned_fw=1 + fw_path=auto boots live, executes a resident call, and cleans up on rmmod. */
+		res_boot_live();
+		owned_fw = true;
+		fw_path = "auto";
+		ret_ka = probe_now();
+		if (ret_ka == 0) {
+			char h_ofw[32], rep_ofw[96], cmd_ofw[96];
+
+			res_open(&f);
+			res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h_ofw, sizeof(h_ofw));
+			h_ofw[16] = '\0';
+			snprintf(cmd_ofw, sizeof(cmd_ofw), "call %s\n", h_ofw);
+			r_cp = res_cmd(&f, cmd_ofw, rep_ofw, sizeof(rep_ofw));
+			res_close(&f);
+			ane_h18_remove(&pdev);
+			chk(r_cp > 0 && strstr(rep_ofw, "digest=") &&
+			    log_count("apple/h18_ane0_fw_kirkland_j8xx.payload.bin") >= 1 &&
+			    res_live_dma() == 0 && res_live_iomaps() == 0,
+			    "RP7d keep_alive=1 + owned_fw=1 + fw_path=auto boots live, runs resident call, and unmaps cleanly on rmmod");
+		} else {
+			chk(0, "RP7d keep_alive=1 + owned_fw=1 + fw_path=auto probe failed");
+		}
 	}
 
 	/* RP8: wrong-resident completion event (state=1 + cookie 0xADD0, but +0x10/+0x14 carry B's prog/proc while calling A):
@@ -4082,40 +4136,107 @@ static void pos_pmc(void)
 	}
 }
 
+static void sim_set_ane1_node(void)
+{
+	node.reg_pa[0] = 0x481600000ULL; node.reg_size[0] = 0x74000; node.reg_name[0] = "asc";
+	node.reg_pa[1] = 0x481050000ULL; node.reg_size[1] = 0x4000;  node.reg_name[1] = "rvbar";
+	node.reg_pa[2] = 0x316000000ULL; node.reg_size[2] = 0x1c000; node.reg_name[2] = "mbox";
+	node.reg_pa[3] = 0x303a12000ULL; node.reg_size[3] = 0x100;   node.reg_name[3] = "psd0";
+	node.reg_pa[4] = 0x303a12100ULL; node.reg_size[4] = 0x100;   node.reg_name[4] = "psd1";
+	node.mbox_num = 13;
+	sim_asc_pa = 0x481600000ULL;
+	sim_rvbar_pa = 0x481050000ULL;
+	sim_dart_pa = 0x481800000ULL;
+	sim_scratch_pa = 0x4818a0000ULL;
+	sim_db_pa = 0x4818a4000ULL;
+	sim_pend_pa = 0x4818ac000ULL;
+	sim_ack_pa = 0x4818b0000ULL;
+	sim_psd_slot[0] = 32;
+	sim_psd_slot[1] = 33;
+	sim_alias_ch = 538;
+}
+
 static void pos_engine_sel(void)
 {
-	/* SEL1: optin=t8152 on an ANE1 node binds the named-but-incomplete ane1 row:
-	 * stage=dt runs and reports windows; every other stage clamps to the dt
-	 * probe so the engine still registers its accel node. */
+	/* SEL1: optin=t8152 on an ANE1 node binds the complete ane1 row:
+	 * stage=dt verifies all five ANE1 windows; stage=boot with owned_fw=0
+	 * gracefully degrades to dt (keeping shared package confs working);
+	 * stage=boot with owned_fw=1 fw_path=auto keep_alive=1 boots ANE1 live;
+	 * engine_mask selects engines cleanly. */
 	struct ane_h18 *ane_p;
 	int ret;
 
 	reset_all();
-	node.reg_pa[0] = 0x481600000ULL;
-	node.reg_pa[1] = 0x481050000ULL;
+	sim_set_ane1_node();
 	stage = "dt";
 	ret = probe_now();
 	ane_p = platform_get_drvdata(&pdev);
-	chk(ret == 0 && ane_p && ane_p->soc == &ane_t8152_ane1_soc,
-	    "SEL1a an ANE1 node (asc 0x481600000) binds the t8152-ane1 row");
-	chk(result("dt", "PASS", "dt-windows-reported-unchecked") && log_count("ANE1") >= 1,
-	    "SEL1b the engine select is logged and dt reports unchecked windows");
+	chk(ret == 0 && ane_p && ane_p->soc == &ane_t8152_ane1_soc && ane_p->soc->row_complete,
+	    "SEL1a an ANE1 node (asc 0x481600000) binds the complete t8152-ane1 row");
+	chk(result("dt", "PASS", "dt-windows-match") && log_count("ANE1") >= 1,
+	    "SEL1b the engine select is logged and dt verifies all ANE1 windows");
 
 	reset_all();
-	node.reg_pa[0] = 0x481600000ULL;
-	stage = "psd";
-	ret = probe_now();
-	chk(ret == 0 && sim_n_events == 0 && sim_n_iomap == 0 && sim_accel_regs == 1 &&
-	    result("psd", "PASS", "dt-windows-reported-unchecked"),
-	    "SEL1c stage=psd on ANE1 clamps to the dt probe (unchecked windows, accel node) before any bus access");
-
-	reset_all();
-	node.reg_pa[0] = 0x481600000ULL;
+	sim_set_ane1_node();
 	stage = "boot";
+	owned_fw = false;
 	ret = probe_now();
 	chk(ret == 0 && sim_n_events == 0 && sim_accel_regs == 1 &&
-	    result("boot", "PASS", "dt-windows-reported-unchecked"),
-	    "SEL1d stage=boot on ANE1 clamps to the dt probe (unchecked windows, accel node) before any bus access");
+	    result("dt", "PASS", "dt-windows-match"),
+	    "SEL1c stage=boot with owned_fw=0 on ANE1 degrades to dt (accel node registered) before any bus access");
+
+	/* SEL1d: ANE1 boots live with owned_fw=1 fw_path=auto keep_alive=1, executes a resident call, and cleans up. */
+	{
+		struct file f;
+		char h[32], rep[96], cmd[96];
+		ssize_t rc;
+
+		res_boot_live();
+		sim_set_ane1_node();
+		sim_start_chan = 538;	/* ANE1 alias channel: 0x10000 + 2 * 13 * 0x80 */
+		owned_fw = true;
+		fw_path = "auto";
+		ret = probe_now();
+		ane_p = platform_get_drvdata(&pdev);
+		if (ret == 0 && ane_p && ane_p->live) {
+			res_open(&f);
+			res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h));
+			h[16] = '\0';
+			snprintf(cmd, sizeof(cmd), "call %s\n", h);
+			rc = res_cmd(&f, cmd, rep, sizeof(rep));
+			res_close(&f);
+			ane_h18_remove(&pdev);
+			chk(rc > 0 && strstr(rep, "digest=") &&
+			    log_count("apple/h18_ane1_fw_kirkland_j8xx.payload.bin") >= 1 &&
+			    res_live_dma() == 0 && res_live_iomaps() == 0,
+			    "SEL1d stage=boot owned_fw=1 fw_path=auto keep_alive=1 boots ANE1 live, runs resident call, and cleans up");
+		} else {
+			chk(0, "SEL1d ANE1 owned_fw=1 live boot failed");
+		}
+	}
+
+	/* SEL1e: engine_mask filters ANE0/ANE1 cleanly before any bus access. */
+	reset_all();
+	sim_set_ane1_node();
+	engine_mask = 1;
+	stage = "dt";
+	ret = probe_now();
+	chk(ret == -ENODEV && sim_n_events == 0 && sim_n_iomap == 0,
+	    "SEL1e1 engine_mask=1 skips ANE1 with -ENODEV before any bus access");
+
+	reset_all();
+	engine_mask = 2;
+	stage = "dt";
+	ret = probe_now();
+	chk(ret == -ENODEV && sim_n_events == 0 && sim_n_iomap == 0,
+	    "SEL1e2 engine_mask=2 skips ANE0 with -ENODEV before any bus access");
+
+	reset_all();
+	engine_mask = 7;
+	stage = "dt";
+	ret = probe_now();
+	chk(ret == -EINVAL && sim_n_events == 0 && sim_n_iomap == 0,
+	    "SEL1e3 engine_mask=7 (out-of-range bits) is refused with -EINVAL before any bus access");
 
 	/* SEL2: an ANE0 node still binds the complete row. */
 	reset_all();
@@ -4147,7 +4268,7 @@ static void pos_accel(void)
 		chk(ret == 0 && sim_accel_allocs == 1 && sim_accel_regs == 1 &&
 		    sim_accel_dev.registered && sim_accel_dev.dev_private == ane_p &&
 		    drv && (drv->driver_features & DRIVER_COMPUTE_ACCEL) &&
-		    drv->num_ioctls == 5,
+		    drv->num_ioctls == 6,
 		    "ACCEL1a keep_alive registers a DRIVER_COMPUTE_ACCEL minor bound to the resident ane");
 		o_dbg = res_open(&df);
 		o_acc = drv ? drv->open(&sim_accel_dev, &af) : -1;
@@ -4222,6 +4343,76 @@ static void pos_accel(void)
 		    "ACCEL2d CALL_ONE and FREE refuse an unknown handle");
 		drv->postclose(&sim_accel_dev, &af);
 		ane_h18_remove(&pdev);
+	}
+
+	/* ACCEL3: RETAIN_MEM (ioctl 5) loads an ANEP directly from userspace memory
+	 * without request_firmware(), executes via CALL_ONE, frees via FREE, and
+	 * validates arguments with zero DMA/kvalloc leaks. */
+	{
+		struct drm_file af;
+		struct ane_h18_res_retain_mem_req mreq;
+		struct ane_h18_res_one_req oreq;
+		const struct drm_driver *drv;
+		int ret, fw_before;
+
+		res_boot_live();
+		probe_now();
+		drv = sim_accel_dev.driver;
+		if (!drv || drv->open(&sim_accel_dev, &af)) {
+			chk(0, "ACCEL3 accel session open");
+			return;
+		}
+		fw_before = sim_fw_requests;
+		/* RETAIN_MEM loads caller-chosen program text whose task descriptors steer
+		 * engine DMA in the shared DART domain, so it carries the same trust as the
+		 * root-owned /lib/firmware path: CAP_SYS_ADMIN, and no render-node grant. */
+		memset(&mreq, 0, sizeof(mreq));
+		mreq.version = ANE_H18_RES_ABI_VERSION;
+		mreq.prog_ptr = (u64)(uintptr_t)sim_blob_plain;
+		mreq.prog_size = sim_blob_plain_len;
+		sim_capable = 0;
+		sim_cfu_calls = 0;
+		ret = drv->ioctls[5].func(&sim_accel_dev, &mreq, &af);
+		sim_capable = 1;
+		chk(ret == -EPERM && !mreq.handle && sim_cfu_calls == 0 && sim_kv_live == 0 &&
+		    sim_fw_requests == fw_before && !(drv->ioctls[5].flags & DRM_RENDER_ALLOW),
+		    "ACCEL3h RETAIN_MEM refuses an unprivileged caller with -EPERM before any copy, and is not render-allowed");
+		memset(&mreq, 0, sizeof(mreq));
+		mreq.version = ANE_H18_RES_ABI_VERSION;
+		mreq.prog_ptr = (u64)(uintptr_t)sim_blob_plain;
+		mreq.prog_size = sim_blob_plain_len;
+		ret = drv->ioctls[5].func(&sim_accel_dev, &mreq, &af);
+		chk(ret == 0 && mreq.handle && sim_fw_requests == fw_before && sim_kv_live == 0,
+		    "ACCEL3a RETAIN_MEM retains ANEP directly from userspace with zero firmware lookup or kv leak");
+		memset(&oreq, 0, sizeof(oreq));
+		oreq.version = ANE_H18_RES_ABI_VERSION;
+		oreq.handle = mreq.handle;
+		ret = ret ? ret : drv->ioctls[3].func(&sim_accel_dev, &oreq, &af);
+		chk(ret == 0 && oreq.latency_ns > 0 && oreq.digest,
+		    "ACCEL3b CALL_ONE executes handle retained via RETAIN_MEM");
+		ret = ret ? ret : drv->ioctls[4].func(&sim_accel_dev, &oreq, &af);
+		chk(ret == 0, "ACCEL3c FREE tears down handle retained via RETAIN_MEM");
+
+		/* Validation: zero size, oversize, bad version, EFAULT. */
+		memset(&mreq, 0, sizeof(mreq));
+		mreq.version = ANE_H18_RES_ABI_VERSION;
+		mreq.prog_ptr = (u64)(uintptr_t)sim_blob_plain;
+		mreq.prog_size = 0;
+		chk(drv->ioctls[5].func(&sim_accel_dev, &mreq, &af) == -EINVAL && sim_kv_live == 0,
+		    "ACCEL3d RETAIN_MEM rejects zero prog_size with -EINVAL");
+		mreq.prog_size = ANE_H18_RES_MAX_PROG_BLOB + 1;
+		chk(drv->ioctls[5].func(&sim_accel_dev, &mreq, &af) == -EINVAL && sim_kv_live == 0,
+		    "ACCEL3e RETAIN_MEM rejects oversized prog_size with -EINVAL");
+		mreq.prog_size = sim_blob_plain_len;
+		sim_cfu_fail_at = sim_cfu_calls + 1;
+		chk(drv->ioctls[5].func(&sim_accel_dev, &mreq, &af) == -EFAULT && sim_kv_live == 0,
+		    "ACCEL3f RETAIN_MEM surfaces -EFAULT on copy_from_user failure with zero kv leak");
+		sim_cfu_fail_at = 0;
+
+		drv->postclose(&sim_accel_dev, &af);
+		ane_h18_remove(&pdev);
+		chk(res_live_dma() == 0 && sim_kv_live == 0,
+		    "ACCEL3g remove after RETAIN_MEM leaves zero DMA and kv leaks");
 	}
 }
 

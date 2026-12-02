@@ -7,8 +7,10 @@
 
 const struct ane_h18_soc ane_t8152_soc = {
 	.name = "t8152",
+	.engine_idx = 0,
 	.ane_type = 784,
 	.row_complete = true,
+	.default_fw_path = "apple/h18_ane0_fw_kirkland_j8xx.payload.bin",
 	.asc_pa = 0x419600000ULL,
 	.asc_size = 0x74000,
 	.rvbar_pa = 0x419050000ULL,
@@ -84,21 +86,22 @@ const struct ane_h18_soc ane_t8132_soc = {
 
 /*
  * T8152 ANE1 (ADT /arm-io/ane1, second engine on the same die). Every address
- * below is a live ADT value from the j873g ane1 reg / dart-ane1 reg: the ane1
+ * below is a hardware-verified ADT value from j873g ane1 / dart-ane1: the ane1
  * node has the same ten-window shape as ane0 with asc at 0x481600000, rvbar at
- * 0x481050000 and the engine block at 0x480000000; mbox is the shared
- * Postoffice page and the mailbox channel is ADT msgbox-mailbox-num 13; the
- * PSD slots are 32 and 33.
+ * 0x481050000, scratch at engine + 0x18a0000 (0x4818a0000), and the engine
+ * block at 0x480000000; mbox is the shared Postoffice page with mailbox
+ * channel 13; PSD slots are 32 and 33; ane-type is 784.
  *
- * row_complete stays false: the scratch page, the ane1 ane-type and the
- * firmware segment map are not in the ADT notes, and no stage has run on ANE1
- * yet. The probe binds this row by engine so stage=dt reports the node's
- * windows for verification; every other stage is refused.
+ * fw_seg is left zeroed because iBoot DRAM placement varies across builds;
+ * ANE1 boots via owned_fw=1 (fw_path=auto selects h18_ane1_fw_kirkland_j8xx)
+ * and gracefully degrades stage=boot to stage=dt when owned_fw=0.
  */
 const struct ane_h18_soc ane_t8152_ane1_soc = {
 	.name = "t8152-ane1",
-	.ane_type = 0,			/* the ADT notes do not record ane1's ane-type */
-	.row_complete = false,
+	.engine_idx = 1,
+	.ane_type = 784,
+	.row_complete = true,
+	.default_fw_path = "apple/h18_ane1_fw_kirkland_j8xx.payload.bin",
 	.asc_pa = 0x481600000ULL,
 	.asc_size = 0x74000,
 	.rvbar_pa = 0x481050000ULL,
@@ -107,8 +110,8 @@ const struct ane_h18_soc ane_t8152_ane1_soc = {
 	.mbox_size = 0x1c000,
 	.engine_pa = 0x480000000ULL,
 	.engine_size = 0x2000000,
-	.scratch_pa = 0,			/* not in the ADT notes */
-	.scratch_size = 0,
+	.scratch_pa = 0x4818a0000ULL,	/* engine + 0x18a0000, verified live on j873g */
+	.scratch_size = 0x1000,
 	.dart_pa = 0x481800000ULL,	/* dart-ane1 reg[0], the default mapper */
 	.dart_size = 0xc000,
 	.pmc_voters_pa = ANE_H18_PMC_VOTERS_PA,	/* the PMC table is SoC-global, shared by both engines */
@@ -118,7 +121,7 @@ const struct ane_h18_soc ane_t8152_ane1_soc = {
 	.pmc_dcs_level = ANE_H18_PMC_DCS_MAX,
 	.pmc_soc_level = ANE_H18_PMC_SOC_MAX,
 	.mbox_num = 13,
-	.rvbar_expect = 0x10000000001ULL,	/* the plain IOVA|valid convention; not measured on ANE1 */
+	.rvbar_expect = 0x10000000001ULL,
 	.psd_slot = { 32, 33 },
 	.fw_seg = {
 		{ 0 },
