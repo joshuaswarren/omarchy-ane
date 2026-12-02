@@ -61,6 +61,68 @@
 #define MBI_IPI_PENDING		(ENGINE_PA + 0x18ac000)
 #define MBI_IPI_ACK		(ENGINE_PA + 0x18b0000)
 
+/* ANE DART (ADT /arm-io/dart-ane, dart,gen3 = the T8110 register model):
+ * four TRAD instances 0xc000 each plus the DAPF aperture, in ADT window
+ * order. Instances 0..3 are LLT, BRD, BRD, BWR (t8152-j873-ane-dart.dtsi).
+ * The kernel path shares one table set across all four and arms stream 0
+ * on each (t8152-j873-ane-boot-dart.dts, boot 89dd5a30 evidence).
+ *
+ * Register model: drivers/iommu/apple-dart.c apple_dart_hw_t8110 —
+ * PARAMS3 (pa/va width + version), PARAMS4 (num_sids), TLB_CMD/TLB_START/
+ * TLB_END flush interface, ERROR latch, PROTECT/UNPROTECT/PROTECT_LOCK
+ * for the TTBR_TCR and DAPF-aperture locks, ENABLE_STREAMS bitmask, and
+ * per-stream TCR/TTBR windows. */
+#define DART0_PA		0x419800000ULL
+#define DART_INST_STRIDE	0x20000
+#define DART_INSTANCES		4
+#define DART_DAPF_PA		0x419810000ULL	/* 5th ADT window, "not described" */
+#define DART_WIN_SIZE		0xc000
+
+#define DART_PARAMS3		0x08	/* PA_WIDTH 29:24, VA_WIDTH 21:16,
+					 * VER_MAJ 15:8, VER_MIN 7:0 */
+#define DART_PARAMS4		0x0c	/* NUM_CLIENTS 24:16, NUM_SIDS 8:0 */
+#define DART_PARAMS3_VA(v)	(((v) >> 16) & 0x3f)
+#define DART_PARAMS3_PA(v)	(((v) >> 24) & 0x3f)
+#define DART_PARAMS4_SIDS(v)	((v) & 0x1ff)
+
+#define DART_TLB_CMD		0x80	/* BUSY bit31, OP 10:8, STREAM 7:0 */
+#define DART_TLB_CMD_BUSY	(1U << 31)
+#define DART_TLB_CMD_OP_ALL	0U	/* FLUSH_ALL */
+#define DART_TLB_CMD_OP_SID	1U	/* FLUSH_SID */
+#define DART_TLB_CMD_V2		(1U << 15)
+#define DART_TLB_TIMEOUT_MS	2U	/* upstream FLUSH_BUSY_TIMEOUT */
+#define DART_ERROR		0x100	/* FLAG bit31, STREAM 27:20, CODE 14:0 */
+#define DART_ERROR_FLAG		(1U << 31)
+#define DART_ERROR_MASK		0x104
+#define DART_ERROR_ADDR_LO	0x170
+#define DART_ERROR_ADDR_HI	0x174
+#define DART_PROTECT		0x200	/* bit0 locks TCR/TTBR, bit1 locks
+					 * the DAPF aperture (LOCK_REG_4xx) */
+#define DART_UNPROTECT		0x204	/* write the lock bit to release it */
+#define DART_PROTECT_LOCK	0x208	/* set-once record of each lock bit */
+#define DART_LOCK_TTBR_TCR	(1U << 0)
+#define DART_LOCK_DAPF		(1U << 1)
+#define DART_ENABLE_STREAMS	0xc00	/* one bit per stream */
+#define DART_TCR		0x1000	/* per stream: 0x1000 + sid*4 */
+#define DART_TCR_TRANSLATE	(1U << 0)
+#define DART_TCR_FOUR_LEVEL	(1U << 3)
+#define DART_TTBR		0x1400	/* per stream: 0x1400 + sid*4 */
+#define DART_TTBR_VALID		(1U << 0)
+#define DART_TTBR_ADDR(pa)	((((pa) >> 14) & 0x3fffffffULL) << 2)
+
+/* IOVA window (ADT dart-ane dma-range) and the APPLE_DART2 PTE format
+ * (io-pgtable-dart.c): 16 KiB granule, 2048 64-bit entries per table,
+ * 11 VA bits per level, leaf = VALID | SUBPAGE_END 0xfff | paddr>>4 in
+ * bits 41:14; table descriptors same form without subpage fields. */
+#define DART_VM_BASE		0x10000000000ULL
+#define DART_VM_SIZE		0x30000000000ULL
+#define DART_PGSZ		0x4000
+#define DART_PTES		2048
+#define DART_PTE_VALID		(1ULL << 0)
+#define DART_PTE_SUBPAGE_END	(0xfffULL << 40)
+#define DART_PTE_PADDR(pa)	(((pa) >> 4) & 0x3ffffffc00ULL)
+#define DART_LEVEL_SHIFT(lvl)	((lvl) * 11 + 3)
+
 /* Postoffice mailbox 12 (RTKit channel lives here; rung 4 will use it):
  * second 64 KiB half of ADT reg[2] (0x316000000 + 0x1c000), aperture
  * 0x316010c00, channel 24. RX +0x00, TX +0x10, STATUS +0x20. */

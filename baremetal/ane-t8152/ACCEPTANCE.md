@@ -1,8 +1,7 @@
 # ane-t8152 payload — acceptance
 
-Scope: rungs 0-2 of `docs/baremetal-ane-node-first-step.md` on the M6
-(J873g) ANE0. Rungs 3-6 (DART, HELLO, START, matvec) are not in this
-image.
+Scope: rungs 0-3 of `docs/baremetal-ane-node-first-step.md` on the M6
+(J873g) ANE0. Rungs 4-6 (HELLO, START, matvec) are not in this image.
 
 ## Entry contract
 
@@ -25,11 +24,15 @@ it carries the `0xd00dfeed` magic.
 | rung 0 | print banner; if FDT: walk nodes, dump `ane*` `ane-type`, `reg`, power/psd props | x0 |
 | rung 1 | write PSD REQUEST = 0, poll VALID bit0 then STATUS[2:0]==0, 1000 ms per slot, slots 30 then 31 | `0x303a10000 + (slot<<8)`, REQUEST +0x90, STATUS +0x80, VALID +0xbc, DIAG +0xa0 |
 | rung 2 | read and print | CPU_STATUS `0x419600048`, IORVBAR `0x419050000`, SCRATCH0..7 `0x4198a0024+4i`, DOORBELL `0x4198a4000`, IPI_PENDING `0x4198ac000`, IPI_ACK `0x4198b0000`, POFF_STATUS `0x316010c20` |
+| rung 3 | DART probe: read PARAMS3/PARAMS4/ERROR/PROTECT/PROTECT_LOCK per instance; apply ADT tunables (RMW); clear all TCR/TTBR; ENABLE_STREAMS=`0xffffffff`; ERROR_MASK=0; TTBR0=VALID\|(pa>>14<<2); TCR0=TRANSLATE\|FOUR_LEVEL(4-lvl); TLB flush-all; re-protect; read-back verify. DAPF probe: dart0 UNPROTECT bit1, dump 5 record fields, restore PROTECT. Table build + buffer round-trip in payload RAM. | instances `0x419800000+i*0x20000` +0xc000: TLB_CMD +0x80, ERROR +0x100, ERROR_MASK +0x104, PROTECT +0x200, UNPROTECT +0x204, PROTECT_LOCK +0x208, ENABLE_STREAMS +0xc00, TCR +0x1000+4s, TTBR +0x1400+4s; DAPF window `0x419810000` (read only) |
 
 Writes this image performs: PSD REQUEST (slot 30), PSD REQUEST (slot
-31), uart UTXH if `UART_BASE` != 0. Nothing else. The PSD windows are
-pmgr-side, not engine-side; the posted-write trap does not apply, and
-each write is followed by `dsb sy`.
+31), uart UTXH if `UART_BASE` != 0, and rung 3's DART program — the
+ADT tunable records (RMW on satisfied-mask misses only), TCR/TTBR
+clears, ENABLE_STREAMS, ERROR clear + ERROR_MASK, TTBR0, TCR0,
+TLB_CMD, and the dart0 UNPROTECT/PROTECT lock words. Nothing else —
+the DAPF aperture itself is read-only this rung. Every write is a
+plain non-posted store followed by `dsb sy`.
 
 ## Pass criteria (per the first-step doc)
 
@@ -41,6 +44,15 @@ each write is followed by `dsb sy`.
 - **rung 2 PASS**: all reads return; IORVBAR is expected to read
   `0x10000000001` and CPU_STATUS `0xa` on a cold boot (reported, not
   asserted — a post-shutdown core reads differently).
+- **rung 3 PASS**: all four instances report consistent PARAMS3 ias
+  and arm stream 0 (`TTBR0`/`TCR0` read back what was written —
+  `TCR0=0x9` when ias needs 4 levels), the ERROR latch stays clear or
+  clears on the write-back, and the leaf PTE resolves to the scratch
+  buffer's physical page with its contents verified. The DAPF probe
+  reports lock state and record words without writing the aperture; a
+  set-once PROTECT_LOCK bit1 raises a log line, not a failure.
+  Engine-side DMA is rung 5's proof — this rung proves the
+  translation route is programmed and held.
 - Final line `ANE_T8152_RESULT PASS` (or FAIL) then park.
 - The machine stays VDM-recoverable: no interrupt is unmasked, no
   watchdog touched, no memory outside the payload image and the named
@@ -55,7 +67,7 @@ LDR=/var/tmp/ane-t8152-payload-<sha>.bin LOAD_ADDR=0x830000000 kis-run
 Expected output (KIS path):
 
 ```
-ane-t8152 payload: BMN first step, rungs 0-2
+ane-t8152 payload: BMN first step, rungs 0-3
 log @0x...
 rung0: no FDT in x0 (KIS path) — constants fallback
 rung0: PASS
@@ -68,14 +80,27 @@ rung2: CPU_STATUS  0x000000000000000a
 rung2: IORVBAR     0x0000010000000001
   ...
 rung2: PASS
+rung3: inst 0 va 0x2a pa 0x24 ver 0x200 sids 0x10
+  ...(inst 1..3 identical)...
+rung3: program inst 0
+  PROTECT 0x...
+  en_streams 0xffffffff
+  TTBR0 0x...
+  TCR0 0x9
+  ...(inst 1..3 identical)...
+rung3: dapf PROTECT 0x...
+  dapf rec 0..4 field dumps
+rung3: leaf pte 0x...
+rung3: buffer round-trip ok, word0 0x...
+rung3: PASS
 ANE_T8152_RESULT PASS
 ```
 
 ## Host checks (done now, no Mac)
 
-`make check`: 17 PASS — the five MMIO bases equal the checked-in
-`ane_t8152_soc` row, all T8152 offsets present in regs.h, every
-`mmio_w32` call-site writes a PSD or UART word, image links.
+`make check`: 31 PASS — the five MMIO bases equal the checked-in
+`ane_t8152_soc` row, all T8152 offsets present in regs.h, and every
+`mmio_w32` call-site names a PSD, UART or DART target, image links.
 
 ## Known gaps before the on-device run
 
@@ -87,3 +112,16 @@ ANE_T8152_RESULT PASS
   payload requests both per the first-step doc's wording; if slot 31's
   acknowledge times out the engine-side reads still run only when both
   slots ack — reconsider to 30-only on the first failure readout.
+- The dtsi's own caution stands: the same `0x20c` tunable applied live
+  to a T8110 DART broke translation on M2 (receipts/2026-10-01). The
+  payload logs every tunable record it changes so a failure readout
+  names the record.
+- DAPF record format on T8152 is unconfirmed — the T6021 m1n1 order is
+  the only one on file — so rung 3 programs no records. If the engine
+  faults its first DMA with only stream 0 armed (the boot-dart profile
+  already proved it can), the aperture record set is the first thing
+  to revisit, and rung 0's `dapf-instance-*` capture says whether the
+  ADT even carries them.
+- If any instance reads back a PARAMS3 that isn't T8110-shaped, the
+  rung halts before touching a bank — the register model would need a
+  re-derivation, not a retry.

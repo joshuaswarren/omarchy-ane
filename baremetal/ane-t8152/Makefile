@@ -1,4 +1,4 @@
-# ane-t8152 payload: BMN first step rungs 0-2 for the M6 ANE0.
+# ane-t8152 payload: BMN first step rungs 0-3 for the M6 ANE0.
 # Builds a flat binary for the KIS chainload / aura stage-2 kernel record.
 
 CROSS   ?= aarch64-linux-gnu-
