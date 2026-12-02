@@ -167,6 +167,21 @@ disabled. The ANE node lacks the pmgr window, `apple,ane-type` and the
 full power-domains list this module needs. See "Run-time overlay
 (T6040)" below; no boot overlay is needed there.
 
+Newer aurora kernels change that for T6040. On linux-aurora
+7.3.0.aurora5 (J614s, 2026-12-03) the device tree enables
+`/ane@484000000` (`apple,t6041-ane`, `apple,firmware-preloaded`) with
+seven `reg` windows, three DART streams and six power domains. The
+in-tree `ane_t6021` binds it and accepts the preloaded firmware. The
+accel node reports ABI 3 and chip family 16. On that run no job
+executed: the H15 add fixture was refused at load (`ENOEXEC`,
+`jobs 0`). Six vane `h16` programs did run through the in-tree driver
+on a J614s with Fedora Aurora kernel 7.3.0-47.2
+([aurora-silicon/vane#27](https://github.com/aurora-silicon/vane/issues/27)).
+
+The run-time overlay and the `insmod ane_h16.ko` steps below apply only
+to a kernel where no in-tree driver has claimed the ANE node. When
+`ane_t6021` is bound to it, do not load this module.
+
 ## Firmware file
 
 The module requests `apple/ane/h16_ane_fw_leto_j7x.macho` (T8132) or
@@ -194,6 +209,10 @@ dmesg lines back.
 3. Remove the opt-in key and reboot before any other experiment.
 
 ## Run-time overlay (T6040)
+
+Only for a kernel whose device tree leaves the T6040 ANE node disabled
+and unclaimed. Where the in-tree `ane_t6021` is bound to it (as on linux-aurora
+7.3.0.aurora5), skip this section.
 
 `apply_overlay=1` (T6040 only, off by default) changes the live device
 tree with one change set, so no reboot and no boot overlay is needed:
