@@ -1,0 +1,23 @@
+[omarchy-ane] sealed island-attn-a-kt/manifest.json bytes=6641 sha256=e398bb44c65171239f867487419b35a7e8d9fd2a8e2255f3e045a5029101c49f seals=0x0
+[omarchy-ane] sealed island-attn-a-kt/program-0.anec bytes=182400 sha256=cf0ecac223e6fc8e4ee49d31544ed878d12c7466ccd715cdf4b89eb30b92db45 seals=0x0
+[omarchy-ane] sealed island-attn-a-kt/program-1.anec bytes=182400 sha256=b801f6212f65da3f5ffdab3d6e21cd49e5ae0c16b709ff945de9aaee93fcb629 seals=0x0
+[omarchy-ane] timing bundle island-attn-a-kt load 0.7 ms
+[omarchy-ane] sealed island-pv/manifest.json bytes=3767 sha256=39a3caaccc5f26a3f403407082d04f78fd10ef361ba96363d01e7bba438a7a29 seals=0x0
+[omarchy-ane] sealed island-pv/program-0.anec bytes=182400 sha256=3ae36f21cc4d3800c160e8952cfe118b8bcb4573543234c3e0fa3356a8761b5b seals=0x0
+[omarchy-ane] timing bundle island-pv load 0.3 ms
+[omarchy-ane] sealed island-select-8head/manifest.json bytes=4531 sha256=121f100085927c8f7b8eb1ecfab37cca22b5461c59327c3f5c2eb1c106ebced8 seals=0x0
+[omarchy-ane] sealed island-select-8head/program-0.anec bytes=9216 sha256=0879c6277cf3d89888735ea69ef96d29fb492d43eacfe42a0f154f8f0f91c8eb seals=0x0
+[omarchy-ane] timing bundle island-select-8head load 0.2 ms
+[omarchy-ane] sealed parakeet-encoder-whole/manifest.json bytes=3498 sha256=08769793f8ee3299381f499bf90537d620e23635000a6dbc54b9b5c6a55a54ab seals=0x0
+[omarchy-ane] sealed parakeet-encoder-whole/program-0.anec bytes=458018816 sha256=13c744231524d440b0a774155343df9ade0bbcbc37edc4b1ccf9698e580d5453 seals=0x0
+[omarchy-ane] timing bundle parakeet-encoder-whole load 114.5 ms
+[omarchy-ane] sealed libane/libane-strict.so bytes=75416 sha256=afaf5c88ef9dea9fb1519d4e684d82f6586c6146d21f2aa7c4b78fd18629c77e seals=0xf
+[omarchy-ane] timing libane seal 0.9 ms
+[omarchy-ane] child device factory 0.1 ms
+[omarchy-ane] child load program 0 (6) 1.0 ms
+[omarchy-ane] child load program 1 (7) 0.4 ms
+[omarchy-ane] child load program 2 (9) 0.5 ms
+[omarchy-ane] child load program 3 (11) 1.0 ms
+[omarchy-ane] child load program 4 (13) 67.1 ms
+[omarchy-ane] child loaded 5 programs
+[omarchy-ane] parent open handshake 70.0 ms (fork to loaded)

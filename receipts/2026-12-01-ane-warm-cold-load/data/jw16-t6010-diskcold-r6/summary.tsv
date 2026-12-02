@@ -1,0 +1,15 @@
+stage	n	median	min	max
+open_ms	1	205.709	205.709	205.709
+release_ms	1	9.573	9.573	9.573
+seal:island-attn-a-kt	1	5.200	5.200	5.200
+seal:island-pv	1	1.000	1.000	1.000
+seal:island-select-8head	1	0.900	0.900	0.900
+seal:parakeet-encoder-whole	1	114.500	114.500	114.500
+seal:libane	1	0.900	0.900	0.900
+child_dlopen	1	0.100	0.100	0.100
+ane_init:0	1	0.900	0.900	0.900
+ane_init:1	1	0.400	0.400	0.400
+ane_init:2	1	0.400	0.400	0.400
+ane_init:3	1	0.800	0.800	0.800
+ane_init:4	1	60.500	60.500	60.500
+fork_to_loaded	1	63.000	63.000	63.000
