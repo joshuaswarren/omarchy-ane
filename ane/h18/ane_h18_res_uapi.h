@@ -136,7 +136,9 @@ struct ane_h18_res_one_req {
 
 /*
  * IOCTL 5: retain an ANEP program directly from a userspace memory buffer
- * without staging a file under /lib/firmware.
+ * without staging a file under /lib/firmware. The program's task descriptors
+ * choose engine DMA addresses, so the caller needs CAP_SYS_ADMIN (-EPERM
+ * otherwise), the same trust as the root-owned firmware path of IOCTL 2.
  */
 #define ANE_H18_RES_MAX_PROG_BLOB	(64U * 1024U * 1024U)
 

@@ -26,6 +26,7 @@
  * Nothing autoloads: there is no MODULE_DEVICE_TABLE, and probe returns -EPERM unless optin=t8152.
  *   insmod ane_h18.ko optin=t8152 stage=psd
  */
+#include <linux/capability.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/device.h>
@@ -5097,6 +5098,11 @@ static int ane_h18_accel_retain_mem(struct drm_device *drm, void *data,
 	int ret, idx;
 
 	(void)file;
+	/* The blob's task descriptors choose the engine's DMA addresses in the DART
+	 * domain every slot, hs surface and the owned firmware share, so a caller-built
+	 * program needs the trust of the root-owned /lib/firmware path. */
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
 	if (!drm_dev_enter(drm, &idx))
 		return -ENODEV;
 	ane = drm->dev_private;
@@ -5203,7 +5209,7 @@ static const struct drm_ioctl_desc ane_h18_accel_ioctls[] = {
 	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_RETAIN, ane_h18_accel_retain, DRM_RENDER_ALLOW),
 	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_CALL_ONE, ane_h18_accel_call_one, DRM_RENDER_ALLOW),
 	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_FREE, ane_h18_accel_free, DRM_RENDER_ALLOW),
-	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_RETAIN_MEM, ane_h18_accel_retain_mem, DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_RETAIN_MEM, ane_h18_accel_retain_mem, 0),
 };
 
 static const struct file_operations ane_h18_accel_fops = {

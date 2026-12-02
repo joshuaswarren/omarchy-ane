@@ -134,6 +134,7 @@ static u32 sim_res_dup_prog;				/* nonzero: force next LOAD_PROGRAM to return th
 static int sim_res_malformed_create;			/* nonzero: next CREATE_PROCESS leaves proc_id at 0xffffffff */
 int sim_cfu_fail_at, sim_cfu_calls;
 int sim_ctu_fail_at, sim_ctu_calls;
+int sim_capable = 1;	/* capable(CAP_SYS_ADMIN) answer: 0 models an unprivileged render-group caller */
 unsigned long sim_cfu_partial, sim_ctu_partial;
 int sim_kvmalloc_fail_at, sim_kvmalloc_calls, sim_kv_live;
 static int sim_res_io_echo;				/* nonzero: firmware echoes 512B id5^0x5a into id4 + checks zero pre-state */
@@ -969,6 +970,7 @@ static void reset_all(void)
 	sim_cfu_fail_at = sim_cfu_calls = 0;
 	sim_ctu_fail_at = sim_ctu_calls = 0;
 	sim_cfu_partial = sim_ctu_partial = 0;
+	sim_capable = 1;
 	sim_kvmalloc_fail_at = sim_kvmalloc_calls = sim_kv_live = 0;
 	sim_res_io_echo = 0;
 	sim_res_io_last_in_sz = 0;
@@ -4361,6 +4363,20 @@ static void pos_accel(void)
 			return;
 		}
 		fw_before = sim_fw_requests;
+		/* RETAIN_MEM loads caller-chosen program text whose task descriptors steer
+		 * engine DMA in the shared DART domain, so it carries the same trust as the
+		 * root-owned /lib/firmware path: CAP_SYS_ADMIN, and no render-node grant. */
+		memset(&mreq, 0, sizeof(mreq));
+		mreq.version = ANE_H18_RES_ABI_VERSION;
+		mreq.prog_ptr = (u64)(uintptr_t)sim_blob_plain;
+		mreq.prog_size = sim_blob_plain_len;
+		sim_capable = 0;
+		sim_cfu_calls = 0;
+		ret = drv->ioctls[5].func(&sim_accel_dev, &mreq, &af);
+		sim_capable = 1;
+		chk(ret == -EPERM && !mreq.handle && sim_cfu_calls == 0 && sim_kv_live == 0 &&
+		    sim_fw_requests == fw_before && !(drv->ioctls[5].flags & DRM_RENDER_ALLOW),
+		    "ACCEL3h RETAIN_MEM refuses an unprivileged caller with -EPERM before any copy, and is not render-allowed");
 		memset(&mreq, 0, sizeof(mreq));
 		mreq.version = ANE_H18_RES_ABI_VERSION;
 		mreq.prog_ptr = (u64)(uintptr_t)sim_blob_plain;

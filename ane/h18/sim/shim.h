@@ -961,6 +961,9 @@ static inline void debugfs_remove_recursive(struct dentry *entry)
 
 #define DRIVER_COMPUTE_ACCEL (1U << 7)
 #define DRM_RENDER_ALLOW (1U << 4)
+#define CAP_SYS_ADMIN 21
+extern int sim_capable;
+static inline bool capable(int cap) { (void)cap; return sim_capable; }
 
 struct drm_device;
 struct drm_file { void *driver_priv; };
