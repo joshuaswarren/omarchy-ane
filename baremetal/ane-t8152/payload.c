@@ -361,6 +361,7 @@ __attribute__((aligned(16384)))
 static uint64_t dart_l3[DART_PTES], dart_l2[DART_PTES], dart_l1[DART_PTES];
 __attribute__((aligned(16384)))
 static uint8_t dma_buf[DART_PGSZ];
+static int dart_ntab, dart_sids;	/* rung 3's table depth and stream count, for rung 4's flush */
 
 static uint64_t dart_pa(unsigned int inst)
 {
@@ -629,7 +630,7 @@ static int rung3_dart(void)
 		put_hex("rung3: ias too wide ", ias0);
 		return -1;
 	}
-	iova = DART_VM_BASE;
+	iova = DART_BUF_IOVA;
 	if (iova >> ias0) {
 		put_hex("rung3: iova outside ias ", ias0);
 		return -1;
@@ -641,6 +642,8 @@ static int rung3_dart(void)
 
 	if (dart_map_one(iova, (uint64_t)dma_buf, ntab))
 		return -1;
+	dart_ntab = ntab;
+	dart_sids = sids;
 	top_pa = (ntab == 3) ? (uint64_t)dart_l3 : (uint64_t)dart_l2;
 	dc_clean(dart_l3, sizeof(dart_l3));
 	dc_clean(dart_l2, sizeof(dart_l2));
@@ -696,7 +699,9 @@ static int rung3_dart(void)
  * The posted-write trap applies: the write goes through the same
  * non-posted device access the rest of the payload uses. The RVBAR
  * write stays with rung 5; this rung only verifies iBoot left the
- * preload IOVA there, and fails visibly if it did not. */
+ * preload IOVA there, maps the staged firmware segments into the
+ * payload's DART tables at their IOVAs, and fails visibly if the
+ * staging is absent. */
 
 static void po_load16(uint64_t pa, uint32_t w[4])
 {
@@ -858,9 +863,9 @@ static int rtk_step(void)
 
 static int rung4_rtkit(void)
 {
-	uint64_t deadline;
+	uint64_t deadline, off;
 	uint32_t st;
-	unsigned int msgs = 0;
+	unsigned int msgs = 0, inst;
 
 	/* iBoot stages the ANE firmware at its preload IOVAs and leaves
 	 * IORVBAR pointing at TEXT|valid (the ane_h18 soc row's
@@ -874,6 +879,31 @@ static int rung4_rtkit(void)
 		puts_("rung4: IORVBAR is not the preload IOVA — firmware staging (rung 5) needed first\n");
 		return -1;
 	}
+	/* Rung 3's tables replaced whatever the stage-1 boot left: map
+	 * the staged firmware TEXT and DATA segments at their IOVAs
+	 * before RUN so an engine-side access resolves to the image,
+	 * not a hole (the kernel's handshake=1 does the same into the
+	 * default DMA domain; the ane_h18_soc.c fw_seg row carries the
+	 * addresses). */
+	for (off = 0; off < FW_TEXT_SIZE; off += DART_PGSZ)
+		if (dart_map_one(FW_TEXT_IOVA + off, FW_TEXT_PA + off, dart_ntab)) {
+			put_hex("rung4: fw text map fail at ", off);
+			return -1;
+		}
+	for (off = 0; off < FW_DATA_SIZE; off += DART_PGSZ)
+		if (dart_map_one(FW_DATA_IOVA + off, FW_DATA_PA + off, dart_ntab)) {
+			put_hex("rung4: fw data map fail at ", off);
+			return -1;
+		}
+	dc_clean(dart_l3, sizeof(dart_l3));
+	dc_clean(dart_l2, sizeof(dart_l2));
+	dc_clean(dart_l1, sizeof(dart_l1));
+	for (inst = 0; inst < DART_INSTANCES; inst++)
+		if (dart_flush_sids(dart_pa(inst), dart_sids)) {
+			put_hex("rung4: tlb flush fail inst ", inst);
+			return -1;
+		}
+	puts_("rung4: firmware segments mapped\n");
 	if (!(st & CPU_ST_RUNNING)) {
 		puts_("rung4: CPU_CONTROL <- RUN (first engine-side write)\n");
 		mmio_w32(ASC_CPU_CONTROL, mmio_r32(ASC_CPU_CONTROL) | CPU_RUN);
@@ -883,13 +913,14 @@ static int rung4_rtkit(void)
 
 	/* Poll the channel the way ane_h18_core_start does: read RX while
 	 * it fills, answer management messages, bound the whole exchange.
-	 * No message-count cap: the deadline bounds the loop (a flood of
-	 * chunks still drains), and the kernel's 8-message cap is per
-	 * boot-wait window, not per exchange. */
+	 * No message-count cap: the deadline bounds every loop (a flood
+	 * of chunks still drains, and a flood that never empties still
+	 * times out), and the kernel's 8-message cap is per boot-wait
+	 * window, not per exchange. */
 	deadline = cntpct() + (cntfreq() / 1000 + 1) * RTK_HELLO_WAIT_MS;
 	for (;;) {
 		int i;
-		while (rtk_step())
+		while (rtk_step() && cntpct() < deadline)
 			msgs++;
 		for (i = 0; i < 3; i++)
 			msgs += po_pop_log(po_cand[i]);
@@ -909,12 +940,12 @@ static int rung4_rtkit(void)
 	 * kernel keeps rtkit_stepping through its whole wait. */
 	deadline = cntpct() + (cntfreq() / 1000 + 1) * RTK_BOOT_WAIT_MS;
 	for (;;) {
+		if (cntpct() > deadline)
+			break;
 		if (rtk_step()) {
 			msgs++;
 			continue;
 		}
-		if (cntpct() > deadline)
-			break;
 		udelay(500);
 	}
 	put_hex("rung4: msgs seen ", msgs);

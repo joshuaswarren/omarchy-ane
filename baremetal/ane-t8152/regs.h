@@ -122,6 +122,21 @@
  * bits 41:14; table descriptors same form without subpage fields. */
 #define DART_VM_BASE		0x10000000000ULL
 #define DART_VM_SIZE		0x30000000000ULL
+/* The staged ANE0 firmware segments and their IOVAs (the ADT
+ * /arm-io/ane segment-ranges, carried in ane_h18_soc.c's fw_seg
+ * row): the payload maps them into its own tables before RUN so
+ * an engine-side read through these DARTs resolves to the staged
+ * image. */
+#define FW_TEXT_IOVA		0x10000000000ULL
+#define FW_TEXT_PA		0x100014e8000ULL
+#define FW_TEXT_SIZE		0xc4000ULL
+#define FW_DATA_IOVA		0x100000c4000ULL
+#define FW_DATA_PA		0x100030c4000ULL
+#define FW_DATA_SIZE		0x2ac000ULL
+/* The payload's own DMA window: past the firmware segments' IOVA
+ * span (ends 0x100000f0000) but inside the same second-level
+ * table, so one leaf table serves both. */
+#define DART_BUF_IOVA		0x10001000000ULL
 #define DART_PGSZ		0x4000
 #define DART_PTES		2048
 #define DART_PTE_VALID		(1ULL << 0)
