@@ -563,6 +563,45 @@ static int check_island_blend(const char *anec_path, const char *label,
 	return good;
 }
 
+/* The same srcB slot read by two tasks ranks once. select-runtime with
+ * task 4's srcB record (file offset 0x14f0) moved from slot 3 to slot 4,
+ * which task 3 already reads through srcB: the input channels must stay
+ * slot5 -> ch5, slot4 -> ch6, slot6 -> ch7, the fixture's own table. */
+static int check_blend_srcb_shared(const char *anec_path,
+				   const struct want_ref *want, unsigned nwant)
+{
+	char tmp[] = "/tmp/ane-selfcheck-srcb-XXXXXX";
+	uint8_t *anec;
+	uint32_t h;
+	long size;
+	int fd;
+	int good;
+
+	anec = read_all(anec_path, &size);
+	if (!anec || size < 0x14f4) {
+		free(anec);
+		return 0;
+	}
+	memcpy(&h, anec + 0x14f0, sizeof(h));
+	if (((h >> 23) & 0x3f) != 3 || (h & 0x7fff) * 4 != 0x1128) {
+		printf("  [FAIL] select-runtime: task 4 srcB record moved\n");
+		free(anec);
+		return 0;
+	}
+	h = (h & ~(0x3fu << 23)) | (4u << 23);
+	memcpy(anec + 0x14f0, &h, sizeof(h));
+	fd = mkstemp(tmp);
+	good = fd >= 0 && write(fd, anec, (size_t)size) == size;
+	if (fd >= 0) {
+		close(fd);
+	}
+	free(anec);
+	good = good && check_island_blend(tmp, "select-runtime, srcB slot 4 "
+					  "read by two tasks", want, nwant);
+	unlink(tmp);
+	return good;
+}
+
 static int check_optional_island_blend(const char *dir, const char *op,
 		const struct want_ref *want, unsigned nwant,
 		unsigned *skipped)
@@ -801,6 +840,11 @@ int main(int argc, char **argv)
 						sizeof(select_refs) /
 						sizeof(select_refs[0])) && ok;
 		}
+		ok = check_blend_srcb_shared(fixture(dir,
+					"island-b-select-runtime",
+					"program-0.anec"), select_refs,
+					sizeof(select_refs) /
+					sizeof(select_refs[0])) && ok;
 		/* The constfill ANEC is 2.26 MiB and lives in the fixture
 		 * root, not the repo (> 1 MiB artifacts stay out of git). */
 		ok = check_optional_island_blend(
