@@ -1,0 +1,61 @@
+date: 2026-12-02T16:53:19Z
+kernel: 7.3.0-2-20261110.1-lab-ARCH
+module: ane 0.5.13
+probe sha256: 2844ad9f4c21e79dbd32d32c0328f5ae62d497b5531282091dae4e6d56d861dd
+command: python3 ane_memory_budget.py --label m1-13inch --bo-probe ./ane-bo-probe --sizes 3500,3520,3540,3560,3570,3580,3590,3600
+{
+ "label": "m1-13inch",
+ "model": "Apple MacBook Pro (13-inch, M1, 2020)",
+ "ane": {
+  "node": "soc/ane@26bc04000",
+  "compatible": "apple,t8103-ane",
+  "status": "okay",
+  "dart": {
+   "soc/iommu@26b800000": {
+    "node": "soc/iommu@26b800000",
+    "compatible": "apple,t8103-dart",
+    "reg_windows": 1
+   },
+   "soc/iommu@26b810000": {
+    "node": "soc/iommu@26b810000",
+    "compatible": "apple,t8103-dart",
+    "reg_windows": 1
+   },
+   "soc/iommu@26b820000": {
+    "node": "soc/iommu@26b820000",
+    "compatible": "apple,t8103-dart",
+    "reg_windows": 1
+   }
+  },
+  "reserved_carves": []
+ },
+ "driver": {
+  "machine": "aarch64",
+  "kernel": "7.3.0-2-20261110.1-lab-ARCH",
+  "accel_devices": [
+   "accel0"
+  ],
+  "driver": "ane",
+  "module_version": "0.5.13"
+ },
+ "selfcheck": {
+  "ran": false,
+  "reason": "ane-selfcheck not built on this host"
+ },
+ "bo_ladder": {
+  "command": [
+   "./ane-bo-probe",
+   "--sizes",
+   "3500,3520,3540,3560,3570,3580,3590,3600"
+  ],
+  "sysfs": "/sys/module/ane/parameters",
+  "mem_available_kb_before": 12396048,
+  "returncode": 0,
+  "stdout": [
+   "r0 3500 MiB (iova class 4096 MiB) ok",
+   "r0 3520 MiB (iova class 4096 MiB) ok",
+   "r0 3540 MiB (iova class 
+dmesg (ane lines with a timestamp from 1670.41 s to 1672.56 s, the ladder window):
+[ 1672.246148] ane 26bc04000.ane: out of ANE space: -28
+[ 1672.497526] ane 26bc04000.ane: out of ANE space: -28
+rc=0

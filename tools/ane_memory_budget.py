@@ -4,23 +4,28 @@
 """ANE memory budget probe: what the workspace on this Mac can hold.
 
 R100: the max model size that fits the ANE workspace per Mac. Run on the Mac
-itself (as any user; no root):
+itself (as any user with access to /dev/accel; no root):
 
-    python3 tools/ane_memory_budget.py --out ane-budget-<host>.json
+    python3 tools/ane_memory_budget.py --label m1max-16inch \
+        --bo-probe tools/ane-bo-probe --sizes 4000,4095,4096
+
+The label names the receipt (ane-budget-<label>.json). Use the machine
+model, never a hostname: the receipt goes into a public repo.
 
 It reads, in order of authority:
 
 1. The live device tree: the ``ane`` node (compatible, reg, iommus) and the
-   DART it points at (the page size and the TTBR register sizes), plus any
-   ``reserved-memory`` children the firmware carved for the ANE. The DART's
-   output-address bits and the carve sizes are the hardware workspace
-   declaration.
+   DART it points at (its page size and the count of its MMIO reg windows),
+   plus any ``reserved-memory`` children the firmware carved for the ANE.
+   The carve sizes are the hardware workspace declaration.
 2. The driver: which accel device bound, the bound driver module and its
    version, so the generation (h13/h14/h18) that produced the numbers is on
    the record.
-3. The empirical ladder it can reach: ``ane-selfcheck`` when the tool is
-   built next to the checkout, because a submit that passes is worth more
-   than a register summary.
+3. The empirical ladder: ``--bo-probe`` runs ``tools/ane-bo-probe`` with
+   ``--sizes`` (BO_INIT/BO_FREE only, no firmware command) and keeps its
+   command, exit code and every output line, so each size's ok or fail is
+   in the receipt. ``ane-selfcheck`` also runs when it is built next to the
+   checkout.
 
 The JSON keeps every byte value it read, never a derived guess, so the
 receipt can be re-summed when a later generation's DART proves wider.
@@ -115,8 +120,8 @@ def dart_facts(ane_node: Path) -> dict:
         ac, sc = cells_of(dart.parent)
         regs = reg_cells(dart, ac, sc)
         compatible = (prop(dart, "compatible") or b"").decode("utf-8", "replace").split("\x00")[0]
-        entry = {"node": str(dart.relative_to(DT)), "compatible": compatible, "ttbr_regs": len(regs)}
-        # The DART's own TTBR sizes are MMIO window sizes, not the address space; the
+        entry = {"node": str(dart.relative_to(DT)), "compatible": compatible, "reg_windows": len(regs)}
+        # The reg windows are MMIO register blocks, not the address space; the
         # page size and the driver's iova bits are what bound a model's buffers.
         page = u32s(prop(dart, "page-size"))
         if page:
@@ -152,6 +157,22 @@ def driver_facts() -> dict:
     return facts
 
 
+def mem_available_kb() -> int:
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1])
+    return -1
+
+
+def bo_ladder(probe: str, sizes: str, driver: str | None) -> dict:
+    cmd = [probe, "--sizes", sizes]
+    env = dict(os.environ, ANE_BO_PROBE_SYSFS=f"/sys/module/{driver or 'none'}/parameters")
+    before = mem_available_kb()
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env)
+    return {"command": cmd, "sysfs": env["ANE_BO_PROBE_SYSFS"], "mem_available_kb_before": before,
+            "returncode": r.returncode, "stdout": r.stdout.splitlines(), "stderr": r.stderr.splitlines()}
+
+
 def selfcheck() -> dict:
     here = Path(__file__).resolve().parent.parent
     for tool in (here / "tools/ane-selfcheck", here / "ane/tools/ane-selfcheck"):
@@ -162,20 +183,27 @@ def selfcheck() -> dict:
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--out", default="ane-memory-budget.json")
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--label", required=True, help="machine model label for the receipt, never a hostname")
+    p.add_argument("--out", help="receipt path (default ane-budget-<label>.json)")
+    p.add_argument("--bo-probe", help="path to a built tools/ane-bo-probe; runs the BO ladder")
+    p.add_argument("--sizes", default="4096,4095,4000,3600,3500,2048,1024",
+                   help="BO ladder sizes in MiB for --bo-probe")
     a = p.parse_args()
     ane, info = find_ane_node()
+    driver = driver_facts()
     budget = {
-        "host": os.uname().nodename,
+        "label": a.label,
         "model": (read_bytes(DT / "model") or b"").decode("utf-8", "replace").split("\x00")[0],
         "ane": dict(info, dart=dart_facts(ane) if ane else {},
                     reserved_carves=reserved_carves(ane) if ane else []),
-        "driver": driver_facts(),
+        "driver": driver,
         "selfcheck": selfcheck(),
     }
+    if a.bo_probe:
+        budget["bo_ladder"] = bo_ladder(a.bo_probe, a.sizes, driver.get("driver"))
     text = json.dumps(budget, indent=1)
-    Path(a.out).write_text(text)
+    Path(a.out or f"ane-budget-{a.label}.json").write_text(text)
     print(text[:1200])
     return 0
 

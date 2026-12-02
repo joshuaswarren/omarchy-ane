@@ -1,39 +1,60 @@
-# R100 — ANE memory budget probe receipt (2026-11-30)
+# R100: ANE memory budget probe receipt
 
-The row: the max model size that fits the ANE workspace per Mac. The probe
-tool: `tools/ane-bo-probe` (BO_INIT/BO_FREE only — no firmware command is
-sent, safe next to a live workload; every allocation is freed and the
-pool counter returns to zero, `net-delta=0` on every run below), plus
-`tools/ane_memory_budget.py` for the device-tree and driver facts.
+The row: the largest ANE buffer object (BO) each Mac can allocate, which
+bounds the largest model buffer the ANE workspace holds. The ladder runs
+`tools/ane-bo-probe` (BO_INIT and BO_FREE only: no firmware command, and
+every allocation is freed before the next step) through
+`tools/ane_memory_budget.py`, which also records the device-tree and driver
+facts. Each receipt JSON carries the exact command, the exit code and every
+ladder line; each `.txt` adds the date, kernel, module version, probe
+binary SHA256 and the kernel log lines written during the ladder.
 
-## Measured (the ladder run on the host)
+## Measured
 
-| Host | Model | SoC | Largest allocatable ANE BO | Bound |
-|---|---|---|---:|---|
-| the 16-inch M1 Max lane host | MacBook Pro 16-inch M1 Max 2021 | t6000 (H13) | **4095 MiB** | the dma32 IOVA class ceiling: 4095 ok, 4096 fails ENOSPC |
-| the 13-inch M1 lane host | MacBook Pro 13-inch M1 2020 (16 GB) | t6000 (H13) | **3500 MiB** | free DRAM at probe time (3600 fails; 15 GB total, ~11 available) |
+| Machine | SoC | Largest BO | First failing size | Receipt |
+|---|---|---:|---|---|
+| MacBook Pro 13-inch M1 2020 (16 GB) | T8103 (H13) | **3580 MiB** | 3590 MiB, ENOSPC | `m1-13inch.json`, `m1-13inch-bisect.json` |
+| MacBook Pro 16-inch M1 Max 2021 | T6001 (H13, DT compatible `apple,t6000-ane`) | not measured in this receipt | | `m1max-16inch.json` (device tree only) |
 
-Every failed step reports "No space left on device" and every run ends
-`net-delta=0` — the probes leak nothing.
+13-inch, 2026-12-02 16:53Z, kernel `7.3.0-2-20261110.1-lab-ARCH`, ane
+0.5.13, probe SHA256 `2844ad9f...d861dd`:
 
-## Blocked this pass (recorded, not measured)
+```
+python3 tools/ane_memory_budget.py --label m1-13inch --bo-probe tools/ane-bo-probe \
+    --sizes 1024,2048,3500,3600,4000,4095,4096
+```
 
-- **The two M2 lane hosts (14-inch M2 Max, t6021, and its sibling)**: their
-  guard accepts literal read probes only; a BO ladder needs Main's matching
-  `m2.go`. Expected bound: the same dma32 ceiling with more free DRAM.
-- **The M6 (t8152, H18)**: `ane_h18` binds no device on the current boot
-  (the 2026-11-30 verified state in docs/backlog-ranked.md) — no ANE device
-  to probe.
-- **The M5 Max lane host**: does not resolve; the host is off the
-  network.
+1024, 2048 and 3500 MiB allocate; 3600, 4000, 4095 and 4096 MiB fail with
+"No space left on device". The bisect run (`--sizes
+3500,3520,3540,3560,3570,3580,3590,3600`) allocates up to 3580 MiB and fails
+at 3590 MiB.
 
 ## Reading the numbers
 
-The ANE driver (ane 0.5.13) allocates model buffers as normal pages mapped
-through the ANE DARTs into the dma32 IOVA class, so the workspace ceiling is
-the 4 GiB dma32 address space, not a firmware carve: the device trees of both
-machines declare no `memory-region` reservation for the ANE (0 carves probed)
-and the probe tops out at 4095 MiB — one page under the 4 GiB class — on the
-M1 Max. A model whose largest ANE buffer fits 4095 MiB fits the workspace on
-any H13 Mac with the RAM free; the H14/H18 generations are expected to match
-or exceed the same dma32 bound, to be measured when their hosts unblock.
+The bound on the 13-inch is the driver's IOVA allocator, not free DRAM.
+MemAvailable was 12,537,776 kB before the ladder, and each failing step logs
+`ane 26bc04000.ane: out of ANE space: -28`, which `ane_iommu_map_pages`
+prints when `drm_mm_insert_node_generic` finds no free range. The driver
+sizes that range in `ane_iommu_domain_init` (ane/src/ane_drv.c) to the DART
+aperture, capped at 4 GiB (the dma32 class). The largest free range on this
+boot was 3580 to 3589 MiB; this receipt does not measure what holds the rest
+of the 4 GiB. The device tree declares no `reserved-memory` carve for the ANE
+(`reserved_carves` is empty), so the ANE has no firmware-sized workspace.
+
+The M1 `ane` driver exposes no `bo_total_bytes` or `bo_pool_bytes`
+parameters, so the probe's closing `net-delta=0` line reads two zero
+counters on these machines. It shows that BO_FREE succeeded at every step,
+not that a pool counter returned to zero.
+
+## Not measured in this receipt
+
+- **The 16-inch M1 Max**: SSH did not connect on its LAN, Tailscale or
+  macOS route when this receipt was re-measured (2026-12-02 16:50Z; it had
+  rebooted at 16:48Z). An earlier reading of 4095 MiB, with
+  4096 MiB failing, has no committed log, so it is not stated as a result.
+  `m1max-16inch.json` holds that machine's device-tree facts from the
+  earlier version of the tool (its `host` field is a label, and its
+  `ttbr_regs` field is now named `reg_windows`).
+- **The 14-inch M2 Max (T6021)**: its guard accepts literal read probes
+  only; a BO ladder needs a matching guard entry.
+- **The M6 (T8152, H18)**: `ane_h18` binds no device on the current boot.
