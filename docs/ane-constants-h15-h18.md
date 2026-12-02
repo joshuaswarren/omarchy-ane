@@ -82,7 +82,7 @@ mechanism does not exist on h18, and vice versa.
 | power-gate window | `0x4000` (`soc.pwgate_size`); word at `0x199c`/`0x2b6c`/`0x272c` per SoC | n/a | h15 PWGATE mechanism; h18 gates via PSD request `0x90` |
 | PWGATE polls | `5000` [ANE_H15_PWGATE_POLLS] | n/a | h15-only poll bound (`ANE_H15_PWGATE_BITS` = 3) |
 | PSD slot window | n/a | `0x303a10000` [ANE_H18_PSD_BASE] | h18-only; ADT power-gates |
-| PSD registers | n/a | STATUS `0x80` [ANE_H18_PSD_STATUS] / REQUEST `0x90` [ANE_H18_PSD_REQUEST] / DIAG `0xa0` [ANE_H18_PSD_DIAG] / VALID `0xbc` [ANE_H18_PSD_VALID], `2` slots [ANE_H18_NPSD], window `0x100` [ANE_H18_PSD_WIN_SIZE] | h18-only; each name must equal one of the backticked values in this cell |
+| PSD registers | n/a | STATUS `0x80` [ANE_H18_PSD_STATUS] / REQUEST `0x90` [ANE_H18_PSD_REQUEST] / DIAG `0xa0` [ANE_H18_PSD_DIAG] / VALID `0xbc` [ANE_H18_PSD_VALID], `2` slots [ANE_H18_NPSD], window `0x100` [ANE_H18_PSD_WIN_SIZE] | h18-only |
 | PMC voters | n/a | `0x302800000` [ANE_H18_PMC_VOTERS_PA], size `0x10000`, agent stride `0x4000` | h18-only |
 | PMC rails | n/a | `0x3029c6000` [ANE_H18_PMC_RAILS_PA], size `0x3000`, EN `0x2000`, 2 rails | h18-only |
 | mailbox base | `0x1408000` (wrapper `+0x8000`, `soc.mbox`) | n/a | Postoffice on h18 |
@@ -94,7 +94,7 @@ mechanism does not exist on h18, and vice versa.
 | MBOX I2A_RECV1 | `0x838` [ANE_H15_MBOX_I2A_RECV1] | n/a | mailbox-relative |
 | MBOX status bits | EMPTY `BIT(17)` / FULL `BIT(16)` | n/a | h15-only; h18 polls the outbox pop |
 | Postoffice stride | n/a | `0x80` [ANE_H18_PO_STRIDE] | h18-only |
-| Postoffice regs | n/a | OUTBOX `0x00` / RX `0x00` / TX `0x10` / STATUS `0x20` / ALIAS `0x10000` [ANE_H18_PO_*] | h18-only |
+| Postoffice regs | n/a | OUTBOX `0x00` [ANE_H18_PO_OUTBOX] / RX `0x00` [ANE_H18_PO_RX] / TX `0x10` [ANE_H18_PO_TX] / STATUS `0x20` [ANE_H18_PO_STATUS] / ALIAS `0x10000` [ANE_H18_PO_ALIAS_OFF] | h18-only |
 | fatal-read floor | `0x1854000` [ANE_H15_FATAL_LO] | ? | h15 inherits the T6021 guard; unmeasured on T8152 (the h18 block at `0x18a0000` lies inside it) |
 | fatal-read ceiling | `0x1c04000` [ANE_H15_FATAL_HI] | ? | same |
 | scratch register | `0x1840050` [ANE_H15_SCRATCH_OFF] (block `0x1840000`) | `0x18a0024` = `0x18a0000`+`0x24` [ANE_H18_SCRATCH_OFF] | block moved `+0x60000`, in-block offset differs |
@@ -104,30 +104,30 @@ mechanism does not exist on h18, and vice versa.
 | IPI ack | `0x1850000` [ANE_H15_IPI_ACK_OFF] | `0x18b0000` [ANE_H18_IPI_ACK_OFF] | `+0x60000` |
 | IPI ack cap | `64` [ANE_H15_IPI_ACK_MAX] | n/a | h15-only bound |
 | DART window | `0x4000` [ANE_H15_DART_WIN], one instance | `0xc000` each | different map |
-| DART PARAMS | `0x08`/`0x0c` [ANE_H15_DART_PARAMS3/4] | n/a | h15 register roles |
-| DART PROTECT/LOCK | `0x200`/`0x208` [ANE_H15_DART_PROTECT/LOCK] | n/a | h15-only |
+| DART PARAMS | `0x08` [ANE_H15_DART_PARAMS3] / `0x0c` [ANE_H15_DART_PARAMS4] | n/a | h15 register roles |
+| DART PROTECT/LOCK | `0x200` [ANE_H15_DART_PROTECT] / `0x208` [ANE_H15_DART_LOCK] | n/a | h15-only |
 | DART ENABLE | `0xc00` [ANE_H15_DART_ENABLE] | n/a | h15-only |
-| DART TCR/TTBR | `0x1000`/`0x1400` [ANE_H15_DART_TCR/TTBR] | n/a | h15-only |
+| DART TCR/TTBR | `0x1000` [ANE_H15_DART_TCR] / `0x1400` [ANE_H15_DART_TTBR] | n/a | h15-only |
 | DART ERROR | `0x100` (addr `0x170`/`0x174`) | exc bitmap `8` words [ANE_H18_DART_EXC_WORDS] | different error model |
 | DART instances | n/a | `4` [ANE_H18_DART_INSTANCES], stride `0x20000` [ANE_H18_DART_INST_STRIDE] | h18-only |
 | DART streams | `64` [ANE_H15_DART_SIDS] | `256` [ANE_H18_DART_EXC_MAXSID] | stream space grew |
 | DART exc reads | n/a | `12` [ANE_H18_DART_NREAD] | h18-only |
 | DART exc records | n/a | `8` printed [ANE_H18_DART_EXC_SIDS] | h18-only |
-| FW TEXT (file off/size) | `0x4000`/`0xcc000` [ANE_H15_FW_TEXT_FILE/SIZE] | `0x4000`/`0xc4000` [ANE_H18_FW_TEXT_FILE/SIZE] | same file offset, 0x8000 smaller segment |
-| FW DATA (file off/size) | `0xd0000`/`0xb8000` [ANE_H15_FW_DATA_FILE/SIZE] | `0xc8000`/`0xb8000` [ANE_H18_FW_DATA_FILE/SIZE] | file offset moves down |
+| FW TEXT (file off/size) | `0x4000` [ANE_H15_FW_TEXT_FILE] / `0xcc000` [ANE_H15_FW_TEXT_SIZE] | `0x4000` [ANE_H18_FW_TEXT_FILE] / `0xc4000` [ANE_H18_FW_TEXT_SIZE] | same file offset, 0x8000 smaller segment |
+| FW DATA (file off/size) | `0xd0000` [ANE_H15_FW_DATA_FILE] / `0xb8000` [ANE_H15_FW_DATA_FILE_SIZE] | `0xc8000` [ANE_H18_FW_DATA_FILE] / `0xb8000` [ANE_H18_FW_DATA_FILE_SIZE] | file offset moves down |
 | FW image size | `0x36c000` [ANE_H15_FW_IMAGE_SIZE] | `0x370000` [ANE_H18_FW_IMAGE_SIZE] | owned footprint |
 | FW trace page | `0x300000` [ANE_H15_FW_TRACE_VM] | n/a | h15 userspace trace trampoline |
 | crumb offset | `0x40` [ANE_H15_CRUMB_OFF] | n/a | h15 boot-crumb protocol |
 | max power domains | `12` [ANE_H15_MAX_PD] | n/a | h15-only |
-| map ceiling | `0x4000000` [ANE_H15_MAP_MAX] | `0x200000` per buffer / `0x4000000` total [ANE_H18_MAL_MAX_*] | same total, different accounting (MAL list) |
+| map ceiling | `0x4000000` [ANE_H15_MAP_MAX] | `0x200000` per buffer [ANE_H18_MAL_MAX_SIZE] / `0x4000000` total [ANE_H18_MAL_MAX_BYTES] | same total, different accounting (MAL list) |
 | MAL bufs | n/a | `16` [ANE_H18_MAL_MAX_BUFS] | h18-only |
-| run message cap | `4` [ANE_H15_RUN_MAX_MSGS] | `8` outbox / `12` send [ANE_H18_PO_MAXMSG / ANE_H18_PO_MAXSEND] | different budgets on the same handshake |
+| run message cap | `4` [ANE_H15_RUN_MAX_MSGS] | `8` [ANE_H18_PO_MAXMSG] outbox / `12` [ANE_H18_PO_MAXSEND] send | different budgets on the same handshake |
 | management TX cap | `16` [ANE_H15_RTK_MAXSEND] | `12` [ANE_H18_PO_MAXSEND] | h18 is tighter |
 | shutdown wait | `600` ms [ANE_H15_RTK_SHUTDOWN_MS] | `600` ms [ANE_H18_RTK_STOP_WAIT_MS] | same |
 | command block | `0x4000` [ANE_H15_CMD_BLOCK] | `0x100` [ANE_H18_CMD_BLOCK] | h18 block lives in the pool surface |
 | command pool offset | n/a | `0x400` [ANE_H18_CMD_POOL_OFF] | h18-only |
 | program block | n/a | `0x400` [ANE_H18_PROG_BLOCK] | h18-only (h15 reuses the command block) |
-| premap | n/a | `0x3490` req / `0x3898` pool / `0x4000` block [ANE_H18_PREMAP_*] | h18-only; sent at init before calls |
+| premap | n/a | `0x3490` [ANE_H18_PREMAP_LEN] req / `0x3898` [ANE_H18_PREMAP_POOL] pool / `0x4000` [ANE_H18_PREMAP_BLOCK] block | h18-only; sent at init before calls |
 | CSNE START | n/a | `0x00` [ANE_H18_CSNE_START] | h15 never issues START |
 | CSNE PROPERTY_WRITE | n/a | `0x1f` [ANE_H18_CSNE_CH_PROPERTY_WRITE] | h18-only |
 | CSNE RESOURCE_INFO_GET | n/a | `0x22` [ANE_H18_CSNE_RESOURCE_INFO_GET] | h18-only |
