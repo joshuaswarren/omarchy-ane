@@ -22,6 +22,7 @@
 
 #include "ane.h"
 #include "ane_tm.h"
+#include "ane_iova.h"
 
 /*
  * BO mapping mode, runtime-switchable per device (/sys/module/ane/parameters/
@@ -147,7 +148,7 @@ static int ane_iommu_map_each(struct ane_device *ane, struct ane_bo *bo,
 	int err = 0;
 
 	for (u32 i = 0; i < bo->npages; i++) {
-		dma_addr_t iova = bo->iova + (i << ane->shift);
+		dma_addr_t iova = bo->iova + ane_pages_to_bytes(i, ane->shift);
 		bool healed = false;
 
 retry:
@@ -170,12 +171,12 @@ retry:
 
 				unmapped = iommu_unmap(ane->domain,
 						       bo->iova +
-						       (i << ane->shift),
+						       ane_pages_to_bytes(i, ane->shift),
 						       1UL << ane->shift);
 				if (unmapped != 1UL << ane->shift)
 					dev_err(ane->dev,
 						"rollback unmap short at %#llx: %zu\n",
-						bo->iova + (i << ane->shift),
+						bo->iova + ane_pages_to_bytes(i, ane->shift),
 						unmapped);
 			}
 			break;
@@ -193,7 +194,7 @@ retry:
 static int ane_iommu_map_batch(struct ane_device *ane, struct ane_bo *bo,
 			       int prot)
 {
-	size_t size = (size_t)bo->npages << ane->shift;
+	size_t size = ane_pages_to_bytes(bo->npages, ane->shift);
 	struct sg_table sgt;
 	unsigned long strays;
 	ssize_t mapped;
@@ -263,7 +264,7 @@ static int ane_iommu_map_pages(struct ane_device *ane, struct ane_bo *bo)
 
 	/* reserve area from ANE address space */
 	err = drm_mm_insert_node_generic(&ane->mm, bo->mm,
-					 bo->npages << ane->shift,
+					 ane_pages_to_bytes(bo->npages, ane->shift),
 					 1UL << ane->shift, 0, 0);
 	if (err < 0) {
 		dev_err(ane->dev, "out of ANE space: %d\n", err);
@@ -304,7 +305,7 @@ static void ane_iommu_unmap_pages(struct ane_device *ane, struct ane_bo *bo)
 
 	list_del_init(&bo->node);
 	mutex_lock(&ane->iommu_lock);
-	size = (size_t)bo->npages << ane->shift;
+	size = ane_pages_to_bytes(bo->npages, ane->shift);
 	/* One call: apple-dart flushes each DART once, not once per page. */
 	unmapped = iommu_unmap(ane->domain, bo->iova, size);
 	/* A short call stopped at a hole: try every later page, as the per-page loop did. */
@@ -376,12 +377,12 @@ void ane_reclaim_preserved(struct ane_device *ane)
 			size_t unmapped;
 
 			unmapped = iommu_unmap(ane->domain,
-					       iova + (i << ane->shift),
+					       iova + ane_pages_to_bytes(i, ane->shift),
 					       1UL << ane->shift);
 			if (unmapped != 1UL << ane->shift)
 				dev_err(ane->dev,
 					"preserved unmap short at %#llx: %zu\n",
-					iova + (i << ane->shift), unmapped);
+					iova + ane_pages_to_bytes(i, ane->shift), unmapped);
 		}
 		drm_mm_remove_node(p->mm);
 		mutex_unlock(&ane->iommu_lock);
@@ -476,7 +477,8 @@ static int ane_bo_init(struct drm_device *drm, void *data,
 	struct ane_bo *bo;
 	int err;
 
-	if (args->pad || !args->size)
+	/* The IOVA aperture ends at 4 GiB (ane_iommu_domain_init). */
+	if (args->pad || !args->size || args->size > U32_MAX)
 		return -EINVAL;
 
 	bo = kzalloc(sizeof(struct ane_bo), GFP_KERNEL);
@@ -606,7 +608,7 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 		gem[bdx] = &bo->base;
 		if (!bo->iova ||
 		    ((bdx == CMD_BUF_BDX) &&
-		     (args->tsk_size >= (bo->npages << ane->shift)))) {
+		     (args->tsk_size >= ane_pages_to_bytes(bo->npages, ane->shift)))) {
 			err = -EINVAL;
 			goto put;
 		}
