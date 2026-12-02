@@ -69,13 +69,23 @@ struct name_file {
 static int parse_io_arg(char *arg, struct io_file *io, const char *what)
 {
 	char *eq = strchr(arg, '=');
+	char *end;
+	unsigned long idx;
+
 	if (!eq || eq == arg || !eq[1]) {
 		fprintf(stderr, "bad --%s %s: want IDX=FILE\n", what, arg);
 		return -1;
 	}
 	*eq = 0;
+	idx = strtoul(arg, &end, 0);
+	if (end != eq || idx > UINT32_MAX) {
+		*eq = '=';
+		fprintf(stderr, "bad --%s %s: want IDX=FILE (a name needs "
+			"--ports)\n", what, arg);
+		return -1;
+	}
 	io->set = 1;
-	io->idx = (uint32_t)strtoul(arg, NULL, 0);
+	io->idx = (uint32_t)idx;
 	io->path = eq + 1;
 	return 0;
 }
@@ -1930,6 +1940,14 @@ int main(int argc, char **argv)
 	uint32_t tile_shift = 0;
 	const char *expect_bind = NULL;
 
+	/* --in/--out mean NAME=FILE under --ports and IDX=FILE without it,
+	 * wherever --ports stands on the command line. */
+	for (int i = 1; i + 1 < argc; i++) {
+		if (!strcmp(argv[i], "--ports")) {
+			ports_mode = 1;
+		}
+	}
+
 	for (int i = 1; i < argc; i++) {
 		if ((!strcmp(argv[i], "--anec") || !strcmp(argv[i], "--hwx")) &&
 		    i + 1 < argc) {
@@ -2027,7 +2045,6 @@ int main(int argc, char **argv)
 			weights_path = argv[++i];
 		} else if (!strcmp(argv[i], "--ports") && i + 1 < argc) {
 			ports_path = argv[++i];
-			ports_mode = 1;
 		} else if (!strcmp(argv[i], "--dev") && i + 1 < argc) {
 			dev = (int)strtoul(argv[++i], NULL, 0);
 		} else if (!strcmp(argv[i], "--tile-shift") && i + 1 < argc) {
@@ -2045,7 +2062,7 @@ int main(int argc, char **argv)
 			return 2;
 		}
 	}
-	if (!anec) {
+	if (!anec || ports_mode != !!ports_path) {
 		usage();
 		return 2;
 	}
