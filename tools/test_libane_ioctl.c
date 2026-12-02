@@ -142,7 +142,10 @@ int __wrap_open(const char *path, int flags, ...)
 	}
 	if (!strcmp(path, FAKE_NODE)) {
 		fake_fd = __real_open("/dev/null", O_RDWR | O_CLOEXEC);
-		if (fake_fd >= 0 && n_fake_fds < MAX_FAKE_FDS) {
+		/* fd numbers are reused after close: register each once, so
+		 * the table never fills with stale duplicates. */
+		if (fake_fd >= 0 && !fake_fd_p(fake_fd) &&
+		    n_fake_fds < MAX_FAKE_FDS) {
 			fake_fds[n_fake_fds++] = fake_fd;
 		}
 		return fake_fd;
@@ -704,6 +707,68 @@ done:
 	printf("  [%s] ABI 1: short program file (%llu B cut), zero tail, "
 	       "%s mode\n", failures == before ? "ok" : "FAIL",
 	       (unsigned long long)cut_amt, staged ? "staged" : "direct");
+}
+
+/* A header whose program does not fit its own buffers: size past the
+ * chans[0] tile allocation (or no chans[0] tile at all), or a td_size past
+ * size. libane copies size bytes into chans[0] and td_size bytes out of it,
+ * so it must refuse the file instead of writing past the mapping. */
+static void run_bad_header(const char *path, const char *what,
+			   uint32_t tiles0, uint32_t td_extra, int staged)
+{
+	char tmp[] = "/tmp/test_libane_hdr-XXXXXX";
+	int before = failures;
+	uint8_t buf[4096];
+	uint64_t size;
+	uint32_t td_size;
+	struct ane_nn *nn;
+	FILE *in = fopen(path, "rb");
+	int fd = mkstemp(tmp);
+	FILE *out = fd < 0 ? NULL : fdopen(fd, "wb");
+	size_t got;
+
+	if (!in || !out || fread(buf, 1, sizeof(buf), in) != sizeof(buf)) {
+		printf("FAIL bad header: cannot copy %s\n", path);
+		failures++;
+		goto done;
+	}
+	/* struct anec: size at 0, td_size at 8, tiles[] at 40 */
+	memcpy(&size, buf, sizeof(size));
+	memcpy(&td_size, buf + 8, sizeof(td_size));
+	if (td_extra) {
+		td_size = (uint32_t)size + td_extra;
+		memcpy(buf + 8, &td_size, sizeof(td_size));
+	} else {
+		memcpy(buf + 40, &tiles0, sizeof(tiles0));
+	}
+	do {
+		fwrite(buf, 1, sizeof(buf), out);
+		got = fread(buf, 1, sizeof(buf), in);
+	} while (got == sizeof(buf));
+	fwrite(buf, 1, got, out);
+	fclose(out);
+	out = NULL;
+
+	if (staged)
+		setenv("ANE_LOAD_STAGED", "1", 1);
+	abi_major = ANE_ABI_MAJOR;
+	nn = ane_init(tmp);
+	unsetenv("ANE_LOAD_STAGED");
+	if (nn) {
+		printf("FAIL bad header: %s loaded\n", what);
+		failures++;
+		ane_free(nn);
+	}
+done:
+	if (in)
+		fclose(in);
+	if (out)
+		fclose(out);
+	if (fd >= 0)
+		unlink(tmp);
+	printf("  [%s] ABI 1: refuse header, %s, %s mode\n",
+	       failures == before ? "ok" : "FAIL", what,
+	       staged ? "staged" : "direct");
 }
 
 /* The resident-session shape that fails on hardware (boot 2105990f:
@@ -1300,6 +1365,11 @@ int main(int argc, char **argv)
 	run_short_file(path, 64, 0);
 	run_short_file(path, 64, 1);
 	run_short_file(path, (1 << 20), 0);
+	for (int staged = 0; staged < 2; staged++) {
+		run_bad_header(path, "size past the chans[0] tile", 1, 0, staged);
+		run_bad_header(path, "no chans[0] tile", 0, 0, staged);
+		run_bad_header(path, "td_size past size", 0, 0x100000, staged);
+	}
 	run_section_release(path);
 	run_sec_order(path);
 	run_prog_lookup(path);

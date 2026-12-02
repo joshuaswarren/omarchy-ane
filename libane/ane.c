@@ -657,6 +657,16 @@ static inline int ane_model_init(struct ane_nn *nn, const char *path,
 		return -EINVAL;
 	}
 
+	/* The program lands in chans[0] and the bootstrap copy reads td_size
+	 * bytes of it: a header that does not fit there would write or read
+	 * past the mapping. */
+	if (anec->size > tile_size(nn, 0) || anec->td_size > anec->size) {
+		ane_err("%s: program %llu B (td %u B) does not fit the %llu-B "
+			"chans[0] tile\n", path, (unsigned long long)anec->size,
+			anec->td_size, (unsigned long long)tile_size(nn, 0));
+		return -EINVAL;
+	}
+
 	if (!staged) {
 		/* Direct load: the payload lands in the chans[0] buffer
 		 * object and is parsed there (ane_chan_init), so no
