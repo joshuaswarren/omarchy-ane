@@ -28,6 +28,14 @@ id 2 carries the const (first 0x4000 bytes) and, behind it, the weights;
 id 3 carries the task stream. Buffers keep the manifest's ids and sizes and
 are written in the order the loader maps them: inputs first, then outputs.
 
+Supported HWX subtypes: 9 (H17 - the T6050/T814x ANE generation), 10 (H18),
+11 (H18G, with --h18g for its PE-write retarget). H17 specifics: its
+__FVMLIB buffer surfaces record the manifest's logicalBytes, not the
+16 KiB-floored allocationBytes, and a matmul program binds io on the
+device-proven H14 matvec slot order (kern at slot 1, output at slot 4,
+input at slot 5 - fixtures/h14-anec/matvec/operation.bin), not the
+elementwise order.
+
 Usage:
     hwx2anep.py --hwx program.hwx --manifest manifest.json -o prog.bin
 """
@@ -37,9 +45,11 @@ import struct
 import sys
 
 HWX_MAGIC = 0xBEEFFACE
+H17_SUBTYPE = 9
 H18_SUBTYPE = 10
 H18G_SUBTYPE = 11
-SUPPORTED_SUBTYPES = (H18_SUBTYPE, H18G_SUBTYPE)
+SUPPORTED_SUBTYPES = (H17_SUBTYPE, H18_SUBTYPE, H18G_SUBTYPE)
+SUBTYPE_NAMES = {H17_SUBTYPE: "H17", H18_SUBTYPE: "H18", H18G_SUBTYPE: "H18G"}
 ANEP_MAGIC = 0x50454E41      # 'ANEP', ane/h18/ane_h18.h:127
 ANEP_VERSION = 1
 ANEP_MAX_SECS = 9
@@ -110,7 +120,7 @@ def one(sections, key):
     return found[0] if len(found) == 1 else None
 
 
-def match_buffers(refs, inputs, outputs, sections):
+def match_buffers(refs, inputs, outputs, sections, subtype=H18_SUBTYPE):
     """Match the HWX's buffer references to the manifest's entries.
 
     The references carry an address and a name ('input0', 'output0'); the
@@ -121,6 +131,12 @@ def match_buffers(refs, inputs, outputs, sections):
     manifest's allocation size, and the addresses must form the ladder the
     loader maps them on - consecutive, 16 KiB aligned, each step the
     aligned size of the previous buffer.
+
+    H17 (subtype 9) writes compact __FVMLIB surfaces: the section size is
+    the manifest's logicalBytes, not the 16 KiB-floored allocationBytes
+    (measured on mil-hwxc --target H17 emits: [1,256] and [1,1024] fp16
+    inputs both declare allocationBytes 16384 while their __FVMLIB
+    sections carry 512 and 2048 bytes).
     """
     if len(refs) != len(inputs) + len(outputs):
         raise ValueError("the HWX names %d buffers, the manifest %d inputs "
@@ -175,7 +191,10 @@ def match_buffers(refs, inputs, outputs, sections):
         if surface is None:
             raise ValueError("buffer reference %r at 0x%x has no __FVMLIB "
                              "surface" % (ref_name, address))
-        if surface != size:
+        expected = {size}
+        if subtype == H17_SUBTYPE and entry.get("logicalBytes") is not None:
+            expected.add(entry["logicalBytes"])
+        if surface not in expected:
             raise ValueError("buffer reference %r at 0x%x covers %d bytes, "
                              "the manifest says %d" % (ref_name, address,
                                                        surface, size))
@@ -214,8 +233,10 @@ def build(hwx, manifest, input_data=None, h18g=False):
     """
     subtype, sections, refs = parse_hwx(hwx)
     if subtype not in SUPPORTED_SUBTYPES:
-        raise ValueError("HWX subtype 0x%04x is not H18/H18G (0x%04x, 0x%04x)"
-                         % (subtype, H18_SUBTYPE, H18G_SUBTYPE))
+        raise ValueError("HWX subtype 0x%04x is not %s (%s)"
+                         % (subtype, "/".join(SUBTYPE_NAMES.values()),
+                            ", ".join("0x%04x" % s
+                                      for s in SUPPORTED_SUBTYPES)))
     text = one(sections, ("__TEXT", "__text"))
     const = one(sections, ("__TEXT", "__const"))
     if text is None:
@@ -256,7 +277,7 @@ def build(hwx, manifest, input_data=None, h18g=False):
 
     inputs = sorted(manifest["inputs"], key=lambda i: i["index"])
     outputs = sorted(manifest["outputs"], key=lambda o: o["index"])
-    ios = match_buffers(refs, inputs, outputs, sections)
+    ios = match_buffers(refs, inputs, outputs, sections, subtype)
 
     # The firmware's program parser walks the LOAD_PROGRAM section table and
     # asserts pbuf->size != 0 on a record the task stream expects but that was
@@ -285,6 +306,7 @@ def build(hwx, manifest, input_data=None, h18g=False):
     # succeeds but reads and writes nothing (m6 boot 71414f7e).
     ins = [e for e in sorted(ios, key=lambda e: e["id"]) if e["dir"] == 0]
     outs = [e for e in sorted(ios, key=lambda e: e["id"]) if e["dir"] == 1]
+    matvec = manifest.get("operation") == "matmul"
     if h18g:
         # The slot numbers are the task stream's own io ports, an emitter
         # property: the H18 elementwise stream loads through port 6 and
@@ -296,6 +318,16 @@ def build(hwx, manifest, input_data=None, h18g=False):
         pairs += [(8 + i, e["id"]) for i, e in enumerate(ins[1:])]
         if kern is not None:
             pairs.insert(0, (8, 2))
+    elif subtype == H17_SUBTYPE and matvec:
+        # The H17 matvec task stream shares the h14-family encoder's io
+        # port order: the device-proven H14 matvec fixture binds the
+        # output at slot 4 and the input at slot 5 (the elementwise
+        # convention is the reverse), the kern surface stays at slot 1
+        # (fixtures/h14-anec/matvec/operation.bin).
+        pairs = [(4, outs[0]["id"]), (5, ins[0]["id"])]
+        pairs += [(6 + i, e["id"]) for i, e in enumerate(ins[1:])]
+        if kern is not None:
+            pairs.insert(0, (1, 2))
     else:
         pairs = [(4, ins[0]["id"]), (5, outs[0]["id"])]
         pairs += [(6 + i, e["id"]) for i, e in enumerate(ins[1:])]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-test for tools/hwx2anep.py: HWX -> ANEP program file.
 
-Builds a synthetic H18 HWX (LC_SEGMENT_64 map, LC 0x40 buffer references)
+Builds a synthetic H18/H17 HWX (LC_SEGMENT_64 map, LC 0x40 buffer references)
 plus a manifest and checks the ANEP the tool emits: header fields, the
 section-2 layout (const window first, weights behind), section-3 task
 stream, io records in loader order, zero-filled buffer data sizes, and
@@ -160,7 +160,7 @@ def main():
         bad = Path(tmp) / "bad.hwx"
         bad.write_bytes(hwx(subtype=5))
         check("subtype rc", run(bad, mp, ("-o", str(Path(tmp) / "x.bin"))).returncode, 1)
-        check("subtype reason", "not H18/H18G" in run(bad, mp, ("-o", str(Path(tmp) / "x.bin"))).stderr, True)
+        check("subtype reason", "not H17/H18/H18G" in run(bad, mp, ("-o", str(Path(tmp) / "x.bin"))).stderr, True)
 
         bad.write_bytes(b"\x00" * 64)
         result = run(bad, mp, ("-o", str(Path(tmp) / "x.bin")))
@@ -208,6 +208,68 @@ def main():
         result = run(hp, mp, ("-o", str(Path(tmp) / "x.bin")))
         check("ladder rc", result.returncode, 1)
         check("ladder reason", "does not follow" in result.stderr, True)
+
+        # H17 (subtype 9): compact __FVMLIB surfaces carry the manifest's
+        # logicalBytes while the loader maps the 16 KiB-floored
+        # allocationBytes (mil-hwxc --target H17 emits both).
+        h17_sections = [("__TEXT", "__text", 0x30008000, 0x100, TEXT_OFF),
+                        ("__TEXT", "__const", 0x30008280, 0x4000, CONST_OFF),
+                        ("__FVMLIB", "__data", 0x30000000, 0x200, OUT_OFF),
+                        ("__FVMLIB", "__const", 0x30004000, 0x200, IN_OFF),
+                        ("__KERN_0", "__kern_0", 0x30010000, 0x80, KERN_OFF)]
+        payloads = {TEXT_OFF: b"TASKSTREAM".ljust(0x100, b"\x11"),
+                    CONST_OFF: b"CONST".ljust(0x4000, b"\x22"),
+                    KERN_OFF: b"WEIGHTS".ljust(0x80, b"\x33")}
+        h17_manifest = {"operation": "matmul",
+                        "inputs": [{"index": 5, "allocationBytes": 0x4000,
+                                    "logicalBytes": 0x200, "name": "x"}],
+                        "outputs": [{"index": 4, "allocationBytes": 0x4000,
+                                     "logicalBytes": 0x200, "name": "product"}]}
+        hp, mp = stage(tmp, sections=h17_sections,
+                       refs=[(0x30000000, "product"), (0x30004000, "x")],
+                       manifest=h17_manifest, subtype=9, payloads=payloads)
+        out = Path(tmp) / "h17.bin"
+        result = run(hp, mp, ("-o", str(out)))
+        check("h17 rc", result.returncode, 0)
+        data = out.read_bytes()
+        magic, version, secs, ios = parse_anep(data)
+        sec = {s[0]: s for s in secs}
+        check("h17 io sizes", [(i[0], i[1], i[2]) for i in ios],
+              [(4, 1, 0x4000), (5, 0, 0x4000)])
+        # the device-proven H14 matvec slot order: kern at 1, out at 4, in at 5
+        off = sec[4][3]
+        count = struct.unpack_from("<I", data, off + 12)[0]
+        pairs = [struct.unpack_from("<2I", data, off + 0x10 + i * 8)
+                 for i in range(count)]
+        check("h17 matvec slots", pairs, [(1, 2), (4, 4), (5, 5)])
+
+        # an H17 elementwise program keeps the elementwise slot order
+        hp, mp = stage(tmp, sections=h17_sections,
+                       refs=[(0x30000000, "product"), (0x30004000, "x")],
+                       manifest={**h17_manifest, "operation": "mul"},
+                       subtype=9, payloads=payloads)
+        out = Path(tmp) / "h17-mul.bin"
+        result = run(hp, mp, ("-o", str(out)))
+        check("h17 mul rc", result.returncode, 0)
+        magic, version, secs, ios = parse_anep(out.read_bytes())
+        sec = {s[0]: s for s in secs}
+        off = sec[4][3]
+        count = struct.unpack_from("<I", out.read_bytes(), off + 12)[0]
+        pairs = [struct.unpack_from("<2I", out.read_bytes(), off + 0x10 + i * 8)
+                 for i in range(count)]
+        check("h17 mul slots", pairs, [(1, 2), (4, 5), (5, 4)])
+
+        # an H17 surface that matches neither logicalBytes nor
+        # allocationBytes still refuses
+        bad_sections = [(s, n, a, 0x300 if n == "__const" and s == "__FVMLIB"
+                         else z, o) for s, n, a, z, o in h17_sections]
+        hp, mp = stage(tmp, sections=bad_sections,
+                       refs=[(0x30000000, "product"), (0x30004000, "x")],
+                       manifest=h17_manifest, subtype=9, payloads=payloads)
+        result = run(hp, mp, ("-o", str(Path(tmp) / "x.bin")))
+        check("h17 size mismatch rc", result.returncode, 1)
+        check("h17 size mismatch reason",
+              "the manifest says" in result.stderr, True)
 
     if fails:
         print("---")
