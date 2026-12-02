@@ -1,0 +1,61 @@
+date: 2026-12-02T17:06:22Z
+kernel: 7.3.0-lab-nightly
+module: ane unversioned srcversion unknown
+probe sha256: 2844ad9f4c21e79dbd32d32c0328f5ae62d497b5531282091dae4e6d56d861dd
+command: python3 ane_memory_budget.py --label m1max-16inch --bo-probe ./ane-bo-probe --sizes 1024,2048,3500,3600,4000,4095,4096
+{
+ "label": "m1max-16inch",
+ "model": "Apple MacBook Pro (16-inch, M1 Max, 2021)",
+ "ane": {
+  "node": "soc/ane@285c04000",
+  "compatible": "apple,t6000-ane",
+  "status": "okay",
+  "dart": {
+   "soc/iommu@285800000": {
+    "node": "soc/iommu@285800000",
+    "compatible": "apple,t6000-dart",
+    "reg_windows": 1
+   },
+   "soc/iommu@285810000": {
+    "node": "soc/iommu@285810000",
+    "compatible": "apple,t6000-dart",
+    "reg_windows": 1
+   },
+   "soc/iommu@285820000": {
+    "node": "soc/iommu@285820000",
+    "compatible": "apple,t6000-dart",
+    "reg_windows": 1
+   }
+  },
+  "reserved_carves": []
+ },
+ "driver": {
+  "machine": "aarch64",
+  "kernel": "7.3.0-lab-nightly",
+  "accel_devices": [
+   "accel0"
+  ],
+  "driver": "ane"
+ },
+ "selfcheck": {
+  "ran": false,
+  "reason": "ane-selfcheck not built on this host"
+ },
+ "bo_ladder": {
+  "command": [
+   "./ane-bo-probe",
+   "--sizes",
+   "1024,2048,3500,3600,4000,4095,4096"
+  ],
+  "sysfs": "/sys/module/ane/parameters",
+  "mem_available_kb_before": 61337648,
+  "returncode": 0,
+  "stdout": [
+   "r0 1024 MiB (iova class 1024 MiB) ok",
+   "r0 2048 MiB (iova class 2048 MiB) ok",
+   "r0 3500 MiB (iova class 4096 MiB) ok",
+   "r0 3600 MiB (iova c
+dmesg (ane lines with a timestamp from 65.72 s to 66.88 s, the ladder window):
+rc=0
+filename:       /lib/modules/7.3.0-lab-nightly/kernel/drivers/accel/ane/ane.ko
+vermagic:       7.3.0-lab-nightly SMP preempt mod_unload aarch64
