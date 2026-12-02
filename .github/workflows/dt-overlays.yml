@@ -33,6 +33,7 @@ on:
       - ane/h18/**
       - ane/h15/**
       - docs/ane-constants-t6021-t8152.md
+      - docs/ane-constants-h15-h18.md
       - dkms.conf
       - .github/workflows/dt-overlays.yml
   pull_request:
@@ -54,6 +55,7 @@ on:
       - ane/h18/**
       - ane/h15/**
       - docs/ane-constants-t6021-t8152.md
+      - docs/ane-constants-h15-h18.md
       - dkms.conf
       - .github/workflows/dt-overlays.yml
 
@@ -81,6 +83,7 @@ jobs:
           python3 tools/gen_coverage_table.py --check
           python3 tools/test_gen_coverage_table.py
           python3 tools/test_ane_constants_table.py
+          python3 tools/test_ane_h15_h18_delta.py
           python3 tools/test_t6030_dart_overlay.py
           python3 tools/test_island_real.py
           python3 tools/test_h13_surface.py
