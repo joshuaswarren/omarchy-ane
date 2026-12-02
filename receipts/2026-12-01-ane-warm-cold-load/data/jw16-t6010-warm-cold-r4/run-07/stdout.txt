@@ -1,0 +1,6 @@
+resident bundle=island-attn-a-kt index=0 name=parakeet-encoder-island-attn-a-kt programs=2 driver_abi=1 graph=85325f3059a345dee7c62c53a0072b2e869c0c8116385c992e8963587714ff88
+resident bundle=island-pv index=1 name=parakeet-encoder-island-pv programs=1 driver_abi=1 graph=ed03818974f7e2728daff0c839fcd4486a87282515347e68db7d2219605905c3
+resident bundle=island-select-8head index=2 name=parakeet-encoder-island-select-8head programs=1 driver_abi=1 graph=fd9e6c5b64f8b2c58fa2067799589ba0d32dfc24361b6612c9ef94d9e1a6422e
+resident bundle=parakeet-encoder-whole index=3 name=parakeet-encoder-whole programs=1 driver_abi=1 graph=020428fca545648f5991155e9790238a5a2043a5100e4086afde2f10f51a18ef
+resident loaded pid=1187571 deadline_ms=60000 iterations=1 detail=resident worker loaded 5 program(s) from 4 bundle(s)
+resident released programs=5
