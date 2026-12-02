@@ -199,6 +199,7 @@ struct platform_driver {
 #define module_platform_driver(x) extern char __sim_kmod_noop
 
 #define GFP_KERNEL 0
+#define __GFP_NOWARN 0
 #define SZ_16K 0x4000UL
 #define GFP_ZERO_UNUSED 0
 static inline void *kzalloc(size_t n, int gfp) { (void)gfp; return calloc(1, n); }
@@ -364,14 +365,15 @@ extern int sim_core_running, sim_core_stuck;
 extern int sim_sleeping;	/* the core is in the post-shutdown state: RUN alone sends nothing, only an IOP power ON wakes it */
 extern int sim_ctrl_writes;
 #define SIM_PO_CH 600	/* the alias bank channel of ANE0 is window offset 0x10c00 = channel 536 */
-#define SIM_DART_PA 0x419800000ULL
-#define SIM_SCRATCH_PA 0x4198a0000ULL
+extern u64 sim_dart_pa, sim_scratch_pa, sim_db_pa, sim_pend_pa, sim_ack_pa;
+#define SIM_DART_PA sim_dart_pa
+#define SIM_SCRATCH_PA sim_scratch_pa
 #define SIM_SCRATCH_SIZE 0x1000
 #define SIM_DART_SIZE 0xc000
 #define SIM_PO_Q 24
 extern u32 sim_po_msg[SIM_PO_CH][SIM_PO_Q][4];
 extern int sim_po_n[SIM_PO_CH], sim_po_head[SIM_PO_CH];
-extern int sim_start_chan;		/* channel that receives sim_start_msgs messages when RUN is set; -1 = none */
+extern int sim_start_chan, sim_alias_ch;	/* channel that receives sim_start_msgs messages when RUN is set; alias channel (536 ANE0, 538 ANE1) */
 extern int sim_start_msgs;
 extern int sim_start_hello;		/* RUN queues an RTKit HELLO (min 11, max 12) and a last EPMAP (base 0, bitmap 3) on the alias channel */
 extern u32 sim_po_out_off, sim_alias_credits, sim_hello_min, sim_hello_max, sim_hello_ep, sim_hello_type;
@@ -385,9 +387,9 @@ extern u32 sim_scr[8];			/* modelled SCRATCH words when sim_scr_model is set */
 extern int sim_scr_model;
 extern void sim_hs_react(void);
 extern void sim_s3_react(u32 v);		/* the modelled firmware sees the wake word */
-#define SIM_DB_PA 0x4198a4000ULL
-#define SIM_PEND_PA 0x4198ac000ULL
-#define SIM_ACK_PA 0x4198b0000ULL
+#define SIM_DB_PA sim_db_pa
+#define SIM_PEND_PA sim_pend_pa
+#define SIM_ACK_PA sim_ack_pa
 #define SIM_PMC_VOTERS_PA 0x302800000ULL
 #define SIM_PMC_VOTERS_SIZE 0x10000
 #define SIM_PMC_RAILS_PA 0x3029c6000ULL
@@ -427,18 +429,18 @@ static inline void sim_fw_react(u64 msg0)
 		sim_tx_msgs[sim_n_tx_msgs] = msg0;
 	sim_n_tx_msgs++;
 	if (type == 2) {
-		sim_fw_enqueue(536, (8ULL << 52) | 3);
-		sim_fw_enqueue(536, (8ULL << 52) | (1ULL << 51) | (1ULL << 32) | 1);
+		sim_fw_enqueue(sim_alias_ch, (8ULL << 52) | 3);
+		sim_fw_enqueue(sim_alias_ch, (8ULL << 52) | (1ULL << 51) | (1ULL << 32) | 1);
 	} else if (type == 8 && (msg0 & (1ULL << 51))) {
-		sim_fw_enqueue(536, (7ULL << 52) | sim_iop_ack_state);
+		sim_fw_enqueue(sim_alias_ch, (7ULL << 52) | sim_iop_ack_state);
 	} else if (type == 6 && state == 0x20 && sim_sleeping) {
 		sim_sleeping = 0;
-		sim_fw_enqueue(536, (7ULL << 52) | 0x20);
+		sim_fw_enqueue(sim_alias_ch, (7ULL << 52) | 0x20);
 	} else if (type == 0xb) {
 		if (state == 0x20 || !sim_no_shutdown_reply)
-			sim_fw_enqueue(536, (0xbULL << 52) | state);
+			sim_fw_enqueue(sim_alias_ch, (0xbULL << 52) | state);
 	} else if (type == 6 && (state == 1 || state == 0) && !sim_no_shutdown_reply) {
-		sim_fw_enqueue(536, (7ULL << 52) | state);
+		sim_fw_enqueue(sim_alias_ch, (7ULL << 52) | state);
 		sim_idle_sent = 1;	/* the modelled core accepts the RUN clear once the IOP acknowledged the shutdown state */
 	}
 }
@@ -520,11 +522,11 @@ static inline u32 bus_read(u64 pa)
 
 			v = 0;
 			if (ch < SIM_PO_CH) {
-				u32 oo = ch == 536 ? sim_po_out_off : 0;
+				u32 oo = ch == (u32)sim_alias_ch ? sim_po_out_off : 0;
 
 				if (r == 0x20) {
 					v = (u32)(sim_po_n[ch] > 15 ? 15 : sim_po_n[ch]);	/* a 4-bit count */
-					if (ch == 536)
+					if (ch == (u32)sim_alias_ch)
 						v |= (sim_credit_mode ? sim_credits_now : sim_alias_credits) << 8;
 				} else if (r >= oo && r < oo + 0x10 && sim_po_n[ch] > 0) {
 					v = sim_po_msg[ch][sim_po_head[ch]][(r - oo) / 4];
@@ -642,11 +644,15 @@ static inline void bus_write(u64 pa, u32 v)
 	}
 	if (i < 0 && sim_in(pa, sim_mbox_pa, sim_mbox_size) && sim_psd_state[0] != 6) {
 		/* an inbox write with the ANE slot on is a legal bus access; a modelled firmware reads TX of the alias channel */
-		if (sim_start_hello == 3 && pa >= sim_mbox_pa + 0x10c10 && pa < sim_mbox_pa + 0x10c20) {
-			sim_tx_w[(pa - sim_mbox_pa - 0x10c10) / 4] = v;
-			if (pa == sim_mbox_pa + 0x10c1c) {
-				sim_credits_now = 0;
-				sim_fw_react(((u64)sim_tx_w[1] << 32) | sim_tx_w[0]);
+		{
+			u64 tx_base = sim_mbox_pa + (u64)sim_alias_ch * 0x80 + 0x10;
+
+			if (sim_start_hello == 3 && pa >= tx_base && pa < tx_base + 0x10) {
+				sim_tx_w[(pa - tx_base) / 4] = v;
+				if (pa == tx_base + 0xc) {
+					sim_credits_now = 0;
+					sim_fw_react(((u64)sim_tx_w[1] << 32) | sim_tx_w[0]);
+				}
 			}
 		}
 		return;

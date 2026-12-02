@@ -70,29 +70,54 @@ static void ane_h18_unmap_owned_firmware(struct ane_h18 *ane)
 	ane->dom_own = false;
 }
 
+static const struct ane_h18_fw *ane_h18_fw_pin_for(const struct ane_h18_soc *s)
+{
+	if (!s || !s->name)
+		return NULL;
+	if (!strcmp(s->name, "t8152"))
+		return &ane_fw_t8152_ane0;
+	if (!strcmp(s->name, "t8152-ane1"))
+		return &ane_fw_t8152_ane1;
+	return NULL;
+}
+
+static const char *ane_h18_fw_resolve_path(const struct ane_h18_soc *s)
+{
+	if (fw_path && !strcmp(fw_path, "auto"))
+		return s ? s->default_fw_path : NULL;
+	return fw_path;
+}
+
 /* Stage the pinned payload into Linux-owned coherent memory. Exact size and the exact
  * whole-payload SHA-256 must match before anything is allocated; a busy owner refuses; the
  * copy never aliases or mutates the payload and never writes anything beyond TEXT and DATA. */
 static int ane_h18_prepare_owned_firmware(struct ane_h18 *ane)
 {
+	const struct ane_h18_fw *pin = ane_h18_fw_pin_for(ane->soc);
+	const char *path = ane_h18_fw_resolve_path(ane->soc);
 	const struct firmware *fw;
 	u8 digest[32];
 	int ret;
 
+	if (!pin)
+		return -ENODEV;
+	if (!path || !path[0])
+		return -EINVAL;
 	if (ane->owned_fw_img.va)
 		return -EBUSY;
-	ret = request_firmware(&fw, fw_path, ane->dev);
+	ret = request_firmware(&fw, path, ane->dev);
 	if (ret)
 		return ret;
-	if (fw->size != ane_fw_t8152_ane0.size) {
+	if (fw->size != pin->size) {
 		dev_err(ane->dev, "ane_h18 owned fw: %s is %zu bytes, the pin holds %u\n",
-			fw_path, fw->size, ane_fw_t8152_ane0.size);
+			path, fw->size, pin->size);
 		ret = -EINVAL;
 		goto release;
 	}
 	sha256(fw->data, fw->size, digest);
-	if (memcmp(digest, ane_fw_t8152_ane0.sha256, sizeof(digest))) {
-		dev_err(ane->dev, "ane_h18 owned fw: %s does not match the pinned payload digest\n", fw_path);
+	if (memcmp(digest, pin->sha256, sizeof(digest))) {
+		dev_err(ane->dev, "ane_h18 owned fw: %s does not match the pinned payload digest (%s)\n",
+			path, pin->name);
 		ret = -EBADMSG;
 		goto release;
 	}
@@ -110,8 +135,8 @@ static int ane_h18_prepare_owned_firmware(struct ane_h18 *ane)
 	ane_h18_fw_copy(ane->owned_fw_img.va, fw->data);
 	dma_wmb();
 	dev_info(ane->dev,
-		 "ane_h18 owned firmware staged bytes=%#x dma=%#llx from \"%s\"; image unmodified, not published or started\n",
-		 ANE_H18_FW_IMAGE_SIZE, (u64)ane->owned_fw_img.iova, fw_path);
+		 "ane_h18 owned firmware staged bytes=%#x dma=%#llx from \"%s\" (%s); image unmodified, not published or started\n",
+		 ANE_H18_FW_IMAGE_SIZE, (u64)ane->owned_fw_img.iova, path, pin->name);
 	ret = 0;
 release:
 	release_firmware(fw);
