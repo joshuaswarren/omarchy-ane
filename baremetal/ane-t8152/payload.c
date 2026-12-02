@@ -1024,6 +1024,7 @@ static uint8_t hs_heap_mem[HS_HEAP_CARVE];
 
 static uint64_t hs_ipc_size, hs_heap_size, mal_off;
 static uint64_t mal_buf_iova[HS_MAL_MAX_BUFS];
+static uint64_t mal_buf_size[HS_MAL_MAX_BUFS];	/* for the rung-6 event bounds check */
 static unsigned int mal_buf_n, mal_cursor, mal_slots, mal_bit;
 static uint64_t *mal_ring;
 
@@ -1139,6 +1140,7 @@ static int mal_poll(void)
 			return -1;
 		}
 		mal_buf_iova[i] = HS_MAL_IOVA + mal_off;
+		mal_buf_size[i] = size;
 		mal_off += size;
 		if (i == mal_buf_n)
 			mal_buf_n++;
@@ -1159,6 +1161,7 @@ static int mal_poll(void)
 		for (i = 0; i < mal_buf_n; i++)
 			if (mal_buf_iova[i] == hdr) {
 				mal_buf_iova[i] = 0;
+				mal_buf_size[i] = 0;
 				break;
 			}
 	} else {
@@ -1392,13 +1395,655 @@ static int rung5_handshake(void)
 	return 0;
 }
 
+/* ---------- rung 6: the pinned matvec on the IO ring ---------- */
+
+extern const uint8_t prog_anep_start[], prog_anep_end[];
+
+/* Program surfaces sit in a different top-level window (0x3xxxxxxxx)
+ * than the handshake surfaces, so they take their own mid and leaf
+ * tables; rung 3's single chain stays untouched. */
+__attribute__((aligned(16384)))
+static uint64_t dart_l2_pg[DART_PTES], dart_l1_pg[DART_PTES];
+static int dart_l2_pg_idx = -1;
+
+static int dart_map_pg_one(uint64_t iova, uint64_t pa)
+{
+	uint64_t pte;
+	unsigned int i3, i2, i1;
+
+	i3 = (iova >> DART_LEVEL_SHIFT(3)) & (DART_PTES - 1);
+	i2 = (iova >> DART_LEVEL_SHIFT(2)) & (DART_PTES - 1);
+	i1 = (iova >> DART_LEVEL_SHIFT(1)) & (DART_PTES - 1);
+	pte = DART_PTE_PADDR((uint64_t)dart_l2_pg) | DART_PTE_VALID;
+	if (dart_ntab == 3) {
+		if (!dart_l3[i3])
+			dart_l3[i3] = pte;
+		else if (dart_l3[i3] != pte)
+			return -1;
+		if (dart_l2_pg_idx < 0)
+			dart_l2_pg_idx = i2;
+		else if (dart_l2_pg_idx != (int)i2)
+			return -1;
+		if (!dart_l2_pg[i2])
+			dart_l2_pg[i2] = DART_PTE_PADDR((uint64_t)dart_l1_pg) | DART_PTE_VALID;
+	} else {
+		pte = DART_PTE_PADDR((uint64_t)dart_l1_pg) | DART_PTE_VALID;
+		if (!dart_l2[i2])
+			dart_l2[i2] = pte;
+		else if (dart_l2[i2] != pte)
+			return -1;
+	}
+	if (dart_l1_pg[i1]) {
+		put_hex("rung6: unmap-first violation leaf ", dart_l1_pg[i1]);
+		return -1;
+	}
+	dart_l1_pg[i1] = DART_PTE_PADDR(pa) | DART_PTE_SUBPAGE_END | DART_PTE_VALID;
+	return 0;
+}
+
+static int dart_map_pg(uint64_t iova, uint64_t pa, uint64_t size)
+{
+	uint64_t off;
+
+	for (off = 0; off < size; off += DART_PGSZ)
+		if (dart_map_pg_one(iova + off, pa + off))
+			return -1;
+	return 0;
+}
+
+/* The program surfaces: every section and buffer the firmware is
+ * handed is a 16 KiB aligned slice of this carve, so the payload
+ * never takes a heap. */
+__attribute__((aligned(16384)))
+static uint8_t pg_arena[PG_ARENA];
+static uint64_t pg_arena_off;
+
+static uint8_t *pg_alloc(uint64_t size)
+{
+	uint8_t *p;
+
+	if (pg_arena_off + size > PG_ARENA)
+		return 0;
+	p = pg_arena + pg_arena_off;
+	pg_arena_off += size;
+	return p;
+}
+
+/* The ANEP file, parsed the way ane_h18_prog_parse checks it. */
+static struct {
+	struct { uint32_t id; uint64_t size, off; } sec[PROG_MAX_SECS];
+	struct { uint32_t id, dir; uint64_t size, doff, dsize; } io[PROG_MAX_IO];
+	unsigned int nsec, nio;
+} pd;
+
+static int pg_parse(const uint8_t *d, uint64_t n)
+{
+	uint64_t fsize, total = 0, pos;
+	uint32_t nsec, nio, i, j;
+
+	if (n < 0x20 || le32(d) != PROG_MAGIC || le32(d + 4) != PROG_VERSION) {
+		puts_("rung6: not an ANEP v1 blob\n");
+		return -1;
+	}
+	nsec = le32(d + 8);
+	nio = le32(d + 12);
+	fsize = le64(d + 16);
+	if (fsize != n) {
+		puts_("rung6: ANEP size field != blob size\n");
+		return -1;
+	}
+	if (!nsec || nsec > PROG_MAX_SECS || !nio || nio > PROG_MAX_IO) {
+		puts_("rung6: section/buffer count out of range\n");
+		return -1;
+	}
+	pos = 0x20 + (uint64_t)(nsec + nio) * 0x20;
+	if (pos > n) {
+		puts_("rung6: record tables do not fit\n");
+		return -1;
+	}
+	pd.nsec = nsec;
+	pd.nio = nio;
+	for (i = 0; i < nsec; i++) {
+		const uint8_t *r = d + 0x20 + (uint64_t)i * 0x20;
+		uint32_t id = le32(r);
+		uint64_t size = le64(r + 8), off = le64(r + 16);
+
+		if (id < 1 || id > PROG_MAX_SECS || !size || size > PROG_MAX_BUF ||
+		    off % 16 || off < pos || off > n || size > n - off) {
+			puts_("rung6: section record out of range\n");
+			return -1;
+		}
+		for (j = 0; j < i; j++)
+			if (pd.sec[j].id == id) {
+				puts_("rung6: two sections with the same id\n");
+				return -1;
+			}
+		pd.sec[i].id = id;
+		pd.sec[i].size = size;
+		pd.sec[i].off = off;
+		total += size;
+	}
+	for (i = 0; i < nio; i++) {
+		const uint8_t *r = d + 0x20 + ((uint64_t)nsec + i) * 0x20;
+		uint32_t id = le32(r), dir = le32(r + 4);
+		uint64_t size = le64(r + 8), doff = le64(r + 16), dsize = le64(r + 24);
+
+		if (dir > 2 || !size || size > PROG_MAX_BUF || dsize > size ||
+		    (dsize && (doff > n || dsize > n - doff))) {
+			puts_("rung6: buffer record out of range\n");
+			return -1;
+		}
+		for (j = 0; j < i; j++)
+			if (pd.io[j].id == id) {
+				puts_("rung6: two buffers with the same id\n");
+				return -1;
+			}
+		pd.io[i].id = id;
+		pd.io[i].dir = dir;
+		pd.io[i].size = size;
+		pd.io[i].doff = doff;
+		pd.io[i].dsize = dsize;
+		total += size;
+	}
+	if (total > PROG_MAX_BYTES) {
+		puts_("rung6: buffers together over the limit\n");
+		return -1;
+	}
+	return 0;
+}
+
+/* A cpu pointer for len bytes at a firmware address in any buffer the
+ * firmware was given: the handshake surfaces and the SHAREDMALLOC
+ * carve (ane_h18_prog_cpu). NULL if the span is not fully inside one
+ * surface. */
+static uint8_t *fw_ptr(uint64_t iova, uint64_t len)
+{
+	unsigned int i;
+	int s = surf_of(iova, len);
+
+	if (s >= 0)
+		return surf_ptr(s, iova);
+	for (i = 0; i < mal_buf_n; i++)
+		if (mal_buf_iova[i] && iova >= mal_buf_iova[i] &&
+		    iova + len <= mal_buf_iova[i] + mal_buf_size[i])
+			return hs_mal_mem + (mal_buf_iova[i] - HS_MAL_IOVA) + (iova - mal_buf_iova[i]);
+	return 0;
+}
+
+/* Keep the firmware alive during every rung-6 wait: RTKit management,
+ * the SHAREDMALLOC ring (the kernel notes the firmware waits for its
+ * answer with no timeout) and the IPI ack. */
+static int fw_service(void)
+{
+	uint32_t pend;
+
+	rtk_step();
+	pend = mmio_r32(MBI_IPI_PENDING);
+	if (pend)
+		mmio_w32(MBI_IPI_ACK, pend);
+	return mal_poll();
+}
+
+static uint16_t le16(const void *p)
+{
+	const uint8_t *b = p;
+	return b[0] | (b[1] << 8);
+}
+
+/* The command and event rings from the channel table. */
+static struct hs_ring *io_ring, *t2h_ring;
+static unsigned int io_cursor, t2h_cursor;
+static int t2h_fin;
+
+/* Give every firmware-posted IO_T2H slot back and flag the finish
+ * event of our cookie (ane_h18_prog_t2h: header = event iova, len at
+ * +1; the event is 0x28 bytes with the cookie at +8 and state at
+ * +0x1c, state 1 = the procedure finished). */
+static void t2h_drain(void)
+{
+	unsigned int n = 0;
+
+	if (!t2h_ring)
+		return;
+	while (n < t2h_ring->slots) {
+		uint64_t *slot = t2h_ring->base + (uint64_t)t2h_cursor * 8;
+		uint64_t hdr, len, cookie;
+		const uint8_t *ev;
+
+		dc_inval(slot, HS_CH_SLOT);
+		hdr = slot[0];
+		if ((hdr & 1) || !hdr)
+			break;
+		len = slot[1];
+		ev = len >= 0x20 && len <= 0x1000 ? fw_ptr(hdr, len) : 0;
+		if (ev) {
+			dc_inval((void *)ev, len);
+			cookie = le64(ev + 8);
+			if (cookie == PROG_COOKIE && le32(ev + 0x1c) == 1)
+				t2h_fin = 1;
+		} else {
+			put_hex("rung6: t2h event iova unreadable ", hdr);
+		}
+		slot[0] = hdr | 1;
+		dc_clean(slot, HS_CH_SLOT);
+		mmio_w32(MBI_DOORBELL, 1U << t2h_ring->bit);
+		t2h_cursor = (t2h_cursor + 1) % t2h_ring->slots;
+		n++;
+	}
+}
+
+/* One command on the IO ring, ane_h18_cmd_body: the block in the pool
+ * surface, slot header = its iova, doorbell BIT(bit), then wait for
+ * the firmware to hand the slot back (header | 1) with a zero
+ * acknowledgement at +6 and the command id still at +4. The wait keeps
+ * answering the firmware; every wait is deadline-bounded. */
+static int pg_cmd_body(unsigned int op, uint64_t len, const uint8_t *body, uint64_t body_len)
+{
+	uint64_t *slot = io_ring->base + (uint64_t)io_cursor * 8;
+	uint8_t *cmd = hs_pool_mem + HS_CMD_OFF;
+	uint64_t dma = HS_POOL_IOVA + HS_CMD_OFF, deadline, hdr, i;
+
+	if (len > HS_CMD_BLOCK || body_len > len || (body_len && len - body_len < 8)) {
+		put_hex("rung6: cmd len does not fit ", len);
+		return -1;
+	}
+	dc_inval(slot, HS_CH_SLOT);
+	if (!(slot[0] & 1)) {
+		put_hex("rung6: IO slot not host owned at cursor ", io_cursor);
+		return -1;
+	}
+	for (i = 0; i < HS_CMD_BLOCK; i++)
+		cmd[i] = 0;
+	cmd[4] = op;
+	cmd[5] = op >> 8;
+	if (body_len)
+		for (i = 0; i < body_len; i++)
+			cmd[len - body_len + i] = body[i];
+	dc_clean(cmd, HS_CMD_BLOCK);
+	slot[1] = len;
+	slot[2] = len;
+	dc_clean(slot, HS_CH_SLOT);
+	slot[0] = dma;
+	dc_clean(slot, HS_CH_SLOT);
+	put_hex("rung6: cmd ", op);
+	mmio_w32(MBI_DOORBELL, 1U << io_ring->bit);
+	deadline = cntpct() + (cntfreq() / 1000 + 1) * PG_CMD_WAIT_MS;
+	for (;;) {
+		if (fw_service() < 0) {
+			puts_("rung6: SHAREDMALLOC answer failed in cmd wait\n");
+			return -1;
+		}
+		t2h_drain();
+		dc_inval(slot, HS_CH_SLOT);
+		hdr = slot[0];
+		if (hdr & 1) {
+			dc_inval(cmd, HS_CMD_BLOCK);
+			io_cursor = (io_cursor + 1) % io_ring->slots;
+			if (hdr != (dma | 1) || slot[1] != len || slot[2] != 0 ||
+			    le16(cmd + 4) != op) {
+				put_hex("rung6: reply is not this command, hdr ", hdr);
+				return -1;
+			}
+			if (le16(cmd + 6)) {
+				put_hex("rung6: fw refused cmd, ack ", le16(cmd + 6));
+				return -2;
+			}
+			return 0;
+		}
+		if (cntpct() > deadline) {
+			put_hex("rung6: no answer to cmd ", op);
+			return -3;
+		}
+		udelay(500);
+	}
+}
+
+/* settle the way ane_h18_prog_settle does after a command: keep
+ * answering the firmware for ms milliseconds. */
+static int pg_settle(unsigned int ms)
+{
+	uint64_t deadline = cntpct() + (cntfreq() / 1000 + 1) * ms;
+
+	while (cntpct() < deadline) {
+		if (fw_service() < 0) {
+			puts_("rung6: SHAREDMALLOC answer failed in settle\n");
+			return -1;
+		}
+		t2h_drain();
+		udelay(1000);
+	}
+	return 0;
+}
+
+static int rung6_prog(void)
+{
+	const uint8_t *fw = prog_anep_start;
+	uint64_t fwsize = prog_anep_end - prog_anep_start;
+	uint8_t cmd[0x400], *sec_va[PROG_MAX_SECS], *io_va[PROG_MAX_IO];
+	uint64_t sec_iova[PROG_MAX_SECS], io_iova[PROG_MAX_IO], bufs_at;
+	uint32_t prog = ~0u, proc = ~0u, i;
+	uint64_t t0, digest = 0, off;
+	const uint8_t *blk = hs_pool_mem + HS_CMD_OFF;
+	unsigned int inst, s2 = PROG_MAX_SECS, s3 = PROG_MAX_SECS;
+	int ret;
+
+	for (i = 0; i < HS_CH_COUNT; i++) {
+		if (ch[i].type == 0 && name_eq(ch[i].name, "IO"))
+			io_ring = &ch[i];
+		if (ch[i].type == 1 && name_eq(ch[i].name, "IO_T2H"))
+			t2h_ring = &ch[i];
+	}
+	if (!io_ring) {
+		puts_("rung6: no IO channel in the table\n");
+		return -1;
+	}
+	if (!t2h_ring)
+		puts_("rung6: no IO_T2H ring; finish events undrained\n");
+	put_hex("rung6: IO slots ", io_ring->slots);
+	put_hex("rung6: IO bit ", io_ring->bit);
+
+	if (pg_parse(fw, fwsize))
+		return -1;
+	put_hex("rung6: anep sections ", pd.nsec);
+	put_hex("rung6: anep buffers ", pd.nio);
+
+	/* Surfaces: each section and buffer gets a 16 KiB aligned carve,
+	 * copied from the blob, DART-mapped at its load iova. Section 3
+	 * goes to the text iova (0x8000 aligned), section 2's tail past
+	 * its first 16 KiB goes to the kern iova and takes the LOAD_PROGRAM
+	 * record — the H18G kern_slot layout the proven run needed. */
+	for (i = 0; i < pd.nsec; i++) {
+		if (pd.sec[i].id == 2)
+			s2 = i;
+		if (pd.sec[i].id == 3)
+			s3 = i;
+	}
+	bufs_at = PG_BUFS_IOVA;
+	for (i = 0; i < pd.nsec; i++) {
+		uint64_t al = pd.sec[i].id == 3 ? 0x8000 : DART_PGSZ;
+		uint64_t sz = (pd.sec[i].size + al - 1) & ~(al - 1);
+
+		sec_va[i] = pg_alloc(sz);
+		if (!sec_va[i]) {
+			puts_("rung6: arena exhausted on a section\n");
+			return -1;
+		}
+		for (off = 0; off < pd.sec[i].size; off++)
+			sec_va[i][off] = fw[pd.sec[i].off + off];
+		if (pd.sec[i].id == 3)
+			sec_iova[i] = PG_TEXT_IOVA;
+		else
+			sec_iova[i] = PG_SEC_IOVA + (sec_va[i] - pg_arena);
+		if (sec_iova[i] >= PG_SEC_IOVA + PG_SEC_SPAN) {
+			puts_("rung6: section iova outside the pg window\n");
+			return -1;
+		}
+		if (dart_map_pg(sec_iova[i], (uint64_t)sec_va[i], sz)) {
+			put_hex("rung6: dart map fail sec ", pd.sec[i].id);
+			return -1;
+		}
+	}
+	if (s3 == PROG_MAX_SECS || s2 == PROG_MAX_SECS ||
+	    pd.sec[s3].size <= PG_TEXT_CONST + PG_KERN_HEAD ||
+	    pd.sec[s2].size <= PG_KERN_HEAD) {
+		puts_("rung6: pack lacks the text/const sections the layout needs\n");
+		return -1;
+	}
+	/* text_const: the const head of section 2 lands inside the text
+	 * surface at +0x280 (the proven run's overlap). */
+	for (off = 0; off < PG_KERN_HEAD; off++)
+		sec_va[s3][PG_TEXT_CONST + off] = fw[pd.sec[s2].off + off];
+	{
+		uint64_t ksz = pd.sec[s2].size - PG_KERN_HEAD;
+		uint8_t *kern = pg_alloc((ksz + DART_PGSZ - 1) & ~(DART_PGSZ - 1));
+
+		if (!kern) {
+			puts_("rung6: arena exhausted on the kern surface\n");
+			return -1;
+		}
+		for (off = 0; off < ksz; off++)
+			kern[off] = fw[pd.sec[s2].off + PG_KERN_HEAD + off];
+		if (dart_map_pg(PG_KERN_IOVA, (uint64_t)kern,
+				(ksz + DART_PGSZ - 1) & ~(DART_PGSZ - 1))) {
+			puts_("rung6: dart map fail kern\n");
+			return -1;
+		}
+	}
+	for (i = 0; i < pd.nio; i++) {
+		uint64_t sz = (pd.io[i].size + DART_PGSZ - 1) & ~(DART_PGSZ - 1);
+
+		io_va[i] = pg_alloc(sz);
+		if (!io_va[i]) {
+			puts_("rung6: arena exhausted on a buffer\n");
+			return -1;
+		}
+		for (off = 0; off < pd.io[i].dsize; off++)
+			io_va[i][off] = fw[pd.io[i].doff + off];
+		io_iova[i] = bufs_at;
+		bufs_at += sz;
+		if (dart_map_pg(io_iova[i], (uint64_t)io_va[i], sz)) {
+			put_hex("rung6: dart map fail buf ", pd.io[i].id);
+			return -1;
+		}
+	}
+	dc_clean(pg_arena, pg_arena_off);
+	dc_clean(dart_l3, sizeof(dart_l3));
+	dc_clean(dart_l2, sizeof(dart_l2));
+	dc_clean(dart_l2_pg, sizeof(dart_l2_pg));
+	dc_clean(dart_l1_pg, sizeof(dart_l1_pg));
+	for (inst = 0; inst < DART_INSTANCES; inst++)
+		if (dart_flush_sids(dart_pa(inst), dart_sids)) {
+			put_hex("rung6: tlb flush fail inst ", inst);
+			return -1;
+		}
+	put_hex("rung6: arena used ", pg_arena_off);
+
+	/* macOS's order before the program commands: PRINT_ENABLE,
+	 * START, CONFIG_GET, RESOURCE_INFO_GET (the proven run's set — the
+	 * module-parameter extras stay off here as they were there). */
+	for (i = 0; i < HS_CMD_BLOCK; i++)
+		cmd[i] = 0;
+	ret = pg_cmd_body(CSNE_PRINT_ENABLE, 12, cmd, 0);
+	if (ret)
+		return -1;
+	ret = pg_cmd_body(CSNE_START, 12, cmd, 0);
+	if (ret)
+		return -1;
+	ret = pg_cmd_body(CSNE_CONFIG_GET, 16, cmd, 0);
+	if (ret)
+		return -1;
+	put_hex("rung6: config_get reply ", le32(blk + 8));
+	ret = pg_cmd_body(CSNE_RESOURCE_INFO_GET, 100, cmd, 0);
+	if (ret)
+		return -1;
+
+	/* LOAD_PROGRAM: nine 0x30-byte section records at +8 (flags 1,
+	 * id +4, iova +0x18, size +0x20); section 2's record points at the
+	 * kern surface (kern_slot). The program id comes back at +0x1b8. */
+	for (i = 0; i < sizeof(cmd); i++)
+		cmd[i] = 0;
+	for (i = 0; i < pd.nsec; i++) {
+		uint8_t *r = cmd + 8 + (uint64_t)(pd.sec[i].id - 1) * 0x30;
+		uint64_t iova, size;
+
+		if (pd.sec[i].id == 2) {
+			iova = PG_KERN_IOVA;
+			size = pd.sec[i].size - PG_KERN_HEAD;
+		} else {
+			iova = sec_iova[i];
+			size = pd.sec[i].size;
+		}
+		hs_put(r, 0x00, 4, 1);
+		hs_put(r, 0x04, 4, pd.sec[i].id);
+		hs_put(r, 0x18, 8, iova);
+		hs_put(r, 0x20, 8, size);
+	}
+	hs_put(cmd, 0x1b8, 4, ~0u);
+	ret = pg_cmd_body(CSNE_LOAD_PROGRAM, 0x1c0, cmd + 8, 0x1c0 - 8);
+	if (ret)
+		return -1;
+	prog = le32(blk + 0x1b8);
+	put_hex("rung6: LOAD_PROGRAM program ", prog);
+	if (prog == ~0u)
+		return -1;
+	if (pg_settle(PG_SETTLE_MS))
+		return -1;
+
+	/* CREATE_PROCESS: program id at +8, process id back at +0xc. */
+	for (i = 0; i < sizeof(cmd); i++)
+		cmd[i] = 0;
+	hs_put(cmd, 8, 4, prog);
+	hs_put(cmd, 0xc, 4, ~0u);
+	ret = pg_cmd_body(CSNE_CREATE_PROCESS, 0x10, cmd + 8, 8);
+	if (ret)
+		goto unload_prog;
+	proc = le32(blk + 0xc);
+	put_hex("rung6: CREATE_PROCESS process ", proc);
+	if (proc == ~0u) {
+		ret = -1;
+		goto unload_prog;
+	}
+	if (pg_settle(PG_SETTLE_MS))
+		goto unload_both;
+
+	/* PROCEDURE_CALL: prog/proc/priority/cookie/count then one 0x30
+	 * byte element per buffer (flags 1, id +4, type +8, iova +0x18,
+	 * size +0x20). The finish event carries the cookie and state 1. */
+	for (i = 0; i < sizeof(cmd); i++)
+		cmd[i] = 0;
+	hs_put(cmd, 8, 4, prog);
+	hs_put(cmd, 0xc, 4, proc);
+	hs_put(cmd, 0x18, 4, PROG_PRIORITY);
+	hs_put(cmd, 0x20, 8, PROG_COOKIE);
+	hs_put(cmd, 0x28, 4, pd.nio);
+	for (i = 0; i < pd.nio; i++) {
+		uint8_t *r = cmd + 0x60 + (uint64_t)i * 0x30;
+
+		hs_put(r, 0x00, 4, 1);
+		hs_put(r, 0x04, 4, pd.io[i].id);
+		hs_put(r, 0x08, 4, pd.io[i].dir == 1 ? 1 : 0);
+		hs_put(r, 0x18, 8, io_iova[i]);
+		hs_put(r, 0x20, 8, pd.io[i].size);
+	}
+	t2h_fin = 0;
+	t0 = cntpct();
+	ret = pg_cmd_body(CSNE_PROCEDURE_CALL, 0x60 + (uint64_t)pd.nio * 0x30,
+			  cmd + 8, 0x60 + (uint64_t)pd.nio * 0x30 - 8);
+	if (ret)
+		goto unload_both;
+
+	/* Wait for the finish event while answering the firmware. */
+	{
+		uint64_t deadline = cntpct() + (cntfreq() / 1000 + 1) * PG_CMD_WAIT_MS;
+
+		while (!t2h_fin) {
+			if (fw_service() < 0) {
+				puts_("rung6: SHAREDMALLOC answer failed in finish wait\n");
+				goto unload_both;
+			}
+			t2h_drain();
+			if (cntpct() > deadline) {
+				puts_("rung6: no finish event\n");
+				goto unload_both;
+			}
+			udelay(500);
+		}
+	}
+	put_hex("rung6: call finished, send-to-event ms ",
+		(cntpct() - t0) / (cntfreq() / 1000 + 1));
+
+	/* The proof: FNV-1a over the output buffer's u32 words must be
+	 * the pinned digest of the proven run. */
+	{
+		unsigned int nout = 0;
+
+		for (i = 0; i < pd.nio; i++) {
+			uint64_t h = 0xcbf29ce484222325ULL, words, k;
+			const uint8_t *o;
+			unsigned int nz = 0;
+
+			if (pd.io[i].dir != 1)
+				continue;
+			nout++;
+			o = io_va[i];
+			dc_inval((void *)o, pd.io[i].size);
+			words = pd.io[i].size / 4;
+			for (k = 0; k < words; k++) {
+				uint32_t v = le32(o + k * 4);
+				nz += v != 0;
+				h ^= v;
+				h *= 0x100000001b3ULL;
+			}
+			put_hex("rung6: out buf ", pd.io[i].id);
+			put_hex("  nonzero words ", nz);
+			put_hex("  digest ", h);
+			put_hex("  words ", o[0] | (o[1] << 8) | ((uint64_t)o[2] << 16) | ((uint64_t)o[3] << 24));
+			digest = h;
+		}
+		if (!nout) {
+			puts_("rung6: the pack has no output buffer\n");
+			goto unload_both;
+		}
+	}
+	if (pg_settle(PG_SETTLE_MS))
+		goto unload_both;
+
+	/* Unload: the process first, then the program. */
+	for (i = 0; i < sizeof(cmd); i++)
+		cmd[i] = 0;
+	hs_put(cmd, 8, 4, prog);
+	hs_put(cmd, 0xc, 4, proc);
+	ret = pg_cmd_body(CSNE_TERMINATE_PROCESS, 0x10, cmd + 8, 8);
+	if (ret) {
+		puts_("rung6: TERMINATE_PROCESS unanswered\n");
+		return -1;
+	}
+	if (pg_settle(PG_SETTLE_MS))
+		return -1;
+
+	for (i = 0; i < sizeof(cmd); i++)
+		cmd[i] = 0;
+	hs_put(cmd, 8, 4, prog);
+	ret = pg_cmd_body(CSNE_DESTROY_PROGRAM, 0x0c, cmd + 8, 4);
+	if (ret) {
+		puts_("rung6: DESTROY_PROGRAM unanswered\n");
+		return -1;
+	}
+	if (pg_settle(PG_SETTLE_MS))
+		return -1;
+
+	if (digest != PG_OUT_DIGEST) {
+		put_hex("rung6: digest mismatch, got ", digest);
+		return -1;
+	}
+	puts_("rung6: matvec digest matches the pinned output\n");
+	return 0;
+
+unload_both:
+	for (i = 0; i < sizeof(cmd); i++)
+		cmd[i] = 0;
+	hs_put(cmd, 8, 4, prog);
+	hs_put(cmd, 0xc, 4, proc);
+	if (pg_cmd_body(CSNE_TERMINATE_PROCESS, 0x10, cmd + 8, 8))
+		puts_("rung6: unload: TERMINATE_PROCESS also unanswered\n");
+	pg_settle(PG_SETTLE_MS);
+unload_prog:
+	for (i = 0; i < sizeof(cmd); i++)
+		cmd[i] = 0;
+	hs_put(cmd, 8, 4, prog);
+	if (prog != ~0u && pg_cmd_body(CSNE_DESTROY_PROGRAM, 0x0c, cmd + 8, 4))
+		puts_("rung6: unload: DESTROY_PROGRAM also unanswered\n");
+	pg_settle(PG_SETTLE_MS);
+	return -1;
+}
+
 /* ---------- main ---------- */
 
 void payload_main(void)
 {
 	int fail = 0;
 
-	puts_("\nane-t8152 payload: BMN first step, rungs 0-5\n");
+	puts_("\nane-t8152 payload: BMN first step, rungs 0-6\n");
 	put_hex("log @", (uint64_t)result_log);
 
 	rung0_adt();
@@ -1435,6 +2080,13 @@ void payload_main(void)
 		goto out;
 	}
 	puts_("rung5: PASS\n");
+
+	if (rung6_prog()) {
+		puts_("rung6: FAIL\n");
+		fail = 1;
+		goto out;
+	}
+	puts_("rung6: PASS\n");
 
 out:
 	puts_(fail ? "ANE_T8152_RESULT FAIL\n" : "ANE_T8152_RESULT PASS\n");

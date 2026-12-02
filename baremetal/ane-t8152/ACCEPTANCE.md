@@ -1,8 +1,9 @@
 # ane-t8152 payload — acceptance
 
-Scope: rungs 0-5 of `docs/baremetal-ane-node-first-step.md` on the M6
-(J873g) ANE0. Rung 6 (LOAD_PROGRAM + PROCEDURE_CALL matvec) is not in
-this image. Rung 4 takes the `CPU_CONTROL.RUN` write early — the RTKit
+Scope: rungs 0-6 of `docs/baremetal-ane-node-first-step.md` on the M6
+(J873g) ANE0. Rung 6 runs the pinned 256-wide fp16 weighted matvec
+through the IO ring and checks the output digest. Rung 4 takes the
+`CPU_CONTROL.RUN` write early — the RTKit
 HELLO has no sender until the coprocessor runs, and the kernel does the
 same inside `ane_h18_core_start`; rung 5 then runs the shipped-system
 SCRATCH handshake (the kernel's `handshake=1` + `hs_chan=1` scope),
@@ -34,6 +35,7 @@ it carries the `0xd00dfeed` magic.
 
 | rung 4 | verify `IORVBAR` holds the staged preload IOVA; map the staged firmware TEXT+DATA segments at their ADT segment IOVAs in rung 3's tables + TLB flush; write `CPU_CONTROL \|= RUN`; then poll the Postoffice alias channel and run the RTKit management exchange: pop each 16-byte RX message with one `ldp`, decode type (bits 59:52) and endpoint (low byte of msg1), answer HELLO with version 12, answer EPMAP (base in bits 34:32, LAST flag bit 51) and STARTEP each announced system endpoint after the last map, answer IOP_PWR_ACK PWR_ON with AP_PWR PWR_ON, and on the AP ack STARTEP every announced application endpoint. Bound: 2000 ms handshake + 300 ms drain, ≤12 sends, every drain loop deadline-bounded. | `0x419600044` CPU_CONTROL, `0x316010c00` RX +0x00 / TX +0x10 / STATUS +0x20 (RX count bits 3:0, TX free bits 11:8) |
 | rung 5 | wait for AP power ON ack (≤1000 ms); read SCRATCH0..7, require SCRATCH7==READY `0x08042006` and SCRATCH0<`0x21`; carve + DART-map POOL 256 KiB / IPC (firmware-asked, ≤1 MiB) / MAL 4 MiB / HEAP (firmware-asked, ≤8 MiB carve) at fixed IOVAs in rung 3's tables + TLB flush; build the `0x174`-byte init block in POOL (the `ane_h18_handshake` field map, cfg `0x380000`); publish block addr in SCRATCH0:1, write SCRATCH7=`0xf7fbdff9`; poll ≤1000 ms for the firmware's table address (RTKit still answered); validate 8 table entries (type≤2, bit<32, ≤`0x400` slots, ring inside the table's surface, no overlaps); own every H2T slot header; write SCRATCH3=READY, wait ≤1000 ms for firmware to clear it; 100 ms settle answering SHAREDMALLOC MALLOC/FREE (doorbell `BIT(bit)` at `0x4198a4000`) + IPI ack. | SCRATCH0..7 `0x4198a0024+4i` writes 0/1/3/7; DOORBELL `0x4198a4000`; IPI_ACK `0x4198b0000` |
+| rung 6 | run the shipped command prelude on the IO ring (PRINT_ENABLE arg → START → CONFIG_GET → RESOURCE_INFO_GET, 20 ms RTKit/IPI/MAL-serviced settle after each); copy the embedded ANEP (the device-proven pack, sha256 `32e86745…`) into a payload arena and DART-map it at the proven manifest IOVAs (`0x30000000` bufs / `0x30008000` text / `0x30010000` kern / `0x30100000+` sections) in a second table set + TLB flush; write the `0x400`-byte cmd block in POOL; LOAD_PROGRAM (parse + IOVA-rewrite the slot records first, pid `0xadd0`), CREATE_PROCESS (`0x10`), PROCEDURE_CALL (header `0x60+nio*0x30` + io-array tail); drain T2H events for the cookie-tagged finish (state 1, ≤5000 ms); FNV-1a the output buffer's u32 words and compare to `0xd3a0124512a70025`; TERMINATE_PROCESS then DESTROY_PROGRAM. Every wait services firmware traffic; every command waits ≤500 ms for its reply. | cmd-block writes inside POOL (DMA-visible RAM, not MMIO); DOORBELL `BIT(io bit)` + `BIT(t2h bit)` at `0x4198a4000`; IPI_ACK `0x4198b0000` |
 
 Writes this image performs: PSD REQUEST (slot 30), PSD REQUEST (slot
 31), uart UTXH if `UART_BASE` != 0, rung 3's DART program — the
@@ -43,7 +45,10 @@ TLB_CMD, and the dart0 UNPROTECT/PROTECT lock words — and rung 4's
 per-instance TLB_CMD flush after the firmware-segment mappings,
 CPU_CONTROL word plus the Postoffice TX messages — and rung 5's
 SCRATCH0/1/3/7 handshake words, MBI doorbell + IPI ack, and the TLB_CMD
-flush after the handshake-surface mappings. Nothing else —
+flush after the handshake-surface mappings — and rung 6's second
+DART-table program (TCR/TTBR/TLB_CMD on the same instances), the
+per-command IO-ring doorbell words, and the T2H slot-return doorbell
+words. Nothing else —
 the DAPF aperture itself is read-only. Every MMIO write is a
 plain non-posted store followed by `dsb sy`; the mailbox TX goes as
 one paired 16-byte `stp` per mailbox.c on this SoC.
@@ -80,6 +85,13 @@ one paired 16-byte `stp` per mailbox.c on this SoC.
   with every SHAREDMALLOC request answered inside the carve bounds.
   Each step logs its failure verb (not READY / above limit / above the
   carve / no table / fails checks / overlaps / stuck / answer failed).
+- **rung 6 PASS**: each prelude command is acknowledged with a zero
+  status word within 500 ms, LOAD_PROGRAM/CREATE_PROCESS/
+  PROCEDURE_CALL likewise, and the cookie-tagged T2H event arrives
+  with state 1 within 5000 ms. The output buffer's FNV-1a digest
+  equals the pinned `0xd3a0124512a70025`. Every failure logs its
+  verb (no IO channel / parse failed / unanswered / mis-acked /
+  timeout / digest mismatch).
 - Final line `ANE_T8152_RESULT PASS` (or FAIL) then park.
 - The machine stays VDM-recoverable: no interrupt is unmasked, no
   watchdog touched, no memory outside the payload image and the named
@@ -94,7 +106,7 @@ LDR=/var/tmp/ane-t8152-payload-<sha>.bin LOAD_ADDR=0x830000000 kis-run
 Expected output (KIS path):
 
 ```
-ane-t8152 payload: BMN first step, rungs 0-5
+ane-t8152 payload: BMN first step, rungs 0-6
 log @0x...
 rung0: no FDT in x0 (KIS path) — constants fallback
 rung0: PASS
@@ -141,6 +153,16 @@ rung5: fw MALLOC size 0x... -> iova 0x... (0 or more)
 rung5: mal bufs granted 0x..., mal carve used 0x...
 rung5: cpu_status 0x...
 rung5: PASS
+rung6: io channel h2t 0x... t2h 0x... bit 0x.. (or a doc-verbatim
+  setup line naming the missing channel)
+rung6: anep 0x27160 bytes, 0x.. io, 0x.. sections
+rung6: prelude PRINT_ENABLE/START/CONFIG_GET/RESOURCE_INFO_GET acked
+rung6: LOAD_PROGRAM pid 0xadd0, CREATE_PROCESS 0x10
+rung6: PROCEDURE_CALL sent 0x... bytes, event cookie 0xadd0
+rung6: call finished, send-to-event ms 0x...
+rung6: out buf 0x..., nonzero words 0x..., digest 0xd3a0124512a70025
+rung6: digest matches the pinned output
+rung6: PASS
 ANE_T8152_RESULT PASS
 ```
 
@@ -151,7 +173,12 @@ ANE_T8152_RESULT PASS
 RTKit dialect wired (HELLO/EPMAP handled, version 12, CPU_CONTROL +
 paired TX store, firmware-segment mapping present), the rung-5
 handshake wired (wake/ready constants, init-block size, SCRATCH
-writes, SHAREDMALLOC answering, channel-table checks), and every
+writes, SHAREDMALLOC answering, channel-table checks), the rung-6
+program path wired (the shipped CSNE command ids + prelude order,
+the proven manifest's IOVA window, the pinned output digest, the
+cmd block inside POOL, the T2H drain + cookie, the FNV-1a check,
+deadline-bounded waits), the embedded ANEP byte-identical to the
+device-proven pack by sha256 and linked into the image, and every
 `mmio_w32`/`po_store16` call-site names a PSD, UART, DART, ASC,
 POFFICE or MBI target, image links.
 
@@ -188,3 +215,21 @@ POFFICE or MBI target, image links.
   carve bound is this image's memory budget, not a protocol limit.
 - The channel table may land outside POOL only if the firmware picks
   IPC/HEAP — `surf_of` accepts all three; any other surface is a fail.
+- Rung 6's IOVAs come from the proven H18 manifest (`prog_iova_bufs`
+  `0x30000000` / text `0x30008000` / kern `0x30010000`, sections at
+  `0x30100000+`), which sits in a separate top-level DART window from
+  the handshake surfaces — the image builds a second table set for it.
+  If the firmware's own convention for program IOVAs differs (the
+  manifest values were userspace-chosen), LOAD_PROGRAM's ack still
+  returns but the call faults; the first failure readout should dump
+  the DART ERROR latches.
+- The command prelude mirrors the shipped path's minimal sequence
+  (PRINT_ENABLE with the program's arg count, START, CONFIG_GET,
+  RESOURCE_INFO_GET). If the firmware demands further setup commands
+  the first unanswered reply names which one, and the `ane_h18_main.c`
+  `hs_prog` table has the full order.
+- The pin is the whole observable contract: pack sha
+  `32e86745d8ab452939efa72f47aaaeeda18a158b4aa49bb9022c6c651c0971cb`,
+  output FNV-1a `0xd3a0124512a70025`. A digest mismatch with a clean
+  finish event means the engine ran but the weights/IO layout differed
+  — report, do not retry.

@@ -15,7 +15,7 @@ CFLAGS  := -Os -ffreestanding -fno-builtin -fno-stack-protector \
 LDFLAGS := -nostdlib -T link.ld -Wl,--defsym,LOAD_ADDR=$(LOAD_ADDR) \
            -Wl,-Map=ane-t8152-payload.map
 
-OBJS := start.o payload.o
+OBJS := start.o payload.o prog.o
 
 all: ane-t8152-payload.bin
 
