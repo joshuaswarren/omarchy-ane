@@ -1420,6 +1420,7 @@ static int ane_rtclient_load_program(struct ane_rtclient *ane,
 	struct ane_t6021_fd *fd = file->driver_priv;
 	struct ane_t6021_prog *cached;
 	struct ane_t6021_bo *secs[ANE_T6021_PROG_SECS] = { NULL };
+	struct ane_t6021_bo *bos[ANE_T6021_LOAD_SEC_COUNT];
 	u8 digest[SHA256_DIGEST_SIZE];
 	size_t binds_size;
 	int ret, i, j;
@@ -1546,44 +1547,50 @@ static int ane_rtclient_load_program(struct ane_rtclient *ane,
 	 * 6, slot 5 stays empty — exactly the proven add-path image:
 	 * six populated records, ids 1,2,3,4,5 then 7). Unsupplied
 	 * slots stay zero-filled (flags = 0). flags bit0 = 1, id at
-	 * +0x04, iova at +0x18, size at +0x20. */
+	 * +0x04, iova at +0x18, size at +0x20.
+	 *
+	 * BO_FREE does not take fw_lock, so a section the hash pass saw
+	 * can be gone now. Resolve every section before pinning any: a
+	 * reference taken for an earlier section and then abandoned on
+	 * -EINVAL would hold that buffer forever, though no doorbell
+	 * ever published its IOVA. */
+	mutex_lock(&ane_t6021_bo_lock);
 	for (i = 0; i < user->section_count; i++) {
-		struct ane_t6021_bo *bo = NULL, *b;
-		u64 slot_base, iova;
-		u8 *cmd = command->cpu;
+		struct ane_t6021_bo *b;
 
-		mutex_lock(&ane_t6021_bo_lock);
+		bos[i] = NULL;
 		list_for_each_entry(b, &fd->bos, pool.node) {
 			if (b->handle == sections[i].bo_handle) {
-				bo = b;
+				bos[i] = b;
 				break;
 			}
 		}
-		if (bo && sections[i].size <= bo->size &&
-		    sections[i].offset <= bo->size - sections[i].size) {
-			/* The IOVA below is about to be published to the
-			 * firmware, so mark the BO before the exchange:
-			 * the fw may read the section any time after the
-			 * doorbell rings, including during a timeout.
-			 * Under bo_lock the handle reference cannot go
-			 * away, so no kref is needed here. */
-			bo->fw_ref = true;
-			bo->fw_program = true;
-			/* The program keeps its own reference on the section buffer, so it outlives the file that supplied it. It is
-			 * taken here, before the exchange, because the buffer may not go away once the firmware can read it. On any
-			 * failure from here the reference is never given back and the buffer stays held. */
-			kref_get(&bo->refcount);
-			bo->prog_refs++;
-			secs[sections[i].id - 1] = bo;
-			iova = bo->dma + sections[i].offset;
-		} else {
-			bo = NULL;
-		}
-		mutex_unlock(&ane_t6021_bo_lock);
-		if (!bo) {
+		if (!bos[i] || sections[i].size > bos[i]->size ||
+		    sections[i].offset > bos[i]->size - sections[i].size) {
+			mutex_unlock(&ane_t6021_bo_lock);
 			ret = -EINVAL;
 			goto out;
 		}
+	}
+	for (i = 0; i < user->section_count; i++) {
+		struct ane_t6021_bo *bo = bos[i];
+		u64 slot_base, iova;
+		u8 *cmd = command->cpu;
+
+		/* The IOVA below is about to be published to the
+		 * firmware, so mark the BO before the exchange: the fw
+		 * may read the section any time after the doorbell
+		 * rings, including during a timeout. */
+		bo->fw_ref = true;
+		bo->fw_program = true;
+		/* The program keeps its own reference on the section buffer, so it outlives the file that supplied it. It is
+		 * taken here, before the exchange, because the buffer may not go away once the firmware can read it. On any
+		 * failure from here the reference is never given back and the buffer stays held. */
+		kref_get(&bo->refcount);
+		bo->prog_refs++;
+		secs[sections[i].id - 1] = bo;
+		iova = bo->dma + sections[i].offset;
+
 		slot_base = 0x8 + (u64)(sections[i].id - 1) * 0x30;
 		*(u32 *)(cmd + slot_base + 0x00) = cpu_to_le32(1);
 		*(u32 *)(cmd + slot_base + 0x04) =
@@ -1592,6 +1599,7 @@ static int ane_rtclient_load_program(struct ane_rtclient *ane,
 		*(u64 *)(cmd + slot_base + 0x20) =
 			cpu_to_le64(sections[i].size);
 	}
+	mutex_unlock(&ane_t6021_bo_lock);
 	/* Generic binds are accepted for ABI compatibility and unused:
 	 * the LOAD record already carries iova + size, and the generic
 	 * section image is prepared by userspace (the proven add path
