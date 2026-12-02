@@ -2,9 +2,10 @@
 """docs/ane-constants-h15-h18.md against the source it describes (Q-88).
 
 Every [ANE_H15_*] or [ANE_H18_*] reference in the doc must be a #define
-in the named tree, and when the table cell's first backtick token is a
-plain number the define must equal it. Non-numeric defines (GENMASK,
-SZ_1M, BIT(n)) only need to exist.
+in the named tree, and when the define is a plain number it must equal one
+of the numeric backtick tokens in its table cell. Non-numeric defines
+(GENMASK, SZ_1M, BIT(n)) only need to exist. The doc is public text, so it
+must carry no em or en dash.
 """
 import pathlib
 import re
@@ -40,6 +41,8 @@ def main():
     text = DOC.read_text()
     errs = []
     for ln, line in enumerate(text.splitlines(), 1):
+        if "\u2013" in line or "\u2014" in line:
+            errs.append(f"L{ln}: em or en dash in public text")
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         for cell in cells:
             refs = re.findall(r"\[(ANE_H1[58]_\w+)\]", cell)
