@@ -61,15 +61,23 @@ ok &= check("rung4 EPMAP handled", "RTK_EPMAP" in src)
 ok &= check("rung4 version 12", "RTK_VERSION" in regs and "12U" in regs)
 ok &= check("rung4 CPU_CONTROL write", "ASC_CPU_CONTROL" in src)
 ok &= check("rung4 paired TX store", "po_store16(POFFICE_TX" in src)
+ok &= check("rung4 fw segment map", "FW_TEXT_IOVA" in regs and "FW_DATA_PA" in regs)
 
-# 2. every write site touches a PSD, UART, DART, ASC or POFFICE word only
+# rung 5: the shipped-system SCRATCH handshake is wired
+ok &= check("rung5 wake + ready", "HS_WAKE" in regs and "HS_READY" in regs)
+ok &= check("rung5 init block", "HS_BLOCK_SIZE" in regs and "0x174" in regs)
+ok &= check("rung5 SCRATCH writes", "MBI_SCRATCH" in src)
+ok &= check("rung5 sharemalloc answered", "mal_poll" in src and "SHAREDMALLOC" in src)
+ok &= check("rung5 channel table checked", "HS_CH_ENTRY" in regs and "surf_of" in src)
+
+# 2. every write site touches a PSD, UART, DART, ASC, POFFICE or MBI word only
 writes = [w for w in re.findall(r"mmio_w32\(([^,]+),", src) if w.strip() != "uint64_t pa"]
 writes += [w for w in re.findall(r"po_store16\(([^,]+),", src) if w.strip() != "uint64_t pa"]
 ok &= check("mmio writes exist", len(writes) > 0, str(len(writes)))
 for w in writes:
     lw = w.lower()
-    ok &= check("write site is PSD/UART/DART/ASC/PO",
-                any(t in lw for t in ("psd", "uart", "dart", "asc", "poffice")), w)
+    ok &= check("write site is PSD/UART/DART/ASC/PO/MBI",
+                any(t in lw for t in ("psd", "uart", "dart", "asc", "poffice", "mbi")), w)
 
 # 3. image built
 elf = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path("ane-t8152-payload.elf")

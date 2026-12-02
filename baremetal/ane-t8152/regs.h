@@ -61,7 +61,9 @@
 #define RVBAR_EXPECT		0x10000000001ULL
 
 /* H18 mailbox-interrupt block at engine + 0x18a0000 (T8152 layout):
- * SCRATCH table, host doorbell, IPI pending and ack. READ-ONLY here. */
+ * SCRATCH table, host doorbell, IPI pending and ack. Read-only through
+ * rung 4; rung 5 writes the SCRATCH handshake words, the ring
+ * doorbell and the IPI ack. */
 #define MBI_SCRATCH(i)		(ENGINE_PA + 0x18a0024 + (i) * 4)	/* SCRATCH0..7 */
 #define MBI_DOORBELL		(ENGINE_PA + 0x18a4000)
 #define MBI_IPI_PENDING		(ENGINE_PA + 0x18ac000)
@@ -194,6 +196,46 @@ static inline int rtk_system_ep(unsigned int ep)
 }
 #define RTK_BOOT_WAIT_MS	300U	/* kernel boot_wait_ms */
 #define RTK_HELLO_WAIT_MS	2000U	/* payload bound: HELLO after RUN */
+
+/* Shipped-system SCRATCH handshake (rung 5, ane_h18.h:63-104 +
+ * ane_h18_main.c ane_h18_handshake/ane_h18_chan_step): once the
+ * firmware shows READY the host publishes a 0x174-byte init block
+ * in SCRATCH0 (low) and SCRATCH1 (high), writes the wake word to
+ * SCRATCH7 and waits for the firmware's channel-table address in
+ * SCRATCH1:SCRATCH0. The table has 8 entries of 0x100 bytes
+ * (name[0x40], type u32 +0x40, bit +0x44, size u64 +0x48 in
+ * 64-byte slots, ring u64 +0x50); type 0 is host-to-firmware, 1
+ * firmware-to-host, 2 the terminal. The host owns every H2T slot,
+ * writes READY to SCRATCH3 and waits for the firmware to clear it.
+ * A SHAREDMALLOC type-1 ring asks the host for buffers: a zero
+ * header with a size is MALLOC (answer size 0, ordinal, iova|1), a
+ * bare iova header is FREE (answer 1), then ring doorbell
+ * BIT(bit) at engine + 0x18a4000. */
+#define HS_WAKE			0xf7fbdff9U
+#define HS_READY		0x08042006U
+#define HS_REQ_LIMIT		0x21U
+#define HS_BLOCK_SIZE		0x174U
+#define HS_POOL_SIZE		0x40000U
+#define HS_IPC_MAX		0x100000ULL
+#define HS_HEAP_CARVE		0x800000ULL
+#define HS_CFG_SIZE		0x380000U
+#define HS_CH_COUNT		8U
+#define HS_CH_ENTRY		0x100U
+#define HS_CH_NAME_LEN		0x40U
+#define HS_CH_SLOT		0x40U
+#define HS_CH_MAX_SLOTS		0x400U
+#define HS_WAIT_MS		1000U
+#define HS_SETTLE_MS		100U
+#define HS_MAL_CARVE		0x400000ULL
+#define HS_MAL_MAX_BUFS		16U
+#define HS_MAL_MAX_SIZE		0x200000ULL
+/* Surface IOVA layout inside the payload's own window: pool 256 KiB,
+ * ipc up to 1 MiB, malloc carve 4 MiB, heap carve 8 MiB — all below
+ * DART_BUF_IOVA + 0xd40000, inside the same leaf table. */
+#define HS_POOL_IOVA		(DART_BUF_IOVA + 0x0)
+#define HS_IPC_IOVA		(DART_BUF_IOVA + 0x40000)
+#define HS_MAL_IOVA		(DART_BUF_IOVA + 0x140000)
+#define HS_HEAP_IOVA		(DART_BUF_IOVA + 0x540000)
 
 /* Debug console. The J873g DockChannel debug UART's MMIO base is not in
  * the checked-in tables: the doc names the debug-USB/VDM host link, and

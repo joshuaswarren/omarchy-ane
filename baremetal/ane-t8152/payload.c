@@ -1,4 +1,4 @@
-/* ane-t8152 payload: rungs 0-4 of docs/baremetal-ane-node-first-step.md
+/* ane-t8152 payload: rungs 0-5 of docs/baremetal-ane-node-first-step.md
  * for the M6 (T8152, J873g) ANE0.
  *
  *   rung 0 Alive : banner, then if x0 held an FDT (Aura stage-2 kernel
@@ -25,6 +25,12 @@
  *                  runs, and the kernel does the same inside
  *                  ane_h18_core_start. The RVBAR write stays with
  *                  rung 5: iBoot already leaves the expected value.
+ *   rung 5 Start : the shipped-system SCRATCH handshake — carve the
+ *                  surfaces the firmware asks for, publish the
+ *                  0x174-byte init block, wake it, take the channel
+ *                  table, own the H2T rings, READY in SCRATCH3 and
+ *                  answer SHAREDMALLOC through the settle — the
+ *                  kernel's handshake=1 + hs_chan=1 scope.
  *
  * Failure mode per the contract: a rung that fails prints its line and
  * parks the core; it never resets silently.
@@ -147,6 +153,17 @@ static void dc_clean(void *p, uint64_t len)
 
 	for (; a < e; a += 64)
 		asm volatile("dc cvac, %0" :: "r"(a) : "memory");
+	asm volatile("dsb sy" ::: "memory");
+}
+
+/* The mirror for firmware-written data the host is about to read. */
+static void dc_inval(void *p, uint64_t len)
+{
+	uint64_t a = (uint64_t)p & ~63ULL;
+	uint64_t e = ((uint64_t)p + len + 63) & ~63ULL;
+
+	for (; a < e; a += 64)
+		asm volatile("dc ivac, %0" :: "r"(a) : "memory");
 	asm volatile("dsb sy" ::: "memory");
 }
 
@@ -955,13 +972,413 @@ static int rung4_rtkit(void)
 	return 0;
 }
 
+/* ---------- rung 5: shipped-system SCRATCH handshake ----------
+ *
+ * Sources:
+ *   ane/h18/ane_h18.h:63-104         handshake constants, channel
+ *                                  table layout, SHAREDMALLOC entry
+ *                                  contract
+ *   ane/h18/ane_h18_main.c           ane_h18_handshake (init block
+ *                                  field map, the wake, the table
+ *                                  wait), ane_h18_chan_step (table
+ *                                  checks, H2T ownership, SCRATCH3),
+ *                                  ane_h18_chan_poll +
+ *                                  ane_h18_mal_step (IPI ack, the
+ *                                  SHAREDMALLOC answer protocol)
+ *
+ * The doc's "poll the scratch ready word" rung: the firmware was
+ * staged by the loader and is running (rung 4); this rung brings it
+ * to command-ready — surfaces, init block, wake, channel table,
+ * ring ownership, the SCRATCH3 handshake and a bounded settle that
+ * answers the firmware's memory requests the way the kernel's
+ * keep_alive session does. Command submission stays with rung 6. */
+
+__attribute__((aligned(16384)))
+static uint8_t hs_pool_mem[HS_POOL_SIZE];
+__attribute__((aligned(16384)))
+static uint8_t hs_ipc_mem[HS_IPC_MAX];
+__attribute__((aligned(16384)))
+static uint8_t hs_mal_mem[HS_MAL_CARVE];
+__attribute__((aligned(16384)))
+static uint8_t hs_heap_mem[HS_HEAP_CARVE];
+
+static uint64_t hs_ipc_size, hs_heap_size, mal_off;
+static uint64_t mal_buf_iova[HS_MAL_MAX_BUFS];
+static unsigned int mal_buf_n, mal_cursor, mal_slots, mal_bit;
+static uint64_t *mal_ring;
+
+struct hs_ring {
+	uint64_t *base;		/* cpu pointer into a surface */
+	uint64_t iova, slots;
+	uint32_t bit, type;
+	char name[HS_CH_NAME_LEN];
+};
+static struct hs_ring ch[HS_CH_COUNT];
+
+static uint32_t le32(const void *p)
+{
+	const uint8_t *b = p;
+	return b[0] | (b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+}
+
+static uint64_t le64(const void *p)
+{
+	const uint8_t *b = p;
+	uint64_t v = 0;
+	int i;
+
+	for (i = 0; i < 8; i++)
+		v |= (uint64_t)b[i] << (8 * i);
+	return v;
+}
+
+static void hs_put(uint8_t *b, unsigned int off, unsigned int sz, uint64_t v)
+{
+	while (sz--) {
+		b[off + sz] = (uint8_t)v;
+		v >>= 8;
+	}
+}
+
+static int name_eq(const char *a, const char *b)
+{
+	while (*a && *a == *b) {
+		a++;
+		b++;
+	}
+	return *a == *b;
+}
+
+static int dart_map_range(uint64_t iova, uint64_t pa, uint64_t size)
+{
+	uint64_t off;
+
+	for (off = 0; off < size; off += DART_PGSZ)
+		if (dart_map_one(iova + off, pa + off, dart_ntab))
+			return -1;
+	return 0;
+}
+
+/* iova -> cpu pointer when the whole span lies inside one surface;
+ * which surface is recorded so a ring can be required to sit in the
+ * table's own surface (the kernel's rule). */
+static int surf_of(uint64_t iova, uint64_t len)
+{
+	if (iova >= HS_POOL_IOVA && iova + len <= HS_POOL_IOVA + HS_POOL_SIZE)
+		return 0;
+	if (iova >= HS_IPC_IOVA && iova + len <= HS_IPC_IOVA + hs_ipc_size)
+		return 1;
+	if (iova >= HS_HEAP_IOVA && iova + len <= HS_HEAP_IOVA + hs_heap_size)
+		return 2;
+	return -1;
+}
+
+static uint8_t *surf_ptr(unsigned int s, uint64_t iova)
+{
+	if (!s)
+		return hs_pool_mem + (iova - HS_POOL_IOVA);
+	if (s == 1)
+		return hs_ipc_mem + (iova - HS_IPC_IOVA);
+	return hs_heap_mem + (iova - HS_HEAP_IOVA);
+}
+
+/* One SHAREDMALLOC answer step, ane_h18_mal_step: read the cursor
+ * slot, classify the entry, answer MALLOC from the carve and FREE
+ * with a bare ack, ring the ring's doorbell bit, advance the cursor.
+ * A refused or malformed entry fails the rung (the kernel stops
+ * answering; a blocked firmware shows up as the settle never
+ * clearing — both are visible). */
+static int mal_poll(void)
+{
+	uint64_t *slot, hdr, size, mode;
+	unsigned int i;
+
+	if (!mal_ring)
+		return 0;
+	slot = mal_ring + mal_cursor * 8;
+	dc_inval(slot, HS_CH_SLOT);
+	hdr = slot[0];
+	if (hdr & 1) {
+		mal_cursor = (mal_cursor + 1) % mal_slots;
+		return 0;
+	}
+	size = slot[1];
+	mode = slot[2];
+	if (!hdr && !size)
+		return 0;
+	if (!hdr) {				/* MALLOC */
+		if (size % DART_PGSZ || size > HS_MAL_MAX_SIZE || mal_off + size > HS_MAL_CARVE) {
+			put_hex("rung5: fw MALLOC refused, size ", size);
+			return -1;
+		}
+		for (i = 0; i < mal_buf_n; i++)
+			if (!mal_buf_iova[i])
+				break;
+		if (i >= HS_MAL_MAX_BUFS) {
+			put_hex("rung5: fw MALLOC refused, bufs ", mal_buf_n);
+			return -1;
+		}
+		mal_buf_iova[i] = HS_MAL_IOVA + mal_off;
+		mal_off += size;
+		if (i == mal_buf_n)
+			mal_buf_n++;
+		put_hex("rung5: fw MALLOC size ", size);
+		put_hex("rung5:   -> iova ", mal_buf_iova[i]);
+		slot[1] = 0;
+		slot[2] = i + 1;
+		dc_clean(slot, HS_CH_SLOT);
+		slot[0] = mal_buf_iova[i] | 1;
+		dc_clean(slot, HS_CH_SLOT);
+	} else if (!size && !mode) {		/* FREE: hdr is the iova */
+		put_hex("rung5: fw FREE ", hdr);
+		slot[1] = 0;
+		slot[2] = 0;
+		dc_clean(slot, HS_CH_SLOT);
+		slot[0] = 1;
+		dc_clean(slot, HS_CH_SLOT);
+		for (i = 0; i < mal_buf_n; i++)
+			if (mal_buf_iova[i] == hdr) {
+				mal_buf_iova[i] = 0;
+				break;
+			}
+	} else {
+		put_hex("rung5: mal bad entry ", hdr);
+		put_hex("rung5: mal bad size ", size);
+		return -1;
+	}
+	mmio_w32(MBI_DOORBELL, 1U << mal_bit);
+	mal_cursor = (mal_cursor + 1) % mal_slots;
+	return 1;
+}
+
+static int rung5_handshake(void)
+{
+	uint64_t deadline, table, pub, off;
+	uint32_t w[8], s0, s1, s7;
+	uint32_t last3[3] = { ~0u, ~0u, ~0u };
+	uint8_t *blk;
+	unsigned int i, k;
+	int inst, t_surf;
+
+	/* The kernel handshakes only with AP power ON acknowledged —
+	 * rung 4's drain may end before the ack arrives. */
+	deadline = cntpct() + (cntfreq() / 1000 + 1) * HS_WAIT_MS;
+	while (!rtk.ap_on) {
+		rtk_step();
+		if (cntpct() > deadline) {
+			puts_("rung5: AP power ON never acknowledged\n");
+			return -1;
+		}
+		udelay(200);
+	}
+
+	for (i = 0; i < 8; i++) {
+		w[i] = mmio_r32(MBI_SCRATCH(i));
+		put_hex("rung5: scratch ", w[i]);
+	}
+	if (w[7] != HS_READY) {
+		put_hex("rung5: SCRATCH7 not READY ", w[7]);
+		return -1;
+	}
+	if (w[0] >= HS_REQ_LIMIT) {
+		put_hex("rung5: SCRATCH0 above limit ", w[0]);
+		return -1;
+	}
+	hs_ipc_size = (uint64_t)w[1] + 1;
+	if (hs_ipc_size < DART_PGSZ)
+		hs_ipc_size = DART_PGSZ;
+	hs_ipc_size = (hs_ipc_size + DART_PGSZ - 1) & ~((uint64_t)DART_PGSZ - 1);
+	hs_heap_size = w[3] ? ((w[3] + DART_PGSZ - 1) & ~((uint64_t)DART_PGSZ - 1)) : 0;
+	put_hex("rung5: fw wants ipc ", hs_ipc_size);
+	put_hex("rung5: fw wants heap ", hs_heap_size);
+	if (hs_ipc_size > HS_IPC_MAX || hs_heap_size > HS_HEAP_CARVE) {
+		puts_("rung5: firmware request above the carve\n");
+		return -1;
+	}
+
+	if (dart_map_range(HS_POOL_IOVA, (uint64_t)hs_pool_mem, HS_POOL_SIZE) ||
+	    dart_map_range(HS_IPC_IOVA, (uint64_t)hs_ipc_mem, hs_ipc_size) ||
+	    dart_map_range(HS_MAL_IOVA, (uint64_t)hs_mal_mem, HS_MAL_CARVE) ||
+	    (hs_heap_size && dart_map_range(HS_HEAP_IOVA, (uint64_t)hs_heap_mem, hs_heap_size)))
+		return -1;
+	dc_clean(dart_l3, sizeof(dart_l3));
+	dc_clean(dart_l2, sizeof(dart_l2));
+	dc_clean(dart_l1, sizeof(dart_l1));
+	for (inst = 0; inst < DART_INSTANCES; inst++)
+		if (dart_flush_sids(dart_pa(inst), dart_sids))
+			return -1;
+	puts_("rung5: surfaces mapped\n");
+
+	/* The init block, ane_h18_handshake's field map — everything not
+	 * listed stays zero. */
+	blk = hs_pool_mem;
+	for (i = 0; i < HS_BLOCK_SIZE; i++)
+		blk[i] = 0;
+	hs_put(blk, 0x00, 8, FW_TEXT_IOVA);
+	hs_put(blk, 0x08, 8, HS_IPC_IOVA);
+	hs_put(blk, 0x10, 8, HS_CFG_SIZE);
+	hs_put(blk, 0x18, 8, 0x10000000ULL - HS_CFG_SIZE);
+	hs_put(blk, 0x20, 8, hs_heap_size ? HS_HEAP_IOVA : 0);
+	hs_put(blk, 0x28, 8, w[3]);
+	hs_put(blk, 0x50, 8, (uint64_t)w[1] + 1);
+	hs_put(blk, 0x58, 8, HS_POOL_IOVA);
+	hs_put(blk, 0x60, 8, HS_POOL_SIZE);
+	hs_put(blk, 0x68, 4, 0x40);
+	hs_put(blk, 0x6c + 0xc0, 4, 4);
+	dc_clean(blk, HS_BLOCK_SIZE);
+	pub = HS_POOL_IOVA;
+	put_hex("rung5: init block at iova ", pub);
+	mmio_w32(MBI_SCRATCH(0), (uint32_t)pub);
+	mmio_w32(MBI_SCRATCH(1), (uint32_t)(pub >> 32));
+	mmio_w32(MBI_SCRATCH(7), HS_WAKE);
+
+	/* Wait for the firmware's table address; the kernel keeps
+	 * answering RTKit management through this window, so do we. */
+	table = 0;
+	deadline = cntpct() + (cntfreq() / 1000 + 1) * HS_WAIT_MS;
+	for (;;) {
+		s0 = mmio_r32(MBI_SCRATCH(0));
+		s1 = mmio_r32(MBI_SCRATCH(1));
+		s7 = mmio_r32(MBI_SCRATCH(7));
+		if (s0 != last3[0] || s1 != last3[1] || s7 != last3[2]) {
+			put_hex("rung5: s0 ", s0);
+			put_hex("rung5: s1 ", s1);
+			put_hex("rung5: s7 ", s7);
+			last3[0] = s0;
+			last3[1] = s1;
+			last3[2] = s7;
+		}
+		rtk_step();
+		table = ((uint64_t)s1 << 32) | s0;
+		if (table != pub && s7 == HS_READY)
+			break;
+		if (cntpct() > deadline) {
+			puts_("rung5: no table address in time\n");
+			return -1;
+		}
+		udelay(1000);
+	}
+	put_hex("rung5: table iova ", table);
+
+	/* Check the table the way ane_h18_chan_step does before any
+	 * ring write: sane entries, rings inside the table's surface,
+	 * nothing overlapping the table or another ring. */
+	t_surf = surf_of(table, HS_CH_COUNT * HS_CH_ENTRY);
+	if (t_surf < 0) {
+		put_hex("rung5: table not in our surfaces ", table);
+		return -1;
+	}
+	for (i = 0; i < HS_CH_COUNT; i++) {
+		const uint8_t *e = surf_ptr(t_surf, table) + i * HS_CH_ENTRY;
+		uint64_t size, ring;
+		int r_surf;
+
+		dc_inval((void *)e, HS_CH_ENTRY);
+		for (k = 0; k < HS_CH_NAME_LEN; k++)
+			ch[i].name[k] = e[k];
+		ch[i].name[HS_CH_NAME_LEN - 1] = 0;
+		ch[i].type = le32(e + 0x40);
+		ch[i].bit = le32(e + 0x44);
+		size = le64(e + 0x48);
+		ring = le64(e + 0x50);
+		puts_("rung5: chan "); put_u64(i);
+		puts_(" name "); puts_(ch[i].name);
+		puts_(" type "); put_u64(ch[i].type);
+		put_hex(" bit ", ch[i].bit);
+		put_hex(" slots ", size);
+		put_hex(" ring ", ring);
+		r_surf = surf_of(ring, size * HS_CH_SLOT);
+		if (!ch[i].name[0] || ch[i].type > 2 || ch[i].bit >= 32 ||
+		    !size || size > HS_CH_MAX_SLOTS || ring % HS_CH_SLOT || r_surf != t_surf) {
+			put_hex("rung5: chan entry fails checks ", i);
+			return -1;
+		}
+		ch[i].iova = ring;
+		ch[i].slots = size;
+		ch[i].base = (uint64_t *)surf_ptr(r_surf, ring);
+	}
+	for (i = 0; i < HS_CH_COUNT; i++) {
+		uint64_t lo = ch[i].iova, hi = lo + ch[i].slots * HS_CH_SLOT;
+		for (k = 0; k < i; k++)
+			if (lo < ch[k].iova + ch[k].slots * HS_CH_SLOT && hi > ch[k].iova) {
+				put_hex("rung5: rings overlap ", i);
+				return -1;
+			}
+		if (lo < table + HS_CH_COUNT * HS_CH_ENTRY && hi > table) {
+			put_hex("rung5: ring overlaps table ", i);
+			return -1;
+		}
+	}
+	/* Own every H2T slot, then READY in SCRATCH3. */
+	for (i = 0; i < HS_CH_COUNT; i++) {
+		uint8_t *e;
+		if (ch[i].type)
+			continue;
+		e = (uint8_t *)ch[i].base;
+		for (k = 0; k < ch[i].slots; k++) {
+			uint8_t *s = e + k * HS_CH_SLOT;
+			for (off = 0; off < 24; off++)
+				s[off] = 0;
+			s[0] = 1;
+		}
+		dc_clean(e, ch[i].slots * HS_CH_SLOT);
+	}
+	for (i = 0; i < HS_CH_COUNT; i++)
+		if (ch[i].type == 1 && name_eq(ch[i].name, "SHAREDMALLOC")) {
+			mal_ring = ch[i].base;
+			mal_slots = ch[i].slots;
+			mal_bit = ch[i].bit;
+			mal_cursor = 0;
+		}
+	if (!mal_ring)
+		puts_("rung5: no SHAREDMALLOC ring; fw memory asks unanswered\n");
+	mmio_w32(MBI_SCRATCH(3), HS_READY);
+	deadline = cntpct() + (cntfreq() / 1000 + 1) * HS_WAIT_MS;
+	for (;;) {
+		s7 = mmio_r32(MBI_SCRATCH(3));
+		if (!s7)
+			break;
+		rtk_step();
+		if (cntpct() > deadline) {
+			put_hex("rung5: SCRATCH3 stuck at ", s7);
+			return -1;
+		}
+		udelay(1000);
+	}
+	puts_("rung5: SCRATCH3 cleared — channels live\n");
+
+	/* The settle: let the firmware run while answering what it asks
+	 * for — RTKit management, the SHAREDMALLOC ring, and an IPI
+	 * ack the way the kernel's chan_poll does. */
+	deadline = cntpct() + (cntfreq() / 1000 + 1) * HS_SETTLE_MS;
+	for (;;) {
+		uint32_t pend;
+		if (cntpct() > deadline)
+			break;
+		rtk_step();
+		pend = mmio_r32(MBI_IPI_PENDING);
+		if (pend)
+			mmio_w32(MBI_IPI_ACK, pend);
+		if (mal_poll() < 0) {
+			puts_("rung5: SHAREDMALLOC answer failed\n");
+			return -1;
+		}
+		udelay(1000);
+	}
+	put_hex("rung5: mal bufs granted ", mal_buf_n);
+	put_hex("rung5: mal carve used ", mal_off);
+	put_hex("rung5: msgs during hs ", rtk.sent);
+	put_hex("rung5: cpu_status ", mmio_r32(ASC_CPU_STATUS));
+	return 0;
+}
+
 /* ---------- main ---------- */
 
 void payload_main(void)
 {
 	int fail = 0;
 
-	puts_("\nane-t8152 payload: BMN first step, rungs 0-4\n");
+	puts_("\nane-t8152 payload: BMN first step, rungs 0-5\n");
 	put_hex("log @", (uint64_t)result_log);
 
 	rung0_adt();
@@ -991,6 +1408,13 @@ void payload_main(void)
 		goto out;
 	}
 	puts_("rung4: PASS\n");
+
+	if (rung5_handshake()) {
+		puts_("rung5: FAIL\n");
+		fail = 1;
+		goto out;
+	}
+	puts_("rung5: PASS\n");
 
 out:
 	puts_(fail ? "ANE_T8152_RESULT FAIL\n" : "ANE_T8152_RESULT PASS\n");

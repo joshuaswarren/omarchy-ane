@@ -1,11 +1,13 @@
 # ane-t8152 payload — acceptance
 
-Scope: rungs 0-4 of `docs/baremetal-ane-node-first-step.md` on the M6
-(J873g) ANE0. Rungs 5-6 (firmware staging + START, matvec) are not in
+Scope: rungs 0-5 of `docs/baremetal-ane-node-first-step.md` on the M6
+(J873g) ANE0. Rung 6 (LOAD_PROGRAM + PROCEDURE_CALL matvec) is not in
 this image. Rung 4 takes the `CPU_CONTROL.RUN` write early — the RTKit
 HELLO has no sender until the coprocessor runs, and the kernel does the
-same inside `ane_h18_core_start`; the RVBAR write and firmware staging
-stay with rung 5.
+same inside `ane_h18_core_start`; rung 5 then runs the shipped-system
+SCRATCH handshake (the kernel's `handshake=1` + `hs_chan=1` scope),
+which is this chip's "START": the staged firmware reaches command-ready
+with its channel rings live.
 
 ## Entry contract
 
@@ -31,6 +33,7 @@ it carries the `0xd00dfeed` magic.
 | rung 3 | DART probe: read PARAMS3/PARAMS4/ERROR/PROTECT/PROTECT_LOCK per instance; apply ADT tunables (RMW); clear all TCR/TTBR; ENABLE_STREAMS=`0xffffffff`; ERROR_MASK=0; TTBR0=VALID\|(pa>>14<<2); TCR0=TRANSLATE\|FOUR_LEVEL(4-lvl); TLB flush-all; re-protect; read-back verify. DAPF probe: dart0 UNPROTECT bit1, dump 5 record fields, restore PROTECT. Table build + buffer round-trip in payload RAM. | instances `0x419800000+i*0x20000` +0xc000: TLB_CMD +0x80, ERROR +0x100, ERROR_MASK +0x104, PROTECT +0x200, UNPROTECT +0x204, PROTECT_LOCK +0x208, ENABLE_STREAMS +0xc00, TCR +0x1000+4s, TTBR +0x1400+4s; DAPF window `0x419810000` (read only) |
 
 | rung 4 | verify `IORVBAR` holds the staged preload IOVA; map the staged firmware TEXT+DATA segments at their ADT segment IOVAs in rung 3's tables + TLB flush; write `CPU_CONTROL \|= RUN`; then poll the Postoffice alias channel and run the RTKit management exchange: pop each 16-byte RX message with one `ldp`, decode type (bits 59:52) and endpoint (low byte of msg1), answer HELLO with version 12, answer EPMAP (base in bits 34:32, LAST flag bit 51) and STARTEP each announced system endpoint after the last map, answer IOP_PWR_ACK PWR_ON with AP_PWR PWR_ON, and on the AP ack STARTEP every announced application endpoint. Bound: 2000 ms handshake + 300 ms drain, ≤12 sends, every drain loop deadline-bounded. | `0x419600044` CPU_CONTROL, `0x316010c00` RX +0x00 / TX +0x10 / STATUS +0x20 (RX count bits 3:0, TX free bits 11:8) |
+| rung 5 | wait for AP power ON ack (≤1000 ms); read SCRATCH0..7, require SCRATCH7==READY `0x08042006` and SCRATCH0<`0x21`; carve + DART-map POOL 256 KiB / IPC (firmware-asked, ≤1 MiB) / MAL 4 MiB / HEAP (firmware-asked, ≤8 MiB carve) at fixed IOVAs in rung 3's tables + TLB flush; build the `0x174`-byte init block in POOL (the `ane_h18_handshake` field map, cfg `0x380000`); publish block addr in SCRATCH0:1, write SCRATCH7=`0xf7fbdff9`; poll ≤1000 ms for the firmware's table address (RTKit still answered); validate 8 table entries (type≤2, bit<32, ≤`0x400` slots, ring inside the table's surface, no overlaps); own every H2T slot header; write SCRATCH3=READY, wait ≤1000 ms for firmware to clear it; 100 ms settle answering SHAREDMALLOC MALLOC/FREE (doorbell `BIT(bit)` at `0x4198a4000`) + IPI ack. | SCRATCH0..7 `0x4198a0024+4i` writes 0/1/3/7; DOORBELL `0x4198a4000`; IPI_ACK `0x4198b0000` |
 
 Writes this image performs: PSD REQUEST (slot 30), PSD REQUEST (slot
 31), uart UTXH if `UART_BASE` != 0, rung 3's DART program — the
@@ -38,7 +41,9 @@ ADT tunable records (RMW on satisfied-mask misses only), TCR/TTBR
 clears, ENABLE_STREAMS, ERROR clear + ERROR_MASK, TTBR0, TCR0,
 TLB_CMD, and the dart0 UNPROTECT/PROTECT lock words — and rung 4's
 per-instance TLB_CMD flush after the firmware-segment mappings,
-CPU_CONTROL word plus the Postoffice TX messages. Nothing else —
+CPU_CONTROL word plus the Postoffice TX messages — and rung 5's
+SCRATCH0/1/3/7 handshake words, MBI doorbell + IPI ack, and the TLB_CMD
+flush after the handshake-surface mappings. Nothing else —
 the DAPF aperture itself is read-only. Every MMIO write is a
 plain non-posted store followed by `dsb sy`; the mailbox TX goes as
 one paired 16-byte `stp` per mailbox.c on this SoC.
@@ -68,6 +73,13 @@ one paired 16-byte `stp` per mailbox.c on this SoC.
   the last EPMAP is answered — system endpoints get STARTEP and the
   IOP/AP power exchange is answered when it arrives. A HELLO that
   never comes within 2000 ms dumps CPU_STATUS + PO_STATUS and fails.
+- **rung 5 PASS**: SCRATCH7 reads READY before the wake, the firmware's
+  IPC/HEAP asks fit the carves, the table address arrives within
+  1000 ms, all 8 channel entries pass the kernel's checks, SCRATCH3 is
+  cleared by the firmware within 1000 ms, and the 100 ms settle runs
+  with every SHAREDMALLOC request answered inside the carve bounds.
+  Each step logs its failure verb (not READY / above limit / above the
+  carve / no table / fails checks / overlaps / stuck / answer failed).
 - Final line `ANE_T8152_RESULT PASS` (or FAIL) then park.
 - The machine stays VDM-recoverable: no interrupt is unmasked, no
   watchdog touched, no memory outside the payload image and the named
@@ -82,7 +94,7 @@ LDR=/var/tmp/ane-t8152-payload-<sha>.bin LOAD_ADDR=0x830000000 kis-run
 Expected output (KIS path):
 
 ```
-ane-t8152 payload: BMN first step, rungs 0-4
+ane-t8152 payload: BMN first step, rungs 0-5
 log @0x...
 rung0: no FDT in x0 (KIS path) — constants fallback
 rung0: PASS
@@ -118,6 +130,17 @@ rung4: rx w0 0x... (RTKit EPMAP chunks)
 rung4: tx 0x08... (EPMAP answer)
 rung4: msgs seen 0x..., msgs sent 0x..., ap power on 0x1
 rung4: PASS
+rung5: scratch 0x... (x8)
+rung5: fw wants ipc 0x..., fw wants heap 0x...
+rung5: surfaces mapped
+rung5: init block at iova 0x10001000000
+rung5: s0/s1/s7 change lines, then table iova 0x...
+rung5: chan 0..7 name/type/bit/slots/ring
+rung5: SCRATCH3 cleared — channels live
+rung5: fw MALLOC size 0x... -> iova 0x... (0 or more)
+rung5: mal bufs granted 0x..., mal carve used 0x...
+rung5: cpu_status 0x...
+rung5: PASS
 ANE_T8152_RESULT PASS
 ```
 
@@ -126,8 +149,11 @@ ANE_T8152_RESULT PASS
 `make check`: all PASS — the five MMIO bases equal the checked-in
 `ane_t8152_soc` row, all T8152 offsets present in regs.h, the rung-4
 RTKit dialect wired (HELLO/EPMAP handled, version 12, CPU_CONTROL +
-paired TX store), and every `mmio_w32`/`po_store16` call-site names a
-PSD, UART, DART, ASC or POFFICE target, image links.
+paired TX store, firmware-segment mapping present), the rung-5
+handshake wired (wake/ready constants, init-block size, SCRATCH
+writes, SHAREDMALLOC answering, channel-table checks), and every
+`mmio_w32`/`po_store16` call-site names a PSD, UART, DART, ASC,
+POFFICE or MBI target, image links.
 
 ## Known gaps before the on-device run
 
@@ -152,3 +178,13 @@ PSD, UART, DART, ASC or POFFICE target, image links.
 - If any instance reads back a PARAMS3 that isn't T8110-shaped, the
   rung halts before touching a bank — the register model would need a
   re-derivation, not a retry.
+- The HEAP and IPC asks come from the firmware at run time; the carves
+  (8 MiB / 1 MiB) are guesses until the first boot prints them. A
+  bigger ask fails the rung visibly — the carve grows or the doc's
+  kill case on firmware staging applies.
+- SHAREDMALLOC buffers are bump-allocated from the 4 MiB carve and
+  never reclaimed; a firmware that keeps asking past the carve fails
+  the rung. The kernel services unlimited frees/allocations — the
+  carve bound is this image's memory budget, not a protocol limit.
+- The channel table may land outside POOL only if the firmware picks
+  IPC/HEAP — `surf_of` accepts all three; any other surface is a fail.
