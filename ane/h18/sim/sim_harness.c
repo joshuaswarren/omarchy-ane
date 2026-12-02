@@ -928,6 +928,8 @@ static void reset_all(void)
 	prog_out_words = 0;
 	pmc_floor = -1;
 	pmc_hold_ms = 100;
+	quiet_calls = true;
+	pmc_bypass = false;
 	sim_pmc_agent1_floor = 0;
 	memset(sim_pmc_rail_en, 0, sizeof(sim_pmc_rail_en));
 	sim_pmc_floor_writes = sim_pmc_rail_writes = sim_pmc_disp_writes = 0;
@@ -4223,6 +4225,61 @@ static void pos_accel(void)
 	}
 }
 
+static void pos_quiet_and_pmc_bypass(void)
+{
+	/* QC1: default quiet_calls=true suppresses per-call doorbell, ring-change snapshot,
+	 * cmd-answered, and IO_T2H console log lines on live resident PROCEDURE_CALLs. */
+	{
+		struct file f;
+		char h[32], rep[128], cmd[96];
+		int db_before, snap_before, t2h_before, ans_before;
+
+		res_boot_live();
+		probe_now();
+		res_open(&f);
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h));
+		h[16] = '\0';
+		db_before = log_count("for command 0x204");
+		snap_before = log_count("chan snapshot ring change");
+		t2h_before = log_count("IO_T2H slot ");
+		ans_before = log_count("cmd 0x204 answered");
+		snprintf(cmd, sizeof(cmd), "call %s\n", h);
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="),
+		    "QC1a default quiet_calls=true resident call succeeds and returns digest");
+		chk(log_count("for command 0x204") == db_before &&
+		    log_count("chan snapshot ring change") == snap_before &&
+		    log_count("IO_T2H slot ") == t2h_before &&
+		    log_count("cmd 0x204 answered") == ans_before,
+		    "QC1b quiet_calls=true emits zero per-call doorbell/snapshot/IO_T2H log spam");
+
+		/* QC2: flipping quiet_calls=false at runtime restores full per-call trace logging. */
+		quiet_calls = false;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 &&
+		    log_count("for command 0x204") == db_before + 1 &&
+		    log_count("cmd 0x204 answered") == ans_before + 1 &&
+		    log_count("IO_T2H slot ") > t2h_before,
+		    "QC2 quiet_calls=false restores per-call doorbell, reply, and IO_T2H logging");
+		quiet_calls = true;
+
+		/* QC3: pmc_bypass=true drops any active floor and suppresses PMC raises until cleared. */
+		pmc_bypass = true;
+		sim_pmc_floor_writes = sim_pmc_rail_writes = 0;
+		sim_pmc_call_floor = 0;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 &&
+		    sim_pmc_agent1_floor == 0 && sim_pmc_call_floor == 0 &&
+		    sim_pmc_rail_en[0] == 0 && sim_pmc_rail_en[1] == 0,
+		    "QC3a pmc_bypass=true drops held floor and performs zero PMC raise during call");
+		pmc_bypass = false;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 &&
+		    sim_pmc_call_floor == 0x37u &&
+		    sim_pmc_call_rail_en[0] == BIT(1) && sim_pmc_call_rail_en[1] == BIT(1),
+		    "QC3b clearing pmc_bypass resumes DCS=7/SOC=3 floor raising on subsequent calls");
+
+		res_close(&f);
+		ane_h18_remove(&pdev);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = argc > 1 ? argv[1] : "pos";
@@ -4239,6 +4296,7 @@ int main(int argc, char **argv)
 		pos_pmc();
 		pos_engine_sel();
 		pos_accel();
+		pos_quiet_and_pmc_bypass();
 		printf("%s\n", fails ? "SIM-TEST: FAILED" : "SIM-TEST: all positive controls PASS");
 	} else if (!strcmp(mode, "neg-psd-never")) {
 		fails = neg_never();

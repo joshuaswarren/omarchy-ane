@@ -273,6 +273,14 @@ static unsigned int pmc_hold_ms = 100;
 module_param(pmc_hold_ms, uint, 0444);
 MODULE_PARM_DESC(pmc_hold_ms, "T8152 PMC floor idle hold in milliseconds after work completes before returning agent-1 DCS/SOC floors to 0 (0 to 10000; 0 = drop immediately after each call). Default 100.");
 
+static bool quiet_calls = true;
+module_param(quiet_calls, bool, 0644);
+MODULE_PARM_DESC(quiet_calls, "keep_alive=1: suppress per-call console logging (doorbell, ring-change snapshot, cmd reply, IO_T2H events) on the live resident fast path while keeping full error and timeout diagnostics. Default on.");
+
+static bool pmc_bypass;
+module_param(pmc_bypass, bool, 0644);
+MODULE_PARM_DESC(pmc_bypass, "Runtime A/B switch: bypass T8152 PMC floor raising and drop any held floor when true. Default off.");
+
 enum { ANE_H18_STAGE_DT, ANE_H18_STAGE_PSD, ANE_H18_STAGE_POWER, ANE_H18_STAGE_BOOT, ANE_H18_STAGE_READS };
 
 static bool allow_reads;
@@ -812,7 +820,12 @@ static void ane_h18_pmc_work_begin(struct ane_h18 *ane)
 	mutex_lock(&ane_h18_pmc_lock);
 	p->active++;
 	cancel_delayed_work(&p->idle_work);
-	ane_h18_pmc_raise_locked(ane->dev);
+	if (READ_ONCE(pmc_bypass)) {
+		if (p->floor_raised)
+			ane_h18_pmc_drop_locked();
+	} else {
+		ane_h18_pmc_raise_locked(ane->dev);
+	}
 	mutex_unlock(&ane_h18_pmc_lock);
 }
 
@@ -826,7 +839,7 @@ static void ane_h18_pmc_work_end(struct ane_h18 *ane, bool immediate)
 	if (p->active)
 		p->active--;
 	if (!p->active && p->floor_raised) {
-		if (immediate || !pmc_hold_ms)
+		if (immediate || !pmc_hold_ms || READ_ONCE(pmc_bypass))
 			ane_h18_pmc_drop_locked();
 		else
 			schedule_delayed_work(&p->idle_work, msecs_to_jiffies(pmc_hold_ms));
@@ -1058,7 +1071,8 @@ static int ane_h18_psd_up(struct ane_h18 *ane, const char *stg)
 	int ret;
 
 	if (ane->kpsd) {
-		dev_crit(ane->dev, "ane_h18 runtime PM get: the kernel PSD driver powers slots 30 and 31 now\n");
+		dev_crit(ane->dev, "ane_h18 runtime PM get: the kernel PSD driver powers slots %u and %u now\n",
+			 ane->soc->psd_slot[0], ane->soc->psd_slot[1]);
 		ret = pm_runtime_resume_and_get(ane->dev);
 		if (ret) {
 			ane_h18_result(ane, stg, "FAIL", "kernel-psd-power-on-failed");
@@ -1717,6 +1731,7 @@ static int ane_h18_cmd_body(struct ane_h18 *ane, struct ane_h18_ring *io, u16 op
 	u64 digest = 0;
 	u32 last_pend = 0;
 	u16 id, ack;
+	bool quiet_op;
 
 	ane->snap_left = ANE_H18_SNAP_PER_WAIT;
 
@@ -1739,8 +1754,11 @@ static int ane_h18_cmd_body(struct ane_h18 *ane, struct ane_h18_ring *io, u16 op
 	dma_wmb();
 	WRITE_ONCE(slot[0], dma);
 	dma_wmb();
-	dev_crit(ane->dev, "ane_h18 write doorbell BIT(%u) pa=%#llx for command %#x slot %u block iova %#llx\n", io->bit, ane->soc->engine_pa + ANE_H18_DOORBELL_OFF, op,
-		 io->cursor, (u64)dma);
+	quiet_op = READ_ONCE(quiet_calls) && ane->live && op == ANE_H18_CSNE_PROCEDURE_CALL;
+
+	if (!quiet_op)
+		dev_crit(ane->dev, "ane_h18 write doorbell BIT(%u) pa=%#llx for command %#x slot %u block iova %#llx\n", io->bit, ane->soc->engine_pa + ANE_H18_DOORBELL_OFF, op,
+			 io->cursor, (u64)dma);
 	/* call_t0 is taken here, immediately before the doorbell write itself; the log line above has already run, so the stamp carries no console time. */
 	if (ane->call_t2h && op == ANE_H18_CSNE_PROCEDURE_CALL)
 		ane->call_t0 = ktime_get_ns();
@@ -1752,7 +1770,8 @@ static int ane_h18_cmd_body(struct ane_h18 *ane, struct ane_h18_ring *io, u16 op
 			dma_rmb();
 			memcpy(&id, cmd + 4, 2);
 			memcpy(&ack, cmd + 6, 2);
-			dev_info(ane->dev, "ane_h18 cmd %#x answered after %ums: header=%#llx words=%#llx,%#llx id=%#x ack=%#x\n", op, waited, hdr, READ_ONCE(slot[1]), READ_ONCE(slot[2]), id, ack);
+			if (!quiet_op)
+				dev_info(ane->dev, "ane_h18 cmd %#x answered after %ums: header=%#llx words=%#llx,%#llx id=%#x ack=%#x\n", op, waited, hdr, READ_ONCE(slot[1]), READ_ONCE(slot[2]), id, ack);
 			io->cursor = (io->cursor + 1) % io->slots;
 			*blk = cmd;
 			if (!(hdr == (dma | 1) && READ_ONCE(slot[1]) == len && READ_ONCE(slot[2]) == 0 && id == op))
@@ -1880,7 +1899,7 @@ static int ane_h18_chan_poll(struct ane_h18 *ane, unsigned int t, u64 *digest, u
 		if (served < 0)
 			ret = served;
 	} while (served > 0);
-	if (t % 10)
+	if ((quiet_calls && ane->live) || (t % 10))
 		return ret;
 	for (i = 0; i < ANE_H18_CH_COUNT; i++)
 		if (ane->ch_rings[i].type != 0)
@@ -2165,10 +2184,12 @@ static unsigned int ane_h18_prog_t2h(struct ane_h18 *ane, unsigned int *cursor, 
 			break;
 		dma_rmb();
 		len = READ_ONCE(slot[1]);
-		dev_info(ane->dev, "ane_h18 prog: IO_T2H slot %u header=%#llx len=%#llx\n", *cursor, hdr, len);
+		if (!(quiet_calls && ane->live))
+			dev_info(ane->dev, "ane_h18 prog: IO_T2H slot %u header=%#llx len=%#llx\n", *cursor, hdr, len);
 		ev = len >= 0x20 && len <= 0x1000 ? ane_h18_prog_cpu(ane, hdr, len) : NULL;
 		if (ev) {
-			ane_h18_prog_dump(ane, "event", ev, len < 0x40 ? len : 0x40);
+			if (!(quiet_calls && ane->live))
+				ane_h18_prog_dump(ane, "event", ev, len < 0x40 ? len : 0x40);
 			if (ane_h18_ev_fin(ane, ev))
 				*finished = true;
 		} else {
@@ -2176,7 +2197,8 @@ static unsigned int ane_h18_prog_t2h(struct ane_h18 *ane, unsigned int *cursor, 
 		}
 		WRITE_ONCE(slot[0], hdr | 1);
 		dma_wmb();
-		dev_crit(ane->dev, "ane_h18 write doorbell BIT(%u) pa=%#llx to give IO_T2H slot %u back\n", r->bit, ane->soc->engine_pa + ANE_H18_DOORBELL_OFF, *cursor);
+		if (!(quiet_calls && ane->live))
+			dev_crit(ane->dev, "ane_h18 write doorbell BIT(%u) pa=%#llx to give IO_T2H slot %u back\n", r->bit, ane->soc->engine_pa + ANE_H18_DOORBELL_OFF, *cursor);
 		writel(BIT(r->bit), ane->doorbell);
 		*cursor = (*cursor + 1) % r->slots;
 		n++;
@@ -3733,7 +3755,8 @@ static int ane_h18_probe(struct platform_device *pdev)
 	/* negatives stay negative: kpsd true with a malformed count refuses the reads
 	 * stage below instead of arming with no domain attached */
 	if (ane->kpsd) {
-		dev_info(&pdev->dev, "ane_h18 the node has power-domains: the kernel powers PSD slots 30 and 31, this module requests no PSD state\n");
+		dev_info(&pdev->dev, "ane_h18 the node has power-domains: the kernel powers PSD slots %u and %u, this module requests no PSD state\n",
+			 soc_sel->psd_slot[0], soc_sel->psd_slot[1]);
 		ret = devm_pm_runtime_enable(&pdev->dev);
 		if (ret)
 			return ret;
@@ -4331,6 +4354,9 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 	ane_h18_prog_t2h(ane, &ane->t2h_cursor, &fin);
 	ane->call_match_ids = false;
 	if (!fin) {
+		dev_err(ane->dev, "ane_h18 resident call timed out (prog=%#x proc=%#x waited=%ums)\n",
+			slot->prog_id, slot->proc_id, waited);
+		ane_h18_chan_snapshot(ane, "resident call timeout", false);
 		ane_h18_pmc_work_end(ane, true);
 		ane_h18_res_mark_held(slot, NULL, 0);
 		ane_h18_pin_module(ane);
