@@ -39,6 +39,7 @@
 #define MAX_BOS 1024
 
 int __real_open(const char *path, int flags, ...);
+int __real_close(int fd);
 int __real_ioctl(int fd, unsigned long request, ...);
 void *__real_mmap(void *addr, size_t len, int prot, int flags, int fd,
 		  off_t off);
@@ -152,6 +153,23 @@ int __wrap_open(const char *path, int flags, ...)
 		return -1;
 	}
 	return __real_open(path, flags, mode);
+}
+
+/* A closed fd leaves the fake: its number is reused by the next open, and
+ * a real file that gets it must not be answered (or mapped) by the fake. */
+int __wrap_close(int fd)
+{
+	unsigned i;
+
+	for (i = 0; i < n_fake_fds; i++) {
+		if (fake_fds[i] == fd) {
+			memmove(&fake_fds[i], &fake_fds[i + 1],
+				(n_fake_fds - i - 1) * sizeof(fake_fds[0]));
+			n_fake_fds--;
+			break;
+		}
+	}
+	return __real_close(fd);
 }
 
 void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fd,
@@ -693,6 +711,24 @@ static void run_short_file(const char *path, uint64_t cut, int staged)
 			}
 		}
 	}
+	/* The bytes that are in the file must be the file's: a payload fd
+	 * mistaken for the fake node reads back as zeros. */
+	{
+		const uint8_t *loaded = staged ? nn->data : nn->chans[0].map;
+		uint64_t want = size - cut_amt < sizeof(buf) ? size - cut_amt
+							      : sizeof(buf);
+		FILE *again = fopen(tmp, "rb");
+
+		if (!again || fseek(again, 0x1000, SEEK_SET) ||
+		    fread(buf, 1, want, again) != want ||
+		    memcmp(loaded, buf, want)) {
+			printf("FAIL short file: loaded payload differs from "
+			       "the file\n");
+			failures++;
+		}
+		if (again)
+			fclose(again);
+	}
 	ane_free(nn);
 done:
 	if (in)
@@ -704,6 +740,68 @@ done:
 	printf("  [%s] ABI 1: short program file (%llu B cut), zero tail, "
 	       "%s mode\n", failures == before ? "ok" : "FAIL",
 	       (unsigned long long)cut_amt, staged ? "staged" : "direct");
+}
+
+/* A header whose program does not fit its own buffers: size past the
+ * chans[0] tile allocation (or no chans[0] tile at all), or a td_size past
+ * size. libane copies size bytes into chans[0] and td_size bytes out of it,
+ * so it must refuse the file instead of writing past the mapping. */
+static void run_bad_header(const char *path, const char *what,
+			   uint32_t tiles0, uint32_t td_extra, int staged)
+{
+	char tmp[] = "/tmp/test_libane_hdr-XXXXXX";
+	int before = failures;
+	uint8_t buf[4096];
+	uint64_t size;
+	uint32_t td_size;
+	struct ane_nn *nn;
+	FILE *in = fopen(path, "rb");
+	int fd = mkstemp(tmp);
+	FILE *out = fd < 0 ? NULL : fdopen(fd, "wb");
+	size_t got;
+
+	if (!in || !out || fread(buf, 1, sizeof(buf), in) != sizeof(buf)) {
+		printf("FAIL bad header: cannot copy %s\n", path);
+		failures++;
+		goto done;
+	}
+	/* struct anec: size at 0, td_size at 8, tiles[] at 40 */
+	memcpy(&size, buf, sizeof(size));
+	memcpy(&td_size, buf + 8, sizeof(td_size));
+	if (td_extra) {
+		td_size = (uint32_t)size + td_extra;
+		memcpy(buf + 8, &td_size, sizeof(td_size));
+	} else {
+		memcpy(buf + 40, &tiles0, sizeof(tiles0));
+	}
+	do {
+		fwrite(buf, 1, sizeof(buf), out);
+		got = fread(buf, 1, sizeof(buf), in);
+	} while (got == sizeof(buf));
+	fwrite(buf, 1, got, out);
+	fclose(out);
+	out = NULL;
+
+	if (staged)
+		setenv("ANE_LOAD_STAGED", "1", 1);
+	abi_major = ANE_ABI_MAJOR;
+	nn = ane_init(tmp);
+	unsetenv("ANE_LOAD_STAGED");
+	if (nn) {
+		printf("FAIL bad header: %s loaded\n", what);
+		failures++;
+		ane_free(nn);
+	}
+done:
+	if (in)
+		fclose(in);
+	if (out)
+		fclose(out);
+	if (fd >= 0)
+		unlink(tmp);
+	printf("  [%s] ABI 1: refuse header, %s, %s mode\n",
+	       failures == before ? "ok" : "FAIL", what,
+	       staged ? "staged" : "direct");
 }
 
 /* The resident-session shape that fails on hardware (boot 2105990f:
@@ -1248,7 +1346,7 @@ static void run_exec_batch(const char *path)
 		ane_free(nn);
 		return;
 	}
-	fd = fake_fds[n_fake_fds - 1];
+	fd = nn->fd;
 
 	a = fake_last_exec;
 	a.pad = 4;
@@ -1300,6 +1398,11 @@ int main(int argc, char **argv)
 	run_short_file(path, 64, 0);
 	run_short_file(path, 64, 1);
 	run_short_file(path, (1 << 20), 0);
+	for (int staged = 0; staged < 2; staged++) {
+		run_bad_header(path, "size past the chans[0] tile", 1, 0, staged);
+		run_bad_header(path, "no chans[0] tile", 0, 0, staged);
+		run_bad_header(path, "td_size past size", 0, 0x100000, staged);
+	}
 	run_section_release(path);
 	run_sec_order(path);
 	run_prog_lookup(path);

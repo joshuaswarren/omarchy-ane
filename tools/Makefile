@@ -61,7 +61,7 @@ test_libane_ioctl: test_libane_ioctl.c $(LIBANE_SRC) ../libane/ane.h \
 	../libane/ane_m2.h ../libane/ane_v3.h ../libane/ane_bind.h ../libane/ane_f16.h \
 	../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -I/usr/include/libdrm -ftrivial-auto-var-init=pattern \
-		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
+		-Wl,--wrap=open,--wrap=close,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_libane_ioctl.c $(LIBANE_SRC) -lm
 
 # T6050 (M5 Max) and T8122 (base M3) enumeration through the ABI-3 path, host-only.
