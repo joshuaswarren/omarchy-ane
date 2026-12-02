@@ -4,12 +4,13 @@
 1. The register constants in regs.h match the checked-in T8152 row
    (ane/h18/ane_h18_soc.c) and the constants table
    (docs/ane-constants-t6021-t8152.md).
-2. The payload writes ONLY PSD slot windows: scan the linked code for
-   str instructions targeting engine-side bases is impractical in text;
-   instead this verifies the write call-sites by symbol (mmio_w32 uses:
-   PSD REQUEST only) via the map file's reference list is also
-   impractical, so it greps payload.c for mmio_w32 uses and asserts
-   each one is a PSD or UART write.
+2. The payload writes ONLY the windows its rungs own: PSD slot REQUEST
+   words, the uart TX register, and — since rung 3 — the DART register
+   program (TCR/TTBR/ENABLE_STREAMS/ERROR/PROTECT/UNPROTECT/TLB_CMD and
+   the ADT tunables) plus the DAPF aperture probe, which writes only the
+   UNPROTECT/PROTECT lock words on dart0. The write-site audit greps
+   payload.c for mmio_w32 uses and asserts each first argument names a
+   PSD, UART or DART target.
 3. The image links and is nonempty.
 """
 import re, sys, pathlib
@@ -53,12 +54,12 @@ ok &= check("regs ack 0x18b0000", "0x18b0000" in regs)
 ok &= check("regs PSD base", "0x303a10000" in regs)
 ok &= check("regs postoffice", "0x316010c00" in regs)
 
-# 2. every mmio_w32 site writes a PSD or UART word only
+# 2. every mmio_w32 site writes a PSD, UART or DART word only
 writes = [w for w in re.findall(r"mmio_w32\(([^,]+),", src) if w.strip() != "uint64_t pa"]
 ok &= check("mmio writes exist", len(writes) > 0, str(len(writes)))
 for w in writes:
-    ok &= check("write site is PSD/UART",
-                "PSD" in w or "UART" in w, w)
+    ok &= check("write site is PSD/UART/DART",
+                "psd" in w.lower() or "uart" in w.lower() or "dart" in w.lower(), w)
 
 # 3. image built
 elf = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path("ane-t8152-payload.elf")

@@ -19,7 +19,7 @@ When the window opens, the run line on $KIS_HOST is:
   LDR=/var/tmp/ane-t8152-payload-$sha.bin LOAD_ADDR=$LOAD_ADDR $KIS_RUN
 
 Expected serial/log lines (see ACCEPTANCE.md):
-  ane-t8152 payload: BMN first step, rungs 0-2
-  rung0: ...   rung1: PASS   rung2: PASS
+  ane-t8152 payload: BMN first step, rungs 0-3
+  rung0: ...   rung1: PASS   rung2: PASS   rung3: PASS
   ANE_T8152_RESULT PASS
 TXT
