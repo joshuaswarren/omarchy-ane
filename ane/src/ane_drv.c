@@ -1448,6 +1448,13 @@ static void ane_platform_remove(struct platform_device *pdev)
 	ane->removed = true;
 	drm_dev_unplug(&ane->drm);
 
+	/* The DVFS release writes the PTD window in the pms_sram domain,
+	 * which the quiesce below gates: undo the level first, the order
+	 * runtime suspend uses. A wedged device keeps its level, as
+	 * runtime suspend does, since the teardown stops at the bail-out. */
+	if (!atomic_read(&ane->wedged))
+		ane_dvfs_exit(ane);
+
 	/* Quiesce before any DART teardown: a firmware stream still
 	 * fetching a retained or timed-out task must not outlive the BO
 	 * IOVAs it translates (jw16 fault receipt 2026-11-23: dead tasks
@@ -1473,7 +1480,6 @@ static void ane_platform_remove(struct platform_device *pdev)
 	ane_reclaim_preserved(ane);
 	drm_mm_takedown(&ane->mm);
 
-	ane_dvfs_exit(ane);
 	ane_boost_exit(ane);
 	ane_detach_genpd(ane);
 
