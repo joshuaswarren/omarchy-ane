@@ -39,6 +39,7 @@
 #define MAX_BOS 1024
 
 int __real_open(const char *path, int flags, ...);
+int __real_close(int fd);
 int __real_ioctl(int fd, unsigned long request, ...);
 void *__real_mmap(void *addr, size_t len, int prot, int flags, int fd,
 		  off_t off);
@@ -142,10 +143,7 @@ int __wrap_open(const char *path, int flags, ...)
 	}
 	if (!strcmp(path, FAKE_NODE)) {
 		fake_fd = __real_open("/dev/null", O_RDWR | O_CLOEXEC);
-		/* fd numbers are reused after close: register each once, so
-		 * the table never fills with stale duplicates. */
-		if (fake_fd >= 0 && !fake_fd_p(fake_fd) &&
-		    n_fake_fds < MAX_FAKE_FDS) {
+		if (fake_fd >= 0 && n_fake_fds < MAX_FAKE_FDS) {
 			fake_fds[n_fake_fds++] = fake_fd;
 		}
 		return fake_fd;
@@ -155,6 +153,23 @@ int __wrap_open(const char *path, int flags, ...)
 		return -1;
 	}
 	return __real_open(path, flags, mode);
+}
+
+/* A closed fd leaves the fake: its number is reused by the next open, and
+ * a real file that gets it must not be answered (or mapped) by the fake. */
+int __wrap_close(int fd)
+{
+	unsigned i;
+
+	for (i = 0; i < n_fake_fds; i++) {
+		if (fake_fds[i] == fd) {
+			memmove(&fake_fds[i], &fake_fds[i + 1],
+				(n_fake_fds - i - 1) * sizeof(fake_fds[0]));
+			n_fake_fds--;
+			break;
+		}
+	}
+	return __real_close(fd);
 }
 
 void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fd,
@@ -695,6 +710,24 @@ static void run_short_file(const char *path, uint64_t cut, int staged)
 				break;
 			}
 		}
+	}
+	/* The bytes that are in the file must be the file's: a payload fd
+	 * mistaken for the fake node reads back as zeros. */
+	{
+		const uint8_t *loaded = staged ? nn->data : nn->chans[0].map;
+		uint64_t want = size - cut_amt < sizeof(buf) ? size - cut_amt
+							      : sizeof(buf);
+		FILE *again = fopen(tmp, "rb");
+
+		if (!again || fseek(again, 0x1000, SEEK_SET) ||
+		    fread(buf, 1, want, again) != want ||
+		    memcmp(loaded, buf, want)) {
+			printf("FAIL short file: loaded payload differs from "
+			       "the file\n");
+			failures++;
+		}
+		if (again)
+			fclose(again);
 	}
 	ane_free(nn);
 done:
@@ -1313,7 +1346,7 @@ static void run_exec_batch(const char *path)
 		ane_free(nn);
 		return;
 	}
-	fd = fake_fds[n_fake_fds - 1];
+	fd = nn->fd;
 
 	a = fake_last_exec;
 	a.pad = 4;
