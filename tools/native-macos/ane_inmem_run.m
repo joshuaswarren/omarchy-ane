@@ -21,13 +21,102 @@ static IOSurfaceRef surface(size_t bytes) {
 
 static double ms_since(CFAbsoluteTime t) { return (CFAbsoluteTimeGetCurrent() - t) * 1e3; }
 
+// --stage-nonce-test: contract test for the per-open staging dir. aned resolves a
+// staged model at exactly $TMPDIR/<hexStringIdentifier>, so two opens of one model
+// (or, where the weights hash is absent from the ident, two same-structure models)
+// shared one dir until the stage_nonce below made every ident unique. Asserts that
+// two same-input opens get distinct idents and dirs and compile while both trees
+// are live. Exit 0 = PASS.
+static NSString *test_mil(void) {
+  return @"program(1.3)\n[buildInfo = dict<string, string>({})]\n{\n"
+   "  func main<ios18>(tensor<fp16, [1, 4, 128, 128]> x) {\n"
+   "    int32 b = const()[name = string(\"b\"), val = int32(4)];\n"
+   "    string pt = const()[name = string(\"pt\"), val = string(\"valid\")];\n"
+   "    tensor<int32, [2]> st = const()[name = string(\"st\"), val = tensor<int32, [2]>([1, 1])];\n"
+   "    tensor<int32, [4]> pd = const()[name = string(\"pd\"), val = tensor<int32, [4]>([0, 0, 0, 0])];\n"
+   "    tensor<int32, [2]> dl = const()[name = string(\"dl\"), val = tensor<int32, [2]>([1, 1])];\n"
+   "    int32 gp = const()[name = string(\"gp\"), val = int32(1)];\n"
+   "    tensor<fp16, [1, 64, 32, 32]> packed = space_to_depth(x = x, block_size = b)[name = string(\"packed\")];\n"
+   "    tensor<fp16, [64, 64, 1, 1]> w = const()[name = string(\"w\"), val = tensor<fp16, [64, 64, 1, 1]>(BLOBFILE(path = string(\"@model_path/weights/weight.bin\"), offset = uint64(64)))];\n"
+   "    tensor<fp16, [1, 64, 32, 32]> c = conv(dilations = dl, groups = gp, pad = pd, pad_type = pt, strides = st, weight = w, x = packed)[name = string(\"c\")];\n"
+   "    tensor<fp16, [1, 4, 128, 128]> y = depth_to_space(x = c, block_size = b)[name = string(\"y\")];\n"
+   "  } -> (y);\n}\n";
+}
+
+static NSData *test_weights(void) {
+  const NSUInteger ch = 64;
+  NSMutableData *blob = [NSMutableData dataWithLength:128 + ch * ch * sizeof(_Float16)];
+  uint8_t *h = (uint8_t *)blob.mutableBytes;
+  const uint32_t fileVersion = 1, chunkCount = 2, magic = 0xDEADBEEF;
+  const uint64_t payloadLength = ch * ch * sizeof(_Float16), payloadOffset = 128;
+  memcpy(h, &fileVersion, sizeof(fileVersion));
+  memcpy(h + 4, &chunkCount, sizeof(chunkCount));
+  memcpy(h + 64, &magic, sizeof(magic));
+  memcpy(h + 72, &payloadLength, sizeof(payloadLength));
+  memcpy(h + 80, &payloadOffset, sizeof(payloadOffset));
+  _Float16 *w = (_Float16 *)(h + payloadOffset);
+  for (NSUInteger o = 0; o < ch; ++o)
+    for (NSUInteger i = 0; i < ch; ++i) w[o * ch + i] = (_Float16)(o == i ? 1 : 0);
+  return blob;
+}
+
+static id test_model(NSData *mil, NSData *weights) {
+  NSDictionary *weightMap = @{@"@model_path/weights/weight.bin": @{@"offset": @0, @"data": weights}};
+  NSData *optionsPlist = [NSPropertyListSerialization
+      dataWithPropertyList:@{@"stage_nonce": NSUUID.UUID.UUIDString}
+                    format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+  id descriptor = ((id (*)(Class, SEL, id, id, id))objc_msgSend)(
+      NSClassFromString(@"_ANEInMemoryModelDescriptor"),
+      @selector(modelWithMILText:weights:optionsPlist:), mil, weightMap, optionsPlist);
+  return ((id (*)(Class, SEL, id))objc_msgSend)(NSClassFromString(@"_ANEInMemoryModel"),
+      @selector(inMemoryModelWithDescriptor:), descriptor);
+}
+
+static int stage_nonce_test(void) {
+  NSData *mil = [test_mil() dataUsingEncoding:NSUTF8StringEncoding];
+  NSData *weights = test_weights();
+  id m1 = test_model(mil, weights), m2 = test_model(mil, weights);
+  if (!m1 || !m2) { fprintf(stderr, "FAIL: model creation\n"); return 1; }
+  NSString *id1 = ((id (*)(id, SEL))objc_msgSend)(m1, @selector(hexStringIdentifier));
+  NSString *id2 = ((id (*)(id, SEL))objc_msgSend)(m2, @selector(hexStringIdentifier));
+  NSString *dir1 = [NSTemporaryDirectory() stringByAppendingPathComponent:id1];
+  NSString *dir2 = [NSTemporaryDirectory() stringByAppendingPathComponent:id2];
+  int fails = 0;
+  if ([id1 isEqualToString:id2] || [dir1 isEqualToString:dir2]) {
+    fprintf(stderr, "FAIL: per-open nonces share ident/dir\n"); ++fails;
+  }
+  NSFileManager *fm = NSFileManager.defaultManager;
+  for (id pair in @[@{@"m": m1, @"d": dir1}, @{@"m": m2, @"d": dir2}]) {
+    NSString *dir = pair[@"d"];
+    [fm createDirectoryAtPath:[dir stringByAppendingPathComponent:@"weights"]
+        withIntermediateDirectories:YES attributes:nil error:nil];
+    [mil writeToFile:[dir stringByAppendingPathComponent:@"model.mil"] atomically:YES];
+    [weights writeToFile:[dir stringByAppendingPathComponent:@"weights/weight.bin"] atomically:YES];
+    NSError *error = nil;
+    if (!((BOOL (*)(id, SEL, unsigned int, id, NSError **))objc_msgSend)(
+        pair[@"m"], @selector(compileWithQoS:options:error:), 21, @{}, &error)) {
+      fprintf(stderr, "FAIL: compile %s\n", error.description.UTF8String); ++fails;
+    }
+  }
+  if (![fm fileExistsAtPath:[dir1 stringByAppendingPathComponent:@"model.mil"]]) {
+    fprintf(stderr, "FAIL: second open disturbed first staging dir\n"); ++fails;
+  }
+  [fm removeItemAtPath:dir1 error:nil];
+  [fm removeItemAtPath:dir2 error:nil];
+  if (fails) { fprintf(stderr, "FAIL: %d checks failed\n", fails); return 1; }
+  printf("PASS: unique staging dirs, concurrent compile OK\n");
+  return 0;
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
-    if (argc < 7) {
+    int self_test = (argc == 2 && strcmp(argv[1], "--stage-nonce-test") == 0);
+    if (!self_test && argc < 7) {
       fprintf(stderr, "usage: %s MIL WEIGHT_BIN OUT_DIR WARMUP REPEAT in:FILE:BYTES... out:NAME:BYTES...\n", argv[0]);
       return 2;
     }
     if (!dlopen("/System/Library/PrivateFrameworks/AppleNeuralEngine.framework/AppleNeuralEngine", RTLD_NOW)) return 3;
+    if (self_test) return stage_nonce_test();
     NSData *mil = [NSData dataWithContentsOfFile:@(argv[1])];
     NSData *weights = [NSData dataWithContentsOfFile:@(argv[2]) options:NSDataReadingMappedIfSafe error:nil];
     NSString *outDir = @(argv[3]);
@@ -60,8 +149,16 @@ int main(int argc, char **argv) {
     }
 
     NSDictionary *weightMap = @{@"@model_path/weights/weight.bin": @{@"offset": @0, @"data": weights}};
+    // aned resolves the staged model at $TMPDIR/<hexStringIdentifier> and the
+    // ident hashes only the descriptor inputs, so identical or same-structure
+    // opens share one directory. A per-open nonce in optionsPlist makes the
+    // ident (and thus the staging dir) unique; concurrent or repeated opens
+    // can never collide with, overwrite, or read another model's staged files.
+    NSData *optionsPlist = [NSPropertyListSerialization
+        dataWithPropertyList:@{@"stage_nonce": NSUUID.UUID.UUIDString}
+                      format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
     id descriptor = ((id (*)(Class, SEL, id, id, id))objc_msgSend)(NSClassFromString(@"_ANEInMemoryModelDescriptor"),
-        @selector(modelWithMILText:weights:optionsPlist:), mil, weightMap, nil);
+        @selector(modelWithMILText:weights:optionsPlist:), mil, weightMap, optionsPlist);
     id model = ((id (*)(Class, SEL, id))objc_msgSend)(NSClassFromString(@"_ANEInMemoryModel"),
         @selector(inMemoryModelWithDescriptor:), descriptor);
     NSString *ident = ((id (*)(id, SEL))objc_msgSend)(model, @selector(hexStringIdentifier));
