@@ -1790,7 +1790,7 @@ int ane_m2_program_build_ports(const void *anec, uint64_t anec_size,
 	return err;
 }
 
-int ane_m2_program_build(const void *anec, uint64_t anec_size,
+static int program_build(const void *anec, uint64_t anec_size,
 			 struct ane_m2_model *model,
 			 struct ane_m2_sections *secs)
 {
@@ -2048,6 +2048,18 @@ int ane_m2_program_build(const void *anec, uint64_t anec_size,
 	memcpy(kern, d + ANEC_M2_HEADER_SIZE + const_off, krn_size);
 
 	return emit_io_sections(model, secs, desc, tsk_size);
+}
+
+int ane_m2_program_build(const void *anec, uint64_t anec_size,
+			 struct ane_m2_model *model,
+			 struct ane_m2_sections *secs)
+{
+	int err = program_build(anec, anec_size, model, secs);
+
+	if (err) {
+		ane_m2_sections_free(secs);
+	}
+	return err;
 }
 
 void ane_m2_sections_free(struct ane_m2_sections *secs)
