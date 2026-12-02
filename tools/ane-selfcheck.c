@@ -721,6 +721,7 @@ int main(int argc, char **argv)
 				   sizeof(matvec_ports) / sizeof(matvec_ports[0]))
 	     && ok;
 	ok = check_f16_add() && ok;
+	ok = check_build_error_fills_nothing(dir) && ok;
 
 	printf("island scratch merge (single-record op section, slot retagged "
 	       "to scratch 0x40):\n");
@@ -729,7 +730,6 @@ int main(int argc, char **argv)
 		ok = check_island_scratch(dir, scratch_islands[i]) && ok;
 	}
 	ok = check_declared_scratch(dir, "island-c-pv") && ok;
-	ok = check_build_error_fills_nothing(dir) && ok;
 
 	printf("blend-pipeline islands (select rank: srcB desc, then srcA; "
 	       "device-validated channel order):\n");
