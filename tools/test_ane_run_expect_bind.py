@@ -143,6 +143,18 @@ def main():
             capture_output=True, text=True, check=False)
         expect(got.returncode == 2 and "applies to index mode" in got.stderr,
                f"--ports --dry-run {flag} exits 2 before the dry run")
+    add = ROOT / "fixtures/h14-anec/add"
+    run_tool = [str(ROOT / "tools/ane-run"), "--anec", str(add / "program-0.anec")]
+    # A name before --ports is still a port name: the dry run builds.
+    got = subprocess.run(run_tool + ["--in", "a=/dev/null", "--ports",
+                                      str(add / "ports.json"), "--dry-run"],
+                         capture_output=True, text=True, check=False)
+    expect(got.returncode == 0, "--in NAME=FILE before --ports is read as a name")
+    # Without --ports, a name is not an index: refuse, do not run as index 0.
+    got = subprocess.run(run_tool + ["--in", "a=/dev/null"],
+                         capture_output=True, text=True, check=False)
+    expect(got.returncode == 2 and "want IDX=FILE" in got.stderr,
+           "--in NAME=FILE without --ports exits 2 at parse")
     print(f"RESULT: {failures} failures")
     return failures != 0
 
