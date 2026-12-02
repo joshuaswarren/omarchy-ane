@@ -911,6 +911,7 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 							srcB_slots[srcB_count++] =
 								slot;
 						}
+						slot_rank_srcB[slot] = 0;
 					}
 				}
 			}
