@@ -399,6 +399,59 @@ static int check_island_scratch(const char *dir, const char *op)
 	return good;
 }
 
+/* ANE_M2_SCRATCH "0" or a negative value disables the merge: a negative
+ * value must build exactly as "0" does (an island refuses on conflict),
+ * never fall through to the enabled merge. A positive value enables it
+ * and floors the scratch BO, hex included. */
+static int check_scratch_env(const char *dir, const char *op)
+{
+	const char *anec_path = fixture(dir, op, "program-0.anec");
+	static const char *const off[] = { "0", "-1", "-0x40" };
+	struct ane_m2_model model;
+	struct ane_m2_sections secs;
+	uint8_t *anec;
+	long size;
+	int good = 1;
+	unsigned i;
+
+	anec = read_all(anec_path, &size);
+	if (!anec) {
+		return 0;
+	}
+	for (i = 0; i < sizeof(off) / sizeof(off[0]); i++) {
+		int err;
+
+		setenv("ANE_M2_SCRATCH", off[i], 1);
+		err = ane_m2_program_build(anec, (uint64_t)size, &model, &secs);
+		if (!err) {
+			good &= model.scratch_io_index == UINT32_MAX;
+			ane_m2_sections_free(&secs);
+		}
+		printf("  [%s] %s: ANE_M2_SCRATCH=%s disables the merge "
+		       "(build %d)\n", (!err && model.scratch_io_index !=
+		       UINT32_MAX) ? "FAIL" : "ok", op, off[i], err);
+	}
+	/* A positive value floors the scratch BO, in any strtoull base. */
+	setenv("ANE_M2_SCRATCH", "0x400000", 1);
+	if (ane_m2_program_build(anec, (uint64_t)size, &model, &secs) == 0) {
+		int floored = model.scratch_io_index < model.io_count &&
+			      model.io[model.scratch_io_index].size >= 0x400000;
+
+		good &= floored;
+		printf("  [%s] %s: ANE_M2_SCRATCH=0x400000 floors the scratch "
+		       "BO (%llu B)\n", floored ? "ok" : "FAIL", op,
+		       (unsigned long long)(floored ?
+			model.io[model.scratch_io_index].size : 0));
+		ane_m2_sections_free(&secs);
+	} else {
+		good = 0;
+		printf("  [FAIL] %s: ANE_M2_SCRATCH=0x400000 build failed\n", op);
+	}
+	unsetenv("ANE_M2_SCRATCH");
+	free(anec);
+	return good;
+}
+
 /* The header's tiles[3] declares the scratch the firmware writes in
  * full (2,637,824 B on the MobileNet ring); the BAR-ref walk sees only
  * referenced offsets. The built scratch entry must be the larger of the
@@ -698,6 +751,7 @@ int main(int argc, char **argv)
 		ok = check_island_scratch(dir, scratch_islands[i]) && ok;
 	}
 	ok = check_declared_scratch(dir, "island-c-pv") && ok;
+	ok = check_scratch_env(dir, "island-c-pv") && ok;
 
 	printf("blend-pipeline islands (select rank: srcB desc, then srcA; "
 	       "device-validated channel order):\n");

@@ -1235,10 +1235,7 @@ static uint32_t scratch_bufid_from_env(void)
 	if (!e) {
 		return ANE_M2_SCRATCH_BUFID;
 	}
-	if (e[0] == '-' || e[0] == '+') {
-		return ANE_M2_SCRATCH_BUFID;
-	}
-	if (strtoull(e, NULL, 0) == 0) {
+	if (e[0] == '-' || strtoull(e, NULL, 0) == 0) {
 		return 0;
 	}
 	return ANE_M2_SCRATCH_BUFID;
@@ -2021,7 +2018,7 @@ int ane_m2_program_build(const void *anec, uint64_t anec_size,
 		if (declared_scratch > scratch_bytes) {
 			scratch_bytes = declared_scratch;
 		}
-		if (env && env[0] != '0' && env[0] != '-') {
+		if (env && env[0] != '-') {
 			env_bytes = strtoull(env, NULL, 0);
 		}
 		if (env_bytes > scratch_bytes) {
