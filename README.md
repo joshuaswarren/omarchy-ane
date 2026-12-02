@@ -97,6 +97,27 @@ kernel's own device trees. On such a system overlay opt-in has no effect
 refuses. The chip is then enabled only by its node in the kernel's device
 tree.
 
+## Measured speed
+
+The workload is the whole Parakeet TDT 0.6B v3 encoder (24 layers), run as
+the shipped Apple-compiled ANE program on one fixed utterance. The macOS
+column is CoreML `cpuAndNeuralEngine` on the same Mac
+([docs/parakeet-encoder-pairs.md](docs/parakeet-encoder-pairs.md)). Every
+Linux row matched the gold output bit for bit.
+
+| Mac | Linux | macOS | Linux takes | Linux throughput | Driver | Measured | Source |
+|---|---:|---:|---:|---:|---|---|---|
+| 13-inch M1 MacBook Pro | 137.914 ms (median of five 20-call medians) | 111.56 ms | 1.24 times | 80.9 percent | kernel 7.1.12-2-12.6-sep in-tree `ane` module, `ane-run` from `75c8829` | 2026-10-11 | [receipt](receipts/2026-10-11-m1-parakeet-operating-point/README.md) |
+| 16-inch M1 Max MacBook Pro, clock level 5 | 199.04 ms | 137.39 ms | 1.45 times | 69.0 percent | test build of the level 5 change, released in 0.5.7 | 2026-10-30 | [receipt](receipts/2026-10-30-ane-level5-soak/README.md) |
+| 14-inch M2 Max MacBook Pro | 254.387 ms (median of 20 block medians, 16 calls each) | not measured | | | release module 0.4.0, userspace `9f37b47` | 2026-10-01 | [receipt](receipts/2026-10-01-t6021-dart-tunables/README.md) |
+
+Two later 13-inch runs have no driver commit or no gold check, so the table
+does not use them. [#317](https://github.com/joshuaswarren/omarchy-ane/issues/317)
+records 137.02 ms over 109 bit-exact calls on 2026-11-02, with no driver
+commit. A 2026-11-30 run on a kernel 7.3.0 lab build read 137.844 ms, and its
+[receipt](receipts/2026-11-30-parakeet-submit-overhead/README.md) does not
+verify the output.
+
 ## Install
 
 ### Omarchy
@@ -201,7 +222,7 @@ partition comes up and releases it before the partition goes down. On one
 16-inch M1 Max this cut a full Qwen decode step from 0.2009 s to 0.1158 s
 (4.98 to 8.64 tokens per second) with bit-identical logits.
 
-In the next release the driver asks for level 5, the top of the power manager's
+Since 0.5.7 the driver asks for level 5, the top of the power manager's
 six levels (300 to 1500 MHz), by default. The Parakeet encoder takes 289.7 ms at
 level 1, 240.6 ms at level 2 and 199.0 ms at level 5, bit-exact at every
 level. The Qwen decode step depends on the package. With the fp16 packages it
