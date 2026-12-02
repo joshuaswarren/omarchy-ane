@@ -1,4 +1,4 @@
-/* ane-t8152 payload: rungs 0-3 of docs/baremetal-ane-node-first-step.md
+/* ane-t8152 payload: rungs 0-4 of docs/baremetal-ane-node-first-step.md
  * for the M6 (T8152, J873g) ANE0.
  *
  *   rung 0 Alive : banner, then if x0 held an FDT (Aura stage-2 kernel
@@ -16,6 +16,15 @@
  *                  program stream 0 on every instance the way the
  *                  kernel's boot-dart profile does, probe the DAPF
  *                  aperture, and close with a buffer round-trip.
+ *   rung 4 HELLO : verify iBoot left IORVBAR at the preload IOVA, set
+ *                  CPU_CONTROL.RUN, and run the RTKit management
+ *                  exchange on the Postoffice alias channel (HELLO v12
+ *                  reply, EPMAP answer + endpoint start, AP power ON) —
+ *                  the kernel's rtkit_start scope. RUN comes early
+ *                  here: HELLO has no sender until the coprocessor
+ *                  runs, and the kernel does the same inside
+ *                  ane_h18_core_start. The RVBAR write stays with
+ *                  rung 5: iBoot already leaves the expected value.
  *
  * Failure mode per the contract: a rung that fails prints its line and
  * parks the core; it never resets silently.
@@ -670,13 +679,258 @@ static int rung3_dart(void)
 	return 0;
 }
 
+/* ---------- rung 4: Postoffice + RTKit management handshake ----------
+ *
+ * Sources:
+ *   ane/h18/ane_h18.h:58-62,154-172  alias channel address, counted-FIFO
+ *                                  status fields, RTKit type table
+ *   ane/h18/ane_h18_main.c           ane_h18_po_load16/po_store16 (one
+ *                                  paired 16-byte access per message),
+ *                                  ane_h18_rtkit_step + the rtkit_start
+ *                                  replies, ane_h18_core_start's RUN
+ *                                  then poll order
+ *   linux-aurora drivers/soc/apple/{mailbox.c,rtkit.c}  the dialect
+ *
+ * HELLO has no sender until the coprocessor runs, so this rung owns the
+ * CPU_CONTROL.RUN write — the first engine-side write of the payload.
+ * The posted-write trap applies: the write goes through the same
+ * non-posted device access the rest of the payload uses. The RVBAR
+ * write stays with rung 5; this rung only verifies iBoot left the
+ * preload IOVA there, and fails visibly if it did not. */
+
+static void po_load16(uint64_t pa, uint32_t w[4])
+{
+	uint64_t lo, hi;
+	asm volatile("ldp %0, %1, [%2]" : "=&r"(lo), "=&r"(hi) : "r"(pa) : "memory");
+	asm volatile("dmb sy" ::: "memory");
+	w[0] = (uint32_t)lo;
+	w[1] = (uint32_t)(lo >> 32);
+	w[2] = (uint32_t)hi;
+	w[3] = (uint32_t)(hi >> 32);
+}
+
+static void po_store16(uint64_t pa, const uint32_t w[4])
+{
+	uint64_t lo = ((uint64_t)w[1] << 32) | w[0];
+	uint64_t hi = ((uint64_t)w[3] << 32) | w[2];
+	asm volatile("dsb sy" ::: "memory");
+	asm volatile("stp %0, %1, [%2]" :: "r"(lo), "r"(hi), "r"(pa) : "memory");
+	asm volatile("dsb sy" ::: "memory");
+}
+
+/* Store one management message (endpoint 0) in TX as one paired store,
+ * waiting briefly for a free slot; the firmware drains TX as it runs. */
+static int rtk_tx(uint64_t msg0)
+{
+	uint32_t w[4] = { (uint32_t)msg0, (uint32_t)(msg0 >> 32), 0, 0 };
+	uint64_t deadline = cntpct() + (cntfreq() / 1000 + 1) * RTK_BOOT_WAIT_MS;
+
+	while (!(mmio_r32(POFFICE_STATUS) & POFFICE_ST_TX_MASK))
+		if (cntpct() > deadline) {
+			put_hex("rung4: TX never freed, status ", mmio_r32(POFFICE_STATUS));
+			return -1;
+		}
+	po_store16(POFFICE_TX, w);
+	put_hex("rung4: tx ", msg0);
+	return 0;
+}
+
+static struct {
+	uint32_t eps[8];		/* announced endpoint bitmap */
+	unsigned int sent;
+	int hello, epmap_last, ap_sent, ap_on, app_started;
+} rtk;
+
+static int rtk_send(uint64_t msg0)
+{
+	if (rtk.sent >= POFFICE_MAXSEND) {
+		put_hex("rung4: send cap reached, not sending ", msg0);
+		return -1;
+	}
+	if (rtk_tx(msg0))
+		return -1;
+	rtk.sent++;
+	return 0;
+}
+
+/* The kernel's other candidates: base-bank channels 12, 24 and 25 are
+ * popped for logging each poll (ane_h18_po_pop on po_chan 0..2); only
+ * the alias channel carries the answered exchange. If HELLO ever
+ * arrives on a base channel the log names it — the failure readout
+ * then says where the channel really is. */
+#define POFFICE_BASE	0x316000000ULL
+#define PO_STRIDE	0x80
+static const unsigned int po_cand[3] = { 12, 24, 25 };
+
+static int po_pop_log(unsigned int chan)
+{
+	uint64_t ap = POFFICE_BASE + chan * PO_STRIDE;
+	uint32_t w[4] = { 0 };
+	uint64_t msg0, msg1;
+
+	if (!(mmio_r32(ap + 0x20) & POFFICE_ST_RX_MASK))
+		return 0;
+	po_load16(ap + 0x00, w);
+	msg0 = ((uint64_t)w[1] << 32) | w[0];
+	msg1 = ((uint64_t)w[3] << 32) | w[2];
+	puts_("rung4: base ch"); put_u64(chan);
+	put_hex(" msg0 ", msg0);
+	put_hex(" msg1 ", msg1);
+	return 1;
+}
+
+/* One management exchange: pop one RX message and answer it the way
+ * ane_h18_rtkit_step does with rtkit_start=1. Returns 1 when a message
+ * was read. */
+static int rtk_step(void)
+{
+	uint32_t w[4] = { 0 };
+	uint64_t msg0, msg1, reply;
+	unsigned int type;
+
+	if (!(mmio_r32(POFFICE_STATUS) & POFFICE_ST_RX_MASK))
+		return 0;
+	po_load16(POFFICE_RX, w);
+	put_hex("rung4: rx w0 ", w[0]);
+	put_hex("rung4: rx w1 ", w[1]);
+	put_hex("rung4: rx w2 ", w[2]);
+	put_hex("rung4: rx w3 ", w[3]);
+	msg0 = ((uint64_t)w[1] << 32) | w[0];
+	msg1 = ((uint64_t)w[3] << 32) | w[2];
+	type = (unsigned int)(msg0 >> RTK_TYPE_SHIFT) & 0xff;
+	put_hex("rung4: type ", type);
+	put_hex("rung4: ep ", msg1 & 0xff);
+	if (msg1 & 0xff)
+		return 1;	/* another endpoint: logged, never answered */
+
+	if (type == RTK_HELLO) {
+		unsigned int minv = msg0 & 0xffff, maxv = (msg0 >> 16) & 0xffff;
+		if (minv > RTK_VERSION || maxv < RTK_VERSION) {
+			put_hex("rung4: fw versions out of range ", msg0);
+			return 1;
+		}
+		reply = ((uint64_t)RTK_HELLO_REPLY << RTK_TYPE_SHIFT) |
+			((uint64_t)RTK_VERSION << 16) | RTK_VERSION;
+		if (!rtk_send(reply))
+			rtk.hello = 1;
+	} else if (type == RTK_EPMAP) {
+		unsigned int base = RTK_EPMAP_BASE(msg0), i;
+		int last = !!(msg0 & RTK_EPMAP_LAST);
+		for (i = 0; i < 32; i++)
+			if (msg0 & (1ULL << i)) {
+				unsigned int ep = base * 32 + i;
+				put_hex("rung4: endpoint ", ep);
+				if (ep < sizeof(rtk.eps) * 8)
+					rtk.eps[ep / 32] |= 1U << (ep % 32);
+			}
+		reply = ((uint64_t)RTK_EPMAP << RTK_TYPE_SHIFT) |
+			(msg0 & (7ULL << 32)) | (last ? RTK_EPMAP_LAST : 1ULL);
+		if (rtk_send(reply))
+			return 1;
+		if (last) {
+			rtk.epmap_last = 1;
+			for (i = 0; i < sizeof(rtk.eps) * 8; i++)
+				if ((rtk.eps[i / 32] & (1U << (i % 32))) && rtk_system_ep(i))
+					if (rtk_send(RTK_STARTEP_MSG(i)))
+						break;
+		}
+	} else if (type == RTK_IOP_PWR_ACK) {
+		put_hex("rung4: iop power ack ", msg0 & 0xffff);
+		if (!rtk.ap_sent && (msg0 & 0xff) == RTK_PWR_ON &&
+		    !rtk_send(((uint64_t)RTK_AP_PWR << RTK_TYPE_SHIFT) | RTK_PWR_ON))
+			rtk.ap_sent = 1;
+	} else if (type == RTK_AP_PWR) {
+		put_hex("rung4: ap power ack ", msg0 & 0xffff);
+		if ((msg0 & 0xff) == RTK_PWR_ON && !rtk.app_started) {
+			unsigned int i;
+			rtk.ap_on = 1;
+			rtk.app_started = 1;
+			for (i = RTK_APP_EP; i < sizeof(rtk.eps) * 8; i++)
+				if (rtk.eps[i / 32] & (1U << (i % 32)))
+					if (rtk_send(RTK_STARTEP_MSG(i)))
+						break;
+		}
+	} else if (type == RTK_IOP_IDLE) {
+		puts_("rung4: firmware reports iop idle\n");
+	}
+	return 1;
+}
+
+static int rung4_rtkit(void)
+{
+	uint64_t deadline;
+	uint32_t st;
+	unsigned int msgs = 0;
+
+	/* iBoot stages the ANE firmware at its preload IOVAs and leaves
+	 * IORVBAR pointing at TEXT|valid (the ane_h18 soc row's
+	 * rvbar_expect). If that staging is absent the coprocessor has
+	 * nowhere to run — this is the doc's rung-5 kill case, so fail
+	 * before writing RUN. */
+	st = mmio_r32(ASC_CPU_STATUS);
+	put_hex("rung4: CPU_STATUS ", st);
+	put_hex("rung4: IORVBAR    ", mmio_r64(ASC_RVBAR));
+	if (mmio_r64(ASC_RVBAR) != RVBAR_EXPECT) {
+		puts_("rung4: IORVBAR is not the preload IOVA — firmware staging (rung 5) needed first\n");
+		return -1;
+	}
+	if (!(st & CPU_ST_RUNNING)) {
+		puts_("rung4: CPU_CONTROL <- RUN (first engine-side write)\n");
+		mmio_w32(ASC_CPU_CONTROL, mmio_r32(ASC_CPU_CONTROL) | CPU_RUN);
+	} else {
+		puts_("rung4: core already running, RUN write skipped\n");
+	}
+
+	/* Poll the channel the way ane_h18_core_start does: read RX while
+	 * it fills, answer management messages, bound the whole exchange.
+	 * No message-count cap: the deadline bounds the loop (a flood of
+	 * chunks still drains), and the kernel's 8-message cap is per
+	 * boot-wait window, not per exchange. */
+	deadline = cntpct() + (cntfreq() / 1000 + 1) * RTK_HELLO_WAIT_MS;
+	for (;;) {
+		int i;
+		while (rtk_step())
+			msgs++;
+		for (i = 0; i < 3; i++)
+			msgs += po_pop_log(po_cand[i]);
+		if (rtk.hello && rtk.epmap_last)
+			break;
+		if (cntpct() > deadline) {
+			put_hex("rung4: TIMEOUT cpu_status ", mmio_r32(ASC_CPU_STATUS));
+			put_hex("rung4: TIMEOUT po_status ", mmio_r32(POFFICE_STATUS));
+			put_hex("rung4: hello ", rtk.hello);
+			put_hex("rung4: epmap_last ", rtk.epmap_last);
+			return -1;
+		}
+		udelay(500);
+	}
+	/* Handshake complete. Drain for a short grace so the stragglers
+	 * (IOP power ack, AP power ack, IOP idle) are still answered — the
+	 * kernel keeps rtkit_stepping through its whole wait. */
+	deadline = cntpct() + (cntfreq() / 1000 + 1) * RTK_BOOT_WAIT_MS;
+	for (;;) {
+		if (rtk_step()) {
+			msgs++;
+			continue;
+		}
+		if (cntpct() > deadline)
+			break;
+		udelay(500);
+	}
+	put_hex("rung4: msgs seen ", msgs);
+	put_hex("rung4: msgs sent ", rtk.sent);
+	put_hex("rung4: ap power on ", rtk.ap_on);
+	put_hex("rung4: cpu_status ", mmio_r32(ASC_CPU_STATUS));
+	return 0;
+}
+
 /* ---------- main ---------- */
 
 void payload_main(void)
 {
 	int fail = 0;
 
-	puts_("\nane-t8152 payload: BMN first step, rungs 0-3\n");
+	puts_("\nane-t8152 payload: BMN first step, rungs 0-4\n");
 	put_hex("log @", (uint64_t)result_log);
 
 	rung0_adt();
@@ -699,6 +953,13 @@ void payload_main(void)
 		goto out;
 	}
 	puts_("rung3: PASS\n");
+
+	if (rung4_rtkit()) {
+		puts_("rung4: FAIL\n");
+		fail = 1;
+		goto out;
+	}
+	puts_("rung4: PASS\n");
 
 out:
 	puts_(fail ? "ANE_T8152_RESULT FAIL\n" : "ANE_T8152_RESULT PASS\n");

@@ -1,7 +1,11 @@
 # ane-t8152 payload — acceptance
 
-Scope: rungs 0-3 of `docs/baremetal-ane-node-first-step.md` on the M6
-(J873g) ANE0. Rungs 4-6 (HELLO, START, matvec) are not in this image.
+Scope: rungs 0-4 of `docs/baremetal-ane-node-first-step.md` on the M6
+(J873g) ANE0. Rungs 5-6 (firmware staging + START, matvec) are not in
+this image. Rung 4 takes the `CPU_CONTROL.RUN` write early — the RTKit
+HELLO has no sender until the coprocessor runs, and the kernel does the
+same inside `ane_h18_core_start`; the RVBAR write and firmware staging
+stay with rung 5.
 
 ## Entry contract
 
@@ -26,13 +30,17 @@ it carries the `0xd00dfeed` magic.
 | rung 2 | read and print | CPU_STATUS `0x419600048`, IORVBAR `0x419050000`, SCRATCH0..7 `0x4198a0024+4i`, DOORBELL `0x4198a4000`, IPI_PENDING `0x4198ac000`, IPI_ACK `0x4198b0000`, POFF_STATUS `0x316010c20` |
 | rung 3 | DART probe: read PARAMS3/PARAMS4/ERROR/PROTECT/PROTECT_LOCK per instance; apply ADT tunables (RMW); clear all TCR/TTBR; ENABLE_STREAMS=`0xffffffff`; ERROR_MASK=0; TTBR0=VALID\|(pa>>14<<2); TCR0=TRANSLATE\|FOUR_LEVEL(4-lvl); TLB flush-all; re-protect; read-back verify. DAPF probe: dart0 UNPROTECT bit1, dump 5 record fields, restore PROTECT. Table build + buffer round-trip in payload RAM. | instances `0x419800000+i*0x20000` +0xc000: TLB_CMD +0x80, ERROR +0x100, ERROR_MASK +0x104, PROTECT +0x200, UNPROTECT +0x204, PROTECT_LOCK +0x208, ENABLE_STREAMS +0xc00, TCR +0x1000+4s, TTBR +0x1400+4s; DAPF window `0x419810000` (read only) |
 
+| rung 4 | verify `IORVBAR == 0x10000000001` (iBoot staging); write `CPU_CONTROL \|= RUN`; then poll the Postoffice alias channel and run the RTKit management exchange: pop each 16-byte RX message with one `ldp`, decode type (bits 59:52) and endpoint (low byte of msg1), answer HELLO with version 12, answer EPMAP (base in bits 34:32, LAST flag bit 51) and STARTEP each announced system endpoint after the last map, answer IOP_PWR_ACK PWR_ON with AP_PWR PWR_ON, and on the AP ack STARTEP every announced application endpoint. Bound: 2000 ms handshake + 300 ms drain, ≤12 sends. | `0x419600044` CPU_CONTROL, `0x316010c00` RX +0x00 / TX +0x10 / STATUS +0x20 (RX count bits 3:0, TX free bits 11:8) |
+
 Writes this image performs: PSD REQUEST (slot 30), PSD REQUEST (slot
-31), uart UTXH if `UART_BASE` != 0, and rung 3's DART program — the
+31), uart UTXH if `UART_BASE` != 0, rung 3's DART program — the
 ADT tunable records (RMW on satisfied-mask misses only), TCR/TTBR
 clears, ENABLE_STREAMS, ERROR clear + ERROR_MASK, TTBR0, TCR0,
-TLB_CMD, and the dart0 UNPROTECT/PROTECT lock words. Nothing else —
-the DAPF aperture itself is read-only this rung. Every write is a
-plain non-posted store followed by `dsb sy`.
+TLB_CMD, and the dart0 UNPROTECT/PROTECT lock words — and rung 4's
+CPU_CONTROL word plus the Postoffice TX messages. Nothing else —
+the DAPF aperture itself is read-only. Every MMIO write is a
+plain non-posted store followed by `dsb sy`; the mailbox TX goes as
+one paired 16-byte `stp` per mailbox.c on this SoC.
 
 ## Pass criteria (per the first-step doc)
 
@@ -53,6 +61,12 @@ plain non-posted store followed by `dsb sy`.
   set-once PROTECT_LOCK bit1 raises a log line, not a failure.
   Engine-side DMA is rung 5's proof — this rung proves the
   translation route is programmed and held.
+- **rung 4 PASS**: `IORVBAR` reads the preload IOVA (a mismatch is the
+  doc's kill case and fails before any write), CPU_STATUS shows the
+  core running, the firmware's HELLO is answered with version 12, and
+  the last EPMAP is answered — system endpoints get STARTEP and the
+  IOP/AP power exchange is answered when it arrives. A HELLO that
+  never comes within 2000 ms dumps CPU_STATUS + PO_STATUS and fails.
 - Final line `ANE_T8152_RESULT PASS` (or FAIL) then park.
 - The machine stays VDM-recoverable: no interrupt is unmasked, no
   watchdog touched, no memory outside the payload image and the named
@@ -67,7 +81,7 @@ LDR=/var/tmp/ane-t8152-payload-<sha>.bin LOAD_ADDR=0x830000000 kis-run
 Expected output (KIS path):
 
 ```
-ane-t8152 payload: BMN first step, rungs 0-3
+ane-t8152 payload: BMN first step, rungs 0-4
 log @0x...
 rung0: no FDT in x0 (KIS path) — constants fallback
 rung0: PASS
@@ -93,14 +107,25 @@ rung3: dapf PROTECT 0x...
 rung3: leaf pte 0x...
 rung3: buffer round-trip ok, word0 0x...
 rung3: PASS
+rung4: CPU_STATUS 0x000000000000000a
+rung4: IORVBAR    0x0000010000000001
+rung4: CPU_CONTROL <- RUN (first engine-side write)
+rung4: rx w0 0x... / w1..w3 (RTKit HELLO)
+rung4: tx 0x00200000000c000c (HELLO_REPLY v12)
+rung4: rx w0 0x... (RTKit EPMAP chunks)
+rung4: tx 0x08... (EPMAP answer)
+rung4: msgs seen 0x..., msgs sent 0x..., ap power on 0x1
+rung4: PASS
 ANE_T8152_RESULT PASS
 ```
 
 ## Host checks (done now, no Mac)
 
-`make check`: 31 PASS — the five MMIO bases equal the checked-in
-`ane_t8152_soc` row, all T8152 offsets present in regs.h, and every
-`mmio_w32` call-site names a PSD, UART or DART target, image links.
+`make check`: all PASS — the five MMIO bases equal the checked-in
+`ane_t8152_soc` row, all T8152 offsets present in regs.h, the rung-4
+RTKit dialect wired (HELLO/EPMAP handled, version 12, CPU_CONTROL +
+paired TX store), and every `mmio_w32`/`po_store16` call-site names a
+PSD, UART, DART, ASC or POFFICE target, image links.
 
 ## Known gaps before the on-device run
 
