@@ -632,6 +632,37 @@ static int check_ring_region_sizes(const char *dir, const char *op,
 	return good;
 }
 
+/* A build that fails after allocating a section must free it and leave
+ * secs empty ("fills nothing", ane_m2.h): the task frame check runs after
+ * the descriptor section exists, so a nonzero frame byte reaches it. */
+static int check_build_error_fills_nothing(const char *dir)
+{
+	const char *anec_path = fixture(dir, "add", "program-0.anec");
+	struct ane_m2_model model;
+	struct ane_m2_sections secs;
+	uint8_t *anec;
+	long size;
+	int err;
+	int good = 1;
+	unsigned i;
+
+	anec = read_all(anec_path, &size);
+	if (!anec) {
+		return 0;
+	}
+	anec[0x1000] = 0xff; /* first byte of the task frame, past the header */
+	err = ane_m2_program_build(anec, (uint64_t)size, &model, &secs);
+	good &= err != 0;
+	for (i = 0; i < ANE_M2_SEC_COUNT; i++) {
+		good &= secs.sec[i].data == NULL && secs.sec[i].size == 0;
+	}
+	ane_m2_sections_free(&secs);
+	free(anec);
+	printf("  [%s] add: a build refused after a section alloc leaves "
+	       "secs empty (build %d)\n", good ? "ok" : "FAIL", err);
+	return good;
+}
+
 int main(int argc, char **argv)
 {
 	static const char *const ops[] = {
@@ -698,6 +729,7 @@ int main(int argc, char **argv)
 		ok = check_island_scratch(dir, scratch_islands[i]) && ok;
 	}
 	ok = check_declared_scratch(dir, "island-c-pv") && ok;
+	ok = check_build_error_fills_nothing(dir) && ok;
 
 	printf("blend-pipeline islands (select rank: srcB desc, then srcA; "
 	       "device-validated channel order):\n");
