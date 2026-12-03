@@ -4208,8 +4208,9 @@ static void pos_engine_sel(void)
 			ane_h18_remove(&pdev);
 			chk(rc > 0 && strstr(rep, "digest=") &&
 			    log_count("apple/h18_ane1_fw_kirkland_j8xx.payload.bin") >= 1 &&
+			    !strcmp(sim_dbg_dir_name, "ane1") &&
 			    res_live_dma() == 0 && res_live_iomaps() == 0,
-			    "SEL1d stage=boot owned_fw=1 fw_path=auto keep_alive=1 boots ANE1 live, runs resident call, and cleans up");
+			    "SEL1d stage=boot owned_fw=1 fw_path=auto keep_alive=1 boots ANE1 live, publishes debugfs/ane1/resident, runs resident call, and cleans up");
 		} else {
 			chk(0, "SEL1d ANE1 owned_fw=1 live boot failed");
 		}
@@ -4245,6 +4246,17 @@ static void pos_engine_sel(void)
 	ane_p = platform_get_drvdata(&pdev);
 	chk(ret == 0 && ane_p && ane_p->soc == &ane_t8152_soc,
 	    "SEL2 the ANE0 node still binds the complete t8152 row");
+
+	/* SEL3: per-engine resident dir names: ANE0 keeps the long-standing
+	 * /sys/kernel/debug/ane, ANE1 publishes debugfs/ane1 (SEL1d). */
+	{
+		res_boot_live();
+		ret = probe_now();
+		ane_p = platform_get_drvdata(&pdev);
+		chk(ret == 0 && ane_p && ane_p->live && !strcmp(sim_dbg_dir_name, "ane"),
+		    "SEL3 keep_alive on ANE0 publishes the resident session under the legacy debugfs/ane name");
+		ane_h18_remove(&pdev);
+	}
 }
 
 static void pos_accel(void)
