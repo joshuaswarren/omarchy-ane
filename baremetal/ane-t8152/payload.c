@@ -426,6 +426,22 @@ static uint64_t dart_walk(uint64_t iova, int ntab)
 	return t[idx];
 }
 
+static void dart_unmap_one(uint64_t iova, int ntab)
+{
+	uint64_t *t = (ntab == 3) ? dart_l3 : dart_l2;
+	int lvl;
+	unsigned int idx;
+
+	for (lvl = ntab; lvl >= 2; lvl--) {
+		idx = (iova >> DART_LEVEL_SHIFT(lvl)) & (DART_PTES - 1);
+		if (!t[idx])
+			return;
+		t = (lvl == 3) ? dart_l2 : dart_l1;
+	}
+	idx = (iova >> DART_LEVEL_SHIFT(1)) & (DART_PTES - 1);
+	t[idx] = 0;
+}
+
 static int dart_apply_tunables(unsigned int inst)
 {
 	const struct dart_tunable *t;
@@ -696,6 +712,10 @@ static int rung3_dart(void)
 			return -1;
 		}
 	put_hex("rung3: buffer round-trip ok, word0 ", mmio_r32((uint64_t)dma_buf));
+	/* The scratch page was the proof, not a held window: drop its
+	 * leaf so rung 5's handshake surfaces can take this span. */
+	dart_unmap_one(iova, ntab);
+	dc_clean(dart_l1, sizeof(dart_l1));
 	return 0;
 }
 
@@ -1034,10 +1054,10 @@ static uint64_t le64(const void *p)
 
 static void hs_put(uint8_t *b, unsigned int off, unsigned int sz, uint64_t v)
 {
-	while (sz--) {
-		b[off + sz] = (uint8_t)v;
-		v >>= 8;
-	}
+	unsigned int i;
+
+	for (i = 0; i < sz; i++)
+		b[off + i] = (uint8_t)(v >> (8 * i));
 }
 
 static int name_eq(const char *a, const char *b)

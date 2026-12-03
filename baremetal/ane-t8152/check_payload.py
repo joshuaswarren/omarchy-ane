@@ -70,6 +70,21 @@ ok &= check("rung5 SCRATCH writes", "MBI_SCRATCH" in src)
 ok &= check("rung5 sharemalloc answered", "mal_poll" in src and "SHAREDMALLOC" in src)
 ok &= check("rung5 channel table checked", "HS_CH_ENTRY" in regs and "surf_of" in src)
 
+# hs_put stores little-endian like the reference ane_h18_hs_put and the
+# le64 read its fields pair with; a descending-offset store ships the
+# init block and every command record byte-reversed.
+mm = re.search(r"hs_put\(uint8_t \*b[^)]*\)\s*\{(.*?)\n\}", src, re.S)
+put_body = mm.group(1) if mm else ""
+ok &= check("hs_put little-endian",
+            re.search(r"b\[off \+ i\]\s*=\s*\(uint8_t\)\(v >> \(8 \* i\)\)", put_body) is not None,
+            put_body.strip()[:60])
+
+# rung 3's scratch page is a probe, not a held window: it shares the
+# leaf span the handshake surfaces take, so it must be unmapped before
+# rung 5 maps the pool or the first dart_map_range returns -1.
+ok &= check("rung3 scratch leaf unmapped",
+            "dart_unmap_one" in src and "dart_unmap_one(iova, ntab)" in src)
+
 # 2. every write site touches a PSD, UART, DART, ASC, POFFICE or MBI word only
 writes = [w for w in re.findall(r"mmio_w32\(([^,]+),", src) if w.strip() != "uint64_t pa"]
 writes += [w for w in re.findall(r"po_store16\(([^,]+),", src) if w.strip() != "uint64_t pa"]
