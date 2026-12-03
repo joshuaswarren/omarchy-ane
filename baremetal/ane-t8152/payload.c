@@ -1784,7 +1784,7 @@ static int rung6_prog(void)
 		}
 	}
 	if (s3 == PROG_MAX_SECS || s2 == PROG_MAX_SECS ||
-	    pd.sec[s3].size <= PG_TEXT_CONST + PG_KERN_HEAD ||
+	    pd.sec[s3].size > PG_TEXT_CONST ||
 	    pd.sec[s2].size <= PG_KERN_HEAD) {
 		puts_("rung6: pack lacks the text/const sections the layout needs\n");
 		return -1;
