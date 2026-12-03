@@ -5316,8 +5316,24 @@ static void ane_h18_accel_unregister(struct ane_h18 *ane)
 
 static int ane_h18_res_dbg_init(struct ane_h18 *ane)
 {
-	const char *dir_name = (ane->soc && ane->soc->asc_pa == 0x419600000ULL) ? "ane" : dev_name(ane->dev);
+	char name[16];
+	const char *dir_name;
 	int ret;
+
+	/* Per-engine resident nodes carry the ADT's own unit names: engine 0 is
+	 * "ane" (the long-standing /sys/kernel/debug/ane userspace consumes) and
+	 * every later engine is "ane%u" — engine 1 is the ADT's own "ane1" — so a
+	 * dual-ANE host sees ane + ane1, each holding its engine's exclusive
+	 * resident session. A row without an engine index falls back to the
+	 * platform device name. */
+	if (ane->soc && ane->soc->engine_idx) {
+		snprintf(name, sizeof(name), "ane%u", ane->soc->engine_idx);
+		dir_name = name;
+	} else if (ane->soc) {
+		dir_name = "ane";
+	} else {
+		dir_name = dev_name(ane->dev);
+	}
 
 	ane->res_dir = debugfs_create_dir(dir_name, NULL);
 	if (IS_ERR_OR_NULL(ane->res_dir)) {

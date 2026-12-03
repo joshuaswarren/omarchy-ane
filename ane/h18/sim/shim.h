@@ -916,9 +916,11 @@ struct dentry { void *data; const struct file_operations *ops; bool live; int mo
 extern int sim_rd_ready, sim_res_ready;
 static struct dentry sim_rd_entry;	/* the reads step control, driven by the harness */
 static struct dentry sim_res_dir_entry, sim_res_entry;	/* the resident session control, driven by the harness */
+static char sim_dbg_dir_name[40];	/* the name of the last resident dir the module created */
 static inline struct dentry *debugfs_create_dir(const char *name, struct dentry *parent)
 {
-	(void)name; (void)parent;
+	(void)parent;
+	snprintf(sim_dbg_dir_name, sizeof(sim_dbg_dir_name), "%s", name ? name : "");
 	sim_res_dir_entry = (struct dentry){ .live = true };
 	return &sim_res_dir_entry;
 }
