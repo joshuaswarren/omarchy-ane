@@ -237,6 +237,42 @@ static inline int rtk_system_ep(unsigned int ep)
 #define HS_MAL_IOVA		(DART_BUF_IOVA + 0x140000)
 #define HS_HEAP_IOVA		(DART_BUF_IOVA + 0x540000)
 
+/* rung 6: one program on the IO channel — the shipped system's wire
+ * format (ane_h18 csne ids, ane_h18_cmd_body slot protocol) and the
+ * load geometry of the mil-hwxc H18G manifest's run_prog row, the
+ * parameters the proven M6 matvec run used. The command block lives
+ * in the pool surface at +0x400, 0x400 bytes. */
+#define HS_CMD_OFF		0x400U
+#define HS_CMD_BLOCK		0x400U
+#define PG_BUFS_IOVA		0x30000000ULL
+#define PG_TEXT_IOVA		0x30008000ULL
+#define PG_TEXT_CONST		0x280U
+#define PG_KERN_IOVA		0x30010000ULL
+#define PG_SEC_IOVA		0x30080000ULL	/* sections that are not text/kern */
+#define PG_SEC_SPAN		0x800000ULL	/* sections stay below PG_SEC_IOVA + this */
+#define CSNE_PRINT_ENABLE	0x04U
+#define CSNE_START		0x00U
+#define CSNE_CONFIG_GET		0x03U
+#define CSNE_RESOURCE_INFO_GET	0x22U
+#define CSNE_LOAD_PROGRAM	0x200U
+#define CSNE_DESTROY_PROGRAM	0x201U
+#define CSNE_CREATE_PROCESS	0x202U
+#define CSNE_TERMINATE_PROCESS	0x203U
+#define CSNE_PROCEDURE_CALL	0x204U
+#define PROG_COOKIE		0xadd0ULL
+#define PROG_PRIORITY		2U
+#define PROG_MAGIC		0x50454e41U	/* 'ANEP' */
+#define PROG_VERSION		1U
+#define PROG_MAX_SECS		9U
+#define PROG_MAX_IO		16U
+#define PROG_MAX_BUF		0xa000000ULL
+#define PROG_MAX_BYTES		0x28000000ULL
+#define PG_KERN_HEAD		0x4000U	/* section 2's first 16 KiB stays in its own record */
+#define PG_CMD_WAIT_MS		2000U
+#define PG_SETTLE_MS		20U
+#define PG_ARENA		0x80000U	/* program surfaces carve inside the payload */
+#define PG_OUT_DIGEST		0xd3a0124512a70025ULL	/* FNV-1a u32 digest of the proven output buffer */
+
 /* Debug console. The J873g DockChannel debug UART's MMIO base is not in
  * the checked-in tables: the doc names the debug-USB/VDM host link, and
  * no s5l-uart base for T8152 is on file. UART_BASE=0 drops console to

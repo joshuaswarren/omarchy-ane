@@ -84,6 +84,33 @@ ok &= check("hs_put little-endian",
 # rung 5 maps the pool or the first dart_map_range returns -1.
 ok &= check("rung3 scratch leaf unmapped",
             "dart_unmap_one" in src and "dart_unmap_one(iova, ntab)" in src)
+# rung 6: the pinned matvec on the IO ring is wired — the proven
+# manifest's IOVAs, the shipped command ids, and the device-proven
+# ANEP blob (sha256 must match the pack that ran on the M6).
+ok &= check("rung6 csne ids", "CSNE_LOAD_PROGRAM" in regs and "CSNE_PROCEDURE_CALL" in regs and
+            "CSNE_CREATE_PROCESS" in regs and "CSNE_TERMINATE_PROCESS" in regs and
+            "CSNE_DESTROY_PROGRAM" in regs)
+ok &= check("rung6 macOS cmd order", "CSNE_PRINT_ENABLE" in src and "CSNE_START" in src and
+            "CSNE_CONFIG_GET" in src and "CSNE_RESOURCE_INFO_GET" in src)
+ok &= check("rung6 prog iovas", "0x30000000" in regs and "0x30008000" in regs and "0x30010000" in regs)
+ok &= check("rung6 pinned digest", "0xd3a0124512a70025" in regs)
+ok &= check("rung6 cmd block in pool", "HS_CMD_OFF" in src and "hs_pool_mem + HS_CMD_OFF" in src)
+ok &= check("rung6 t2h drain", "IO_T2H" in src and "t2h_drain" in src and "PROG_COOKIE" in src)
+ok &= check("rung6 fnv digest", "0xcbf29ce484222325" in src and "0x100000001b3" in src)
+ok &= check("rung6 deadline-bounded wait", "PG_CMD_WAIT_MS" in src and "cntpct() > deadline" in src)
+
+# the embedded program is byte-identical to the device-proven pack
+import hashlib
+anep = pathlib.Path(__file__).parent / "matvec-h18g.anep"
+ok &= check("rung6 anep blob present", anep.exists())
+if anep.exists():
+    sha = hashlib.sha256(anep.read_bytes()).hexdigest()
+    ok &= check("rung6 anep is the proven pack",
+                sha == "32e86745d8ab452939efa72f47aaaeeda18a158b4aa49bb9022c6c651c0971cb", sha[:16])
+elf_m = pathlib.Path(__file__).parent / "ane-t8152-payload.map"
+if elf_m.exists():
+    maptxt = elf_m.read_text()
+    ok &= check("rung6 anep linked", "prog_anep_start" in maptxt and "prog_anep_end" in maptxt)
 
 # 2. every write site touches a PSD, UART, DART, ASC, POFFICE or MBI word only
 writes = [w for w in re.findall(r"mmio_w32\(([^,]+),", src) if w.strip() != "uint64_t pa"]
