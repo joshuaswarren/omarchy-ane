@@ -5,12 +5,13 @@
    (ane/h18/ane_h18_soc.c) and the constants table
    (docs/ane-constants-t6021-t8152.md).
 2. The payload writes ONLY the windows its rungs own: PSD slot REQUEST
-   words, the uart TX register, and — since rung 3 — the DART register
-   program (TCR/TTBR/ENABLE_STREAMS/ERROR/PROTECT/UNPROTECT/TLB_CMD and
-   the ADT tunables) plus the DAPF aperture probe, which writes only the
-   UNPROTECT/PROTECT lock words on dart0. The write-site audit greps
-   payload.c for mmio_w32 uses and asserts each first argument names a
-   PSD, UART or DART target.
+   words, the uart TX register, the rung-3 DART register program
+   (TCR/TTBR/ENABLE_STREAMS/ERROR/PROTECT/UNPROTECT/TLB_CMD and the ADT
+   tunables) plus the DAPF aperture probe's UNPROTECT/PROTECT lock words
+   on dart0, and — since rung 4 — the ASC CPU_CONTROL word and the
+   Postoffice TX slot (the RTKit replies). The write-site audit greps
+   payload.c for mmio_w32 and po_store16 uses and asserts each first
+   argument names a PSD, UART, DART, ASC or POFFICE target.
 3. The image links and is nonempty.
 """
 import re, sys, pathlib
@@ -54,12 +55,21 @@ ok &= check("regs ack 0x18b0000", "0x18b0000" in regs)
 ok &= check("regs PSD base", "0x303a10000" in regs)
 ok &= check("regs postoffice", "0x316010c00" in regs)
 
-# 2. every mmio_w32 site writes a PSD, UART or DART word only
+# rung 4: the RTKit dialect is wired (HELLO + EPMAP + power answers)
+ok &= check("rung4 HELLO handled", "RTK_HELLO" in src)
+ok &= check("rung4 EPMAP handled", "RTK_EPMAP" in src)
+ok &= check("rung4 version 12", "RTK_VERSION" in regs and "12U" in regs)
+ok &= check("rung4 CPU_CONTROL write", "ASC_CPU_CONTROL" in src)
+ok &= check("rung4 paired TX store", "po_store16(POFFICE_TX" in src)
+
+# 2. every write site touches a PSD, UART, DART, ASC or POFFICE word only
 writes = [w for w in re.findall(r"mmio_w32\(([^,]+),", src) if w.strip() != "uint64_t pa"]
+writes += [w for w in re.findall(r"po_store16\(([^,]+),", src) if w.strip() != "uint64_t pa"]
 ok &= check("mmio writes exist", len(writes) > 0, str(len(writes)))
 for w in writes:
-    ok &= check("write site is PSD/UART/DART",
-                "psd" in w.lower() or "uart" in w.lower() or "dart" in w.lower(), w)
+    lw = w.lower()
+    ok &= check("write site is PSD/UART/DART/ASC/PO",
+                any(t in lw for t in ("psd", "uart", "dart", "asc", "poffice")), w)
 
 # 3. image built
 elf = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path("ane-t8152-payload.elf")

@@ -49,8 +49,14 @@
 #define ENGINE_SIZE		0x2000000
 
 /* ASC wrapper sub-window at engine + 0x1600000 (ADT reg[0]
- * 0x419600000 + 0x74000). CPU_STATUS lives there. */
+ * 0x419600000 + 0x74000). CPU_STATUS lives there. CPU_CONTROL bit 4
+ * starts the core (ane_h18.h:41,46 — the macOS behaviour; m1n1's
+ * R_CPU_CONTROL.RUN is the same bit). */
+#define ASC_CPU_CONTROL		(ENGINE_PA + 0x1600044)
 #define ASC_CPU_STATUS		(ENGINE_PA + 0x1600048)	/* board: 0xa */
+#define CPU_RUN			(1U << 4)
+#define CPU_ST_RUNNING		(1U << 0)
+#define CPU_ST_STOPPED		(1U << 1)
 #define ASC_RVBAR		(ENGINE_PA + 0x1050000)	/* board: 0x10000000001 */
 #define RVBAR_EXPECT		0x10000000001ULL
 
@@ -116,6 +122,21 @@
  * bits 41:14; table descriptors same form without subpage fields. */
 #define DART_VM_BASE		0x10000000000ULL
 #define DART_VM_SIZE		0x30000000000ULL
+/* The staged ANE0 firmware segments and their IOVAs (the ADT
+ * /arm-io/ane segment-ranges, carried in ane_h18_soc.c's fw_seg
+ * row): the payload maps them into its own tables before RUN so
+ * an engine-side read through these DARTs resolves to the staged
+ * image. */
+#define FW_TEXT_IOVA		0x10000000000ULL
+#define FW_TEXT_PA		0x100014e8000ULL
+#define FW_TEXT_SIZE		0xc4000ULL
+#define FW_DATA_IOVA		0x100000c4000ULL
+#define FW_DATA_PA		0x100030c4000ULL
+#define FW_DATA_SIZE		0x2ac000ULL
+/* The payload's own DMA window: past the firmware segments' IOVA
+ * span (ends 0x100000f0000) but inside the same second-level
+ * table, so one leaf table serves both. */
+#define DART_BUF_IOVA		0x10001000000ULL
 #define DART_PGSZ		0x4000
 #define DART_PTES		2048
 #define DART_PTE_VALID		(1ULL << 0)
@@ -123,13 +144,56 @@
 #define DART_PTE_PADDR(pa)	(((pa) >> 4) & 0x3ffffffc00ULL)
 #define DART_LEVEL_SHIFT(lvl)	((lvl) * 11 + 3)
 
-/* Postoffice mailbox 12 (RTKit channel lives here; rung 4 will use it):
+/* Postoffice mailbox 12 alias-bank channel (the RTKit channel, rung 4):
  * second 64 KiB half of ADT reg[2] (0x316000000 + 0x1c000), aperture
- * 0x316010c00, channel 24. RX +0x00, TX +0x10, STATUS +0x20. */
+ * 0x316010c00 = base + 0x10000 + channel (2*mbox_num = 24) * 0x80
+ * (ane_h18.h:58-62, linux-aurora mailbox.c T8152 counted FIFO).
+ * RX (firmware->host outbox) at +0x00, TX at +0x10, STATUS +0x20 with
+ * RX occupancy in bits 3:0 and free TX slots in bits 11:8. A message is
+ * 16 bytes, moved with ONE paired 16-byte access (ldp/stp) — the driver
+ * comment is explicit that four separate 32-bit accesses are not what
+ * mailbox.c does on this SoC. */
 #define POFFICE_APERTURE	0x316010c00ULL
 #define POFFICE_RX		(POFFICE_APERTURE + 0x00)
 #define POFFICE_TX		(POFFICE_APERTURE + 0x10)
 #define POFFICE_STATUS		(POFFICE_APERTURE + 0x20)
+#define POFFICE_ST_RX_MASK	0xfU	/* waiting messages */
+#define POFFICE_ST_TX_SHIFT	8
+#define POFFICE_ST_TX_MASK	0xf00U	/* free TX slots */
+#define POFFICE_MAXMSG		8U	/* kernel ANE_H18_PO_MAXMSG */
+#define POFFICE_MAXSEND		12U	/* kernel ANE_H18_PO_MAXSEND */
+
+/* RTKit management protocol (ane_h18.h:154-172, the Linux apple-rtkit
+ * dialect): type in bits 59:52 of the first 64-bit word, endpoint in
+ * the low byte of the second. Rung 4 answers HELLO and EPMAP, starts
+ * the announced system endpoints, and answers the firmware's IOP power
+ * acknowledgement with AP power ON — the kernel's rtkit_start scope
+ * (ane_h18_main.c ane_h18_rtkit_step). */
+#define RTK_TYPE_SHIFT		52
+#define RTK_HELLO		1U
+#define RTK_HELLO_REPLY		2U
+#define RTK_STARTEP		5U
+#define RTK_SET_IOP_PWR		6U
+#define RTK_IOP_PWR_ACK		7U
+#define RTK_EPMAP		8U
+#define RTK_AP_PWR		0xbU
+#define RTK_IOP_IDLE		0xcU
+#define RTK_VERSION		12U	/* what macOS and Linux answer with here */
+#define RTK_PWR_ON		0x20U
+#define RTK_APP_EP		0x20U	/* endpoints >= this are application */
+#define RTK_EPMAP_LAST		(1ULL << 51)
+#define RTK_EPMAP_BASE(msg0)	(((msg0) >> 32) & 7U)
+#define RTK_STARTEP_MSG(ep)	(((uint64_t)RTK_STARTEP << RTK_TYPE_SHIFT) | \
+				 ((uint64_t)(ep) << 32) | (1ULL << 1))
+/* System endpoints the Linux driver starts after the last map
+ * (ane_h18_rtk_system_ep: crash log, syslog, debug, ioreport, oslog,
+ * tracekit). */
+static inline int rtk_system_ep(unsigned int ep)
+{
+	return ep == 1 || ep == 2 || ep == 3 || ep == 4 || ep == 8 || ep == 0xa;
+}
+#define RTK_BOOT_WAIT_MS	300U	/* kernel boot_wait_ms */
+#define RTK_HELLO_WAIT_MS	2000U	/* payload bound: HELLO after RUN */
 
 /* Debug console. The J873g DockChannel debug UART's MMIO base is not in
  * the checked-in tables: the doc names the debug-USB/VDM host link, and
