@@ -9,6 +9,9 @@ Each result hashes only the valid fp16 planes, in plane order as little-endian
 zero padding. H13 inputs use channels 5 and 6 and output channel 4. H14 keeps
 its valid-plane golden check. M3 family chips resolve the H15 fixture, but no
 driver for those chips can run a job yet, so the smoke stops with exit 2 there.
+On kernels that ship the in-tree ane_t6021 driver, T6040 and T6041 run it at ABI 3, which loads H16 programs.
+On a T6040 it refused the H15 add fixture at load with ENOEXEC. No H16 program
+is packaged, so the smoke stops with exit 2 on T6040 and T6041.
 
 Exit 0: every call is bit-exact. Exit 1: a call failed or mismatched. Exit 2:
 no fixture, driver, firmware, or packaged file is available.
@@ -36,12 +39,12 @@ H14_ADD = "h14-anec/add/program-0.anec"
 H13_ADD = "h13-anec/add/program-0.anec"
 H15_ADD = "h15-hwx/add/model.hwx"
 M3 = {"t6030", "t6031", "t6034", "t8122"}
-M4 = {"t6040", "t6041"}
+T604X = {"t6040", "t6041"}
 FIXTURE = {"t6020": H14_ADD, "t6021": H14_ADD, "t6022": H14_ADD, "t8112": H14_ADD,
            "t8103": H13_ADD, "t6000": H13_ADD, "t6001": H13_ADD, "t6002": H13_ADD,
-           **{c: H15_ADD for c in M3}, **{c: H15_ADD for c in M4}}
+           **{c: H15_ADD for c in M3}}
 H13 = {"t8103", "t6000", "t6001", "t6002"}
-MODULE = {**{c: "ane" for c in H13}, **{c: "ane_t6021" for c in ("t6020", "t6021", "t6022", "t8112", *M4)},
+MODULE = {**{c: "ane" for c in H13}, **{c: "ane_t6021" for c in ("t6020", "t6021", "t6022", "t8112", *T604X)},
           **{c: "ane_h15" for c in M3}}
 H14_GOLDEN = "94041b7cc10a66dfd76ecfd469728ad9d66f68b508f4a9744ce41208d6a4de0b"
 H13_GOLDEN = "5ad7eccd2977a88a375f123fe42c6780855953a1e9df4ac442cae383bc240dd6"
@@ -151,6 +154,8 @@ def tool(name, repo=None):
 def prepare(root, chip):
     if chip is None:
         raise Unavailable(f"no Apple SoC in {root / DT}/compatible")
+    if chip in T604X:
+        raise Unavailable(f"no H16 program is packaged for {chip}; the H15 add fixture is not one (ENOEXEC at load on T6040)")
     if chip not in FIXTURE:
         raise Unavailable(f"{chip}: no omarchy-ane driver for this chip")
     rel = FIXTURE[chip]

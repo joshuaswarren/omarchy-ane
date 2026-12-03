@@ -29,8 +29,9 @@ KERNEL_DTBS = 'DTBS="/usr/lib/modules/*/dtbs/*.dtb"\n'
 KERNEL_LINE = f'  dtbs_source=kernel: {oadt.KERNEL_DT}'
 INTREE = 'in-tree kernel: userspace + smoke + firmware fetch only; do not install omarchy-ane-dkms'
 BOARD = {'t8103': 'j293', 't6000': 'j314s', 't6001': 'j316c', 't6002': 'j375d',
-         't6020': 'j414s', 't6021': 'j414c', 't6022': 'j180d', 't8112': 'j413'}
-COMPAT = {'t6001': 't6000', 't6002': 't6000'}
+         't6020': 'j414s', 't6021': 'j414c', 't6022': 'j180d', 't8112': 'j413',
+         't6040': 'j614s', 't6041': 'j616c'}
+COMPAT = {'t6001': 't6000', 't6002': 't6000', 't6040': 't6041'}
 rows = [l.split() for l in (repo / 'packaging/dt/overlays').read_text().splitlines() if l and l[0] != '#']
 STATE = {p: state for p, src, state in rows if src == f'{p}-ane.dts'}
 OPT = sorted(p for p, s in STATE.items() if s == 'opt-in')
@@ -39,7 +40,7 @@ assert OPT and ON, STATE
 
 
 def mod_of(soc):
-    return 'ane_t6021' if soc.startswith('t602') or soc == 't8112' else 'ane'
+    return 'ane_t6021' if soc.startswith('t602') or soc in ('t8112', 't6040', 't6041') else 'ane'
 
 
 # 1. dtbs_source: the last DTBS= line of /etc/default/update-m1n1 decides.
@@ -226,6 +227,15 @@ assert f'  driver_source=intree ({mod}: (builtin)); {INTREE}' in out.splitlines(
 rc, out, _ = check(soc)
 assert rc == 1 and '  driver_source=none' in out.splitlines(), out
 
+# 4h. T6040/T6041 on a kernel whose in-tree ane_t6021 binds the node: the
+#     driver_source line names ane_t6021 (not ane), and the check as a whole
+#     still fails, because omarchy-ane ships no driver for these chips.
+for soc in ('t6040', 't6041'):
+    own = OWN.format('ane_t6021')
+    rc, out, mods = check(soc, files=[(own, 'I')], loaded='I')
+    assert f'  driver_source=intree (ane_t6021: {mods / own}); {INTREE}' in out.splitlines(), (soc, out)
+    assert rc == 1 and f'  FAIL  no omarchy-ane driver supports the {soc} ANE' in out.splitlines(), (soc, out)
+
 # 4g. The running system without --root: modinfo gets no -b, so MODULE_DIR
 #     decides (NixOS keeps the booted kernel's tree there). A plain lookup
 #     without -k is the fallback for a loaded module. The host's real /sys
@@ -237,6 +247,15 @@ stub(host_bin / 'modinfo', MODINFO)
 stub(host_bin / 'uname', f'#!/bin/sh\necho {KVER}\n')
 stub(host_bin / 'omarchy-ane-dt', '#!/bin/sh\necho "dtbs_source line not read here"\n')
 stub(host_bin / 'omarchy-ane-firmware-fetch', '#!/bin/sh\necho "/usr/lib/firmware/x matches the pin"\n')
+# The check picks the module from the host's own SoC when it has one (an
+# T602x, T8112, T6040 or T6041 test host runs ane_t6021), so the stub follows the same rule.
+try:
+    host_soc = next((c.split(',')[1] for c in Path('/sys/firmware/devicetree/base/compatible')
+                     .read_bytes().decode('ascii', 'replace').split('\0')
+                     if c.startswith('apple,t') and '-' not in c), None)
+except OSError:
+    host_soc = None
+mod = mod_of(host_soc) if host_soc else mod
 nix = Path(tempfile.mkdtemp()) / 'kernel-modules'
 (nix / KVER / 'kernel/drivers/accel/ane').mkdir(parents=True)
 (nix / KVER / 'kernel/drivers/accel/ane' / f'{mod}.ko.zst').write_text(f'srcversion=N version=0.4.0\n')

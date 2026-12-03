@@ -293,21 +293,19 @@ for chip in ('t6030', 't6031', 't6034', 't8122'):
     assert not (root / 'count').exists(), f'{chip}: no call may run'
     shutil.rmtree(root)
 
-# 10. M4 chips resolve the H15 fixture and the in-tree ane_t6021 driver. A
-# bound die runs the job end to end; an unbound one reports the missing
-# binding instead of a driver-name miss.
+# 10. T6040 and T6041 map to the in-tree ane_t6021 driver, which takes H16 programs
+# only and refuses the H15 add fixture at load (ENOEXEC on a T6040). No H16
+# program is packaged, so a bound die and an unbound one both stop at exit 2
+# before any call runs.
 for chip in ('t6040', 't6041'):
-    assert smoke.MODULE[chip] == 'ane_t6021' and smoke.GOLDEN[chip] == smoke.H14_GOLDEN, chip
-    root = machine(chip, chip)
-    rc, out, err = smoke_run(root)
-    assert rc == 0 and out['errors'] == 0 and out['sha256'] == [smoke.H14_GOLDEN] * 20, (chip, rc, out, err)
-    shutil.rmtree(root)
-    root = machine(chip, chip, bound=False)
-    assert (root / smoke.FIXTURES / smoke.FIXTURE[chip]).is_file(), f'{chip}: fixture not installed'
-    rc, out, err = smoke_run(root)
-    assert rc == 2 and out['available'] is False and out['chip'] == chip, (chip, rc, out)
-    assert 'ane_t6021 is bound to no device' in out['reason'], (chip, out)
-    shutil.rmtree(root)
+    assert smoke.MODULE[chip] == 'ane_t6021' and chip not in smoke.FIXTURE, chip
+    for bound in (True, False):
+        root = machine(chip, chip, bound=bound, fixture=False)
+        rc, out, err = smoke_run(root)
+        assert rc == 2 and out['available'] is False and out['chip'] == chip and out['die'] == 0, (chip, rc, out)
+        assert out['reason'].startswith('no H16 program is packaged'), (chip, out)
+        assert not (root / 'count').exists(), f'{chip}: no call may run'
+        shutil.rmtree(root)
 print('test_ane_smoke: ok')
 
 

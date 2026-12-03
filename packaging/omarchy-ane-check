@@ -103,7 +103,7 @@ if [[ -r $dt/compatible ]]; then
   done <"$dt/compatible"
 fi
 mod=ane
-[[ $soc == t602? || $soc == t8112 ]] && mod=ane_t6021
+[[ $soc == t602? || $soc == t8112 || $soc == t6040 || $soc == t6041 ]] && mod=ane_t6021
 dtool=$(tool omarchy-ane-dt)
 dtstatus=""
 [[ -z $dtool ]] || dtstatus=$("$dtool" status ${root:+--root "$root"} 2>/dev/null)
