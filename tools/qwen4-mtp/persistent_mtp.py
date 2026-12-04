@@ -30,7 +30,7 @@ man = json.load(open(BASE + "/mtp2_manifest.json"))
 loaded = {}
 for nm, entries in man.items():
     for d, n, lo in entries:
-        path = os.path.join(BASE, d)
+        path = os.path.join(BASE, d, "out")
         for pi in range(n):
             key = (nm, lo, pi)
             loaded[key] = SparseChannelModel(

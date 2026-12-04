@@ -1,161 +1,161 @@
 {
  "fch": [
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_fch_k0",
+   "mtp2_fch_k0",
    4,
    0
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_fch_k1",
+   "mtp2_fch_k1",
    4,
    512
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_fch_k2",
+   "mtp2_fch_k2",
    4,
    1024
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_fch_k3",
+   "mtp2_fch_k3",
    4,
    1536
   ]
  ],
  "fce": [
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_fce_k0",
+   "mtp2_fce_k0",
    4,
    0
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_fce_k1",
+   "mtp2_fce_k1",
    4,
    512
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_fce_k2",
+   "mtp2_fce_k2",
    4,
    1024
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_fce_k3",
+   "mtp2_fce_k3",
    4,
    1536
   ]
  ],
  "mg": [
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mg_k0",
+   "mtp2_mg_k0",
    1,
    0
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mg_k1",
+   "mtp2_mg_k1",
    1,
    512
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mg_k2",
+   "mtp2_mg_k2",
    1,
    1024
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mg_k3",
+   "mtp2_mg_k3",
    1,
    1536
   ]
  ],
  "mu": [
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mu_k0",
+   "mtp2_mu_k0",
    1,
    0
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mu_k1",
+   "mtp2_mu_k1",
    1,
    512
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mu_k2",
+   "mtp2_mu_k2",
    1,
    1024
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mu_k3",
+   "mtp2_mu_k3",
    1,
    1536
   ]
  ],
  "mdown": [
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mdown_k0",
+   "mtp2_mdown_k0",
    4,
    0
   ]
  ],
  "mq": [
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mq_k0",
+   "mtp2_mq_k0",
    16,
    0
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mq_k1",
+   "mtp2_mq_k1",
    16,
    512
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mq_k2",
+   "mtp2_mq_k2",
    16,
    1024
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mq_k3",
+   "mtp2_mq_k3",
    16,
    1536
   ]
  ],
  "mk": [
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mk_k0",
+   "mtp2_mk_k0",
    1,
    0
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mk_k1",
+   "mtp2_mk_k1",
    1,
    512
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mk_k2",
+   "mtp2_mk_k2",
    1,
    1024
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mk_k3",
+   "mtp2_mk_k3",
    1,
    1536
   ]
  ],
  "mv": [
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mv_k0",
+   "mtp2_mv_k0",
    1,
    0
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mv_k1",
+   "mtp2_mv_k1",
    1,
    512
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mv_k2",
+   "mtp2_mv_k2",
    1,
    1024
   ],
   [
-   "/tmp/m1d3/qwen4-ane/mtp2_mv_k3",
+   "mtp2_mv_k3",
    1,
    1536
   ]
