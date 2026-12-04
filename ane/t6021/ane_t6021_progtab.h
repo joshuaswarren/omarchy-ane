@@ -137,31 +137,50 @@ static inline bool ane_t6021_fdprogs_ref(struct ane_t6021_fdprogs *f, struct ane
 	return true;
 }
 
-/* The file is closing: drop its references. A program whose last reference this was is unloaded when unload_on_close is set; otherwise it stays
- * loaded forever (the behaviour before unload existed). Returns how many programs ended HELD. */
+/* The file drops one reference (swap-remove of the id). A program whose
+ * last reference this was is unloaded when unload is set; otherwise it stays
+ * loaded (the behaviour before unload existed). Returns 0, -ENOENT when the
+ * file holds no such reference, or 1 when the program ended HELD. */
+static inline int ane_t6021_progtab_release_ref(struct ane_t6021_progtab *t, struct ane_t6021_fdprogs *f, u32 prog_id, bool unload,
+						const struct ane_t6021_progtab_ops *ops, void *ctx)
+{
+	struct ane_t6021_prog *p;
+	u32 i;
+
+	for (i = 0; i < f->n; i++)
+		if (f->ids[i] == prog_id)
+			break;
+	if (i == f->n)
+		return -ENOENT;
+	f->ids[i] = f->ids[--f->n];
+	p = ane_t6021_progtab_by_id(t, prog_id);
+	if (!p || !p->users)
+		return 0;
+	p->users--;
+	if (p->users || !unload)
+		return 0;
+	if (ops->unload(ctx, p)) {
+		p->state = ANE_T6021_PROG_HELD;
+		return 1;
+	}
+	ops->release(ctx, p);
+	memset(p, 0, sizeof(*p));	/* state FREE */
+	return 0;
+}
+
+/* The file is closing: drop all its references through release_ref (the ids
+ * are unique per file, so one pass each). Returns how many programs ended HELD. */
 static inline unsigned int ane_t6021_progtab_fd_close(struct ane_t6021_progtab *t, struct ane_t6021_fdprogs *f, bool unload_on_close,
 						      const struct ane_t6021_progtab_ops *ops, void *ctx)
 {
 	unsigned int held = 0;
-	u32 i;
+	int r;
 
-	for (i = 0; i < f->n; i++) {
-		struct ane_t6021_prog *p = ane_t6021_progtab_by_id(t, f->ids[i]);
-
-		if (!p || !p->users)
-			continue;
-		p->users--;
-		if (p->users || !unload_on_close)
-			continue;
-		if (ops->unload(ctx, p)) {
-			p->state = ANE_T6021_PROG_HELD;
+	while (f->n) {
+		r = ane_t6021_progtab_release_ref(t, f, f->ids[f->n - 1], unload_on_close, ops, ctx);
+		if (r > 0)
 			held++;
-			continue;
-		}
-		ops->release(ctx, p);
-		memset(p, 0, sizeof(*p));	/* state FREE */
 	}
-	f->n = 0;
 	return held;
 }
 
