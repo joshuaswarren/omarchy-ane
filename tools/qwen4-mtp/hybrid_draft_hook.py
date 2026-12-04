@@ -1,27 +1,21 @@
-"""Thin hybrid GPU+ANE hook: the Qwen4 MTP draft step on the ANE.
+"""The 8 MTP linear projections resident on one ANE device.
 
-The trunk (mlx-lm / the Qwen4 trunk) keeps the main model on the GPU
-(mlx) and calls into this hook for the MTP draft step; the hook runs
-the verified 116-program draft head on the ANE through the persistent
-binding and hands the result back as an mlx array.
+Runs the Qwen4 MTP draft head's independent linear projections
+(fc_hidden, fc_embedding, gate/up, down, q/k/v) against the persistent
+binding and returns a dict[str, np.ndarray] keyed by projection name -
+NOT a wired end-to-end hidden vector: the projections are independent
+matvecs, and the attention wiring (down consuming the gate/up
+activation, q/k/v consuming the attention output) is the caller's job
+until the fused kernel lands.
 
 Integration (the trunk side):
 
-    from tools.qwen4_mtp.hybrid_draft_hook import AneDraftHead
-    draft = AneDraftHead(base=MTP_BASE)          # loads 116 programs once
-    ...
-    # inside the decode loop, per generated token:
-    draft_hidden = draft.step(hidden_states_np)  # numpy in, numpy out
-    mx_draft = mx.array(draft_hidden)            # hand back to the trunk
+    import sys
+    sys.path.insert(0, "<repo>/tools/qwen4-mtp")
+    from hybrid_draft_hook import AneDraftHead
 
-The ANE is a dedicated engine: while it drafts, the GPU stays free for
-the main model's forward, so the draft and the verify overlap instead
-of serializing on one device.
-
-Measured on a t6021-class H13 host (receipts in persistent_mtp_results
-and mtp2_results.json): the spawned walk 4+ s/pass, the persistent
-Python 14.9 ms/pass, the ANE device compute 4.49 ms, the same-box M1
-integrated GPU fp32 forward 13.47 ms - and the GPU stays free.
+    draft = AneDraftHead(base=MTP_BASE)   # loads 116 programs once
+    projs = draft.step(hidden_np)         # dict[str, np.ndarray]
 """
 import json
 import os
@@ -35,18 +29,6 @@ sys.path.insert(0, _HERE)                                   # the vendored ane s
 sys.path.insert(0, os.path.join(_HERE, "..", "qwen4"))      # binding_patched
 from binding_patched import SparseChannelModel
 
-STRIDE = 32
-
-
-def _pack_sparse(v):
-    v = np.asarray(v, dtype="<f2")
-    out = np.zeros((v.shape[0] * STRIDE,), dtype="<f2")
-    out[:v.shape[0] * STRIDE:STRIDE] = v
-    return out
-
-
-def _unpack_sparse(raw, n):
-    return np.frombuffer(raw, dtype="<f2")[:n * STRIDE:STRIDE].astype(np.float32)
 
 
 class AneDraftHead:
@@ -76,7 +58,6 @@ class AneDraftHead:
     def step(self, hidden_np):
         """One draft-head forward over the [2048] fp16 hidden vector."""
         x = np.asarray(hidden_np, dtype=np.float16)[:2048]
-        x64 = x.astype(np.float64)
         out = {}
         for nm, (N, K) in self.SPECS.items():
             acc = np.zeros(N)
