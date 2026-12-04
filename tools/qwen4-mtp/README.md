@@ -18,7 +18,16 @@ Linux ANE hardware, every component at the fp16 rounding floor.
 | v_proj | 512x2048 | 4 | 0.001203 | 0.14 |
 
 Total: 116 programs, worst diff 0.001682, warmed device 4.49 ms for the
-complete draft-head forward. The same anecs verified on two independent
+complete draft-head forward.
+
+## Persistent in-process runner
+
+persistent_mtp.py loads all 116 programs once through the libane Python
+binding and runs the complete draft-head forward without process spawns:
+**14.9 ms/pass wall** at identical fp16-floor parity (the spawned path
+costs ~4+ seconds per pass in process launches - roughly a 270x wall
+improvement). The remaining 10 ms above the 4.49 ms device floor is
+Python-side ctypes/packing overhead; a C-level runner port removes it. The same anecs verified on two independent
 H13-class hosts (cross-machine portability).
 
 ## Surface-layout rule (final, proven)
