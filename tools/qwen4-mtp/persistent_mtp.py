@@ -14,8 +14,8 @@ import time
 
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "binding"))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "binding", "ane"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "qwen4", "binding"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "qwen4", "binding", "ane"))
 from binding_patched import SparseChannelModel
 
 BASE = os.environ.get("MTP_BASE", os.path.dirname(os.path.abspath(__file__)))
