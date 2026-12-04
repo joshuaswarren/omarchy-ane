@@ -1,0 +1,42 @@
+{
+ "fch": {
+  "maxdiff": 0.0008661264132570068,
+  "device_ms": 0.603,
+  "programs": 16
+ },
+ "fce": {
+  "maxdiff": 0.0007859463403292466,
+  "device_ms": 0.56,
+  "programs": 16
+ },
+ "mg": {
+  "maxdiff": 0.0009737700820551254,
+  "device_ms": 0.158,
+  "programs": 4
+ },
+ "mu": {
+  "maxdiff": 0.000863290966663044,
+  "device_ms": 0.164,
+  "programs": 4
+ },
+ "mdown": {
+  "maxdiff": 0.0007089567370712757,
+  "device_ms": 0.158,
+  "programs": 4
+ },
+ "mq": {
+  "maxdiff": 0.0016816616407595575,
+  "device_ms": 2.566,
+  "programs": 64
+ },
+ "mk": {
+  "maxdiff": 0.000853992642078083,
+  "device_ms": 0.148,
+  "programs": 4
+ },
+ "mv": {
+  "maxdiff": 0.0012027002721879398,
+  "device_ms": 0.138,
+  "programs": 4
+ }
+}
