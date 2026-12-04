@@ -471,7 +471,34 @@ if fm:
                 all(a < b for a, b in zip(idxs, idxs[1:])),
                 " ".join(f"{n}@{i}" for n, i in order))
 
-# 10. image built
+# 10. rung6 wire field offsets vs the ane_h18.h command docs:
+#     LOAD_PROGRAM records at +8, flags@0/id@+4/iova@+0x18/size@+0x20,
+#     program id reply at +0x1b8, command 0x1c0 bytes; CREATE_PROCESS
+#     prog@+8 id back at +0xc (0x10 bytes); PROCEDURE_CALL prog@+8,
+#     proc@+0xc, priority@+0x18, cookie@+0x20, count@+0x28, elements at
+#     +0x60 with flags/id/type/iova/size at the same record offsets.
+for lit, what in [
+    ("hs_put(r, 0x00, 4, 1)", "record flags@0x00=1"),
+    ("hs_put(r, 0x04, 4, pd.sec[i].id)", "section id@+0x04"),
+    ("hs_put(r, 0x18, 8, iova)", "section iova@+0x18"),
+    ("hs_put(r, 0x20, 8, size)", "section size@+0x20"),
+    ("hs_put(cmd, 0x1b8, 4, ~0u)", "program id slot +0x1b8"),
+    ("CSNE_LOAD_PROGRAM, 0x1c0", "LOAD_PROGRAM 0x1c0 bytes"),
+    ("hs_put(cmd, 8, 4, prog)", "CREATE_PROCESS prog@+8"),
+    ("hs_put(cmd, 0xc, 4, ~0u)", "process id slot +0x0c"),
+    ("CSNE_CREATE_PROCESS, 0x10", "CREATE_PROCESS 0x10 bytes"),
+    ("hs_put(cmd, 0xc, 4, proc)", "PROCEDURE_CALL proc@+0x0c"),
+    ("hs_put(cmd, 0x18, 4, PROG_PRIORITY)", "priority@+0x18"),
+    ("hs_put(cmd, 0x20, 8, PROG_COOKIE)", "cookie@+0x20"),
+    ("hs_put(cmd, 0x28, 4, pd.nio)", "count@+0x28"),
+    ("cmd + 0x60", "io elements at +0x60"),
+    ("hs_put(r, 0x04, 4, pd.io[i].id)", "io id@+0x04"),
+    ("hs_put(r, 0x18, 8, io_iova[i])", "io iova@+0x18"),
+    ("hs_put(r, 0x20, 8, pd.io[i].size)", "io size@+0x20"),
+]:
+    ok &= check(f"rung6 {what}", lit in src, lit)
+
+# 11. image built
 elf = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path("ane-t8152-payload.elf")
 ok &= check("elf exists", elf.exists() and elf.stat().st_size > 0)
 
