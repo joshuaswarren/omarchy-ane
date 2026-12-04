@@ -12,8 +12,7 @@ program, run it on the device under Linux, and compare every output element
 against a reference computed off-device.
 
 - Fused add-matvec probe on the M5 Max: 128/128 output elements exact
-  (zero differing bits), median 126-206 us per call over repeated runs.
-- Real-layer probe: the layer-0 k_proj of Qwen3-4B-Instruct-2507-4bit
+  (zero differing bits), - Real-layer probe: the layer-0 k_proj of Qwen3-4B-Instruct-2507-4bit
   (2560 -> 1024, fp16 weights), compiled by the ANE compiler and executed
   on the device. Max absolute error 1.08e-3 against an fp32 CPU reference
   whose own maximum was 2.13; relative L2 4.2e-4; cosine 0.9999998; zero
@@ -50,14 +49,15 @@ Merged pieces:
 | Owner-voluntary program release | omarchy-ane#638 (`3417b5f9d7d8`) | `DRM_ANE_PROG_RELEASE` returns firmware table slots on program exit |
 | ANE weight compiler fix | mil-hwx-compiler#75 (`9a0ab7cc6`) | absolute blob offsets in compiled weights |
 
-Measured draft pass (Qwen4-35B-A3B draft head, M1 Max):
+Measured draft pass (Qwen4-35B-A3B draft head, 13-inch base M1):
 
 - ANE device compute: 4.49 ms per pass.
-- Wall time including the Python around the device: 12.13-12.24 ms per pass.
+- Wall time including the Python around the device: 14.905 ms per pass
+  (committed persistent_mtp_results.json).
 - Same draft work on the same box's GPU: 13.47 ms per pass.
 
-The ANE draft wins on wall time and keeps the GPU entirely on trunk
-generation for the 35B model.
+The ANE wall is higher than the GPU draft cost; the pipeline still wins because
+the GPU spends those milliseconds on trunk generation instead.
 
 The release call is what makes the head size fit. The ANE firmware carries
 a finite program table; before `DRM_ANE_PROG_RELEASE`, an exited program
