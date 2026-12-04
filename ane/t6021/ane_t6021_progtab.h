@@ -137,6 +137,20 @@ static inline bool ane_t6021_fdprogs_ref(struct ane_t6021_fdprogs *f, struct ane
 	return true;
 }
 
+/* The file drops its reference on one program (swap-remove). Returns true when this was the file's last reference (users reaches zero at the call site). */
+static inline bool ane_t6021_fdprogs_drop(struct ane_t6021_fdprogs *f, u32 prog_id)
+{
+	u32 i;
+
+	for (i = 0; i < f->n; i++)
+		if (f->ids[i] == prog_id) {
+			f->ids[i] = f->ids[f->n - 1];
+			f->n--;
+			return true;
+		}
+	return false;
+}
+
 /* The file is closing: drop its references. A program whose last reference this was is unloaded when unload_on_close is set; otherwise it stays
  * loaded forever (the behaviour before unload existed). Returns how many programs ended HELD. */
 static inline unsigned int ane_t6021_progtab_fd_close(struct ane_t6021_progtab *t, struct ane_t6021_fdprogs *f, bool unload_on_close,

@@ -1517,8 +1517,35 @@ static int ane_rtclient_load_program(struct ane_rtclient *ane,
 			}
 			mutex_unlock(&ane_t6021_bo_lock);
 		}
-		kvfree(scratch);
-		sha256_final(&sha, digest);
+	kvfree(scratch);
+	sha256_final(&sha, digest);
+	}
+	/* The firmware program table is finite (250 usable slots; measured:
+	 * the 257th distinct load fails). A long-lived fd that loads many
+	 * distinct programs would strand every slot until the fd closes:
+	 * when no slot is free for a NEW digest, evict this fd's own
+	 * last-reference programs until one frees up. The incoming digest
+	 * has no live entry yet, so nothing here can evict it, and programs
+	 * other fds still reference keep their references. */
+	if (!ane_t6021_progtab_find(&ane_t6021_progtab, digest) &&
+	    !ane_t6021_progtab_has_room(&ane_t6021_progtab)) {
+		u32 di;
+
+		for (di = fd->progs.n; di > 0 && !ane_t6021_progtab_has_room(&ane_t6021_progtab); di--) {
+			struct ane_t6021_prog *ep = ane_t6021_progtab_by_id(&ane_t6021_progtab,
+									    fd->progs.ids[di - 1]);
+
+			if (!ep || ep->users != 1)
+				continue;	/* some other fd still uses it */
+			ep->users = 0;
+			ane_t6021_fdprogs_drop(&fd->progs, ep->prog_id);
+			if (ane_t6021_progtab_ops.unload(ane, ep)) {
+				ep->state = ANE_T6021_PROG_HELD;
+				continue;	/* quarantined: leave it held */
+			}
+			ane_t6021_progtab_ops.release(ane, ep);
+			memset(ep, 0, sizeof(*ep));
+		}
 	}
 	cached = ane_t6021_prog_find(digest);
 	if (cached) {
