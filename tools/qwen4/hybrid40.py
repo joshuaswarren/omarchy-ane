@@ -8,7 +8,7 @@ STRIDE = 32
 def pack(v):
     v = np.asarray(v, dtype="<f2")
     out = np.zeros((v.shape[0] * STRIDE,), dtype="<f2")
-    out[:v.shape[0] * STRIDE:STRIDE] = v
+    out[:v.shape[0]] = v
     return out.tobytes()
 
 # the GPU routed-expert stand-in: 8 experts x [2048->512 gate,up; 512->2048 down]
@@ -33,7 +33,7 @@ def ane_shared_expert_pass():
     dev = 0.0
     parts = []
     for c in range(4):
-        for nm in ("w7_gc", "w7_uc"):
+        for nm in ("w7d_gc", "w7d_uc"):
             pkg = BASE + f"/{nm}{c}"
             infile = pkg + "/run/x.f16"
             os.makedirs(pkg + "/run", exist_ok=True)
@@ -46,17 +46,17 @@ def ane_shared_expert_pass():
             log = r.stdout + r.stderr
             m = re.search(r"exec ms over (\d+) calls.*?mean ([0-9.]+)", log)
             dev += float(m.group(2)) if m else 0.0
-            parts.append(np.frombuffer(open(outfile, "rb").read(), dtype="<f2"))
+            parts.append(np.frombuffer(open(outfile, "rb").read(), dtype="<f2")[:512])
     g = np.stack(parts[0::2]).sum(axis=0).astype(np.float64)
     u = np.stack(parts[1::2]).sum(axis=0).astype(np.float64)
     act = (1.0 / (1.0 + np.exp(-(g.astype(np.float64))))) * g.astype(np.float64) * u.astype(np.float64)
     act16 = act.astype(np.float16)
-    infile = BASE + "/w7_downn/run/act.f16"
+    infile = BASE + "/w7d_down/run/act.f16"
     os.makedirs(os.path.dirname(infile), exist_ok=True)
     open(infile, "wb").write(pack(act16))
     y = np.zeros(2048, dtype="<f2")
     for i in range(4):
-        pkg = BASE + "/w7_downn"
+        pkg = BASE + "/w7d_down"
         outfile = pkg + f"/run/y{i}.f16"
         cmd = ["flock", "-w", "60", "/var/tmp/ane-run.lock", "timeout", "120", RUNNER,
                "--anec", pkg + f"/out/program-{i}.anec", "--in", f"0={infile}",
@@ -65,7 +65,7 @@ def ane_shared_expert_pass():
         log = r.stdout + r.stderr
         m = re.search(r"exec ms over (\d+) calls.*?mean ([0-9.]+)", log)
         dev += float(m.group(2)) if m else 0.0
-        y[i*512:(i+1)*512] = np.frombuffer(open(outfile, "rb").read(), dtype="<f2")[:512*STRIDE:STRIDE]
+        y[i*512:(i+1)*512] = np.frombuffer(open(outfile, "rb").read(), dtype="<f2")[:512]
     return y.astype(np.float64), dev
 
 # warm both

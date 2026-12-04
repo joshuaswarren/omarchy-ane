@@ -8,10 +8,10 @@ x = np.load(BASE + "/x.npy").astype(np.float16)  # [2048]
 
 loaded = []
 for c in range(4):
-    loaded.append(("g", SparseChannelModel(f"{BASE}/w7_gc{c}/out/program-0.anec", dev_id=0, lib_path=BASE + "/binding/libane_python.so")))
-    loaded.append(("u", SparseChannelModel(f"{BASE}/w7_uc{c}/out/program-0.anec", dev_id=0, lib_path=BASE + "/binding/libane_python.so")))
+    loaded.append(("g", SparseChannelModel(f"{BASE}/w7d_gc{c}/out/program-0.anec", dev_id=0, lib_path=BASE + "/binding/libane_python.so")))
+    loaded.append(("u", SparseChannelModel(f"{BASE}/w7d_uc{c}/out/program-0.anec", dev_id=0, lib_path=BASE + "/binding/libane_python.so")))
 for i in range(4):
-    loaded.append(("d", SparseChannelModel(f"{BASE}/w7_downn/out/program-{i}.anec", dev_id=0, lib_path=BASE + "/binding/libane_python.so")))
+    loaded.append(("d", SparseChannelModel(f"{BASE}/w7d_down/out/program-{i}.anec", dev_id=0, lib_path=BASE + "/binding/libane_python.so")))
 print("loaded", len(loaded), "programs", flush=True)
 
 def mlp_pass():
@@ -21,13 +21,14 @@ def mlp_pass():
         g = loaded[2*c][1].predict([gi])[0]
         u = loaded[2*c+1][1].predict([gi])[0]
         chunks.append((g, u))
-    acts = []
-    for g, u in chunks:
-        a = (1.0 / (1.0 + np.exp(-(g.astype(np.float32))))) * g.astype(np.float32) * u.astype(np.float32)
-        acts.append(a.astype(np.float16))
+    # the down programs consume silu(SUM g) * SUM u over all K-chunk partials,
+    # not a per-chunk activation
+    g = sum(c[0].astype(np.float32) for c in chunks)
+    u = sum(c[1].astype(np.float32) for c in chunks)
+    act = ((1.0 / (1.0 + np.exp(-g))) * g * u).astype(np.float16)
     y = np.zeros(2048, dtype=np.float16)
     for i, (kind, m) in enumerate(loaded[8:]):
-        y[i*512:(i+1)*512] = m.predict([acts[i]])[0]
+        y[i*512:(i+1)*512] = m.predict([act])[0]
     return y
 
 for _ in range(3):

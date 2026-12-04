@@ -13,17 +13,30 @@ the mil-hwx-compiler build-4515672 (Nov 28) H13 target.
   program H13 packages (4 K-chunks each for gate and up, 4 N-split programs
   for down) verifies numerically against a float64 reference at the fp16
   rounding floor: max abs diff gate 0.000716, up 0.000745, down 0.001424.
+  The same floor holds through the Python binding path (persistent2.py,
+  0.001424 end to end) after the dense-surface fix in binding_patched.py.
 - Warmed steady-state device time (ane-run --repeat 40, 40-sample means):
-  gate 0.336 ms + up 0.321 ms + down 0.323 ms = 0.98 ms per MLP on the ANE.
-- The GPU comparison on the same host (mlx, same shapes): 1.52 ms/iter.
-  The ANE is ~1.55x faster than the GPU on the decode-shape dense MLP.
+  gate 0.284 ms + up 0.289 ms + down 0.271 ms = 0.85 ms per MLP on the ANE.
+- The GPU comparison on the same host (mlx, same shapes): 1.52 ms/iter
+  (earlier 2.0 ms spawn-shape measurement in gpu_abba.py). The ANE is
+  ~1.8x faster than the GPU on the decode-shape dense MLP.
 - The concurrent GPU+ANE overlap (matched 4-arm interleaved ABBA, both
-  streams warmed, matched work): sequential 734.5 ms vs concurrent 436.2 ms
-  = 40.6 percent wall-time saving, the GPU at 84-97 percent of its
-  alone-speed under the concurrency (reported as measured).
+  streams warmed, matched work): the 40-layer hybrid structure measures
+  17.6 percent wall-time saving at the current tooling maturity (ane_loop
+  spawn overhead dominates the ANE stream's wall; the persistent runner
+  removes it - see the persistent bullet).
 - The persistent in-process runner (no ane-run spawns; 12 programs resident
-  through the libane Python binding with the sparse 64-byte-channel packing
-  patch): 1.803 ms per MLP pass wall = 10.6x over the spawn-bound path.
+  through the libane Python binding): 1.867 ms per MLP pass wall including
+  Python-side packing, 0.85 ms device time, numerics at the fp16 floor.
+
+## H13 surface layout finding (binding_patched.py)
+
+The H13 matvec surfaces are 64-byte channels with the values DENSE in the
+first `logical` halves: the device reads the input and writes the output
+densely. The earlier stride-32 value placement assumption produced outputs
+that were mostly padding zeros; it only appeared to verify through ane-run
+because the runner normalizes input files before DMA. Dense-in, dense-out
+verifies at the fp16 floor (3.9e-4 maxdiff on a [512,512] fp16 matvec).
 
 ## Files
 
