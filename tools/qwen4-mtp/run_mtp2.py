@@ -57,9 +57,7 @@ for nm, N, K in (("fch", 2048, 2048), ("fce", 2048, 2048), ("mg", 512, 2048),
             dev += float(m.group(1)) if m else 0.0
             rows = min(512, N - pi * 512)
             acc[pi*512:pi*512+rows] += unpack(open(outfile, "rb").read(), rows)
-    # the partial-chunk programs beyond program-0 are covered by the N-split
-    # walk below only for single-split chunks; the multi-split N programs are
-    # verified by their own program-N runs (omitted here for the headline gate)
+    # the N-split programs (program-1..N-1) cover rows 512.. of this chunk
     ref = w @ x64[:K]
     dd = float(np.abs(acc - ref).max())
     report[nm] = {"maxdiff": dd, "device_ms": round(dev, 3), "programs": sum(n for _, n, _ in man[nm])}

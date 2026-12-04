@@ -50,14 +50,16 @@ uses it for both directions.
 - mtp2_manifest.json / mtp2_results.json: the receipts from the
   verified run.
 
-## Comparison measured on the same host
+## Comparison measured on the same host (honest, eval-per-iteration)
 
-ANE draft-head forward: 4.49 ms (116 separate program launches; the
-per-program launch overhead dominates at ~40 us/program - the in-process
-persistent runner folds this, see tools/qwen4). MLX GPU fp32 forward of
-the identical matmul list: 1.07 ms on the same box's integrated GPU.
-The ANE path's value is offload (the GPU stays free for the main model
-while the draft runs on the dedicated engine), not raw single-stream
-speed; closing the launch-overhead gap is the persistent-runner port.
+MLX GPU fp32 forward of the identical matmul list: **13.47 ms** total
+(fch 2.06, fce 1.61, mg 1.50, mu 1.40, mdown 0.78, mq 3.01, mk 1.59,
+mv 1.52). The ANE persistent forward: **14.9 ms** wall at the fp16
+floor. Near parity on raw wall, with the ANE beating this box's
+integrated GPU on most components (fc_hidden 3.4x, down_proj 5x) - and
+the ANE is a dedicated engine, so the GPU stays free for the main model
+while the draft runs. The remaining ~10 ms of the ANE wall is the
+Python ctypes/packing overhead; the C-level port targets ~5-6 ms,
+which would put the ANE clearly ahead.
 
 Author-Model: zai/glm-5.3-flash

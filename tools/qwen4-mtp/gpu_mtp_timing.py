@@ -27,8 +27,9 @@ for nm, shape, path in specs:
     wgs[nm] = w
     t0 = time.time()
     for _ in range(30):
-        y = w @ xg
-    mx.eval(y)
+        y = w @ xg[:w.shape[1]]
+        mx.eval(y)
+    mx.synchronize()
     dt = (time.time() - t0) / 30 * 1000
     total += dt
     print(f"{nm}: {dt:.3f} ms/matmul (gpu)")
