@@ -225,7 +225,8 @@ def test_a_missing_buffer_is_refused(tmp_path):
     assert "buffers" in result.stderr, result.stderr
 
 
-def _build_synthetic_h18g_hwx(subtype=11, kern_seg="__KERN_0", kern_sec="__kern_0"):
+def _build_synthetic_h18g_hwx(subtype=11, kern_seg="__KERN_0",
+                              kern_sec="__kern_0", two_inputs=False):
     """Build a minimal H18G HWX with __TEXT/__text, __TEXT/__const, weights, and two IO surfaces."""
     text_bytes = bytes([0x42]) * 0x200
     const_bytes = bytes([0x11]) * CONST_BYTES
@@ -265,21 +266,71 @@ def _build_synthetic_h18g_hwx(subtype=11, kern_seg="__KERN_0", kern_sec="__kern_
         + seg_cmd("__FVMLIB", [
             ("__const", 0x30000000, 0x4000, 0),
             ("__const", 0x30004000, 0x4000, 0),
-        ], 0)
+        ] + ([("__const", 0x30008000, 0x4000, 0)] if two_inputs
+             else []), 0)
         + ref_cmd(0x30000000, "input0")
-        + ref_cmd(0x30004000, "output0")
+        + (ref_cmd(0x30004000, "input1") if two_inputs else b"")
+        + ref_cmd(0x30008000 if two_inputs else 0x30004000, "output0")
     )
     image = bytearray(kern_off + len(kern_bytes))
-    struct.pack_into("<8I", image, 0, 0xBEEFFACE, 0, subtype, 0, 5, len(cmds), 0, 0)
+    ncmds = 6 if two_inputs else 5
+    struct.pack_into("<8I", image, 0, 0xBEEFFACE, 0, subtype, 0, ncmds,
+                     len(cmds), 0, 0)
     image[32:32 + len(cmds)] = cmds
     image[text_off:text_off + len(text_bytes)] = text_bytes
     image[const_off:const_off + len(const_bytes)] = const_bytes
     image[kern_off:kern_off + len(kern_bytes)] = kern_bytes
     manifest = {
-        "inputs": [{"index": 5, "name": "input0", "allocationBytes": 0x4000}],
-        "outputs": [{"index": 4, "name": "output0", "allocationBytes": 0x4000}],
+        "inputs": [{"index": 5, "name": "input0",
+                    "allocationBytes": 0x4000}]
+                  + ([{"index": 6, "name": "input1",
+                       "allocationBytes": 0x4000}] if two_inputs else []),
+        "outputs": [{"index": 4, "name": "output0",
+                     "allocationBytes": 0x4000}],
     }
     return bytes(image), manifest, text_bytes, const_bytes, kern_bytes
+
+
+def test_h18g_kern_port_collision_is_refused(tmp_path):
+    """A kern section plus three io refs would bind the third ref to
+    port 8, the kern's slot: refuse rather than emit a bad binding."""
+    hwx, manifest, _, _, _ = _build_synthetic_h18g_hwx(two_inputs=True)
+    hwx_path = tmp_path / "h18g.hwx"
+    man_path = tmp_path / "manifest.json"
+    hwx_path.write_bytes(hwx)
+    man_path.write_text(json.dumps(manifest))
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path),
+         "--h18g", "-o", str(tmp_path / "prog.bin")],
+        capture_output=True, text=True)
+    assert result.returncode != 0, "a port-8 collision was packed"
+    assert "collide" in result.stderr, result.stderr
+
+
+def test_short_input_is_refused(tmp_path):
+    """--input must fill every declared input buffer; running out of
+    data mid-buffer is an error, not a silent truncation."""
+    inp = tmp_path / "in.fp16"
+    inp.write_bytes(b"\xaa" * 1024)  # needs 2048 for the two mul inputs
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(FIXTURE / "program-0.hwx"),
+         "--manifest", str(FIXTURE / "manifest.json"),
+         "--input", str(inp), "-o", str(tmp_path / "pack.anep")],
+        capture_output=True, text=True)
+    assert result.returncode != 0, "a short --input was accepted"
+    assert "short for buffer 6" in result.stderr, result.stderr
+    # The tile-strided H18G path refuses the same way.
+    inp.write_bytes(b"\xaa" * 600)
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(FIXTURE_RELU / "program-0.hwx"),
+         "--manifest", str(FIXTURE_RELU / "manifest.json"),
+         "--input", str(inp), "--h18g", "-o", str(tmp_path / "p.anep")],
+        capture_output=True, text=True)
+    assert result.returncode != 0, "a short --input was accepted"
+    assert "short for buffer 5" in result.stderr, result.stderr
 
 
 def test_h18g_subtype_and_kern_0_section(tmp_path):
@@ -327,7 +378,7 @@ def test_unsupported_subtype_is_refused(tmp_path):
          "-o", str(tmp_path / "prog.bin")],
         capture_output=True, text=True)
     assert result.returncode != 0, "an unsupported HWX subtype was accepted"
-    assert "not H18/H18G" in result.stderr, result.stderr
+    assert "not H17/H18/H18G" in result.stderr, result.stderr
 
 
 def test_h18g_pack_recipe(tmp_path):
@@ -383,6 +434,151 @@ def test_h18g_compiled_pack_sha_is_pinned():
     stage = (ROOT / "ane" / "h18" / "m6-ane-stage.sh").read_text()
     assert "32e86745d8ab452939efa72f47aaaeeda18a158b4aa49bb9022c6c651c0971cb" in stage
     assert "prog_kern_slot=1" in stage
+
+
+# The M6 H18 ladder fixtures: mil-hwxc --target H18 emissions of the
+# scalar-const c512 ops, repacked with --h18g and a 512-element fp16 ramp
+# embedded as the test vector. relu is the proven relu-h18g-v12 recipe
+# (m6 boot 23a8dae9); clip-low/high carry the same sec4 layout plus the
+# kern slot the __KERN_0 section needs.
+FIXTURE_RELU = ROOT / "tests" / "fixtures" / "h18-relu"
+FIXTURE_CLIP_LOW = ROOT / "tests" / "fixtures" / "h18-clip-low"
+FIXTURE_CLIP_HIGH = ROOT / "tests" / "fixtures" / "h18-clip-high"
+
+H18G_RAMP = struct.pack("<512e", *[i / 512.0 - 0.5 for i in range(512)])
+
+PACK_SHAS = {
+    "h18-relu": "11ceaa96427cad049ffbdf1098e36e8c2efab91dd5b3c2db5fd53e440784c95a",
+    "h18-clip-low": "51576ed8be2d62d327405a0d5d2abe35483b4b5d76058b96125db43a530766ff",
+    "h18-clip-high": "3c13bf706616e98581d77ec619bda87532b29cb12eaf7724dc6246cb1f982832",
+}
+
+
+def _h18g_pack(fixture, tmp_path):
+    inp = tmp_path / "in.fp16"
+    inp.write_bytes(H18G_RAMP)
+    out = tmp_path / "pack.anep"
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(fixture / "program-0.hwx"),
+         "--manifest", str(fixture / "manifest.json"),
+         "--input", str(inp), "--h18g", "-o", str(out)],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return out.read_bytes()
+
+
+def _section(blob, sid):
+    secs, _ = parse_anep(blob)
+    size, off = next((s, o) for i, s, o in secs if i == sid)
+    return blob[off:off + size]
+
+
+def _sec4_pairs(blob):
+    sec = _section(blob, 4)
+    n = struct.unpack_from("<I", sec, 0xc)[0]
+    return [struct.unpack_from("<II", sec, 0x10 + i * 8)
+            for i in range(n)]
+
+
+def test_h18g_relu_pack_layout(tmp_path):
+    """relu-c512: the proven elementwise binding - loads slot 6, stores
+    slot 7, no kern section - and the stream's PE write retargeted to the
+    H18G register 0x4908."""
+    blob = _h18g_pack(FIXTURE_RELU, tmp_path)
+    parse_anep(blob)
+    assert _sec4_pairs(blob) == [(6, 5), (7, 4)]
+    stream = _section(blob, 3)
+    words = struct.unpack("<%dI" % (len(stream) // 4), stream)
+    assert 0x80021242 in words, "stream lost the retargeted 0x4908 write"
+    assert 0x80021241 not in words, "stream still writes the H18 reg 0x4904"
+
+
+def test_h18g_clip_packs_layout(tmp_path):
+    """clip-low/high c512: same elementwise binding as relu plus the kern
+    slot (8, 2) the __KERN_0 weight surface binds through."""
+    for fixture in (FIXTURE_CLIP_LOW, FIXTURE_CLIP_HIGH):
+        blob = _h18g_pack(fixture, tmp_path)
+        parse_anep(blob)
+        assert _sec4_pairs(blob) == [(8, 2), (6, 5), (7, 4)]
+        stream = _section(blob, 3)
+        words = struct.unpack("<%dI" % (len(stream) // 4), stream)
+        # The clip stream carries no 0x8002-class PE-write record; its one
+        # register write is the 0x8004-class record to 0x24900, an H18
+        # stream word with no proven H18G retarget. Pin its presence so a
+        # retarget change is a visible diff.
+        assert 0x80049240 in words, "clip stream lost the 0x24900 record"
+
+
+def test_h18g_input_is_tile_strided(tmp_path):
+    """The embedded input lies one fp16 per 64-byte sector (element k at
+    byte k*64), the H18G tile layout the manifest's allocationBytes counts."""
+    blob = _h18g_pack(FIXTURE_RELU, tmp_path)
+    _, ios = parse_anep(blob)
+    bid, dirn, size, doff, dsize = next(b for b in ios if b[1] == 0)
+    assert bid == 5 and size == 0x8000 and dsize == 0x8000
+    data = blob[doff:doff + dsize]
+    for k in range(512):
+        assert data[k * 64:k * 64 + 2] == H18G_RAMP[2 * k:2 * k + 2]
+
+
+def test_h18g_mul_pack_binds_ports_in_stream_order(tmp_path):
+    """The two-input mul stream loads through ports 6 and 7 and stores
+    through port 8: the H18G sec4 binding follows the stream's buffer
+    reference order, not a fixed input-at-6/output-at-7 layout."""
+    inp = tmp_path / "in2.fp16"
+    inp.write_bytes(H18G_RAMP + H18G_RAMP)
+    out = tmp_path / "pack.anep"
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(FIXTURE / "program-0.hwx"),
+         "--manifest", str(FIXTURE / "manifest.json"),
+         "--input", str(inp), "--h18g", "-o", str(out)],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    blob = out.read_bytes()
+    parse_anep(blob)
+    assert _sec4_pairs(blob) == [(6, 5), (7, 6), (8, 4)]
+
+
+def test_embedded_input_splits_on_logical_bytes(tmp_path):
+    """--input data splits on each buffer's logicalBytes, not the
+    16 KiB-floored allocationBytes: two 1024-byte tensors fill buffers 5
+    and 6 one each instead of both landing in buffer 5."""
+    inp = tmp_path / "in.fp16"
+    inp.write_bytes(b"\xaa" * 1024 + b"\xbb" * 1024)
+    out = tmp_path / "pack.anep"
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(FIXTURE / "program-0.hwx"),
+         "--manifest", str(FIXTURE / "manifest.json"),
+         "--input", str(inp), "-o", str(out)],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    blob = out.read_bytes()
+    _, ios = parse_anep(blob)
+    data = {bid: blob[doff:doff + dsize]
+            for bid, dirn, _, doff, dsize in ios if dirn == 0}
+    assert data[5] == b"\xaa" * 1024
+    assert data[6] == b"\xbb" * 1024
+
+
+def test_h18g_fixture_packs_rebuild_identically(tmp_path):
+    """The committed pack.anep files are the exact tool output."""
+    for name, fixture in (("h18-relu", FIXTURE_RELU),
+                          ("h18-clip-low", FIXTURE_CLIP_LOW),
+                          ("h18-clip-high", FIXTURE_CLIP_HIGH)):
+        blob = _h18g_pack(fixture, tmp_path)
+        assert blob == (fixture / "pack.anep").read_bytes(), name
+        import hashlib
+        assert hashlib.sha256(blob).hexdigest() == PACK_SHAS[name], name
+
+
+def test_h18g_pack_shas_are_stageable():
+    """Every ladder pack's sha256 is in the stage script's pin list."""
+    stage = (ROOT / "ane" / "h18" / "m6-ane-stage.sh").read_text()
+    for name, sha in PACK_SHAS.items():
+        assert sha in stage, name
 
 
 if __name__ == "__main__":

@@ -209,7 +209,8 @@ def match_buffers(refs, inputs, outputs, sections, subtype=H18_SUBTYPE):
                 raise ValueError("buffer reference %r at 0x%x is not 16 KiB "
                                  "aligned" % (ref_name, address))
         ios.append({"id": entry["index"], "dir": kind, "size": size,
-                    "addr": address, "name": ref_name})
+                    "addr": address, "name": ref_name,
+                    "logical": entry.get("logicalBytes") or size})
     return ios
 
 
@@ -309,14 +310,23 @@ def build(hwx, manifest, input_data=None, h18g=False):
     matvec = manifest.get("operation") == "matmul"
     if h18g:
         # The slot numbers are the task stream's own io ports, an emitter
-        # property: the H18 elementwise stream loads through port 6 and
-        # stores through port 7 (proven on relu-c512, m6 boot 23a8dae9 -
-        # fixture slots 4/5 left the call a zero-io no-op). Extra inputs
-        # take the following ports; kern binds at port 8, the binding the
-        # proven H18G matvec uses.
-        pairs = [(6, ins[0]["id"]), (7, outs[0]["id"])]
-        pairs += [(8 + i, e["id"]) for i, e in enumerate(ins[1:])]
+        # property: the H18 elementwise stream numbers its buffer
+        # references from port 6 in stream order - relu loads on 6 and
+        # stores on 7 (proven on relu-c512, m6 boot 23a8dae9 - fixture
+        # slots 4/5 left the call a zero-io no-op), the two-input mul
+        # stream loads on 6 and 7 and stores on 8. Kern binds at port 8,
+        # the binding the proven H18G matvec uses.
+        pairs = [(6 + i, e["id"]) for i, e in enumerate(ios)]
         if kern is not None:
+            if any(slot == 8 for slot, _ in pairs):
+                # The proven kern binding occupies port 8; where the
+                # stream puts its third io record when a kern exists is
+                # unproven. Refuse rather than emit a colliding binding.
+                raise ValueError(
+                    "the task stream's io ports collide with the kern "
+                    "binding at port 8 (%d buffers); this layout needs a "
+                    "proven port map before it can be packed"
+                    % len(ios))
             pairs.insert(0, (8, 2))
     elif subtype == H17_SUBTYPE and matvec:
         # The H17 matvec task stream shares the h14-family encoder's io
@@ -359,13 +369,17 @@ def build(hwx, manifest, input_data=None, h18g=False):
         for entry in sorted(ios, key=lambda e: e["dir"]):
             if entry["dir"] != 0:
                 continue
+            remaining = len(input_data) - cursor
             if h18g:
                 # H18G io is tile-strided: one fp16 element per 64-byte
                 # sector, element k at byte k*64 (observed on a working
                 # pack: a dense vector feeds a few tile lines only). The
                 # manifest's allocationBytes already counts the stride.
-                take = min(entry["size"] // 64,
-                           max(0, len(input_data) - cursor) // 2)
+                take = entry["size"] // 64
+                if remaining < take * 2:
+                    raise ValueError(
+                        "input data is %d bytes short for buffer %d"
+                        % (take * 2 - remaining, entry["id"]))
                 body = bytearray(take * 64)
                 for k in range(take):
                     body[k * 64:k * 64 + 2] = \
@@ -373,7 +387,14 @@ def build(hwx, manifest, input_data=None, h18g=False):
                 embedded[entry["id"]] = bytes(body)
                 cursor += take * 2
             else:
-                take = min(entry["size"], max(0, len(input_data) - cursor))
+                # allocationBytes is 16 KiB-floored; only the logical
+                # tensor bytes belong in the buffer's data region, or the
+                # next input's bytes would land in this buffer.
+                take = entry["logical"]
+                if remaining < take:
+                    raise ValueError(
+                        "input data is %d bytes short for buffer %d"
+                        % (take - remaining, entry["id"]))
                 embedded[entry["id"]] = input_data[cursor:cursor + take]
                 cursor += take
         if cursor < len(input_data):
