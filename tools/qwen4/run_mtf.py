@@ -97,6 +97,9 @@ for name, N, tpath, shape in specs:
     ref = ref_w @ xin_ref
 
     d = float(np.abs(y - ref).max())
+    total_dev += dev
+    maxdiff = max(maxdiff, d)
+    results[name] = {"programs": nprog, "maxdiff": d, "device_ms": round(dev, 3)}
     print(f"{name}: programs {nprog} maxdiff {d:.6f} device {dev:.2f} ms")
     w0 = ref_w[:, 0]
     for k in range(-4, 9):
@@ -105,7 +108,6 @@ for name, N, tpath, shape in specs:
         got[lo - k:hi - k] = w0[lo:hi]
         dd = float(np.abs(y - got).max())
         print(f"  vs w0 shifted {k}: maxdiff {dd:.5f}")
-    pass  # continue through all components
 print(f"MTP HEAD TOTAL: {total_dev:.2f} ms, max component diff {maxdiff:.6f}")
 json.dump(results, open(BASE + "/mtf_results.json", "w"), indent=2)
 print("MTF-DONE")

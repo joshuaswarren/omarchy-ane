@@ -40,7 +40,10 @@ def gpu_arm(tag):
     return dt
 
 def ane_arm(tag):
-    r = subprocess.run(["python3", BASE + "/ane_loop.py", "20"], capture_output=True, text=True, timeout=300)
+    r = subprocess.run(["python3", BASE + "/ane_loop.py", "20"], capture_output=True,
+                       text=True, timeout=300, cwd=BASE)
+    if r.returncode:
+        raise RuntimeError(f"{tag} ane_loop rc={r.returncode}: {(r.stderr or '')[-200:]}")
     lines = re.findall(r"pass (\d+): wall ([0-9.]+) ms device ([0-9.]+) ms", r.stdout)
     walls = [float(w) for _, w, _d in lines]
     devs = [float(d) for _, _w, d in lines]

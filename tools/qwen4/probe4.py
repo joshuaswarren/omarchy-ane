@@ -37,6 +37,6 @@ g16 = gate[:, :16].astype(np.float16)
 raw = g16.tobytes()
 bf = np.frombuffer(raw, dtype=np.uint16)
 u32 = np.zeros(len(bf)//2, dtype=np.uint32)
-u32[:] = bf[1::2].astype(np.uint32) << 16 | bf[0::2].astype(np.uint32) & 0xFFFF0000 >> 16
+u32[:] = bf[1::2].astype(np.uint32) << 16 | (bf[0::2].astype(np.uint32) & 0xFFFF0000) >> 16
 weird = u32.view(np.float32)
 print("bf16-pair-misread absmax:", np.abs(weird[:16]).max().round(2))

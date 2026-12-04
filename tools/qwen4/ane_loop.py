@@ -10,9 +10,9 @@ BASE = "/home/joshuawarren/qwen4-ane"
 x = np.load(BASE + "/x.npy").astype(np.float16)
 # the shared-expert MLP as 12 programs: gc0-3, uc0-3 (chunk inputs) and the
 # down projection's 4 programs (act-shaped input; values irrelevant for timing)
-CHAIN = [(f"w7d_gc{c}/out/program-0.anec", x[c*512:(c+1)*512]) for c in range(4)]
-CHAIN += [(f"w7d_uc{c}/out/program-0.anec", x[c*512:(c+1)*512]) for c in range(4)]
-CHAIN += [(f"w7d_down/out/program-{i}.anec", x[0:512]) for i in range(4)]
+CHAIN = [(f"{BASE}/w7d_gc{c}/out/program-0.anec", x[c*512:(c+1)*512]) for c in range(4)]
+CHAIN += [(f"{BASE}/w7d_uc{c}/out/program-0.anec", x[c*512:(c+1)*512]) for c in range(4)]
+CHAIN += [(f"{BASE}/w7d_down/out/program-{i}.anec", x[0:512]) for i in range(4)]
 ROUNDS = int(sys.argv[1]) if len(sys.argv) > 1 else 30
 for pkg, _xs in CHAIN:
     os.makedirs(pkg.rsplit("/", 2)[0] + "/run", exist_ok=True)
