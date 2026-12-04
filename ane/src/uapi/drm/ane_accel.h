@@ -63,6 +63,22 @@ struct ane_v3_get_caps {
 #define DRM_ANE_EXEC		0x6
 #define DRM_ANE_PROG_LOOKUP	0x7
 
+/*
+ * DRM_ANE_PROG_RELEASE: this file drops its own reference on a program it
+ * loaded or looked up. A program whose last reference this was is unloaded
+ * from the firmware unless the module param unload_on_close is 0. The
+ * "a program cannot be unloaded under a client" invariant is intact: the
+ * only unload paths are this owner-voluntary drop and file close.
+ * held_out = 1 when the program ended HELD (the firmware refused the
+ * unload; the id stays unusable for PROC_CREATE/EXEC by this file).
+ */
+#define DRM_ANE_PROG_RELEASE	0x9
+struct drm_ane_prog_release {
+	__u32 prog_id;
+	__u32 pad;
+	__u32 held_out;
+};
+
 struct drm_ane_bo_init {
 	__u32 handle;
 	__u32 pad;
@@ -174,6 +190,9 @@ struct drm_ane_prog_lookup {
 #define DRM_IOCTL_ANE_PROG_LOOKUP \
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_PROG_LOOKUP, \
 		 struct drm_ane_prog_lookup)
+#define DRM_IOCTL_ANE_PROG_RELEASE \
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_PROG_RELEASE, \
+		 struct drm_ane_prog_release)
 
 /*
  * ABI version 3 (aurora-silicon/linux include/uapi/drm/ane_accel.h):

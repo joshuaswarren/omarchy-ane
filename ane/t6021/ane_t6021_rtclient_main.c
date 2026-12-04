@@ -2370,6 +2370,37 @@ static int ane_t6021_prog_lookup_ioctl(struct drm_device *drm, void *data,
 	return 0;
 }
 
+/* DRM_ANE_PROG_RELEASE: the file drops its own reference on a program it
+ * loaded or looked up. The unload paths stay the owner-voluntary ones (this
+ * drop when it is the last reference, and file close); a program is never
+ * unloaded under a client that still holds a reference. The quarantine and
+ * lock discipline match the lookup path: the unload runs inside the fw lock
+ * that serializes it against a quarantining command. */
+static int ane_t6021_prog_release_ioctl(struct drm_device *drm, void *data,
+					struct drm_file *file)
+{
+	struct drm_ane_prog_release *args = data;
+	struct ane_rtclient *ane = to_ane_t6021_drm(drm)->ane;
+	struct ane_t6021_fd *fd = file->driver_priv;
+	int ret;
+
+	if (!ane || !fd || args->pad)
+		return -EINVAL;
+	mutex_lock(&ane_t6021_fw_lock);
+	if (atomic_read(&ane_t6021_quarantined)) {
+		mutex_unlock(&ane_t6021_fw_lock);
+		return -ENODEV;
+	}
+	ret = ane_t6021_progtab_release_ref(&ane_t6021_progtab, &fd->progs,
+					    args->prog_id, unload_on_close,
+					    &ane_t6021_progtab_ops, ane);
+	mutex_unlock(&ane_t6021_fw_lock);
+	if (ret < 0)
+		return ret;
+	args->held_out = (unsigned int)ret;	/* 1 when the program ended HELD */
+	return 0;
+}
+
 static int ane_t6021_proc_create_ioctl(struct drm_device *drm, void *data,
 				       struct drm_file *file)
 {
@@ -2410,6 +2441,7 @@ static const struct drm_ioctl_desc ane_t6021_ioctls[] = {
 	DRM_IOCTL_DEF_DRV(ANE_PROC_CREATE, ane_t6021_proc_create_ioctl, 0),
 	DRM_IOCTL_DEF_DRV(ANE_EXEC, ane_t6021_exec_ioctl, 0),
 	DRM_IOCTL_DEF_DRV(ANE_PROG_LOOKUP, ane_t6021_prog_lookup_ioctl, 0),
+	DRM_IOCTL_DEF_DRV(ANE_PROG_RELEASE, ane_t6021_prog_release_ioctl, 0),
 };
 
 /* Driver fops: the accel-core entry points plus our BO mmap (the core
