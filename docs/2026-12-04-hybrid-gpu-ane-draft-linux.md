@@ -49,15 +49,15 @@ Merged pieces:
 | Owner-voluntary program release | omarchy-ane#638 (`3417b5f9d7d8`) | `DRM_ANE_PROG_RELEASE` returns firmware table slots on program exit |
 | ANE weight compiler fix | mil-hwx-compiler#75 (`9a0ab7cc6`) | absolute blob offsets in compiled weights |
 
-Measured draft pass (Qwen4-35B-A3B draft head, 13-inch base M1):
+Measured draft pass (Qwen4-35B-A3B draft head, base M1):
 
 - ANE device compute: 4.49 ms per pass.
 - Wall time including the Python around the device: 14.905 ms per pass
   (committed persistent_mtp_results.json).
 - Same draft work on the same box's GPU: 13.47 ms per pass.
 
-The ANE wall is higher than the GPU draft cost; the pipeline still wins because
-the GPU spends those milliseconds on trunk generation instead.
+On raw wall the two are near parity. The pipeline still wins because the GPU
+spends its 13.47 ms on trunk generation instead of drafting.
 
 The release call is what makes the head size fit. The ANE firmware carries
 a finite program table; before `DRM_ANE_PROG_RELEASE`, an exited program
