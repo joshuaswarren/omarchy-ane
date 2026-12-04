@@ -105,6 +105,7 @@ def define_table(text):
     for mm in re.finditer(r"#define\s+([A-Z0-9_]+)\s+([^\n]+)$", text, re.M):
         name = mm.group(1)
         expr = re.sub(r"/\*.*?\*/", "", mm.group(2))
+        expr = re.sub(r"/\*.*$", "", expr)
         expr = re.sub(r"//.*", "", expr).strip()
         if not expr or "(" in name:
             continue
@@ -250,7 +251,80 @@ ok &= check("h18 po cand stride",
 mm = re.search(r"#define\s+POFFICE_BASE\s+(0x[0-9a-f]+)", src)
 ok &= check("h18 po cand base", mm is not None and int(mm.group(1), 16) == 0x316000000)
 
-# 5. image built
+# 5. the T8110 DART register model vs drivers/iommu/apple-dart.c
+#    (apple_dart_hw_t8110) and io-pgtable-dart.c (APPLE_DART2), values
+#    transcribed from the kernel: aurora-linux HEAD 2026-12-04.
+#    DART_LOCK_DAPF is intentionally absent — the kernel models only
+#    PROTECT bit0; the aperture lock bit is ADT-evidence sourced.
+for rn, want in [
+    ("DART_PARAMS3", 0x08), ("DART_PARAMS4", 0x0C),
+    ("DART_TLB_CMD", 0x80), ("DART_TLB_CMD_BUSY", 1 << 31),
+    ("DART_TLB_CMD_OP_ALL", 0), ("DART_TLB_CMD_OP_SID", 1),
+    ("DART_TLB_CMD_V2", 1 << 15), ("DART_TLB_TIMEOUT_MS", 2000 // 1000),
+    ("DART_ERROR", 0x100), ("DART_ERROR_FLAG", 1 << 31),
+    ("DART_ERROR_MASK", 0x104),
+    ("DART_ERROR_ADDR_LO", 0x170), ("DART_ERROR_ADDR_HI", 0x174),
+    ("DART_PROTECT", 0x200), ("DART_UNPROTECT", 0x204),
+    ("DART_PROTECT_LOCK", 0x208), ("DART_LOCK_TTBR_TCR", 1),
+    ("DART_ENABLE_STREAMS", 0xC00),
+    ("DART_TCR", 0x1000), ("DART_TCR_TRANSLATE", 1),
+    ("DART_TCR_FOUR_LEVEL", 1 << 3),
+    ("DART_TTBR", 0x1400), ("DART_TTBR_VALID", 1),
+    ("DART_PGSZ", 0x4000), ("DART_PTES", 2048),
+    ("DART_PTE_VALID", 1),
+    ("DART_PTE_SUBPAGE_END", 0xFFF << 40),
+]:
+    got = regv.get(rn)
+    ok &= check(f"t8110 {rn}", got is not None and got == want,
+                f"{got!r} vs {want:#x}")
+
+# functional macros vs the kernel's field layout (GENMASK/paddr_to_iopte)
+def macro_body(name):
+    mm = re.search(rf"#define\s+{name}\(\w+\)\s*(\([^\n]+|\w[^\n]*)", regs)
+    if not mm:
+        return None
+    b = re.sub(r"/\*.*?\*/", "", mm.group(1))
+    b = re.sub(r"/\*.*$", "", b).strip()
+    return b
+
+def eval_macro(name, argname, argval):
+    b = macro_body(name)
+    if b is None:
+        return None
+    env = {**h18v, **regv, argname: argval}
+    e = re.sub(r"(0x[0-9a-fA-F]+|\d+)[uUlL]*\b", r"\1", b)
+    e = re.sub(rf"\b{argname}\b", str(argval), e)
+    for _ in range(6):
+        e2 = re.sub(r"\b[A-Z][A-Z0-9_]+\b",
+                    lambda mo: str(env[mo.group(0)]) if mo.group(0) in env
+                    else mo.group(0), e)
+        if e2 == e:
+            break
+        e = e2
+    if not re.fullmatch(r"[0-9a-fA-FxX()<>|&+~*\- \t]+", e):
+        return None
+    return eval(e, {"__builtins__": {}}, {})
+
+test_pa = 0x100014E8000
+for name, argname, argval, want in [
+    # GENMASK(21,16) va width, GENMASK(29,24) pa width, GENMASK(8,0) sids
+    ("DART_PARAMS3_VA", "v", 0x00250000, 0x25),
+    ("DART_PARAMS3_PA", "v", 0x24000000, 0x24),
+    ("DART_PARAMS4_SIDS", "v", 0x123401FF, 0x1FF),
+    # ttbr: kernel writes (pa >> 14) << 2
+    ("DART_TTBR_ADDR", "pa", test_pa, (test_pa >> 14) << 2),
+    # pte paddr: kernel (pa >> 4) & GENMASK_ULL(37,10)
+    ("DART_PTE_PADDR", "pa", test_pa, (test_pa >> 4) & 0x3FFFFFFC00),
+    # level shift: bits_per_level 11 (16 KiB granule, 8-byte ptes)
+    ("DART_LEVEL_SHIFT", "lvl", 0, 3),
+    ("DART_LEVEL_SHIFT", "lvl", 1, 14),
+    ("DART_LEVEL_SHIFT", "lvl", 2, 25),
+]:
+    got = eval_macro(name, argname, argval)
+    ok &= check(f"t8110 macro {name}({argval:#x})",
+                got is not None and got == want, f"{got!r} vs {want:#x}")
+
+# 6. image built
 elf = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path("ane-t8152-payload.elf")
 ok &= check("elf exists", elf.exists() and elf.stat().st_size > 0)
 
