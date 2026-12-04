@@ -142,6 +142,16 @@ test_ane_session_state: test_ane_session_state.c ane-session.c ane-run.c ane_cpu
 		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_ane_session_state.c $(LIBANE_SRC) -lm
 
+# ane-session LOADIDX (M1-family index path): the real session over the
+# fake DRM node; one (anec, ins, outs) key of device work, dedup on a
+# second LOADIDX, position refusal, and the CALL wire's exact byte count.
+test_ane_session_idx: test_ane_session_idx.c ane-session.c ane-run.c ane_cpu_floor.h \
+	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
+	../ane/src/uapi/drm/ane_accel.h
+	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm -I/usr/include/libdrm \
+		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
+		-o $@ test_ane_session_idx.c $(LIBANE_SRC) -lm
+
 # ane-bo-probe net check: parked vs leaked, over a fake sysfs.
 test_ane_bo_probe: test_ane_bo_probe.c ane-bo-probe.c \
 	../ane/src/uapi/drm/ane_accel.h
@@ -179,7 +189,7 @@ test_ane_session_cache_lsan: test_ane_session_cache.c ane-session.c ane-run.c an
 		-o $@ test_ane_session_cache.c $(LIBANE_SRC) -lm
 
 check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_t6021_progtab test_t6021_mring test_t6021_legtab \
-	test_ane_session_cache test_ane_session_state test_ane_bo_probe test_t6021_prog_lookup test_check_band test_ane_timing test_ane_latency \
+	test_ane_session_cache test_ane_session_state test_ane_session_idx test_ane_bo_probe test_t6021_prog_lookup test_check_band test_ane_timing test_ane_latency \
 	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident
 	sh test_ane_run_tile_shift.sh ./ane-run
 	./test_libane_t6050
@@ -194,6 +204,7 @@ check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_t6050 tes
 	./test_t6021_pool
 	./test_ane_session_cache
 	./test_ane_session_state
+	./test_ane_session_idx
 	$(PYTHON) test_ane_session_lock.py
 	./test_ane_bo_probe
 	./test_t6021_prog_lookup
@@ -265,7 +276,7 @@ else
 endif
 
 clean:
-	rm -f ane-run ane-session ane-selfcheck test_libane_ioctl test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_ane_session_cache test_ane_session_cache_lsan test_ane_session_state test_ane_bo_probe test_t6021_prog_lookup test_t6021_prog_lookup_a64 test_sha256_a64.log test_check_band test_ane_timing test_cpu_floor test_cpu_floor_serve
+	rm -f ane-run ane-session ane-selfcheck test_libane_ioctl test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_ane_session_cache test_ane_session_cache_lsan test_ane_session_state test_ane_session_idx test_ane_bo_probe test_t6021_prog_lookup test_t6021_prog_lookup_a64 test_sha256_a64.log test_check_band test_ane_timing test_cpu_floor test_cpu_floor_serve
 	rm -f test_libane_h18_resident
 
 # Install the ANE smoke userspace: the program the qualification kit calls by
