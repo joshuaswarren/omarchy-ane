@@ -14,8 +14,9 @@ import time
 
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "qwen4", "binding"))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "qwen4", "binding", "ane"))
+# binding_patched.py lives flat in tools/qwen4 (post-635); the ane shim
+# is vendored in this directory.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "qwen4"))
 from binding_patched import SparseChannelModel
 
 BASE = os.environ.get("MTP_BASE", os.path.dirname(os.path.abspath(__file__)))
