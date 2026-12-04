@@ -318,6 +318,15 @@ def build(hwx, manifest, input_data=None, h18g=False):
         # the binding the proven H18G matvec uses.
         pairs = [(6 + i, e["id"]) for i, e in enumerate(ios)]
         if kern is not None:
+            if any(slot == 8 for slot, _ in pairs):
+                # The proven kern binding occupies port 8; where the
+                # stream puts its third io record when a kern exists is
+                # unproven. Refuse rather than emit a colliding binding.
+                raise ValueError(
+                    "the task stream's io ports collide with the kern "
+                    "binding at port 8 (%d buffers); this layout needs a "
+                    "proven port map before it can be packed"
+                    % len(ios))
             pairs.insert(0, (8, 2))
     elif subtype == H17_SUBTYPE and matvec:
         # The H17 matvec task stream shares the h14-family encoder's io
@@ -360,13 +369,17 @@ def build(hwx, manifest, input_data=None, h18g=False):
         for entry in sorted(ios, key=lambda e: e["dir"]):
             if entry["dir"] != 0:
                 continue
+            remaining = len(input_data) - cursor
             if h18g:
                 # H18G io is tile-strided: one fp16 element per 64-byte
                 # sector, element k at byte k*64 (observed on a working
                 # pack: a dense vector feeds a few tile lines only). The
                 # manifest's allocationBytes already counts the stride.
-                take = min(entry["size"] // 64,
-                           max(0, len(input_data) - cursor) // 2)
+                take = entry["size"] // 64
+                if remaining < take * 2:
+                    raise ValueError(
+                        "input data is %d bytes short for buffer %d"
+                        % (take * 2 - remaining, entry["id"]))
                 body = bytearray(take * 64)
                 for k in range(take):
                     body[k * 64:k * 64 + 2] = \
@@ -377,8 +390,11 @@ def build(hwx, manifest, input_data=None, h18g=False):
                 # allocationBytes is 16 KiB-floored; only the logical
                 # tensor bytes belong in the buffer's data region, or the
                 # next input's bytes would land in this buffer.
-                take = min(entry["logical"],
-                           max(0, len(input_data) - cursor))
+                take = entry["logical"]
+                if remaining < take:
+                    raise ValueError(
+                        "input data is %d bytes short for buffer %d"
+                        % (take - remaining, entry["id"]))
                 embedded[entry["id"]] = input_data[cursor:cursor + take]
                 cursor += take
         if cursor < len(input_data):
