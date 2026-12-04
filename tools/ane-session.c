@@ -14,6 +14,21 @@
  *   LOAD <name> <anec> <ports.json>
  *                                 -> OK LOAD <name> <n_in> <n_out>
  *                                  | ERR LOAD <name> <reason>   (guard or device)
+ *   LOADIDX <name> <anec> <ins> <outs>
+ *                                 -> OK LOADIDX <name> <n_in> <n_out>
+ *                                  | ERR LOADIDX <name> <reason>
+ *       M1-family index path (__ane_init): ins/outs are comma-separated
+ *       positions, the same positions ane-run's `--in I=FILE` /
+ *       `--out I=FILE` take in index mode -- the N-th runtime input or
+ *       output of the program (bind positions on ABI-1 nodes, m2 io
+ *       positions on ABI-2; both are what __ane_send/__ane_read take).
+ *       h13-source-qualified packs expose their runtime input at
+ *       position 0, output at 0. The CALL payload is the inputs in
+ *       <ins> order, each
+ *       __ane_src_size bytes; the reply carries the outputs in <outs>
+ *       order, each __ane_dst_size bytes. The bo-cap projection guard
+ *       does not apply to LOADIDX (no host-side section build on this
+ *       path); the max-progs guard still does.
  *   FREE <name>                   -> OK FREE <name> | ERR FREE <name> <reason>
  *   CALL <name> + <in_total> raw bytes
  *                                 -> OK CALL <name> <exec_us> + <out_total> raw bytes
@@ -103,6 +118,7 @@ struct session_key {
 	uint32_t n_in;
 	uint32_t n_out;
 	uint64_t demand;	/* page-aligned BO bytes this program holds */
+	int idx_mode;		/* 1: __ane_init path; buffer_id = bind position */
 };
 
 struct session {
@@ -439,6 +455,205 @@ static int cmd_load(struct session *s, const char *name, const char *anec,
 	return 0;
 }
 
+static int parse_u64(const char *s, uint64_t *out);
+
+/* Parse "<i>,<i>,..." into an index list; -1 on a bad field or a count
+ * over ANE_M2_MAX_BINDS. The list may be empty ("-"). */
+static int parse_idx_csv(char *csv, uint32_t *out, uint32_t *count)
+{
+	uint32_t n = 0;
+
+	*count = 0;
+	if (!csv || !*csv || !strcmp(csv, "-")) {
+		return 0;
+	}
+	while (1) {
+		char *comma = strchr(csv, ',');
+		uint64_t v;
+
+		if (comma) {
+			*comma = 0;
+		}
+		if (parse_u64(csv, &v) || v > UINT32_MAX || n >= ANE_M2_MAX_BINDS) {
+			return -1;
+		}
+		out[n++] = (uint32_t)v;
+		if (!comma) {
+			break;
+		}
+		csv = comma + 1;
+	}
+	*count = n;
+	return 0;
+}
+
+/* M1-family index path: bind the anec through __ane_init and synthesize
+ * the port table -- ins/outs are bind positions, each port's buffer_id
+ * carries that position so CALL can pick the device channel. No
+ * host-side BO projection on this path (the section build is the m2
+ * builder's); the max-progs guard still bounds the live set. */
+static int cmd_loadidx(struct session *s, const char *name,
+		       const char *anec, char *ins_csv, char *outs_csv)
+{
+	struct session_prog *p = NULL;
+	struct session_key *k;
+	struct port_read pr;
+	struct ane_nn *nn;
+	uint64_t ha = 0;
+	uint32_t ins[ANE_M2_MAX_BINDS], outs[ANE_M2_MAX_BINDS];
+	uint32_t n_in = 0, n_out = 0, i;
+	char keybuf[2048]; /* "idx:" + 16 hex + ':' + 64 csv u32 + ':' + 64 csv u32 */
+
+
+	if (session_prog_find(s, name)) {
+		replyf("ERR LOADIDX %s already-loaded\n", name);
+		s->failed = 1;
+		return -1;
+	}
+	if (parse_idx_csv(ins_csv, ins, &n_in) ||
+	    parse_idx_csv(outs_csv, outs, &n_out) || !n_in || !n_out) {
+		replyf("ERR LOADIDX %s bad-index-list\n", name);
+		s->failed = 1;
+		return -1;
+	}
+	if (s->nprogs >= s->max_progs) {
+		replyf("ERR LOADIDX %s max-progs %u reached (driver program "
+		       "table bound; refusing before the device)\n",
+		       name, (unsigned)s->max_progs);
+		s->failed = 1;
+		return -1;
+	}
+	if (fnv_file(anec, &ha)) {
+		replyf("ERR LOADIDX %s unreadable\n", name);
+		s->failed = 1;
+		return -1;
+	}
+	/* Canonical key from the parsed arrays -- the csv strings are
+	 * comma-zeroed by parse_idx_csv, and "5,6" must not collide
+	 * with "5". */
+	{
+		char *kp = keybuf;
+		int kl = snprintf(kp, sizeof(keybuf), "idx:%llx:",
+				  (unsigned long long)ha);
+
+		kp += kl;
+		for (i = 0; i < n_in; i++) {
+			kl = snprintf(kp, sizeof(keybuf) - (kp - keybuf),
+				      "%s%u", i ? "," : "", (unsigned)ins[i]);
+			kp += kl;
+		}
+		*kp++ = ':';
+		for (i = 0; i < n_out; i++) {
+			kl = snprintf(kp, sizeof(keybuf) - (kp - keybuf),
+				      "%s%u", i ? "," : "", (unsigned)outs[i]);
+			kp += kl;
+		}
+	}
+	k = session_key_find(s, keybuf);
+	if (k) {
+		memset(&pr, 0, sizeof(pr));
+	} else {
+		if (s->nkeys >= s->max_progs) {
+			replyf("ERR LOADIDX %s key-cache-full\n", name);
+			s->failed = 1;
+			return -1;
+		}
+		memset(&pr, 0, sizeof(pr));
+		nn = __ane_init(anec, s->dev);
+		if (!nn) {
+			replyf("ERR LOADIDX %s device-open-failed\n", name);
+			s->failed = 1;
+			return -1;
+		}
+		/* Synthesize the port table in wire order (inputs then
+		 * outputs); buffer_id holds the bind position. */
+		for (i = 0; i < n_in; i++) {
+			struct ane_m2_port_spec ps;
+			char pname[16];
+			uint64_t sz = __ane_src_size(nn, ins[i]);
+
+			if (!sz) {
+				replyf("ERR LOADIDX %s no-input-channel "
+				       "%u\n", name, (unsigned)ins[i]);
+				ane_free(nn);
+				free_port_read(&pr);
+				s->failed = 1;
+				return -1;
+			}
+			snprintf(pname, sizeof(pname), "i%u", (unsigned)ins[i]);
+			memset(&ps, 0, sizeof(ps));
+			ps.name = strdup(pname);
+			ps.dir = 0;
+			ps.buffer_id = ins[i];
+			ps.bar_slot = ins[i];
+			ps.tile_bytes = sz;
+			if (!ps.name || port_read_push(&pr, &ps)) {
+				replyf("ERR LOADIDX %s no-mem\n", name);
+				ane_free(nn);
+				free_port_read(&pr);
+				s->failed = 1;
+				return -1;
+			}
+		}
+		for (i = 0; i < n_out; i++) {
+			struct ane_m2_port_spec ps;
+			char pname[16];
+			uint64_t sz = __ane_dst_size(nn, outs[i]);
+
+			if (!sz) {
+				replyf("ERR LOADIDX %s no-output-channel "
+				       "%u\n", name, (unsigned)outs[i]);
+				ane_free(nn);
+				free_port_read(&pr);
+				s->failed = 1;
+				return -1;
+			}
+			snprintf(pname, sizeof(pname), "o%u", (unsigned)outs[i]);
+			memset(&ps, 0, sizeof(ps));
+			ps.name = strdup(pname);
+			ps.dir = 1;
+			ps.buffer_id = outs[i];
+			ps.bar_slot = outs[i];
+			ps.tile_bytes = sz;
+			if (!ps.name || port_read_push(&pr, &ps)) {
+				replyf("ERR LOADIDX %s no-mem\n", name);
+				ane_free(nn);
+				free_port_read(&pr);
+				s->failed = 1;
+				return -1;
+			}
+		}
+		k = &s->keys[s->nkeys++];
+		k->key = strdup(keybuf);
+		k->nn = nn;
+		k->pr = pr;
+		k->demand = 0;
+		k->idx_mode = 1;
+		k->n_in = n_in;
+		k->n_out = n_out;
+	}
+	for (i = 0; i < ANE_SESSION_MAX_PROGS; i++) {
+		if (!s->progs[i].name) {
+			p = &s->progs[i];
+			break;
+		}
+	}
+	p->name = strdup(name);
+	p->key = k;
+	p->in_total = 0;
+	p->out_total = 0;
+	for (i = 0; i < k->pr.count; i++) {
+		if (k->pr.ports[i].dir == 0)
+			p->in_total += k->pr.ports[i].tile_bytes;
+		else if (k->pr.ports[i].dir == 1)
+			p->out_total += k->pr.ports[i].tile_bytes;
+	}
+	s->nprogs++;
+	replyf("OK LOADIDX %s %u %u\n", name, (unsigned)k->n_in,
+	       (unsigned)k->n_out);
+	return 0;
+}
+
 /* Index into key->pr.ports of the idx-th port of a direction, or -1. */
 static int port_at(const struct port_read *pr, uint32_t dir, uint32_t idx)
 {
@@ -673,11 +888,20 @@ static int cmd_call(struct session *s, const char *name)
 		}
 		rs = state_by_in(p, port_dir_index(&k->pr, k2, 0));
 		if (rs) {
-			ane_m2_send(k->nn, rs->buf, rs->in_idx);
+			if (k->idx_mode) {
+				__ane_send(k->nn, rs->buf,
+					   k->pr.ports[k2].buffer_id);
+			} else {
+				ane_m2_send(k->nn, rs->buf, rs->in_idx);
+			}
 			continue;
 		}
-		ane_m2_send(k->nn, buf + off,
-			    port_dir_index(&k->pr, k2, 0));
+		if (k->idx_mode) {
+			__ane_send(k->nn, buf + off, k->pr.ports[k2].buffer_id);
+		} else {
+			ane_m2_send(k->nn, buf + off,
+				    port_dir_index(&k->pr, k2, 0));
+		}
 		off += k->pr.ports[k2].tile_bytes;
 	}
 	free(buf);
@@ -702,7 +926,7 @@ static int cmd_call(struct session *s, const char *name)
 		return -1;
 	}
 	clock_gettime(CLOCK_MONOTONIC, &t0);
-	if (ane_m2_exec(k->nn) < 0) {
+	if ((k->idx_mode ? ane_exec(k->nn) : ane_m2_exec(k->nn)) < 0) {
 		free(buf);
 		free(scratch);
 		replyf("ERR CALL %s exec-failed\n", name);
@@ -721,8 +945,12 @@ static int cmd_call(struct session *s, const char *name)
 		if (state_by_out(p, port_dir_index(&k->pr, k2, 1))) {
 			continue;	/* carried after the reply, below */
 		}
-		ane_m2_read(k->nn, buf + off,
-			    port_dir_index(&k->pr, k2, 1));
+		if (k->idx_mode) {
+			__ane_read(k->nn, buf + off, k->pr.ports[k2].buffer_id);
+		} else {
+			ane_m2_read(k->nn, buf + off,
+				    port_dir_index(&k->pr, k2, 1));
+		}
 		off += k->pr.ports[k2].tile_bytes;
 	}
 	if (out_wire && fwrite(buf, 1, (size_t)out_wire, stdout) !=
@@ -750,7 +978,11 @@ static int cmd_call(struct session *s, const char *name)
 		if (!rs) {
 			continue;
 		}
-		ane_m2_read(k->nn, scratch, rs->out_idx);
+		if (k->idx_mode) {
+			__ane_read(k->nn, scratch, k->pr.ports[k2].buffer_id);
+		} else {
+			ane_m2_read(k->nn, scratch, rs->out_idx);
+		}
 		memset(rs->buf, 0, (size_t)rs->tile_bytes);
 		for (r = 0; r < rs->nruns; r++) {
 			memcpy(rs->buf + rs->offs[r], scratch + rs->offs[r],
@@ -920,6 +1152,19 @@ int main(int argc, char **argv)
 			*p2++ = 0;
 			*p3++ = 0;
 			cmd_load(&s, p1, p2, p3);
+		} else if (!strcmp(cmd, "LOADIDX")) {
+			char *p2, *p3, *p4;
+
+			if (!p1 || !(p2 = strchr(p1, ' ')) ||
+			    !(p3 = strchr(p2 + 1, ' ')) ||
+			    !(p4 = strchr(p3 + 1, ' '))) {
+				fprintf(stderr, "ane-session: bad LOADIDX\n");
+				return 2;
+			}
+			*p2++ = 0;
+			*p3++ = 0;
+			*p4++ = 0;
+			cmd_loadidx(&s, p1, p2, p3, p4);
 		} else if (!strcmp(cmd, "FREE")) {
 			struct session_prog *p;
 

@@ -139,6 +139,8 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 		((struct drm_ane_prog_lookup *)arg)->found_out = 0;
 		((struct drm_ane_prog_lookup *)arg)->prog_id_out = 0;
 		return 0;
+	case DRM_IOCTL_ANE_PROG_RELEASE:
+		return 0;
 	}
 	return refuse("unknown ioctl");
 }
