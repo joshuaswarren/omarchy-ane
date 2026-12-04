@@ -12,9 +12,11 @@ program, run it on the device under Linux, and compare every output element
 against a reference computed off-device.
 
 - Fused add-matvec probe on the M5 Max: 128/128 output elements exact
-  (zero differing bits), - Real-layer probe: the layer-0 k_proj of Qwen3-4B-Instruct-2507-4bit
-  (2560 -> 1024, fp16 weights), compiled by the ANE compiler and executed
-  on the device. Max absolute error 1.08e-3 against an fp32 CPU reference
+  (zero differing bits). Receipt: the 2026-11-13 cam1b session ledger
+  entry (NOW.md line 25), restated in the workspace m5-features table.
+- Real-layer probe: the layer-0 k_proj of Qwen3-4B-Instruct-2507-4bit
+  (2560 -> 1024, fp16 weights), compiled by the Apple compiler for H17
+  on macOS and executed on the device under Linux. Max absolute error 1.08e-3 against an fp32 CPU reference
   whose own maximum was 2.13; relative L2 4.2e-4; cosine 0.9999998; zero
   NaN; top-16 index overlap 16/16.
 
@@ -51,7 +53,8 @@ Merged pieces:
 
 Measured draft pass (Qwen4-35B-A3B draft head, base M1):
 
-- ANE device compute: 4.49 ms per pass.
+- ANE device compute: 4.49 ms per pass, about 3x faster than the
+  13.47 ms of GPU compute for the same work.
 - Wall time including the Python around the device: 14.905 ms per pass
   (committed persistent_mtp_results.json).
 - Same draft work on the same box's GPU: 13.47 ms per pass.
