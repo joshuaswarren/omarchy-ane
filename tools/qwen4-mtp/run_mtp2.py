@@ -1,5 +1,7 @@
 import os
 
+import sys
+
 import numpy as np, subprocess, os, re, json
 BASE_SEAT = os.environ.get("MTP_BASE", ".")
 BASE = os.environ.get("MTP_BASE", ".")
@@ -51,7 +53,8 @@ for nm, N, K in (("fch", 2048, 2048), ("fce", 2048, 2048), ("mg", 512, 2048),
                    "--out", "0=" + outfile, "--repeat", "20", "--time"]
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
             if r.returncode:
-                print(nm, d, pi, "RUN FAIL", r.returncode); break
+                print(nm, d, pi, "RUN FAIL", r.returncode)
+                sys.exit(1)
             log = r.stdout + r.stderr
             m = re.search(r"median ([0-9.]+)", log)
             dev += float(m.group(1)) if m else 0.0
