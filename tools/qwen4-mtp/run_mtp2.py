@@ -53,7 +53,7 @@ for nm, N, K in (("fch", 2048, 2048), ("fce", 2048, 2048), ("mg", 512, 2048),
                    "--out", "0=" + outfile, "--repeat", "20", "--time"]
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
             if r.returncode:
-                print(nm, d, pi, "RUN FAIL", r.returncode)
+                print(nm, d, pi, "RUN FAIL", r.returncode, (r.stderr or r.stdout or "")[-200:]); sys.exit(1)
                 sys.exit(1)
             log = r.stdout + r.stderr
             m = re.search(r"median ([0-9.]+)", log)
