@@ -12,7 +12,11 @@
    Postoffice TX slot (the RTKit replies). The write-site audit greps
    payload.c for mmio_w32 and po_store16 uses and asserts each first
    argument names a PSD, UART, DART, ASC or POFFICE target.
-3. The image links and is nonempty.
+3. dart_program's register-write order matches apple_dart_hw_reset +
+   apple_dart_setup_translation (UNPROTECT -> sid clear -> ENABLE_STREAMS
+   -> ERROR -> flush -> attach -> flush -> PROTECT), and rung3 applies
+   the ADT tunables before each instance's program call.
+4. The image links and is nonempty.
 """
 import re, sys, pathlib
 
@@ -324,7 +328,52 @@ for name, argname, argval, want in [
     ok &= check(f"t8110 macro {name}({argval:#x})",
                 got is not None and got == want, f"{got!r} vs {want:#x}")
 
-# 6. image built
+# 6. dart_program write order: UNPROTECT (when locked) -> per-sid
+#    TCR/TTBR clear -> ENABLE_STREAMS -> ERROR clear -> flush ->
+#    domain attach (TTBR/TCR) -> flush -> PROTECT restore. This is
+#    apple_dart_hw_reset + apple_dart_setup_translation order; a
+#    reorder can pass every constant check and still hang the device.
+fm = re.search(r"static int dart_program.*?(?=\nstatic|\Z)", src, re.S)
+ok &= check("dart_program found", fm is not None)
+if fm:
+    prog = fm.group(0)
+    def posn(needle, n=1):
+        i = -1
+        for _ in range(n):
+            i = prog.find(needle, i + 1)
+            if i < 0:
+                return len(prog) + 1
+        return i
+    order = [
+        ("unprotect", posn("mmio_w32(base + DART_UNPROTECT")),
+        ("sid_clear", posn("mmio_w32(base + DART_TCR + sid * 4, 0)")),
+        ("en_streams", posn("mmio_w32(base + DART_ENABLE_STREAMS")),
+        ("err_clear", posn("mmio_w32(base + DART_ERROR, v)", 2)),
+        ("flush1", posn("dart_flush_sids(base, sids)")),
+        ("ttbr_attach", posn("mmio_w32(base + DART_TTBR, ttbr_w)")),
+        ("tcr_attach", posn("mmio_w32(base + DART_TCR, tcr_w)")),
+        ("flush2", posn("dart_flush_sids(base, sids)", 2)),
+        ("protect", posn("mmio_w32(base + DART_PROTECT, lock)")),
+    ]
+    idxs = [i for (_, i) in order]
+    ok &= check("dart_program write order",
+                all(a < b for a, b in zip(idxs, idxs[1:])),
+                " ".join(f"{n}@{i}" for n, i in order))
+    ok &= check("dart_program flushes twice",
+                prog.count("dart_flush_sids(base, sids)") >= 2,
+                f"count={prog.count('dart_flush_sids(base, sids)')}")
+
+# 7. rung3 applies tunables before programming each instance
+#    (apple_dart_hw_reset: apply_own_tunables precedes the disable/clear).
+rm = re.search(r"static int rung3.*?(?=\nstatic|\Z)", src, re.S)
+ok &= check("rung3 found", rm is not None)
+if rm:
+    r3 = rm.group(0)
+    ti, pi = r3.find("dart_apply_tunables(inst)"), r3.find("dart_program(inst")
+    ok &= check("rung3 tunables before program",
+                0 <= ti < pi, f"tunables@{ti} program@{pi}")
+
+# 8. image built
 elf = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path("ane-t8152-payload.elf")
 ok &= check("elf exists", elf.exists() and elf.stat().st_size > 0)
 
