@@ -2406,11 +2406,25 @@ error:
 void ane_m2_close(struct ane_nn *nn)
 {
 	struct ane_m2_ctx *ctx = nn->m2;
+	struct drm_ane_prog_release release;
 
 	if (!ctx) {
 		return;
 	}
 	nn->m2 = NULL;
+	/* This nn is done with the program: drop the reference its open
+	 * took. The driver unloads when this was the last reference
+	 * (DRM_ANE_PROG_RELEASE, owner-voluntary); the "never unloaded
+	 * under a client" invariant holds because nothing of this nn
+	 * names the id after close. A refusal (held_out, HELD state) is
+	 * not fatal: the firmware slot is reclaimed at fd close. */
+	release.prog_id = ctx->prog_id;
+	release.pad = 0;
+	release.held_out = 0;
+	if (ioctl(nn->fd, DRM_IOCTL_ANE_PROG_RELEASE, &release) < 0) {
+		ane_m2_err("DRM_IOCTL_ANE_PROG_RELEASE failed: %s\n",
+			   strerror(errno));
+	}
 	ane_m2_ctx_free(nn, ctx, ANE_M2_SEC_COUNT, (int)ctx->model.io_count);
 }
 
