@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import ane_chain
-from ane_chain import ChainError, ChainRunner, Resident, parse_anep
+from ane_chain import (ChainError, ChainRunner, Resident, parse_anep,
+                       _resolve_layout)
 
 PACK = ROOT / "tests" / "fixtures" / "h18-relu" / "pack-plain.anep"
 EMBEDDED_PACK = ROOT / "tests" / "fixtures" / "h18-relu" / "pack.anep"
@@ -112,6 +113,20 @@ def test_parse_anep_the_committed_pack():
     secs, ios = parse_anep(PACK.read_bytes())
     assert sorted(s[0] for s in secs) == [1, 2, 3, 4, 5, 7]
     assert [(bid, dirn) for bid, dirn, _s, _d, _ds in ios] == [(5, 0), (4, 1)]
+
+
+def test_default_layout_matches_the_emitter_link():
+    """Derived retain layout is the HWX's own: surfaces ladder from
+    0x30000000 by aligned size, text at the ladder end, kern behind the
+    text mapping - disjoint, so ane_h18_res_plan_ranges accepts it."""
+    secs, ios = parse_anep(PACK.read_bytes())
+    layout = _resolve_layout("relu", {}, secs, ios)
+    assert layout == dict(bufs=0x30000000, text=0x30010000,
+                          text_const=0x140, kern=0, kern_slot=0)
+    secs, ios = parse_anep(CLIP_PACK.read_bytes())
+    layout = _resolve_layout("clip", {}, secs, ios)
+    assert layout == dict(bufs=0x30000000, text=0x30010000,
+                          text_const=0x140, kern=0x30018000, kern_slot=1)
 
 
 def test_retain_wire_format():
@@ -227,15 +242,19 @@ def test_kern_slot_is_derived_from_section_2(tmp_path):
     assert devs["eng0"].writes[0].endswith(b"30060000 1\n")
 
 
-def test_kern_pack_requires_the_kern_address(tmp_path):
+def test_kern_pack_derives_the_kern_address(tmp_path):
+    """A kern pack without an explicit kern IOVA retains at the derived
+    address behind the text mapping (the emitter's own layout)."""
     pack = _pack(tmp_path, "c.anep", CLIP_PACK.read_bytes())
     spec = {
         "engines": ["eng0"],
         "programs": {"c": {"file": str(pack)}},
         "steps": [{"program": "c", "outputs": {}}],
     }
-    with pytest.raises(ChainError, match="kern"):
-        ChainRunner(spec, lambda p: Resident(p, FakeDev())).run()
+    dev = FakeDev()
+    ChainRunner(spec, lambda p: Resident(p, dev)).run()
+    assert dev.writes[0] == \
+        b"retain c.anep 30000000 30010000 140 30018000 1\n"
 
 
 def test_an_input_must_be_produced_before_use(tmp_path):

@@ -30,9 +30,11 @@ Spec (JSON):
       "emit": {"sq_out": "sq_out.bin"}
     }
 
-Layout fields default to bufs=0x30000000, text=0x30008000,
-text_const=0x140, kern=0; kern_slot defaults to 1 when the pack's
-section 2 holds bytes behind the 0x4000 const window.
+Layout fields default to the emitter's own link layout, derived from
+the pack: bufs=0x30000000 with io surfaces laddered by aligned size,
+text at the ladder end, kern right behind the text mapping,
+text_const=0x140; kern_slot defaults to 1 when the pack's section 2
+holds bytes behind the 0x4000 const window.
 """
 
 import argparse
@@ -177,17 +179,30 @@ class OsDev:
         return ctypes.addressof(ctypes.c_char.from_buffer(mem))
 
 
-def _resolve_layout(name, prog, secs):
+def _resolve_layout(name, prog, secs, ios):
     by_id = {sid: size for sid, size, _off in secs}
     kern_slot = prog.get("kern_slot")
     if kern_slot is None:
         kern_slot = 1 if by_id.get(2, 0) > CONST_BYTES else 0
-    kern = int(prog.get("kern", "0"), 0)
+    # ane_h18_res_plan_ranges refuses self-overlapping retain ranges
+    # (-EINVAL): io surfaces ladder upward from iova_bufs by aligned
+    # size, text maps ALIGN(stream, 0x8000), kern the aligned bytes
+    # behind the const window. The defaults reproduce the emitter's own
+    # link layout: text at the ladder end, kern right behind text
+    # (proven on the h18-relu/clip fixtures: bufs 0x30000000, text
+    # 0x30010000, kern 0x30018000, text_const 0x140).
+    bufs = int(prog.get("bufs", "0x30000000"), 0)
+    ladder_end = bufs + sum((size + 0x3FFF) & ~0x3FFF
+                            for _b, _d, size, _x, _y in ios)
+    text = int(prog.get("text", hex((ladder_end + 0x7FFF) & ~0x7FFF)), 0)
+    kern_default = text + ((by_id.get(3, 0) + 0x7FFF) & ~0x7FFF)
+    kern = int(prog.get("kern", hex(kern_default) if kern_slot else "0"),
+               0)
     if kern_slot and not kern:
         raise ChainError("%s: pack has a kern surface, 'kern' is required"
                          % name)
-    return dict(bufs=int(prog.get("bufs", "0x30000000"), 0),
-                text=int(prog.get("text", "0x30008000"), 0),
+    return dict(bufs=bufs,
+                text=text,
                 text_const=int(prog.get("text_const", "0x140"), 0),
                 kern=kern, kern_slot=kern_slot)
 
@@ -243,7 +258,8 @@ class ChainRunner:
             if key in self.handles:
                 return self.handles[key]
         prog = self.programs[name]
-        layout = _resolve_layout(name, prog["spec"], prog["secs"])
+        layout = _resolve_layout(name, prog["spec"], prog["secs"],
+                                 prog["ios"])
         handle = self._engine(engine_idx).retain(
             prog["fw_name"], **layout)
         with self.lock:
@@ -377,7 +393,7 @@ def main():
         for i, step in enumerate(spec["steps"]):
             prog = runner.programs[step["program"]]
             layout = _resolve_layout(step["program"], prog["spec"],
-                                     prog["secs"])
+                                     prog["secs"], prog["ios"])
             print("step %d: engine %d retain %s (%s) layout %s"
                   % (i, step.get("engine", 0), step["program"],
                      prog["fw_name"], layout))
