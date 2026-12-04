@@ -11,7 +11,7 @@ import os
 import struct
 import subprocess
 
-BASE = "/tmp/m1d3/qwen4-ane"
+BASE = os.environ.get("MTP_WEIGHTS", os.environ.get("MTP_BASE", "."))
 HWXC = os.environ.get("HWXC", "./mil-hwxc")
 
 
