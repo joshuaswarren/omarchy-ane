@@ -196,6 +196,42 @@ int main(void)
 		check(!ane_t6021_fdprogs_ref(a, &extra) && extra.users == 0, "the 251st reference is refused without a count");
 	}
 
+	/* release_ref: the owner-voluntary drop the PROG_RELEASE ioctl uses */
+	memset(t, 0, sizeof(*t));
+	memset(a, 0, sizeof(*a));
+	reset_calls();
+	p = ane_t6021_progtab_add(t, d1, 51);
+	p->proc_id = 5;
+	ane_t6021_fdprogs_ref(a, p);
+	ane_t6021_fdprogs_ref(b, p);
+	check(ane_t6021_progtab_release_ref(t, a, 99, true, &ops, NULL) == -ENOENT, "releasing an unreferenced id is -ENOENT");
+	check(ncalls == 0 && p->users == 2 && a->n == 1, "-ENOENT: no firmware calls, no users dropped, the list untouched");
+	check(ane_t6021_progtab_release_ref(t, a, 51, true, &ops, NULL) == 0 && ncalls == 0 && p->users == 1 && a->n == 0, "a shared release drops the ref without unloading");
+	{
+		struct ane_t6021_prog *q = ane_t6021_progtab_add(t, d2, 52);
+		u32 saved;
+
+		ane_t6021_fdprogs_ref(a, p);
+		ane_t6021_fdprogs_ref(a, q);
+		saved = a->ids[0];
+		check(ane_t6021_progtab_release_ref(t, a, p->prog_id, true, &ops, NULL) == 0, "releasing the head of the list succeeds");
+		check(a->n == 1 && a->ids[0] == 52, "the swap-remove keeps the tail id addressable");
+		(void)saved;
+		/* the last reference fails to unload: 1 (HELD), the ref already dropped, the program stays LIVE+HELD */
+		reset_calls();
+		fail_prog = 52;
+		check(ane_t6021_progtab_release_ref(t, a, 52, true, &ops, NULL) == 1, "a failed unload reports held");
+		check(q->state == ANE_T6021_PROG_HELD && a->n == 0 && ncalls == 1, "HELD: the program stays, the ref is gone, one unload call");
+		check(ane_t6021_progtab_release_ref(t, a, 52, true, &ops, NULL) == -ENOENT, "releasing after a held drop is -ENOENT");
+		check(q->state == ANE_T6021_PROG_HELD && !ane_t6021_progtab_find(t, d2) && !ane_t6021_progtab_by_id(t, 52), "the held program is never found or released again");
+		fail_prog = 0xdeadbeefu;
+		/* the last reference unloads: the process-then-program order, the slot FREE */
+		reset_calls();
+		p->proc_id = 6;
+		check(ane_t6021_progtab_release_ref(t, b, 51, true, &ops, NULL) == 0 && ncalls == 2 && !strcmp(calls[0], "unload") && !strcmp(calls[1], "release"), "the last release unloads process then program");
+		check(p->state == ANE_T6021_PROG_FREE && ane_t6021_progtab_has_room(t), "the released slot is free and reusable");
+	}
+
 	free(t);
 	free(a);
 	free(b);

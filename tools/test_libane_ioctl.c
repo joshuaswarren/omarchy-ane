@@ -459,6 +459,11 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 		return abi_major == ANE_ABI_M2_MAJOR ?
 			fake_prog_lookup(arg) :
 			refuse("PROG_LOOKUP on ABI 1", request);
+	case DRM_IOCTL_ANE_PROG_RELEASE:
+		/* the fake firmware always accepts the owner-voluntary
+		 * drop: held_out = 0, nothing else to model */
+		((struct drm_ane_prog_release *)arg)->held_out = 0;
+		return 0;
 	}
 	return refuse("unknown ioctl", request);
 }
