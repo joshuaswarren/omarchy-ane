@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright 2026 Joshua Warren
+
+"""Zero-remap chain plan builder for multi-program H18 execution.
+
+tools/ane_chain.py moves every intermediate through userspace: each step's
+output bytes come back over CALL_MULTI_IO and the next step re-pins them.
+A chain plan instead assigns every value a fixed slot in one shared arena
+mapped once, so step N+1 reads the slot step N wrote - no host round-trip
+per edge, which is what the Apple driver's chaining ABI does with its
+program handle's input/output slot tables.
+
+The builder takes the same spec as ane_chain.py plus the packs' surface
+sizes, runs liveness on the produced/consumed graph, packs values into
+arena slots (two values may share a slot only when their live ranges do
+not overlap), and emits:
+
+  - a fixed-size ANCP plan image, capped at the decoded 0xa620-byte plan
+    bound, holding the program, step, slot and binding tables plus the
+    handle-table image;
+  - the 0x1408-byte dual-bank handle table - two 64-entry banks of
+    0x28-stride entries resolved and wired per submit;
+  - per-step prime-request records at the decoded wire shapes
+    (H11ANEInputBuffersReadyStruct, 0xc18 bytes;
+    H11ANEBufferSetEnqueueRequestStruct, 0x28 bytes) - the userspace
+    calls that prime the kernel's per-program slot tables before a
+    chained SendRequest.
+
+Which bytes are decoded versus modeled is documented in
+receipts/2026-12-04-ane-chain-plan-abi/README.md. The ANCP image is this
+project's own format: Apple's 0xa620 plan internals are not decoded, so
+the image carries the information a driver needs under the same size
+bound, not a byte-compatible Apple plan.
+
+Usage: ane_chain_plan.py SPEC.json [-o plan.bin] [--json summary.json]
+       [--dry]  - print the resolved arena map and bindings.
+"""
+
+import argparse
+import json
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ane_chain import ChainError, parse_anep, _resolve_layout
+
+ANCP_MAGIC = 0x50434E41            # 'ANCP'
+ANCP_VERSION = 1
+ANCP_SIZE = 0xA620                 # the decoded plan-size bound
+
+MAX_PROGRAMS = 64
+MAX_STEPS = 256
+MAX_SLOTS = 64                     # handle-bank capacity
+MAX_BINDINGS = 512
+MAX_STEP_IO = 8                    # resident ABI per-call surface cap
+
+GRANULE = 0x4000                   # io-surface alignment in the resident
+                                   # ladder / DART granule
+
+SLOT_FREE = 0xFFFFFFFF
+
+# Image section map: header | programs | steps | slots | binds | handles
+HDR_OFF, HDR_SIZE = 0x0000, 0x40
+PROG_OFF, PROG_STRIDE = 0x0040, 0x40
+STEP_OFF, STEP_STRIDE = PROG_OFF + MAX_PROGRAMS * PROG_STRIDE, 0x28
+SLOT_OFF, SLOT_STRIDE = STEP_OFF + MAX_STEPS * STEP_STRIDE, 0x90
+BIND_OFF, BIND_STRIDE = SLOT_OFF + MAX_SLOTS * SLOT_STRIDE, 0x18
+HANDLE_OFF, HANDLE_SIZE = BIND_OFF + MAX_BINDINGS * BIND_STRIDE, 0x1408
+assert HANDLE_OFF + HANDLE_SIZE <= ANCP_SIZE
+
+# Decoded request-struct constants (receipt for provenance): the client
+# primes per-program slot tables with these two calls; the kernel then
+# posts the 0x209/0x20a messages itself.
+INPUTS_READY_REQ_SIZE = 0xC18     # H11ANEInputBuffersReadyStruct
+OUTPUT_ENQUEUE_REQ_SIZE = 0x28    # H11ANEBufferSetEnqueueRequestStruct
+OUTPUT_SET_MAX = 0xD              # +0x14 index bound
+HANDLE_TABLE_SIZE = 0x1408
+HANDLE_BANK1_OFF = 0x008
+HANDLE_BANK2_OFF = 0xA08
+HANDLE_ENTRY_STRIDE = 0x28
+HANDLE_BANK_CAP = 0x40
+
+
+class PlanError(ChainError):
+    pass
+
+
+def _align(n, a=GRANULE):
+    return (n + a - 1) & ~(a - 1)
+
+
+def _collect_steps(spec):
+    """Validate the producer graph; returns (values, step_ios).
+
+    values: {name: {"size": int|None, "producer": int|-1, "last_use": int,
+                    "emit": bool}}
+    step_ios: [{"inputs": {surface_id: value}, "outputs": {surface_id:
+               value}}].  Mirrors ChainRunner.run's checks so a plan and
+    a run agree on what the spec means.
+    """
+    producers = {}
+    for i, step in enumerate(spec["steps"]):
+        for alias in step.get("outputs", {}).values():
+            if alias in producers:
+                raise PlanError("output %r is produced twice" % alias)
+            producers[alias] = i
+    data_names = set(spec.get("data", {}))
+    for i, step in enumerate(spec["steps"]):
+        for src in step.get("inputs", {}).values():
+            if src not in data_names and src not in producers:
+                raise PlanError(
+                    "step %d: input %r is never produced" % (i, src))
+            if producers.get(src, -1) >= i:
+                raise PlanError(
+                    "step %d: input %r is produced later" % (i, src))
+    emit_names = set(spec.get("emit", {}))
+    step_ios = []
+    for step in spec["steps"]:
+        step_ios.append({
+            "inputs": {int(s): src
+                       for s, src in step.get("inputs", {}).items()},
+            "outputs": {int(s): a
+                        for s, a in step.get("outputs", {}).items()}})
+    values = {}
+    for name in data_names:
+        last = max((i for i, io in enumerate(step_ios)
+                    for v in io["inputs"].values() if v == name), default=0)
+        values[name] = {"producer": -1,
+                        "last_use": len(step_ios) if name in emit_names
+                        else last,
+                        "emit": name in emit_names, "size": None}
+    for i, io in enumerate(step_ios):
+        for v in io["outputs"].values():
+            emitted = v in emit_names
+            values[v] = {"producer": i,
+                         "last_use": len(step_ios) if emitted else i,
+                         "emit": emitted, "size": None}
+    for i, io in enumerate(step_ios):
+        for v in io["inputs"].values():
+            ent = values[v]
+            if not ent["emit"]:
+                ent["last_use"] = max(ent["last_use"], i)
+    return values, step_ios
+
+
+def _pack_slots(values):
+    """First-fit slot packing over live ranges; two values share a slot
+    only when their [producer, last_use] intervals do not overlap.
+    Returns (slots, arena_size); each value gains a "slot" index."""
+    slots = []  # {"size":, "off":, "busy": [(lo,hi)], "names": []}
+    for name in sorted(values,
+                       key=lambda n: (-(values[n]["size"] or 0), n)):
+        ent = values[name]
+        lo, hi = ent["producer"], ent["last_use"]
+        placed = None
+        for si, slot in enumerate(slots):
+            if all(hi < b_lo or lo > b_hi for b_lo, b_hi in slot["busy"]):
+                slot["busy"].append((lo, hi))
+                slot["names"].append(name)
+                slot["size"] = max(slot["size"], ent["size"])
+                placed = si
+                break
+        if placed is None:
+            if len(slots) >= MAX_SLOTS:
+                raise PlanError(
+                    "%d live-range-packed slots exceed the %d-entry "
+                    "handle bank" % (len(slots) + 1, MAX_SLOTS))
+            slots.append({"size": ent["size"], "busy": [(lo, hi)],
+                          "names": [name], "off": None})
+            placed = len(slots) - 1
+        values[name]["slot"] = placed
+    off = 0
+    for slot in slots:
+        slot["size"] = _align(slot["size"])
+        slot["off"] = off
+        off += slot["size"]
+    return slots, off
+
+
+def build_plan(spec, arena_base=0):
+    """Resolve the spec into (plan dict, image bytes). Pure - no io."""
+    programs = {}
+    for name, pspec in spec.get("programs", {}).items():
+        secs, ios = parse_anep(Path(pspec["file"]).read_bytes())
+        programs[name] = {
+            "secs": secs, "ios": ios,
+            "layout": _resolve_layout(name, pspec, secs, ios)}
+    if len(programs) > MAX_PROGRAMS:
+        raise PlanError("%d programs exceed the %d-entry table"
+                        % (len(programs), MAX_PROGRAMS))
+    data = {}
+    for name, src in spec.get("data", {}).items():
+        data[name] = (Path(src["file"]).read_bytes() if "file" in src
+                      else bytes.fromhex(src["hex"]))
+    steps = spec["steps"]
+    if len(steps) > MAX_STEPS:
+        raise PlanError("%d steps exceed the %d-entry table"
+                        % (len(steps), MAX_STEPS))
+    values, step_ios = _collect_steps(spec)
+    for name, blob in data.items():
+        if name in values:
+            values[name]["size"] = len(blob)
+    ins_by_prog = {n: {b: s for b, d, s, o, ds in p["ios"]
+                       if d == 0 and not o and not ds}
+                   for n, p in programs.items()}
+    outs_by_prog = {n: {b: s for b, d, s, _o, _ds in p["ios"] if d == 1}
+                    for n, p in programs.items()}
+    bindings = []
+    for i, (step, io) in enumerate(zip(steps, step_ios)):
+        pname = step["program"]
+        if pname not in programs:
+            raise PlanError("step %d: unknown program %r" % (i, pname))
+        if len(io["inputs"]) > MAX_STEP_IO or \
+                len(io["outputs"]) > MAX_STEP_IO:
+            raise PlanError("step %d: more than %d io surfaces per call"
+                            % (i, MAX_STEP_IO))
+        for sid, value in sorted(io["inputs"].items()):
+            if sid not in ins_by_prog[pname]:
+                raise PlanError(
+                    "step %d: surface %d is not a plain input surface"
+                    % (i, sid))
+            if value in data and \
+                    len(data[value]) > ins_by_prog[pname][sid]:
+                raise PlanError(
+                    "step %d: %d input bytes exceed surface %d (%d)"
+                    % (i, len(data[value]), sid, ins_by_prog[pname][sid]))
+            bindings.append({"step": i, "surface": sid, "dir": 0,
+                             "value": value})
+        for sid, value in sorted(io["outputs"].items()):
+            if sid not in outs_by_prog[pname]:
+                raise PlanError(
+                    "step %d: surface %d is not an output surface"
+                    % (i, sid))
+            values[value]["size"] = outs_by_prog[pname][sid]
+            bindings.append({"step": i, "surface": sid, "dir": 1,
+                             "value": value})
+        if io["outputs"] and not io["inputs"]:
+            raise PlanError(
+                "step %d: reading outputs needs explicit inputs "
+                "(the embedded call returns no surface bytes)" % i)
+    for name, ent in values.items():
+        if ent["size"] is None:
+            raise PlanError("value %r never reaches a program surface"
+                            % name)
+    for name in spec.get("emit", {}):
+        if name not in values:
+            raise PlanError("emit %r is never produced" % name)
+    if len(bindings) > MAX_BINDINGS:
+        raise PlanError("%d bindings exceed the %d-entry table"
+                        % (len(bindings), MAX_BINDINGS))
+    slots, arena_size = _pack_slots(values)
+
+    prog_names = sorted(programs)
+    prog_idx = {n: i for i, n in enumerate(prog_names)}
+    # Contiguous per-step binding groups in table order.
+    order = sorted(bindings,
+                   key=lambda b: (b["step"], b["dir"], b["surface"]))
+    groups = {}
+    for j, b in enumerate(order):
+        groups.setdefault(b["step"], []).append(j)
+    emitted = [n for n in spec.get("emit", {}) if n in values]
+    handles = {"bank1": [], "bank2": []}
+    for si, slot in enumerate(slots):
+        handles["bank1"].append(
+            {"handle": si + 1, "off": slot["off"], "size": slot["size"]})
+    for j, name in enumerate(emitted):
+        slot = slots[values[name]["slot"]]
+        handles["bank2"].append(
+            {"handle": 0x100 + j, "off": slot["off"], "size": slot["size"]})
+    if len(handles["bank2"]) > HANDLE_BANK_CAP:
+        raise PlanError("bank 2 exceeds %d handles" % HANDLE_BANK_CAP)
+    # Slot tables: the decoded ABI indexes a per-program input table and
+    # a <=0xd-entry output-set table; the plan's ordinals are the
+    # distinct bound slots in slot order.
+    input_sets = {si: k for k, si in enumerate(sorted(
+        {values[b["value"]]["slot"]
+         for b in order if b["dir"] == 0}))}
+    output_sets = {si: k for k, si in enumerate(sorted(
+        {values[b["value"]]["slot"]
+         for b in order if b["dir"] == 1}))}
+    if len(output_sets) > OUTPUT_SET_MAX:
+        raise PlanError("%d output sets exceed the %d-entry "
+                        "output-set table" % (len(output_sets),
+                                              OUTPUT_SET_MAX))
+
+    plan = {
+        "arena_base": arena_base, "arena_size": arena_size,
+        "programs": [{"name": n, "index": prog_idx[n],
+                      "engine": min((s.get("engine", 0) for s in steps
+                                     if s["program"] == n), default=0),
+                      **programs[n]["layout"]} for n in prog_names],
+        "steps": [{"index": i, "program": s["program"],
+                   "program_idx": prog_idx[s["program"]],
+                   "engine": s.get("engine", 0),
+                   "bindings": groups.get(i, [])}
+                  for i, s in enumerate(steps)],
+        "slots": slots, "bindings": order, "values": values,
+        "handles": handles, "emitted": emitted,
+        "input_sets": input_sets, "output_sets": output_sets}
+    return plan, emit_image(plan)
+
+
+def emit_image(plan):
+    """The ANCP fixed image: header, four tables, handle image, zero pad
+    to the 0xa620 plan bound."""
+    img = bytearray(ANCP_SIZE)
+    struct.pack_into("<6I2Q", img, HDR_OFF,
+                     ANCP_MAGIC, ANCP_VERSION,
+                     len(plan["programs"]), len(plan["steps"]),
+                     len(plan["slots"]), len(plan["bindings"]),
+                     plan["arena_base"], plan["arena_size"])
+    for i, p in enumerate(plan["programs"]):
+        r = PROG_OFF + i * PROG_STRIDE
+        name = p["name"].encode()[:15]
+        struct.pack_into("<Q", img, r, 0)          # handle: run-time
+        img[r + 8:r + 8 + len(name)] = name
+        struct.pack_into("<2I4Q", img, r + 0x18,
+                         p["engine"], p["kern_slot"],
+                         p["bufs"], p["text"], p["kern"], p["text_const"])
+    for i, s in enumerate(plan["steps"]):
+        r = STEP_OFF + i * STEP_STRIDE
+        binds = s["bindings"]
+        struct.pack_into("<4I2Q", img, r,
+                         s["program_idx"], s["engine"],
+                         binds[0] if binds else SLOT_FREE, len(binds),
+                         0, 0)
+    for i, slot in enumerate(plan["slots"]):
+        r = SLOT_OFF + i * SLOT_STRIDE
+        name = slot["names"][0].encode()[:31]
+        lo = min(b[0] for b in slot["busy"])
+        hi = max(b[1] for b in slot["busy"])
+        struct.pack_into("<2Q2I", img, r,
+                         slot["off"], slot["size"],
+                         lo & 0xFFFFFFFF, hi & 0xFFFFFFFF)
+        img[r + 0x18:r + 0x18 + len(name)] = name
+        struct.pack_into("<I", img, r + 0x38, len(slot["names"]))
+    for j, b in enumerate(plan["bindings"]):
+        r = BIND_OFF + j * BIND_STRIDE
+        struct.pack_into("<4IQ", img, r,
+                         b["surface"], b["dir"],
+                         plan["values"][b["value"]]["slot"], b["step"], 0)
+    img[HANDLE_OFF:HANDLE_OFF + HANDLE_SIZE] = handle_table(plan)
+    used = max(BIND_OFF + len(plan["bindings"]) * BIND_STRIDE,
+               HANDLE_OFF + HANDLE_SIZE)
+    crc = zlib.crc32(bytes(img[HDR_SIZE:used])) & 0xFFFFFFFF
+    struct.pack_into("<I", img, HDR_OFF + 0x28, crc)
+    return bytes(img)
+
+
+def handle_table(plan):
+    """The decoded 0x1408-byte dual-bank handle table: {count1, count2,
+    bank1[64] @ 0x08, bank2[64] @ 0xa08}, each entry 0x28 bytes."""
+    tab = bytearray(HANDLE_TABLE_SIZE)
+    b1, b2 = plan["handles"]["bank1"], plan["handles"]["bank2"]
+    struct.pack_into("<2I", tab, 0, len(b1), len(b2))
+    for bank, base in ((b1, HANDLE_BANK1_OFF), (b2, HANDLE_BANK2_OFF)):
+        for j, h in enumerate(bank):
+            r = base + j * HANDLE_ENTRY_STRIDE
+            struct.pack_into("<2I2Q", tab, r, h["handle"], 0,
+                             h["off"], h["size"])
+    return bytes(tab)
+
+
+def inputs_ready_request(step, plan):
+    """One step's decoded 0xc18 H11ANEInputBuffersReadyStruct: {client
+    handle, program handle, seq, count, u32 index[256], u64 addr[256],
+    extra-count}. The index array carries plan input-set ordinals; the
+    address array carries arena iovas. The kernel posts the 0x209
+    message itself."""
+    ins = [plan["bindings"][j] for j in step["bindings"]
+           if plan["bindings"][j]["dir"] == 0]
+    if not ins:
+        return b""
+    rec = bytearray(INPUTS_READY_REQ_SIZE)
+    struct.pack_into("<Q", rec, 0x08, step["program_idx"] + 1)
+    struct.pack_into("<2I", rec, 0x10, step["index"], len(ins))
+    for k, b in enumerate(ins):
+        slot_i = plan["values"][b["value"]]["slot"]
+        slot = plan["slots"][slot_i]
+        struct.pack_into("<I", rec, 0x18 + k * 4,
+                         plan["input_sets"][slot_i])
+        struct.pack_into("<Q", rec, 0x418 + k * 8,
+                         plan["arena_base"] + slot["off"])
+    return bytes(rec)
+
+
+def output_enqueue_requests(step, plan):
+    """One decoded 0x28 H11ANEBufferSetEnqueueRequestStruct per output
+    binding: {client handle, program handle, set index <0xd, addr,
+    flag, open-loop flag}. The kernel posts the 0x20a message itself."""
+    recs = []
+    for j in step["bindings"]:
+        b = plan["bindings"][j]
+        if b["dir"] != 1:
+            continue
+        slot_i = plan["values"][b["value"]]["slot"]
+        slot = plan["slots"][slot_i]
+        rec = bytearray(OUTPUT_ENQUEUE_REQ_SIZE)
+        struct.pack_into("<Q", rec, 0x08, step["program_idx"] + 1)
+        struct.pack_into("<I", rec, 0x14, plan["output_sets"][slot_i])
+        struct.pack_into("<Q", rec, 0x18,
+                         plan["arena_base"] + slot["off"])
+        recs.append(bytes(rec))
+    return recs
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("spec", help="the chain spec JSON (ane_chain format)")
+    ap.add_argument("-o", "--out", help="write the ANCP plan image")
+    ap.add_argument("--json", dest="json_out",
+                    help="write the resolved plan summary as JSON")
+    ap.add_argument("--arena-base", default="0",
+                    help="arena iova base (default 0 = relative offsets)")
+    ap.add_argument("--dry", action="store_true",
+                    help="print the resolved plan; write nothing")
+    args = ap.parse_args()
+    spec = json.loads(Path(args.spec).read_text())
+    plan, image = build_plan(spec, arena_base=int(args.arena_base, 0))
+    if args.dry:
+        print("arena: base %#x, %d bytes, %d slots"
+              % (plan["arena_base"], plan["arena_size"],
+                 len(plan["slots"])))
+        for i, s in enumerate(plan["slots"]):
+            print("  slot %d: off %#x size %#x  values %s"
+                  % (i, plan["arena_base"] + s["off"], s["size"],
+                     ", ".join(s["names"])))
+        for s in plan["steps"]:
+            binds = [(b["dir"], b["surface"], b["value"])
+                     for b in (plan["bindings"][j] for j in s["bindings"])]
+            print("step %d: engine %d %s binds %s"
+                  % (s["index"], s["engine"], s["program"], binds))
+        print("image: %d bytes (bound %#x), handles %d+%d"
+              % (len(image), ANCP_SIZE, len(plan["handles"]["bank1"]),
+                 len(plan["handles"]["bank2"])))
+        return 0
+    if args.out:
+        Path(args.out).write_bytes(image)
+    if args.json_out:
+        Path(args.json_out).write_text(json.dumps(plan, indent=2))
+    if not args.out and not args.json_out:
+        print("nothing to write (use -o, --json or --dry)",
+              file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
