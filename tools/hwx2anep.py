@@ -209,7 +209,8 @@ def match_buffers(refs, inputs, outputs, sections, subtype=H18_SUBTYPE):
                 raise ValueError("buffer reference %r at 0x%x is not 16 KiB "
                                  "aligned" % (ref_name, address))
         ios.append({"id": entry["index"], "dir": kind, "size": size,
-                    "addr": address, "name": ref_name})
+                    "addr": address, "name": ref_name,
+                    "logical": entry.get("logicalBytes") or size})
     return ios
 
 
@@ -309,13 +310,13 @@ def build(hwx, manifest, input_data=None, h18g=False):
     matvec = manifest.get("operation") == "matmul"
     if h18g:
         # The slot numbers are the task stream's own io ports, an emitter
-        # property: the H18 elementwise stream loads through port 6 and
-        # stores through port 7 (proven on relu-c512, m6 boot 23a8dae9 -
-        # fixture slots 4/5 left the call a zero-io no-op). Extra inputs
-        # take the following ports; kern binds at port 8, the binding the
-        # proven H18G matvec uses.
-        pairs = [(6, ins[0]["id"]), (7, outs[0]["id"])]
-        pairs += [(8 + i, e["id"]) for i, e in enumerate(ins[1:])]
+        # property: the H18 elementwise stream numbers its buffer
+        # references from port 6 in stream order - relu loads on 6 and
+        # stores on 7 (proven on relu-c512, m6 boot 23a8dae9 - fixture
+        # slots 4/5 left the call a zero-io no-op), the two-input mul
+        # stream loads on 6 and 7 and stores on 8. Kern binds at port 8,
+        # the binding the proven H18G matvec uses.
+        pairs = [(6 + i, e["id"]) for i, e in enumerate(ios)]
         if kern is not None:
             pairs.insert(0, (8, 2))
     elif subtype == H17_SUBTYPE and matvec:
@@ -373,7 +374,11 @@ def build(hwx, manifest, input_data=None, h18g=False):
                 embedded[entry["id"]] = bytes(body)
                 cursor += take * 2
             else:
-                take = min(entry["size"], max(0, len(input_data) - cursor))
+                # allocationBytes is 16 KiB-floored; only the logical
+                # tensor bytes belong in the buffer's data region, or the
+                # next input's bytes would land in this buffer.
+                take = min(entry["logical"],
+                           max(0, len(input_data) - cursor))
                 embedded[entry["id"]] = input_data[cursor:cursor + take]
                 cursor += take
         if cursor < len(input_data):
