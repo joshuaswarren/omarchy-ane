@@ -83,6 +83,20 @@ client's selector 2 is a privilege stub.
 - Bank 2 of the handle table lists the chain's emitted (host-readback)
   values, handles `0x100..` above the slot handles `1..`.
 
+## The C companion
+
+`tools/ane_chain_plan.c` + `.h` are the native emitters/verifier for the
+same layouts: `ancp_emit_image`, `ancp_emit_handle_table`,
+`ancp_emit_inputs_ready`, `ancp_emit_output_enqueue` and
+`ancp_verify_image`. `tools/test_ane_chain_plan.c` is a standalone host
+test (no libdrm, no device) that builds the golden two-step descriptor
+from `test_ane_chain_plan_golden.h` and proves the C emitters produce
+byte-identical artifacts to the Python builder - per-artifact CRC32
+equality plus field-level checks, verifier accept/reject paths and the
+bound refusals. `tools/gen_chain_plan_golden.py` regenerates the golden
+header from the Python side. `make -C tools test_chain_plan` builds and
+`./test_chain_plan` runs it; the target also sits in `make check`.
+
 ## What the tests pin
 
 `tests/test_ane_chain_plan.py` (16 tests): optimal two-slot packing of a

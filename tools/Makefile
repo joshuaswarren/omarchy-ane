@@ -98,6 +98,15 @@ test_ane_stats: test_ane_stats.c ../ane/include/ane_stats.h \
 test_ane_latency: test_ane_latency.c ../libane/ane_latency.h
 	$(CC) $(CFLAGS) -o $@ test_ane_latency.c -pthread
 
+# Chain-plan emitters (ane_chain_plan.c): pure host code, no libdrm and
+# no $(LIB) - the test validates byte-identical artifacts against the
+# CRC32 goldens the Python builder produced (test_ane_chain_plan_golden.h,
+# regenerate with gen_chain_plan_golden.py).
+test_chain_plan: test_ane_chain_plan.c ane_chain_plan.c ane_chain_plan.h \
+	test_ane_chain_plan_golden.h
+	$(CC) -Wall -Werror -Wextra -Wdeclaration-after-statement -O2 \
+	-std=gnu99 -o $@ test_ane_chain_plan.c ane_chain_plan.c
+
 
 ane-bo-probe: ane-bo-probe.c ../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -I../ane/src/uapi/drm -I/usr/include/libdrm -o $@ ane-bo-probe.c
@@ -190,7 +199,7 @@ test_ane_session_cache_lsan: test_ane_session_cache.c ane-session.c ane-run.c an
 
 check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_t6021_progtab test_t6021_mring test_t6021_legtab \
 	test_ane_session_cache test_ane_session_state test_ane_session_idx test_ane_bo_probe test_t6021_prog_lookup test_check_band test_ane_timing test_ane_latency \
-	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident
+	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan
 	sh test_ane_run_tile_shift.sh ./ane-run
 	./test_libane_t6050
 	./test_libane_v3 ../fixtures/h15-hwx/add/model.hwx ../fixtures/h15-hwx/add/load/base
@@ -216,6 +225,7 @@ check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_t6050 tes
 	./test_ane_latency default
 	./test_ane_latency explicit
 	./test_ane_latency clamp
+	./test_chain_plan
 	$(PYTHON) ../ane/test/retirement_model_test.py
 	$(PYTHON) ../ane/test/tm_timeout_warn_test.py
 	$(PYTHON) ../ane/test/tm_transient_fault_test.py
