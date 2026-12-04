@@ -6,7 +6,7 @@ Engine numbers for real Qwen4-35B-A3B weights on Apple-silicon Linux
 (16-inch M1 Max, T6001, in-tree ane.ko, /dev/accel/accel0), compiled with
 the mil-hwx-compiler build-4515672 (Nov 28) H13 target.
 
-## Verified headline (2026-12-04, jw16 M1 Max)
+## Verified headline (2026-12-04, 16-inch M1 Max MacBook Pro)
 
 - The shared-expert MLP of layers.0 (gate/up 512x2048, down 2048x512, bf16
   weights fetched from the HF safetensors shards) compiled to 12 single-
