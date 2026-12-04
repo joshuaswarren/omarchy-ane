@@ -16,7 +16,10 @@
    apple_dart_setup_translation (UNPROTECT -> sid clear -> ENABLE_STREAMS
    -> ERROR -> flush -> attach -> flush -> PROTECT), and rung3 applies
    the ADT tunables before each instance's program call.
-4. The image links and is nonempty.
+4. rung4's RTKit replies (HELLO/EPMAP/STARTEP/AP_PWR words), the
+   system-endpoint set, EPMAP last-flag bit 51 and boot_wait=300ms all
+   match ane_h18_main.c ane_h18_rtkit_step.
+5. The image links and is nonempty.
 """
 import re, sys, pathlib
 
@@ -373,7 +376,61 @@ if rm:
     ok &= check("rung3 tunables before program",
                 0 <= ti < pi, f"tunables@{ti} program@{pi}")
 
-# 8. image built
+# 8. rung4's RTKit reply words and the system-endpoint set, evaluated
+#    against ane_h18_main.c ane_h18_rtkit_step. The formulas are
+#    transcribed from the kernel source; regv/h18v carry the defines.
+main_c = (ROOT / "ane/h18/ane_h18_main.c").read_text()
+kr = {
+    "HELLO_REPLY": (regv["RTK_HELLO_REPLY"] << regv["RTK_TYPE_SHIFT"]) |
+                   (regv["RTK_VERSION"] << 16) | regv["RTK_VERSION"],
+    "STARTEP5": (regv["RTK_STARTEP"] << regv["RTK_TYPE_SHIFT"]) |
+                (5 << 32) | 2,
+    "AP_PWR": (regv["RTK_AP_PWR"] << regv["RTK_TYPE_SHIFT"]) | regv["RTK_PWR_ON"],
+    "EPMAP_LAST": 1 << 51,
+}
+ok &= check("rtk EPMAP_LAST == 1<<51", regv.get("RTK_EPMAP_LAST") == kr["EPMAP_LAST"],
+            f"{regv.get('RTK_EPMAP_LAST')} vs {kr['EPMAP_LAST']}")
+ok &= check("rtk boot_wait 300 == kernel",
+            regv.get("RTK_BOOT_WAIT_MS") ==
+            int(re.search(r"boot_wait_ms = (\d+)", main_c).group(1)),
+            f"{regv.get('RTK_BOOT_WAIT_MS')}")
+
+# system-endpoint set: payload's rtk_system_ep (in regs.h) vs kernel's
+kp = re.search(r"ane_h18_rtk_system_ep\(.*?\{(.*?)\}", main_c, re.S)
+keps = set(int(x, 0) for x in re.findall(r"ep == (0x[0-9a-f]+|\d+)", kp.group(1))) if kp else set()
+ps = re.search(r"rtk_system_ep\(.*?\{(.*?)\}", regs, re.S)
+peps = set(int(x, 0) for x in re.findall(r"ep == (0x[0-9a-f]+|\d+)", ps.group(1))) if ps else set()
+ok &= check("rtk system_ep set == kernel", keps and keps == peps,
+            f"{sorted(peps)} vs {sorted(keps)}")
+
+# the reply words the rung-4 step sends, evaluated to the kernel's
+# bit layout: (type<<52) | fields. Structural source presence plus an
+# evaluated value.
+regs_joined = regs.replace("\\\n", " ")
+mm = re.search(r"#define\s+RTK_STARTEP_MSG\(ep\)\s*(\(.*?\))\s*\n", regs_joined)
+got = None
+if mm:
+    body = re.sub(r"/\*.*?\*/", "", mm.group(1)).strip().rstrip(";")
+    body = body.replace("(uint64_t)", "")
+    got = ev(body.replace("(ep)", "5"), {**h18v, **regv})
+ok &= check("rtk STARTEP_MSG(5)", got is not None and got == kr["STARTEP5"],
+            f"{got!r} vs {kr['STARTEP5']:#x}")
+ok &= check("rtk HELLO reply word",
+            "(RTK_HELLO_REPLY << RTK_TYPE_SHIFT)" in src.replace("(uint64_t)", "")
+            and "(RTK_VERSION << 16)" in src.replace("(uint64_t)", "")
+            and "| RTK_VERSION" in src,
+            f"want {kr['HELLO_REPLY']:#x}")
+ok &= check("rtk AP_PWR reply word",
+            "(RTK_AP_PWR << RTK_TYPE_SHIFT)" in src.replace("(uint64_t)", "")
+            and "| RTK_PWR_ON" in src,
+            f"want {kr['AP_PWR']:#x}")
+ok &= check("rtk EPMAP reply word",
+            "(RTK_EPMAP << RTK_TYPE_SHIFT)" in src.replace("(uint64_t)", "")
+            and "(msg0 & (7ULL << 32))" in src
+            and "last ? RTK_EPMAP_LAST : 1ULL" in src,
+            "EPMAP|base|last-or-more")
+
+# 9. image built
 elf = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path("ane-t8152-payload.elf")
 ok &= check("elf exists", elf.exists() and elf.stat().st_size > 0)
 
