@@ -19,7 +19,10 @@
 4. rung4's RTKit replies (HELLO/EPMAP/STARTEP/AP_PWR words), the
    system-endpoint set, EPMAP last-flag bit 51 and boot_wait=300ms all
    match ane_h18_main.c ane_h18_rtkit_step.
-5. The image links and is nonempty.
+5. rung5's SCRATCH handshake order matches ane_h18_handshake +
+   ane_h18_chan_step (ready/limit gate -> publish -> wake -> table wait
+   -> validate -> own H2T -> READY-in-3 -> clear wait).
+6. The image links and is nonempty.
 """
 import re, sys, pathlib
 
@@ -430,7 +433,36 @@ ok &= check("rtk EPMAP reply word",
             and "last ? RTK_EPMAP_LAST : 1ULL" in src,
             "EPMAP|base|last-or-more")
 
-# 9. image built
+# 9. rung5 handshake order: READY/limits gate -> publish block in
+#    SCRATCH0:1 -> wake in SCRATCH7 -> table wait -> table validation ->
+#    H2T ownership -> SCRATCH3 READY -> clear wait. ane_h18_handshake +
+#    ane_h18_chan_step order; a reorder desyncs the firmware.
+fm = re.search(r"static int rung5.*?(?=\nstatic|\Z)", src, re.S)
+if fm is None:
+    fm = re.search(r"rung5[^\n]*\(.*?\Z", src, re.S)
+ok &= check("rung5 found", fm is not None)
+if fm:
+    r5 = fm.group(0)
+    def p5(needle):
+        i = r5.find(needle)
+        return i if i >= 0 else len(r5) + 1
+    order = [
+        ("ready_gate", p5("w[7] != HS_READY")),
+        ("req_limit", p5("w[0]")),
+        ("publish_lo", p5("mmio_w32(MBI_SCRATCH(0)")),
+        ("publish_hi", p5("mmio_w32(MBI_SCRATCH(1)")),
+        ("wake", p5("mmio_w32(MBI_SCRATCH(7), HS_WAKE)")),
+        ("table_read", p5("table = ((uint64_t)s1 << 32)")),
+        ("h2t_own", p5("slot")),
+        ("s3_ready", p5("mmio_w32(MBI_SCRATCH(3), HS_READY)")),
+        ("s3_read", p5("mmio_r32(MBI_SCRATCH(3))")),
+    ]
+    idxs = [i for (_, i) in order]
+    ok &= check("rung5 scratch order",
+                all(a < b for a, b in zip(idxs, idxs[1:])),
+                " ".join(f"{n}@{i}" for n, i in order))
+
+# 10. image built
 elf = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path("ane-t8152-payload.elf")
 ok &= check("elf exists", elf.exists() and elf.stat().st_size > 0)
 
