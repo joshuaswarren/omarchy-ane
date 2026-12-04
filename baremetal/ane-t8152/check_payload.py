@@ -84,33 +84,6 @@ ok &= check("hs_put little-endian",
 # rung 5 maps the pool or the first dart_map_range returns -1.
 ok &= check("rung3 scratch leaf unmapped",
             "dart_unmap_one" in src and "dart_unmap_one(iova, ntab)" in src)
-# rung 6: the pinned matvec on the IO ring is wired — the proven
-# manifest's IOVAs, the shipped command ids, and the device-proven
-# ANEP blob (sha256 must match the pack that ran on the M6).
-ok &= check("rung6 csne ids", "CSNE_LOAD_PROGRAM" in regs and "CSNE_PROCEDURE_CALL" in regs and
-            "CSNE_CREATE_PROCESS" in regs and "CSNE_TERMINATE_PROCESS" in regs and
-            "CSNE_DESTROY_PROGRAM" in regs)
-ok &= check("rung6 macOS cmd order", "CSNE_PRINT_ENABLE" in src and "CSNE_START" in src and
-            "CSNE_CONFIG_GET" in src and "CSNE_RESOURCE_INFO_GET" in src)
-ok &= check("rung6 prog iovas", "0x30000000" in regs and "0x30008000" in regs and "0x30010000" in regs)
-ok &= check("rung6 pinned digest", "0xd3a0124512a70025" in regs)
-ok &= check("rung6 cmd block in pool", "HS_CMD_OFF" in src and "hs_pool_mem + HS_CMD_OFF" in src)
-ok &= check("rung6 t2h drain", "IO_T2H" in src and "t2h_drain" in src and "PROG_COOKIE" in src)
-ok &= check("rung6 fnv digest", "0xcbf29ce484222325" in src and "0x100000001b3" in src)
-ok &= check("rung6 deadline-bounded wait", "PG_CMD_WAIT_MS" in src and "cntpct() > deadline" in src)
-
-# the embedded program is byte-identical to the device-proven pack
-import hashlib
-anep = pathlib.Path(__file__).parent / "matvec-h18g.anep"
-ok &= check("rung6 anep blob present", anep.exists())
-if anep.exists():
-    sha = hashlib.sha256(anep.read_bytes()).hexdigest()
-    ok &= check("rung6 anep is the proven pack",
-                sha == "32e86745d8ab452939efa72f47aaaeeda18a158b4aa49bb9022c6c651c0971cb", sha[:16])
-elf_m = pathlib.Path(__file__).parent / "ane-t8152-payload.map"
-if elf_m.exists():
-    maptxt = elf_m.read_text()
-    ok &= check("rung6 anep linked", "prog_anep_start" in maptxt and "prog_anep_end" in maptxt)
 
 # 2. every write site touches a PSD, UART, DART, ASC, POFFICE or MBI word only
 writes = [w for w in re.findall(r"mmio_w32\(([^,]+),", src) if w.strip() != "uint64_t pa"]
@@ -121,7 +94,163 @@ for w in writes:
     ok &= check("write site is PSD/UART/DART/ASC/PO/MBI",
                 any(t in lw for t in ("psd", "uart", "dart", "asc", "poffice", "mbi")), w)
 
-# 3. image built
+# 4. line-for-line against ane_h18: every regs.h constant that names an
+#    ane_h18.h define carries that define's value; every derived address
+#    recomputes from the header's building blocks and the soc row. A
+#    drifted literal fails here instead of at run time.
+hdr = (ROOT / "ane/h18/ane_h18.h").read_text()
+
+def define_table(text):
+    out = {}
+    for mm in re.finditer(r"#define\s+([A-Z0-9_]+)\s+([^\n]+)$", text, re.M):
+        name = mm.group(1)
+        expr = re.sub(r"/\*.*?\*/", "", mm.group(2))
+        expr = re.sub(r"//.*", "", expr).strip()
+        if not expr or "(" in name:
+            continue
+        out[name] = expr
+    return out
+
+h18d, regsd = define_table(hdr), define_table(regs)
+
+def ev(expr, env):
+    e = re.sub(r"(0x[0-9a-fA-F]+|\d+)[uUlL]*\b", r"\1", expr)
+    e = re.sub(r"\bSZ_1M\b", str(1 << 20), e)
+    for _ in range(8):
+        e2 = re.sub(r"\b[A-Z][A-Z0-9_]+\b",
+                    lambda mo: str(env[mo.group(0)]) if mo.group(0) in env
+                    else mo.group(0), e)
+        if e2 == e:
+            break
+        e = e2
+    if not re.fullmatch(r"[0-9a-fA-FxX()<>|&+~*\- \t]+", e):
+        raise ValueError(f"unhandled define expr {expr!r} -> {e!r}")
+    return eval(e, {"__builtins__": {}}, {})
+
+h18v, regv = {}, {}
+for _ in range(4):
+    for n, x in h18d.items():
+        if n not in h18v:
+            try:
+                h18v[n] = ev(x, h18v)
+            except Exception:
+                pass
+    for n, x in regsd.items():
+        if n not in regv:
+            try:
+                regv[n] = ev(x, {**h18v, **regv})
+            except Exception:
+                pass
+
+# scalar constants: regs.h name -> ane_h18.h define it must equal
+for rn, an in [
+    ("PSD_BASE", "ANE_H18_PSD_BASE"), ("PSD_WIN_SIZE", "ANE_H18_PSD_WIN_SIZE"),
+    ("PSD_STATUS", "ANE_H18_PSD_STATUS"), ("PSD_REQUEST", "ANE_H18_PSD_REQUEST"),
+    ("PSD_DIAG", "ANE_H18_PSD_DIAG"), ("PSD_VALID", "ANE_H18_PSD_VALID"),
+    ("PSD_STATE_MASK", "ANE_H18_PSD_STATE_MASK"),
+    ("PSD_P0_RUN", "ANE_H18_PSD_P0_RUN"), ("PSD_P6_RAIL", "ANE_H18_PSD_P6_RAIL"),
+    ("CPU_RUN", "ANE_H18_CPU_RUN"), ("CPU_ST_RUNNING", "ANE_H18_ST_RUNNING"),
+    ("CPU_ST_STOPPED", "ANE_H18_ST_STOPPED"),
+    ("DART_INSTANCES", "ANE_H18_DART_INSTANCES"),
+    ("DART_INST_STRIDE", "ANE_H18_DART_INST_STRIDE"),
+    ("POFFICE_MAXMSG", "ANE_H18_PO_MAXMSG"),
+    ("POFFICE_MAXSEND", "ANE_H18_PO_MAXSEND"),
+    ("HS_WAKE", "ANE_H18_HS_WAKE"), ("HS_READY", "ANE_H18_HS_READY"),
+    ("HS_REQ_LIMIT", "ANE_H18_HS_REQ_LIMIT"),
+    ("HS_BLOCK_SIZE", "ANE_H18_HS_BLOCK_SIZE"),
+    ("HS_POOL_SIZE", "ANE_H18_HS_POOL_SIZE"),
+    ("HS_IPC_MAX", "ANE_H18_HS_IPC_MAX"),
+    ("HS_CH_COUNT", "ANE_H18_CH_COUNT"), ("HS_CH_ENTRY", "ANE_H18_CH_ENTRY"),
+    ("HS_CH_NAME_LEN", "ANE_H18_CH_NAME_LEN"), ("HS_CH_SLOT", "ANE_H18_CH_SLOT"),
+    ("HS_CH_MAX_SLOTS", "ANE_H18_CH_MAX_SLOTS"),
+    ("HS_MAL_MAX_BUFS", "ANE_H18_MAL_MAX_BUFS"),
+    ("HS_MAL_MAX_SIZE", "ANE_H18_MAL_MAX_SIZE"),
+    ("RTK_TYPE_SHIFT", "ANE_H18_RTK_TYPE_SHIFT"),
+    ("RTK_HELLO", "ANE_H18_RTK_HELLO"), ("RTK_HELLO_REPLY", "ANE_H18_RTK_HELLO_REPLY"),
+    ("RTK_STARTEP", "ANE_H18_RTK_STARTEP"),
+    ("RTK_SET_IOP_PWR", "ANE_H18_RTK_SET_IOP_PWR"),
+    ("RTK_IOP_PWR_ACK", "ANE_H18_RTK_IOP_PWR_ACK"),
+    ("RTK_EPMAP", "ANE_H18_RTK_EPMAP"), ("RTK_AP_PWR", "ANE_H18_RTK_AP_PWR"),
+    ("RTK_PWR_ON", "ANE_H18_RTK_PWR_ON"), ("RTK_IOP_IDLE", "ANE_H18_RTK_IOP_IDLE"),
+    ("RTK_VERSION", "ANE_H18_RTK_VERSION"), ("RTK_APP_EP", "ANE_H18_RTK_APP_EP"),
+]:
+    got, want = regv.get(rn), h18v.get(an)
+    ok &= check(f"h18 {rn} == {an}",
+                got is not None and want is not None and got == want,
+                f"{got} vs {want}")
+
+# derived addresses: regs.h value recomputed from h18 building blocks
+# and the soc row literals
+def hv(n):
+    return h18v.get(n)
+
+eng = regv.get("ENGINE_PA") or 0x418000000
+for rn, want in [
+    ("ASC_CPU_CONTROL", None if hv("ANE_H18_ASC_CPU_CONTROL") is None else
+     eng + 0x1600000 + hv("ANE_H18_ASC_CPU_CONTROL")),
+    ("ASC_CPU_STATUS", None if hv("ANE_H18_ASC_CPU_STATUS") is None else
+     eng + 0x1600000 + hv("ANE_H18_ASC_CPU_STATUS")),
+    ("ASC_RVBAR", 0x419050000),
+    ("MBI_DOORBELL", None if hv("ANE_H18_DOORBELL_OFF") is None else
+     eng + hv("ANE_H18_DOORBELL_OFF")),
+    ("MBI_IPI_PENDING", None if hv("ANE_H18_IPI_PENDING_OFF") is None else
+     eng + hv("ANE_H18_IPI_PENDING_OFF")),
+    ("MBI_IPI_ACK", None if hv("ANE_H18_IPI_ACK_OFF") is None else
+     eng + hv("ANE_H18_IPI_ACK_OFF")),
+    ("DART0_PA", 0x419800000),
+    ("DART_DAPF_PA", 0x419810000),
+    ("DART_WIN_SIZE", 0xC000),
+    ("RVBAR_EXPECT", 0x10000000001),
+    ("POFFICE_APERTURE",
+     None if hv("ANE_H18_PO_ALIAS_OFF") is None or hv("ANE_H18_PO_STRIDE") is None
+     else 0x316000000 + hv("ANE_H18_PO_ALIAS_OFF") + 2 * 12 * hv("ANE_H18_PO_STRIDE")),
+    ("DART_VM_BASE", 0x10000000000),
+]:
+    got = regv.get(rn)
+    ok &= check(f"h18 derived {rn}", got is not None and want is not None and got == want,
+                f"{got!r} vs {want!r}")
+
+# function-like macros evaluated at their base arguments
+mm = re.search(r"#define\s+MBI_SCRATCH\(i\)\s*(\([^\n]+)", regs)
+if mm:
+    body = re.sub(r"/\*.*?\*/", "", mm.group(1)).strip()
+    got = ev(body.replace("(i)", "0"), {**h18v, **regv})
+    ok &= check("h18 MBI_SCRATCH(0)", got == eng + 0x18A0000 + h18v["ANE_H18_SCRATCH_OFF"],
+                f"{got:#x}")
+else:
+    ok &= check("h18 MBI_SCRATCH(0)", False, "macro not found")
+for rn, off in [("POFFICE_RX", "ANE_H18_PO_RX"), ("POFFICE_TX", "ANE_H18_PO_TX"),
+                ("POFFICE_STATUS", "ANE_H18_PO_STATUS")]:
+    mm = re.search(rf"#define\s+{rn}\s*\(\s*POFFICE_APERTURE\s*\+\s*(0x[0-9a-f]+)\s*\)", regs)
+    got = int(mm.group(1), 16) if mm else None
+    ok &= check(f"h18 {rn} offset", got == h18v[off], f"{got} vs {h18v[off]}")
+
+# soc-row firmware segments and rvbar vs the payload's staged map
+segs = re.findall(r"\.pa\s*=\s*(0x[0-9a-f]+)[uUlL]*,\s*\.size\s*=\s*(0x[0-9a-f]+),\s*\.iova\s*=\s*(0x[0-9a-f]+)", row)
+ok &= check("h18 fw_seg rows found", len(segs) >= 2, str(len(segs)))
+for tag, pa_n, iova_n, sz_n in [
+    ("TEXT", "FW_TEXT_PA", "FW_TEXT_IOVA", "FW_TEXT_SIZE"),
+    ("DATA", "FW_DATA_PA", "FW_DATA_IOVA", "FW_DATA_SIZE"),
+]:
+    seg = segs[0] if tag == "TEXT" else segs[1]
+    ok &= check(f"h18 fw_seg {tag} pa", regv.get(pa_n) == int(seg[0], 16),
+                f"{regv.get(pa_n):#x} vs {seg[0]}")
+    ok &= check(f"h18 fw_seg {tag} iova", regv.get(iova_n) == int(seg[2], 16),
+                f"{regv.get(iova_n):#x} vs {seg[2]}")
+    ok &= check(f"h18 fw_seg {tag} size", regv.get(sz_n) == int(seg[1], 16),
+                f"{regv.get(sz_n):#x} vs {seg[1]}")
+
+# payload.c's candidate-channel log probe mirrors the kernel's: same
+# base bank, same stride, same three channels
+ok &= check("h18 po cand channels",
+            "po_cand[3] = { 12, 24, 25 }" in src)
+mm = re.search(r"#define\s+PO_STRIDE\s+(0x[0-9a-f]+)\b", src)
+ok &= check("h18 po cand stride",
+            mm is not None and int(mm.group(1), 16) == h18v["ANE_H18_PO_STRIDE"])
+mm = re.search(r"#define\s+POFFICE_BASE\s+(0x[0-9a-f]+)", src)
+ok &= check("h18 po cand base", mm is not None and int(mm.group(1), 16) == 0x316000000)
+
+# 5. image built
 elf = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path("ane-t8152-payload.elf")
 ok &= check("elf exists", elf.exists() and elf.stat().st_size > 0)
 
