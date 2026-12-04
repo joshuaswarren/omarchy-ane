@@ -61,9 +61,11 @@ spends its 13.47 ms on trunk generation instead of drafting.
 
 The release call is what makes the head size fit. The ANE firmware carries
 a finite program table; before `DRM_ANE_PROG_RELEASE`, an exited program
-held its slot until a driver reset. With the release call the owner process
-returns each slot the moment its program finishes, so a 116-program head
-coexists with a desktop session.
+held its slot until its file descriptor closed (fd_close under the
+unload-on-close path), stranding slots for as long as the owning process
+stayed alive. With the release call the owner process returns each slot
+the moment its program finishes, so a 116-program head coexists with a
+desktop session.
 
 ## Ledger
 
