@@ -498,7 +498,43 @@ for lit, what in [
 ]:
     ok &= check(f"rung6 {what}", lit in src, lit)
 
-# 11. image built
+# 11. policy bounds vs kernel module-param defaults (ane_h18_main.c
+#     `static unsigned int X = N`) and Postoffice status-mask usage.
+#     The carve values are the payload's static-RAM budgets — they may
+#     be tighter than the kernel's refuse limits but never looser.
+for rn, kparam in [
+    ("RTK_BOOT_WAIT_MS", "boot_wait_ms"),
+    ("HS_WAIT_MS", "hs_wait_ms"),
+    ("HS_CFG_SIZE", "hs_cfg_size"),
+]:
+    m = re.search(rf"static unsigned int {kparam} = (0x[0-9a-fA-F]+|\d+)", main_c)
+    want = int(m.group(1), 0) if m else None
+    ok &= check(f"param {rn} == {kparam} default",
+                regv.get(rn) is not None and want is not None and regv[rn] == want,
+                f"{regv.get(rn)} vs {want}")
+
+ok &= check("POFFICE_ST_RX_MASK is 0xf", regv.get("POFFICE_ST_RX_MASK") == 0xf)
+ok &= check("POFFICE_ST_TX is bits 11:8",
+            regv.get("POFFICE_ST_TX_SHIFT") == 8 and regv.get("POFFICE_ST_TX_MASK") == 0xf00)
+# the kernel's own reads use these masks on the PO_STATUS word
+ok &= check("kernel reads RX occupancy with & 0xf",
+            re.search(r"\b(?:st|status) & 0xf\b", main_c) is not None)
+ok &= check("kernel reads TX free slots with & 0xf00",
+            "& 0xf00" in main_c)
+
+for rn, an in [("HS_HEAP_CARVE", "ANE_H18_HS_HEAP_MAX"),
+               ("HS_MAL_CARVE", "ANE_H18_MAL_MAX_BYTES")]:
+    got, lim = regv.get(rn), h18v.get(an)
+    ok &= check(f"budget {rn} <= {an}",
+                got is not None and lim is not None and 0 < got <= lim,
+                f"{got} vs limit {lim}")
+
+# the payload's post-READY servicing window must cover the kernel's
+# between-pass settle granularity (ane_h18_prog_settle is called at 20ms)
+ok &= check("HS_SETTLE_MS >= kernel prog_settle 20",
+            regv.get("HS_SETTLE_MS") is not None and regv["HS_SETTLE_MS"] >= 20)
+
+# 12. image built
 elf = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path("ane-t8152-payload.elf")
 ok &= check("elf exists", elf.exists() and elf.stat().st_size > 0)
 
