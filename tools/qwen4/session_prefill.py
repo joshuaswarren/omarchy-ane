@@ -23,9 +23,10 @@ batch of more than 12 rows gets one resident session per 12-row span
 (spans are independent -- no boundary tiles cross the pipe).
 
 Envelope fast path (default on): any --rows is partitioned into the
-multi-TD envelope family {144,160,176,192,224,256,512} with minimal
-padding (envelope_blocks over the sizes found on disk via
-envelope_plan -- a missing size degrades to smaller blocks, not to
+multi-TD envelope family {144,...,512,1024,2048} by the wall-aware
+envelope_partition -- total device time plus the exposed host tail
+of the trailing block -- over the sizes found on disk via
+envelope_plan (a missing size degrades to smaller blocks, not to
 the chain), and when the mil-hwxc subset packs
 envpack_guN<S> + envpack_downK<S> for those sizes are found
 (searched under --pack-base, $ANE_ENVELOPE_PACKS, BASE_DIR, then
@@ -92,28 +93,71 @@ ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512, 1024,
 PACK_FALLBACK_ROOTS = ("/tmp",)
 
 
-def envelope_blocks(rows, fams=None):
-    """Partition rows into envelope block sizes minimizing total
-    padded rows -- rows > 512 and off-family rows run as several
-    envelope evals (or one padded block when rows < the smallest
-    size). Pad rows are numerically inert -- a matmul row reads only
-    its own input row -- and are sliced off after each eval. fams
-    restricts the allowed sizes (default ENVELOPE_ROWS); pass the
-    sizes whose packs exist on disk so a missing pack degrades to
-    smaller blocks, never to the per-row chain."""
-    fams = sorted(ENVELOPE_ROWS if fams is None else fams)
-    best = [None] * (rows + 1)  # n -> (padded_total, [sizes])
-    for n in range(1, rows + 1):
-        pad = next((r for r in fams if r >= n), None)
-        if pad is not None:
-            best[n] = (pad, [pad])
-        for r in fams:
-            if r < n and best[n - r] is not None:
-                cand = (r + best[n - r][0], [r] + best[n - r][1])
-                if best[n] is None or (cand[0], len(cand[1])) < \
-                        (best[n][0], len(best[n][1])):
-                    best[n] = cand
-    return best[rows][1] if rows and best[rows] is not None else []
+# gu+dn device time per envelope block family, measured on the m1max
+# host as exec_only medians; a family absent from this table scales
+# linearly from the 512-row cost.
+_DEV_MS = {144: 0.85, 160: 0.85, 176: 0.86, 192: 0.86, 224: 0.87,
+           256: 0.89, 512: 1.93, 1024: 3.62, 2048: 7.43}
+# Host bridge + renorm cost per real row of the trailing block, in
+# ms. A single-block partition takes the sequential path where that
+# work is fully exposed; with two or more blocks it pipelines under
+# the next block's device time and only a thin slice leaks through.
+_TAIL_SOLO_MS_PER_ROW = 0.0007
+_TAIL_PIPE_MS_PER_ROW = 0.0001
+
+
+def _dev_ms(fam):
+    return _DEV_MS.get(fam, _DEV_MS[512] * fam / 512)
+
+
+def envelope_partition(rows, fams):
+    """Partition rows over fams minimizing estimated wall time:
+    total device time of the cover plus the host tail of the last
+    block (its bridge+renorm cannot hide behind a following exec).
+    Pipelining hides the rest, so with more than one block only the
+    trailing block's real rows pay the tail; a lone block pays it on
+    every row. The trailing fam may itself reach past rows -- a
+    cheap prefix block then still beats the lone block whenever the
+    pipelined tail it buys is smaller than the solo one. Returns the
+    block sizes in run order, [] if no cover exists."""
+    fams = sorted(fams)
+    if not fams:
+        return []
+    INF = float("inf")
+    exact = [INF] * (rows + 1)   # s -> min device ms summing to s
+    pick = [None] * (rows + 1)
+    exact[0] = 0.0
+    for s in range(1, rows + 1):
+        for f in fams:
+            if f <= s and exact[s - f] < INF and \
+                    exact[s - f] + _dev_ms(f) < exact[s]:
+                exact[s] = exact[s - f] + _dev_ms(f)
+                pick[s] = f
+
+    def cover(s):
+        out = []
+        while s > 0:
+            f = pick[s]
+            out.append(f)
+            s -= f
+        return out
+
+    best_cost, best = INF, None
+    for last in fams:
+        d = _dev_ms(last)
+        if last >= rows:                       # lone padded block
+            cand = d + _TAIL_SOLO_MS_PER_ROW * rows
+            if cand < best_cost:
+                best_cost, best = cand, [last]
+        # Multi-block: prefix blocks sum s < rows (all real), the
+        # trailing block serves the remaining rows - s <= last.
+        for s in range(max(1, rows - last), rows):
+            if exact[s] >= INF:
+                continue
+            cand = exact[s] + d + _TAIL_PIPE_MS_PER_ROW * (rows - s)
+            if cand < best_cost:
+                best_cost, best = cand, cover(s) + [last]
+    return best or []
 
 
 def _pack_rows(prog):
@@ -203,7 +247,7 @@ def envelope_plan(rows, pack_base, base, expect=None):
         pair = envelope_packs(s, pack_base, base, expect)
         if pair is not None:
             avail[s] = pair
-    blocks = envelope_blocks(rows, sorted(avail))
+    blocks = envelope_partition(rows, sorted(avail))
     if not blocks:
         return None, None
     return {s: avail[s] for s in set(blocks)}, blocks
@@ -259,7 +303,8 @@ def _load_rmsnorm_bridge():
 
 def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
     """xs [rows,2048] runs partitioned into envelope blocks
-    (envelope_blocks, or the caller's chosen --sizes); each block
+    (envelope_partition over the loaded pack sizes, or the caller's
+    chosen --sizes); each block
     is two evals through the direct
     libane binding (tools/qwen4/ane_direct.py): guN x[S,2048] ->
     [S,1024] holding gate in [:, :512] and up in [:, 512:], a
@@ -280,7 +325,7 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
     progs, blocks = [], []
     row0 = 0
     for fam in (sizes if sizes is not None
-                else envelope_blocks(rows)):
+                else envelope_partition(rows, sorted(packs))):
         gu, dn = Prog(packs[fam][0]), Prog(packs[fam][1])
         progs += [gu, dn]
         real = min(fam, rows - row0)

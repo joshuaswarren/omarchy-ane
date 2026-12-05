@@ -215,10 +215,22 @@ partition hides the host bridge better, so batching that whole 2048
 prompt as a single block is a small wall regression. Device time is
 ~linear in rows -- ~275k tok/s is the device floor for this MLP pair.
 
+`envelope_partition` picks the block split by measured wall time:
+total device ms of the cover (per-family exec_only medians) plus the
+host bridge+renorm tail of the trailing block -- a lone block pays
+that tail on every real row, so multi-block covers win where their
+device time is close. On m1max-host the model prefers 256/1024-row
+blocks (cheapest device ms per row) and never needs more than
+dev-linear scaling: the planner's picks measured -- S=2048 as
+[256]x8 -> 7.1-7.5 ms wall ~273-287k tok/s (vs 8.1-9.2 ms as one
+2048 block), S=1024 as [256]x4 -> 3.4-3.5 ms ~290-300k, S=4096 as
+[256]x16 -> ~14 ms ~290k, S=8192 as [256]x32 -> ~29 ms ~281k.
+
 ## The single-engine baseline for the M6 dual-ANE A/B
 
-w73's dual-ANE M6 bring-up will A/B the gate/up engine split against the
-single-engine numbers above, both arms through the build-4515672 compiler.
+A planned dual-ANE M6 experiment will A/B the gate/up engine split
+against the single-engine numbers above, both arms through the
+build-4515672 compiler.
 
 ## Batched prefill: S tokens through one PLAN-wired session
 
