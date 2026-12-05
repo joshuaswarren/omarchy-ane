@@ -272,12 +272,10 @@ found:
 		goto malformed;
 	/* ADT segment-ranges word 3 packs the byte count in the low 32
 	 * bits and flags in the high 32. On this J700 boot TEXT has flag 1.
-	 * The H15 helper preserves the whole word, so split it here. */
+	 * The H15 helper splits the word into size and flags. */
 	pr_info("ane_h17_adt_probe TEXT flags=%#llx DATA flags=%#llx\n",
-		(unsigned long long)(segs[0].size >> 32),
-		(unsigned long long)(segs[1].size >> 32));
-	segs[0].size &= 0xffffffffull;
-	segs[1].size &= 0xffffffffull;
+		(unsigned long long)segs[0].flags,
+		(unsigned long long)segs[1].flags);
 	pr_info("ane_h17_adt_probe TEXT phys=%#llx iova=%#llx size=%#llx\n",
 		(unsigned long long)segs[0].phys,
 		(unsigned long long)segs[0].iova,

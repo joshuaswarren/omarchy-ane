@@ -58,14 +58,10 @@ static void bprop(struct buf *b, const char *name, const void *data, uint32_t si
 	}
 }
 
-static struct ane_h15_adt build_blob(void)
+static struct ane_h15_adt build_blob(const uint64_t *e, uint32_t esize)
 {
 	struct buf b = { 0 };
 	uint32_t at = 176;
-	uint64_t e[6] = {
-		0x10000000000ull, 0x10000000000ull, 0xc0000ull,
-		0x10000800000ull, 0x10000800000ull, 0x2ac000ull,
-	};
 
 	/* root: 0 props, 1 child */
 	b32(&b, 0);
@@ -79,14 +75,52 @@ static struct ane_h15_adt build_blob(void)
 	b32(&b, 0);
 	bprop(&b, "ane-type", &at, 4);
 	bprop(&b, "name", "ane", 4);
-	bprop(&b, "segment-ranges", e, sizeof(e));
+	bprop(&b, "segment-ranges", e, esize);
 
 	return (struct ane_h15_adt){ .b = b.p, .len = b.len };
 }
 
+/* 32-byte entries from a J613 (T8122) ADT: word 3 is size | flags << 32,
+ * and TEXT has flags 0x1. Only the low 32 bits are the size. */
+static int test_flags_word(void)
+{
+	static const uint64_t e[8] = {
+		0x100009c4000ull, 0x0ull, 0x10000000000ull, 0x1000c8000ull,
+		0x100015d0000ull, 0xc8000ull, 0x100000c8000ull, 0x2a4000ull,
+	};
+	struct ane_h15_adt a = build_blob(e, sizeof(e));
+	struct ane_h15_adt_node ane;
+	struct ane_h15_seg segs[2] = { 0 };
+	int err, rc = 0;
+
+	err = ane_h15_adt_find_ane(&a, 176, &ane);
+	if (!err)
+		err = ane_h15_adt_segments(&a, ane, segs, 0xc8000, 0x2a4000);
+	if (err != ANE_H15_OK) {
+		fprintf(stderr, "flags word: err=%d (want %d)\n", err, ANE_H15_OK);
+		rc = 1;
+	} else if (segs[0].phys != 0x100009c4000ull ||
+		   segs[0].iova != 0x10000000000ull ||
+		   segs[0].size != 0xc8000ull || segs[0].flags != 0x1 ||
+		   segs[1].phys != 0x100015d0000ull ||
+		   segs[1].iova != 0x100000c8000ull ||
+		   segs[1].size != 0x2a4000ull || segs[1].flags != 0) {
+		fprintf(stderr, "flags word: TEXT size %#llx flags %#x, DATA size %#llx flags %#x\n",
+			(unsigned long long)segs[0].size, segs[0].flags,
+			(unsigned long long)segs[1].size, segs[1].flags);
+		rc = 1;
+	}
+	free((void *)a.b);
+	return rc;
+}
+
 int main(void)
 {
-	struct ane_h15_adt a = build_blob();
+	static const uint64_t e[6] = {
+		0x10000000000ull, 0x10000000000ull, 0xc0000ull,
+		0x10000800000ull, 0x10000800000ull, 0x2ac000ull,
+	};
+	struct ane_h15_adt a = build_blob(e, sizeof(e));
 	struct ane_h15_adt_node ane;
 	struct ane_h15_seg segs[2] = { 0 };
 	int err;
@@ -108,6 +142,10 @@ int main(void)
 	    segs[0].size != 0xc0000ull || segs[1].phys != 0x10000800000ull ||
 	    segs[1].iova != 0x10000800000ull || segs[1].size != 0x2ac000ull) {
 		fprintf(stderr, "decoded values mismatch\n");
+		rc = 1;
+		goto out;
+	}
+	if (test_flags_word()) {
 		rc = 1;
 		goto out;
 	}

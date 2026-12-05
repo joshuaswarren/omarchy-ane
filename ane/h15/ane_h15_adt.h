@@ -51,7 +51,8 @@ struct ane_h15_adt_node {
 struct ane_h15_seg {
 	u64 phys;	/* segment-ranges word 0 */
 	u64 iova;	/* the ASC-side address (remap; word 1 or 2) */
-	u64 size;	/* last word */
+	u64 size;	/* last word; low 32 bits of word 3 in a 32-byte entry */
+	u32 flags;	/* high 32 bits of word 3 in a 32-byte entry, else 0 */
 };
 
 static inline u32 ane_h15_adt_pad4(u32 n) { return (n + 3u) & ~3u; }
@@ -260,7 +261,9 @@ static inline int ane_h15_adt_find_ane(const struct ane_h15_adt *a, u32 ane_type
 }
 
 /* Decode "segment-ranges": either two {phys, iova, size} entries (24
- * bytes each) or two {phys, x, iova, size} entries (32). The caller
+ * bytes each) or two {phys, x, iova, size | flags << 32} entries (32).
+ * In the 32-byte form only the low 32 bits of word 3 are the size; a
+ * T8122 TEXT entry carries flags 0x1 there. The caller
  * logs the decoded numbers so a wrong pick is visible. @text_expect
  * is the pinned TEXT size (0 skips); @data_min the pinned DATA size
  * floor (0 skips). */
@@ -294,7 +297,8 @@ static inline int ane_h15_adt_segments(const struct ane_h15_adt *a,
 			v[k] = ane_h15_adt_rd64(a, row + 8u * k);
 		segs[i].phys = v[0];
 		segs[i].iova = stride == 32 ? v[2] : v[1];
-		segs[i].size = stride == 32 ? v[3] : v[2];
+		segs[i].size = stride == 32 ? v[3] & 0xffffffffull : v[2];
+		segs[i].flags = stride == 32 ? (u32)(v[3] >> 32) : 0;
 		if (!segs[i].phys || !segs[i].iova || !segs[i].size)
 			return ANE_H15_EFORMAT;
 		if (segs[i].size & (ANE_H15_ADT_PROP_ALIGN - 1))
