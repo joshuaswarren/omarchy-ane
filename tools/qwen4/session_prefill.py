@@ -35,9 +35,11 @@ y <- Wd @ (silu(Wg @ x) * (Wu @ x)) per row from gate/up/down.npy.
 --cpu times the same S-token block in numpy fp32; --gpu times it in
 MLX fp32 when mlx is importable.
 """
+import atexit
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -155,7 +157,9 @@ def main():
         raise SystemExit(f"x shape {xs.shape} != [{rows},2048]")
 
     # One ANCP image per row (names differ -> distinct plan programs).
-    plan_dir = plan_dir or tempfile.mkdtemp(prefix="prefill-plan-")
+    if not plan_dir:
+        plan_dir = tempfile.mkdtemp(prefix="prefill-plan-")
+        atexit.register(shutil.rmtree, plan_dir, True)
     Path(plan_dir).mkdir(parents=True, exist_ok=True)
     row_plans = []
     for r in range(rows):
@@ -248,8 +252,8 @@ def main():
         for sess in sesses:
             sess.quit()
 
-    json.dump({"rows": rows, "stamps": stamps, "plan_dir": plan_dir},
-              open(stamps_file, "w"))
+    with open(stamps_file, "w") as f:
+        json.dump({"rows": rows, "stamps": stamps, "plan_dir": plan_dir}, f)
     if save_out:
         np.save(save_out, products)
         print(f"saved {products.shape} -> {save_out}")
@@ -327,10 +331,9 @@ def main():
         except ImportError:
             print("GPU baseline skipped: no mlx", flush=True)
     if bench:
-        json.dump({"rows": rows, **bench,
-                   "ane_ms": stamps[-1][0]}, open(
-                       os.path.join(os.path.dirname(stamps_file) or ".",
-                                    "session_prefill_bench.json"), "w"))
+        with open(os.path.join(os.path.dirname(stamps_file) or ".",
+                               "session_prefill_bench.json"), "w") as f:
+            json.dump({"rows": rows, **bench, "ane_ms": stamps[-1][0]}, f)
 
     if oracle_dir:
         got = products.astype(np.float64)
