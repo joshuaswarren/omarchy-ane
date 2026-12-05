@@ -116,47 +116,47 @@ def envelope_partition(rows, fams):
     block (its bridge+renorm cannot hide behind a following exec).
     Pipelining hides the rest, so with more than one block only the
     trailing block's real rows pay the tail; a lone block pays it on
-    every row. Returns the block sizes in run order, [] if no cover
-    exists."""
+    every row. The trailing fam may itself reach past rows -- a
+    cheap prefix block then still beats the lone block whenever the
+    pipelined tail it buys is smaller than the solo one. Returns the
+    block sizes in run order, [] if no cover exists."""
     fams = sorted(fams)
     if not fams:
         return []
     INF = float("inf")
-    dev = [INF] * (rows + 1)     # n -> min total device ms covering n
+    exact = [INF] * (rows + 1)   # s -> min device ms summing to s
     pick = [None] * (rows + 1)
-    dev[0] = 0.0
-    for n in range(1, rows + 1):
+    exact[0] = 0.0
+    for s in range(1, rows + 1):
         for f in fams:
-            prev = 0.0 if f >= n else dev[n - f]
-            if prev < INF and prev + _dev_ms(f) < dev[n]:
-                dev[n] = prev + _dev_ms(f)
-                pick[n] = f
+            if f <= s and exact[s - f] < INF and \
+                    exact[s - f] + _dev_ms(f) < exact[s]:
+                exact[s] = exact[s - f] + _dev_ms(f)
+                pick[s] = f
 
-    def cover(n):
+    def cover(s):
         out = []
-        while n > 0:
-            f = pick[n]
+        while s > 0:
+            f = pick[s]
             out.append(f)
-            n -= f
+            s -= f
         return out
 
     best_cost, best = INF, None
     for last in fams:
         d = _dev_ms(last)
         if last >= rows:                       # lone padded block
-            cand, parts = d + _TAIL_SOLO_MS_PER_ROW * rows, [last]
-        else:
-            rem = rows - last
-            if dev[rem] >= INF:
+            cand = d + _TAIL_SOLO_MS_PER_ROW * rows
+            if cand < best_cost:
+                best_cost, best = cand, [last]
+        # Multi-block: prefix blocks sum s < rows (all real), the
+        # trailing block serves the remaining rows - s <= last.
+        for s in range(max(1, rows - last), rows):
+            if exact[s] >= INF:
                 continue
-            prefix = cover(rem)
-            real_last = rows - sum(prefix)     # <= last by cover
-            if real_last <= 0:
-                continue
-            cand = dev[rem] + d + _TAIL_PIPE_MS_PER_ROW * real_last
-            parts = prefix + [last]
-        if cand < best_cost:
-            best_cost, best = cand, parts
+            cand = exact[s] + d + _TAIL_PIPE_MS_PER_ROW * (rows - s)
+            if cand < best_cost:
+                best_cost, best = cand, cover(s) + [last]
     return best or []
 
 

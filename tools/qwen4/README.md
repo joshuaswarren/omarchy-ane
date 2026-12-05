@@ -228,8 +228,9 @@ dev-linear scaling: the planner's picks measured -- S=2048 as
 
 ## The single-engine baseline for the M6 dual-ANE A/B
 
-w73's dual-ANE M6 bring-up will A/B the gate/up engine split against the
-single-engine numbers above, both arms through the build-4515672 compiler.
+A planned dual-ANE M6 experiment will A/B the gate/up engine split
+against the single-engine numbers above, both arms through the
+build-4515672 compiler.
 
 ## Batched prefill: S tokens through one PLAN-wired session
 

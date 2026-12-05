@@ -202,6 +202,10 @@ def test_envelope_partition_wall_aware():
     assert part(1024, [512]) == [512, 512]     # single available fam
     assert part(300, [512]) == [512]           # padded, not chained
     assert part(600, []) == []
+    # A fam that can cover rows alone may still lose to a cheap
+    # prefix + itself as the trailing block: [144]+[2048] pipelines
+    # the 2048-block's host tail, beating the lone [2048] on wall.
+    assert part(2048, [144, 2048]) == [144, 2048]
     fams = sorted(session_prefill.ENVELOPE_ROWS)
     for n in (1, 8, 100, 143, 300, 513, 530, 600, 700, 1500, 2048):
         blocks = part(n, fams)
@@ -232,6 +236,18 @@ def test_envelope_plan_falls_back_to_available_sizes(tmp_path):
     env, blocks = session_prefill.envelope_plan(
         1024, str(tmp_path), "none")
     assert blocks == [512, 512]
+
+
+def test_envelope_plan_sparse_big_last(tmp_path):
+    """A dir whose only big pack covers rows whole still prefers a
+    cheap prefix block + the big block as trailer -- [144, 2048]
+    pipelines the 2048 host tail under the 144 exec and beats the
+    lone [2048] on estimated wall."""
+    _pair(tmp_path, 144)
+    _pair(tmp_path, 2048)
+    env, blocks = session_prefill.envelope_plan(
+        2048, str(tmp_path), "none")
+    assert blocks == [144, 2048] and set(env) == {144, 2048}
 
 
 def test_envelope_plan_empty_dir_chains(tmp_path):
@@ -586,6 +602,7 @@ if __name__ == "__main__":
                    test_missing_program_file_falls_back,
                    test_pack_row_mismatch_falls_back,
                    test_envelope_plan_falls_back_to_available_sizes,
+                   test_envelope_plan_sparse_big_last,
                    test_envelope_plan_empty_dir_chains):
             fn(tp / fn.__name__)
             print(f"{fn.__name__}: ok")
