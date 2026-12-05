@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""PLAN-wired batched prefill for the Qwen4 MLP block: S tokens run
+through S independent copies of the 20-program MLP block, every
+intra-block edge wired as a LINK borrow by one ANCP plan image per row
+(same wiring session_mlp_plan.py emits for its blocks).
+
+Why per-row chains and not the S-token batched packs mil-hwxc can
+emit for [S,2048] inputs: a batched pack's add programs consume whole
+[S,512] partial planes (tile 262144 B) while each (row,chunk) matvec
+produces a [1,512] row (tile 32768 B) -- a LINK borrow requires equal
+tile_bytes, and the ANCP binding model has no sub-surface offsets, so
+the batched adds cannot be plan-wired today. The per-row form reuses
+the dimension-true packs and the proven borrow path exactly: each row
+is one 20-program graph, kernel-side byte-identical anec loads dedup
+to one device program set, and all 20*S intermediates stay on-device.
+
+Row independence also removes the multi-block driver's block seams:
+every row carries its own eight 32768-byte x tiles on the wire (gate
+slices then up slices) and answers its four 32768-byte product tiles.
+
+Session-name cap: one session holds <=250 names (--max-progs), so a
+batch of more than 12 rows gets one resident session per 12-row span
+(spans are independent -- no boundary tiles cross the pipe).
+
+Usage:
+    session_prefill.py SESSION_BIN BASE_DIR X_NPY [--rows S]
+        [--rounds N] [--plan-dir DIR] [--max-progs N]
+        [--oracle WEIGHTS_DIR] [--stamps FILE] [--save-out PATH]
+        [--cpu] [--gpu]
+
+BASE_DIR holds mm_gate/ mm_up/ silu_mul/ mm_down/ pack dirs (the v2
+dimension-true packs). X_NPY is [S,2048] fp16/fp32 or a single [2048]
+row broadcast to all S rows. --oracle computes the fp64 reference
+y <- Wd @ (silu(Wg @ x) * (Wu @ x)) per row from gate/up/down.npy.
+--cpu times the same S-token block in numpy fp32; --gpu times it in
+MLX fp32 when mlx is importable.
+"""
+import atexit
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+import session_mlp
+import session_mlp_plan
+
+STRIDE = 32
+TILE_BYTES = 32768
+PACKS = session_mlp.PACKS
+pack = session_mlp.pack
+block_image = session_mlp_plan.block_image
+ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
+
+
+def row_spec(r):
+    """(spec, step_names): the same 20-step graph as
+    session_mlp_plan.block_spec, but every row emits its four down
+    tiles -- prefill rows are independent, there is no 'last block'."""
+    b = f"r{r}"
+    steps = []
+
+    def st(name, ins, outs):
+        steps.append({"program": name,
+                      "inputs": {str(k): v for k, v in ins.items()},
+                      "outputs": {str(k): v for k, v in outs.items()}})
+
+    data = {}
+    for i in range(4):
+        st(f"g{i}{b}", {0: f"xg{i}{b}"}, {0: f"gp{i}{b}"})
+        data[f"xg{i}{b}"] = {}
+    st(f"g4{b}", {0: f"gp0{b}", 1: f"gp1{b}"}, {0: f"ga1{b}"})
+    st(f"g5{b}", {0: f"ga1{b}", 1: f"gp2{b}"}, {0: f"ga2{b}"})
+    st(f"g6{b}", {0: f"ga2{b}", 1: f"gp3{b}"}, {0: f"gprod{b}"})
+    for i in range(4):
+        st(f"u{i}{b}", {0: f"xu{i}{b}"}, {0: f"up{i}{b}"})
+        data[f"xu{i}{b}"] = {}
+    st(f"u4{b}", {0: f"up0{b}", 1: f"up1{b}"}, {0: f"ua1{b}"})
+    st(f"u5{b}", {0: f"ua1{b}", 1: f"up2{b}"}, {0: f"ua2{b}"})
+    st(f"u6{b}", {0: f"ua2{b}", 1: f"up3{b}"}, {0: f"uprod{b}"})
+    st(f"s0{b}", {0: f"gprod{b}"}, {0: f"sil{b}"})
+    st(f"s1{b}", {0: f"sil{b}", 1: f"uprod{b}"}, {0: f"sprod{b}"})
+    emit = {}
+    for i in range(4):
+        st(f"d{i}{b}", {0: f"sprod{b}"}, {0: f"dp{i}{b}"})
+        emit[f"dp{i}{b}"] = f"dp{i}{b}.bin"
+    spec = {"engines": ["eng0"], "data": data, "steps": steps,
+            "emit": emit}
+    return spec, [s["program"] for s in steps]
+
+
+def oracle(wdir, xs):
+    """fp64 per-row reference: [S,2048] <- Wd @ (silu(Wg@x) * (Wu@x))."""
+    wg = np.load(os.path.join(wdir, "gate.npy")).astype(np.float64)
+    wu = np.load(os.path.join(wdir, "up.npy")).astype(np.float64)
+    wd = np.load(os.path.join(wdir, "down.npy")).astype(np.float64)
+    y = xs.astype(np.float64)
+    g, u = y @ wg.T, y @ wu.T
+    return (g / (1 + np.exp(-g)) * u) @ wd.T
+
+
+def decode_row(out):
+    """4 emitted down tiles -> the row's [2048] fp16 product."""
+    return np.frombuffer(out, dtype="<f2")[
+        :4 * STRIDE * 512].reshape(4, STRIDE * 512)[:, ::STRIDE] \
+        .reshape(-1)[:2048]
+
+
+def main():
+    session_bin, base, x_path = sys.argv[1:4]
+    rows, rounds = 8, 10
+    save_out = oracle_dir = stamps_file = plan_dir = None
+    max_progs = do_cpu = do_gpu = None
+    i = 4
+    while i < len(sys.argv):
+        a = sys.argv[i]
+        if a == "--rows":
+            rows, i = int(sys.argv[i + 1]), i + 2
+        elif a == "--rounds":
+            rounds, i = int(sys.argv[i + 1]), i + 2
+        elif a == "--save-out":
+            save_out, i = sys.argv[i + 1], i + 2
+        elif a == "--oracle":
+            oracle_dir, i = sys.argv[i + 1], i + 2
+        elif a == "--stamps":
+            stamps_file, i = sys.argv[i + 1], i + 2
+        elif a == "--plan-dir":
+            plan_dir, i = sys.argv[i + 1], i + 2
+        elif a == "--max-progs":
+            max_progs, i = int(sys.argv[i + 1]), i + 2
+        elif a == "--cpu":
+            do_cpu, i = True, i + 1
+        elif a == "--gpu":
+            do_gpu, i = True, i + 1
+        else:
+            raise SystemExit(f"bad arg {a}")
+    if stamps_file is None:
+        stamps_file = os.path.join(
+            base if os.path.isdir(base) else ".",
+            "session_prefill_stamps.json")
+
+    mans = session_mlp.load_manifests(base)
+    xs = np.load(x_path).astype(np.float16)
+    if xs.ndim == 1:
+        xs = np.broadcast_to(xs, (rows, xs.shape[0])).copy()
+    if xs.shape != (rows, 2048):
+        raise SystemExit(f"x shape {xs.shape} != [{rows},2048]")
+
+    # One ANCP image per row (names differ -> distinct plan programs).
+    if not plan_dir:
+        plan_dir = tempfile.mkdtemp(prefix="prefill-plan-")
+        atexit.register(shutil.rmtree, plan_dir, True)
+    Path(plan_dir).mkdir(parents=True, exist_ok=True)
+    row_plans = []
+    for r in range(rows):
+        spec, names = row_spec(r)
+        path = os.path.join(plan_dir, f"row{r}.ancp")
+        Path(path).write_bytes(block_image(spec, names))
+        row_plans.append((names, path))
+
+    # LOADIDX name -> (anec path, n_ins, n_outs): the row's spec names
+    # map onto pack program indices in step order.
+    loads = {}
+    for r in range(rows):
+        sfx = f"r{r}"
+        for pre, (manifest, od) in mans.items():
+            for j, p in enumerate(manifest["programs"]):
+                ins_csv = ",".join(
+                    str(k) for k in range(len(p["inputs"]))) or "0"
+                outs_csv = ",".join(
+                    str(k) for k in range(len(p["outputs"]))) or "0"
+                loads[f"{pre}{j}{sfx}"] = (
+                    os.path.join(od, p["file"]), ins_csv, outs_csv)
+
+    chain_names = [[f"g{k}r{r}" for k in range(7)] +
+                   [f"u{k}r{r}" for k in range(7)] +
+                   [f"s0r{r}", f"s1r{r}"] +
+                   [f"d{k}r{r}" for k in range(4)]
+                   for r in range(rows)]
+
+    spans = [(s, min(s + ROWS_PER_SESSION, rows))
+             for s in range(0, rows, ROWS_PER_SESSION)]
+
+    def spawn(lock):
+        sess = session_mlp.Session.__new__(session_mlp.Session)
+        argv = [session_bin, "--lock", "/var/tmp/ane-run.lock"]
+        if max_progs:
+            argv += ["--max-progs", str(max_progs)]
+        sess.proc = subprocess.Popen(argv, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE)
+        if lock:
+            sess.lock()
+        return sess
+
+    sesses = []
+    nlinks = 0
+    try:
+        for ci, (r0, r1) in enumerate(spans):
+            sess = spawn(ci == 0)
+            sesses.append(sess)
+            for r in range(r0, r1):
+                for nm in chain_names[r]:
+                    f, ins, outs = loads[nm]
+                    reply = sess.cmd(f"LOADIDX {nm} {f} {ins} {outs}")
+                    if not reply.startswith("OK LOADIDX"):
+                        raise RuntimeError(f"LOADIDX {nm}: {reply}")
+            for r in range(r0, r1):
+                reply = sess.cmd(f"PLAN {row_plans[r][1]}")
+                m = re.match(r"OK PLAN \S+ (\d+)", reply)
+                if not m:
+                    raise RuntimeError(f"PLAN r{r}: {reply}")
+                nlinks += int(m.group(1))
+        print(f"wired {nlinks} borrows via {rows} PLANs "
+              f"over {len(spans)} session(s)", flush=True)
+
+        # Per-row wire payload: gate slices 0..3 then up slices 0..3
+        # (same bytes -- gate and up both consume x[r]).
+        row_wire = [b"".join(
+            pack(xs[r][512 * k:512 * k + 512]) for _g in (0, 1)
+            for k in range(4)) for r in range(rows)]
+
+        stamps = []
+        products = np.empty((rows, 2048), dtype=np.float16)
+        for rd in range(rounds):
+            t0 = time.time()
+            dev = 0.0
+            for ci, (r0, r1) in enumerate(spans):
+                sess = sesses[ci]
+                for r in range(r0, r1):
+                    eu, out = sess.chain(chain_names[r], row_wire[r],
+                                         4 * TILE_BYTES)
+                    dev += eu / 1000.0
+                    products[r] = decode_row(out)
+            stamps.append((round((time.time() - t0) * 1000, 2),
+                           round(dev, 3)))
+            print(f"pass {rd}: wall {stamps[-1][0]} ms "
+                  f"device {stamps[-1][1]} ms "
+                  f"({stamps[-1][0] / rows:.2f} ms/token, "
+                  f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
+                  flush=True)
+    finally:
+        for sess in sesses:
+            sess.quit()
+
+    with open(stamps_file, "w") as f:
+        json.dump({"rows": rows, "stamps": stamps, "plan_dir": plan_dir}, f)
+    if save_out:
+        np.save(save_out, products)
+        print(f"saved {products.shape} -> {save_out}")
+
+    # Baselines on the same S-row block. Weights come from --oracle,
+    # else the pack base, else the cwd.
+    bench = {}
+    wdir = oracle_dir
+    if do_cpu or do_gpu or oracle_dir:
+        for cand in (oracle_dir, base, "."):
+            if cand and os.path.exists(
+                    os.path.join(cand, "gate.npy")):
+                wdir = cand
+                break
+        if not wdir:
+            raise SystemExit(
+                "no gate.npy found for baseline/oracle; pass --oracle")
+        wg = np.load(os.path.join(wdir, "gate.npy"))
+        wu = np.load(os.path.join(wdir, "up.npy"))
+        wd = np.load(os.path.join(wdir, "down.npy"))
+    if do_cpu:
+        x32 = xs.astype(np.float32)
+        def cpu_block():
+            g, u = x32 @ wg.T, x32 @ wu.T
+            return (g / (1 + np.exp(-g)) * u) @ wd.T
+        for _ in range(3):
+            y = cpu_block()
+        t0 = time.time()
+        n = max(rounds, 10)
+        for _ in range(n):
+            y = cpu_block()
+        bench["cpu_ms"] = round((time.time() - t0) / n * 1000, 3)
+        print(f"CPU numpy fp32 [{rows},2048] block: "
+              f"{bench['cpu_ms']} ms", flush=True)
+    if do_gpu:
+        try:
+            import mlx.core as mx
+            gw = mx.array(wg.astype(np.float32))
+            uw = mx.array(wu.astype(np.float32))
+            dw = mx.array(wd.astype(np.float32))
+            xm = mx.array(xs.astype(np.float32))
+            def gpu_block():
+                g, u = mx.matmul(xm, gw.T), mx.matmul(xm, uw.T)
+                return mx.matmul(
+                    (1.0 / (1.0 + mx.exp(-g))) * g * u, dw.T)
+            for _ in range(5):
+                mx.eval(gpu_block())
+            t0 = time.time()
+            n = max(rounds, 10)
+            for _ in range(n):
+                # MLX is lazy: eval inside the loop or only the last
+                # graph ever runs and the timing divides air by n.
+                mx.eval(gpu_block())
+            bench["gpu_ms"] = round((time.time() - t0) / n * 1000, 3)
+            print(f"GPU MLX fp32 [{rows},2048] block: "
+                  f"{bench['gpu_ms']} ms", flush=True)
+            # Decode-shape arm: the same block run per token, the
+            # GPU path a token-at-a-time loop actually takes.
+            xr = mx.array(xs.astype(np.float32))  # [S,2048]
+            def gpu_row(i):
+                t = mx.reshape(xr[i], (1, 2048))
+                g, u = mx.matmul(t, gw.T), mx.matmul(t, uw.T)
+                return mx.matmul(
+                    (1.0 / (1.0 + mx.exp(-g))) * g * u, dw.T)
+            for _ in range(3):
+                mx.eval(gpu_row(0))
+            t0 = time.time()
+            for _ in range(n):
+                for ri in range(rows):
+                    mx.eval(gpu_row(ri))
+            bench["gpu_seq_ms"] = round(
+                (time.time() - t0) / n * 1000, 3)
+            print(f"GPU MLX fp32 {rows}x[1,2048] sequential: "
+                  f"{bench['gpu_seq_ms']} ms", flush=True)
+        except ImportError:
+            print("GPU baseline skipped: no mlx", flush=True)
+    if bench:
+        with open(os.path.join(os.path.dirname(stamps_file) or ".",
+                               "session_prefill_bench.json"), "w") as f:
+            json.dump({"rows": rows, **bench, "ane_ms": stamps[-1][0]}, f)
+
+    if oracle_dir:
+        got = products.astype(np.float64)
+        if not np.all(np.isfinite(got)):
+            print("oracle: NON-FINITE output")
+            print("ORACLE-FAIL")
+            sys.exit(1)
+        ref = oracle(oracle_dir, xs)
+        d = np.abs(got - ref).max(axis=1)
+        print("oracle: per-row maxdiff "
+              + " ".join(f"{v:.5f}" for v in d))
+        if float(d.max()) > 0.03:
+            print("ORACLE-FAIL")
+            sys.exit(1)
+        print(f"ORACLE-OK all {rows} rows maxdiff {float(d.max()):.5f}")
+    print("ANE-PREFILL-DONE")
+
+
+if __name__ == "__main__":
+    main()
