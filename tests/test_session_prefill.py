@@ -21,6 +21,8 @@ sys.path.insert(0, str(ROOT / "tools" / "qwen4"))
 
 import session_prefill  # noqa: E402
 
+session_prefill.PACK_FALLBACK_ROOTS = ()  # keep /tmp packs out of tests
+
 
 def _prog(s, k, n):
     return {"file": "program-0.anec",

@@ -74,6 +74,9 @@ ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
 # Row counts whose envelope packs are emitted by mil-hwx-compiler's
 # multi-TD subsetter and verified PARITY-OK on jw16 via block_direct.py.
 ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512))
+# Pack search roots after --pack-base and $ANE_ENVELOPE_PACKS; tests
+# patch this to () so ambient packs cannot leak into assertions.
+PACK_FALLBACK_ROOTS = ("/tmp",)
 
 
 def envelope_blocks(rows):
@@ -114,7 +117,8 @@ def envelope_packs(rows, pack_base, base):
     rows do not match --rows cannot serve this batch -- both are
     skipped."""
     roots = ([pack_base] if pack_base else []) + \
-        [os.environ.get("ANE_ENVELOPE_PACKS"), base, "/tmp"]
+        [os.environ.get("ANE_ENVELOPE_PACKS"), base] + \
+        list(PACK_FALLBACK_ROOTS)
     for root in roots:
         if not root:
             continue
@@ -319,9 +323,12 @@ def row_spec(r):
     return spec, [s["program"] for s in steps]
 
 
-def oracle(wdir, xs, layers=1):
+def oracle(wdir, xs, layers=1, fp16_chain=False):
     """fp64 per-row reference, composed --layers times:
-    [S,2048] <- Wd @ (silu(Wg@x) * (Wu@x))."""
+    [S,2048] <- Wd @ (silu(Wg@x) * (Wu@x)). fp16_chain rounds each
+    layer's products to fp16 -- the precision the device actually
+    carries across the feedback loop -- so |oracle - oracle(fp16)|
+    measures how much this input's trajectory amplifies rounding."""
     wg = np.load(os.path.join(wdir, "gate.npy")).astype(np.float64)
     wu = np.load(os.path.join(wdir, "up.npy")).astype(np.float64)
     wd = np.load(os.path.join(wdir, "down.npy")).astype(np.float64)
@@ -331,6 +338,8 @@ def oracle(wdir, xs, layers=1):
             y = rms_norm(y)  # device feedback rescales between layers
         g, u = y @ wg.T, y @ wu.T
         y = (g / (1 + np.exp(-g)) * u) @ wd.T
+        if fp16_chain:
+            y = y.astype("<f2").astype(np.float64)
     return y
 
 
@@ -618,12 +627,15 @@ def main():
               + " ".join(f"{v:.5f}" for v in d))
         tol = 0.03
         if layers > 1:
-            # fp16 rounding compounds down the renormed chain (~0.001
-            # per layer on these weights): the strict per-block gate is
-            # the layer-1 comparison, the depth-L number is reported
-            # against a scaled bound that still catches structural
-            # breakage (wrong-weights diffs land ~2.4).
-            tol = 0.03 + 0.006 * (layers - 1)
+            # The renormed feedback chain amplifies per-layer rounding
+            # with depth by an input-dependent, chaotic factor: bound
+            # the depth-L diff by the divergence an fp16-stored oracle
+            # chain itself shows on this input (x3 headroom for the
+            # device's extra intra-block fp16 rounding), and keep the
+            # strict per-block proof on the layer-1 comparison.
+            ref16 = oracle(oracle_dir, xs, layers, fp16_chain=True)
+            spread = float(np.abs(ref16 - ref).max())
+            tol = 0.03 + 3.0 * spread
             if layer1 is not None:
                 d1 = np.abs(layer1.astype(np.float64)
                             - oracle(oracle_dir, xs, 1)).max()
