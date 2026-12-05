@@ -112,6 +112,32 @@ def test_rounds_zero_rejected():
     _main_rejects(["--rounds", "0"])
 
 
+def test_envelope_blocks_partition():
+    cases = {144: [144], 256: [256], 512: [512],
+             1024: [512, 512], 2048: [512] * 4}
+    for n, want in cases.items():
+        assert session_prefill.envelope_blocks(n) == want, n
+    for n in (1, 8, 100, 143, 300, 513, 530, 600, 700, 1500, 2048):
+        blocks = session_prefill.envelope_blocks(n)
+        assert all(r in session_prefill.ENVELOPE_ROWS for r in blocks)
+        rem, cov = n, 0
+        for fam in blocks:
+            cov += min(fam, rem)
+            rem -= min(fam, rem)
+        assert cov == n and rem <= 0
+
+
+def test_envelope_blocks_minimal_padding():
+    import itertools
+    fams = sorted(session_prefill.ENVELOPE_ROWS)
+    for n in (300, 530, 640, 1000):
+        kmax = n // fams[0] + 1
+        best = min(sum(c) for k in range(1, kmax + 1)
+                   for c in itertools.product(fams, repeat=k)
+                   if sum(c) >= n)
+        assert sum(session_prefill.envelope_blocks(n)) == best, n
+
+
 def test_rms_norm_unit_rms():
     import numpy as np
     y = np.array([[1.0, -2.0, 3.0, -4.0]] * 3, dtype=np.float64) * 37
@@ -173,6 +199,8 @@ if __name__ == "__main__":
             print(f"{fn.__name__}: ok")
     for fn in (test_pack_rows_helper, test_layers_zero_rejected,
                test_layers_negative_rejected, test_rounds_zero_rejected,
+               test_envelope_blocks_partition,
+               test_envelope_blocks_minimal_padding,
                test_rms_norm_unit_rms, test_swiglu_bridge_off_disables,
                test_swiglu_bridge_bad_path_falls_back,
                test_swiglu_bridge_numeric_parity):

@@ -22,14 +22,15 @@ Session-name cap: one session holds <=250 names (--max-progs), so a
 batch of more than 12 rows gets one resident session per 12-row span
 (spans are independent -- no boundary tiles cross the pipe).
 
-Envelope fast path (default on): when --rows lands in the multi-TD
-envelope family {144,160,176,192,224,256,512} and the mil-hwxc
-subset packs envpack_guN<S> + envpack_downK<S> are found (searched
-under --pack-base, $ANE_ENVELOPE_PACKS, BASE_DIR, then /tmp), the
-block runs as two evals through the ane_direct ctypes binding --
-guN x[S,2048] -> [S,1024] (gate|up), host fp32 silu*mul -> [S,512],
-downK -> [S,2048] -- at ~5-6 us/token instead of ~1.4 ms/token.
---no-envelope forces the per-row chain path.
+Envelope fast path (default on): any --rows is partitioned into the
+multi-TD envelope family {144,160,176,192,224,256,512} with minimal
+padding (envelope_blocks), and when the mil-hwxc subset packs
+envpack_guN<S> + envpack_downK<S> for every needed size are found
+(searched under --pack-base, $ANE_ENVELOPE_PACKS, BASE_DIR, then
+/tmp), each block runs as two evals through the ane_direct ctypes
+binding -- guN x[S,2048] -> [S,1024] (gate|up), host fp32 silu*mul
+-> [S,512], downK -> [S,2048] -- at ~5-6 us/token instead of ~1.4
+ms/token. --no-envelope forces the per-row chain path.
 
 Usage:
     session_prefill.py SESSION_BIN BASE_DIR X_NPY [--rows S]
@@ -73,6 +74,27 @@ ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
 # Row counts whose envelope packs are emitted by mil-hwx-compiler's
 # multi-TD subsetter and verified PARITY-OK on jw16 via block_direct.py.
 ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512))
+
+
+def envelope_blocks(rows):
+    """Partition rows into ENVELOPE_ROWS block sizes minimizing total
+    padded rows -- rows > 512 and off-family rows run as several
+    envelope evals (or one padded block when rows < 144). Pad rows
+    are numerically inert -- a matmul row reads only its own input
+    row -- and are sliced off after each eval."""
+    fams = sorted(ENVELOPE_ROWS)
+    best = [None] * (rows + 1)  # n -> (padded_total, [sizes])
+    for n in range(1, rows + 1):
+        pad = next((r for r in fams if r >= n), None)
+        if pad is not None:
+            best[n] = (pad, [pad])
+        for r in fams:
+            if r < n and best[n - r] is not None:
+                cand = (r + best[n - r][0], [r] + best[n - r][1])
+                if best[n] is None or (cand[0], len(cand[1])) < \
+                        (best[n][0], len(best[n][1])):
+                    best[n] = cand
+    return best[rows][1] if rows else []
 
 
 def _pack_rows(prog):
@@ -159,61 +181,89 @@ def _load_swiglu_bridge():
         return None
 
 
-def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
-    """The S-row block as two evals through the direct libane binding
-    (tools/qwen4/ane_direct.py): guN x[S,2048] -> [S,1024] holding
-    gate in [:, :512] and up in [:, 512:], a silu*mul bridge into
-    [S,512], then downK -> products [S,2048]. With --layers > 1 the
-    block output feeds back as the next layer's input (shared-expert
-    prefill chain). Returns the same (products, stamps) pair the
-    per-row chain loop produces."""
+def envelope_run(packs, xs, rows, rounds, layers):
+    """xs [rows,2048] runs partitioned into ENVELOPE_ROWS blocks
+    (envelope_blocks); each block is two evals through the direct
+    libane binding (tools/qwen4/ane_direct.py): guN x[S,2048] ->
+    [S,1024] holding gate in [:, :512] and up in [:, 512:], a
+    silu*mul bridge into [S,512], then downK -> products [S,2048].
+    With --layers > 1 the real-row output feeds back as the next
+    layer's input (shared-expert prefill chain). Returns the same
+    (products, stamps, layer1) triple the per-row chain loop
+    produces."""
     import fcntl
     from concurrent.futures import ThreadPoolExecutor
     from ane_direct import Prog
     lock = open("/var/tmp/ane-run.lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
-    gu = Prog(gu_path)
-    dn = Prog(dn_path)
-    xin = np.ascontiguousarray(xs.astype("<f2"))
-    gu_out = np.zeros((rows, 1024), "<f2")
-    xp = np.zeros((rows, 512), "<f2")
-    products = np.zeros((rows, 2048), "<f2")
     # Host silu*mul bridge: the NEON .so when it builds on this host,
     # else two numpy row stripes (numpy releases the GIL in ufuncs).
     swiglu = _load_swiglu_bridge()
-    stripes = (rows // 2, rows - rows // 2)
+    progs, blocks = {}, []
+    row0 = 0
+    for fam in envelope_blocks(rows):
+        if fam not in progs:
+            progs[fam] = (Prog(packs[fam][0]), Prog(packs[fam][1]))
+        real = min(fam, rows - row0)
+        xin = np.zeros((fam, 2048), "<f2")
+        np.copyto(xin[:real], xs[row0:row0 + real])
+        blocks.append({"row0": row0, "real": real, "rows": fam,
+                       "gu": progs[fam][0], "dn": progs[fam][1],
+                       "xin": xin,
+                       "gu_out": np.zeros((fam, 1024), "<f2"),
+                       "xp": np.zeros((fam, 512), "<f2"),
+                       "y": np.zeros((fam, 2048), "<f2")})
+        row0 += real
 
-    def bridge(s0, n):
-        g = gu_out[s0:s0 + n, :512].astype(np.float32)
-        u = gu_out[s0:s0 + n, 512:1024].astype(np.float32)
-        np.copyto(xp[s0:s0 + n],
+    def bridge(b, s0, n):
+        g = b["gu_out"][s0:s0 + n, :512].astype(np.float32)
+        u = b["gu_out"][s0:s0 + n, 512:1024].astype(np.float32)
+        np.copyto(b["xp"][s0:s0 + n],
                   (g / (1.0 + np.exp(-g)) * u).astype("<f2"))
 
+    def assemble():
+        out = np.zeros((rows, 2048), "<f2")
+        for b in blocks:
+            np.copyto(out[b["row0"]:b["row0"] + b["real"]],
+                      b["y"][:b["real"]])
+        return out
+
     stamps = []
-    layer1 = None
+    layer1 = products = None
     try:
-        gu.exec([xin], [gu_out])          # warm both programs once
-        dn.exec([xp], [products])
+        for b in blocks:                  # warm each program once
+            b["gu"].exec([b["xin"]], [b["gu_out"]])
+            b["dn"].exec([b["xp"]], [b["y"]])
         with ThreadPoolExecutor(2) as pool:
             for rd in range(rounds):
-                np.copyto(xin, xs)        # each round re-runs the
+                for b in blocks:          # each round re-runs the
+                    np.copyto(b["xin"][:b["real"]],
+                              xs[b["row0"]:b["row0"] + b["real"]])
                 for ly in range(layers):  # same L-layer chain
-                    t0 = time.time()
-                    t = time.time()
-                    gu.exec([xin], [gu_out])
-                    dev = time.time() - t
-                    if swiglu is not None:
-                        swiglu.swiglu_bridge_fp16(
-                            gu_out.ctypes.data, xp.ctypes.data, rows)
-                    else:
-                        list(pool.map(
-                            bridge, (0, stripes[0]), stripes))
-                    t = time.time()
-                    dn.exec([xp], [products])
-                    dev += time.time() - t
+                    t0 = wall_dev = time.time()
+                    dev = 0.0
+                    for b in blocks:
+                        t = time.time()
+                        b["gu"].exec([b["xin"]], [b["gu_out"]])
+                        dev += time.time() - t
+                        if swiglu is not None:
+                            swiglu.swiglu_bridge_fp16(
+                                b["gu_out"].ctypes.data,
+                                b["xp"].ctypes.data, b["rows"])
+                        else:
+                            half = b["rows"] // 2
+                            list(pool.map(
+                                lambda sn: bridge(b, sn[0], sn[1]),
+                                ((0, half), (half, b["rows"] - half))))
+                        t = time.time()
+                        b["dn"].exec([b["xp"]], [b["y"]])
+                        dev += time.time() - t
+                    wall_dev = time.time() - t0
                     if rd == 0 and ly == 0:
-                        layer1 = products.copy()
-                    stamps.append((round((time.time() - t0) * 1000, 2),
+                        layer1 = assemble()
+                    if rd == rounds - 1 and ly == layers - 1:
+                        products = assemble()
+                    stamps.append((round(wall_dev * 1000, 2),
                                    round(dev * 1000, 3)))
                     print(f"pass {rd} layer {ly}: wall {stamps[-1][0]} ms "
                           f"device {stamps[-1][1]} ms "
@@ -221,10 +271,14 @@ def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
                           f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
                           flush=True)
                     if ly != layers - 1:
-                        np.copyto(xin, rms_norm(products))
+                        for b in blocks:
+                            np.copyto(
+                                b["xin"][:b["real"]],
+                                rms_norm(b["y"][:b["real"]]))
     finally:
-        gu.free()
-        dn.free()
+        for gu, dn in progs.values():
+            gu.free()
+            dn.free()
         fcntl.flock(lock, fcntl.LOCK_UN)
     return products, stamps, layer1
 
@@ -339,23 +393,25 @@ def main():
 
     env = None
     layer1 = None
-    if use_envelope and rows in ENVELOPE_ROWS:
+    if use_envelope:
         try:
             import ane_direct  # noqa: F401 -- libane.so present?
-            env = envelope_packs(rows, pack_base, base)
+            env = {s: envelope_packs(s, pack_base, base)
+                   for s in set(envelope_blocks(rows))}
         except OSError:
             env = None
+        if env and any(pair is None for pair in env.values()):
+            env = None
     if env:
-        print(f"envelope fast path: {env[0].split('/')[-3]} + "
-              f"{env[1].split('/')[-3]}", flush=True)
-        products, stamps, layer1 = envelope_run(env[0], env[1], xs,
+        plan = "+".join(str(s) for s in envelope_blocks(rows))
+        print(f"envelope fast path: rows {rows} as {plan} block(s)",
+              flush=True)
+        products, stamps, layer1 = envelope_run(env, xs,
                                                 rows, rounds, layers)
     else:
         if use_envelope:
-            why = (f"rows {rows} outside envelope family"
-                   if rows not in ENVELOPE_ROWS
-                   else "envelope packs/libane not found")
-            print(f"{why}; per-row chain path", flush=True)
+            print("envelope packs/libane not found; per-row chain path",
+                  flush=True)
 
         mans = session_mlp.load_manifests(base)
 
