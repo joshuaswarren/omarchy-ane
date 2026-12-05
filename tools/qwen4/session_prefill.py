@@ -22,11 +22,21 @@ Session-name cap: one session holds <=250 names (--max-progs), so a
 batch of more than 12 rows gets one resident session per 12-row span
 (spans are independent -- no boundary tiles cross the pipe).
 
+Envelope fast path (default on): any --rows is partitioned into the
+multi-TD envelope family {144,160,176,192,224,256,512} with minimal
+padding (envelope_blocks), and when the mil-hwxc subset packs
+envpack_guN<S> + envpack_downK<S> for every needed size are found
+(searched under --pack-base, $ANE_ENVELOPE_PACKS, BASE_DIR, then
+/tmp), each block runs as two evals through the ane_direct ctypes
+binding -- guN x[S,2048] -> [S,1024] (gate|up), host fp32 silu*mul
+-> [S,512], downK -> [S,2048] -- at ~5-6 us/token instead of ~1.4
+ms/token. --no-envelope forces the per-row chain path.
+
 Usage:
     session_prefill.py SESSION_BIN BASE_DIR X_NPY [--rows S]
-        [--rounds N] [--plan-dir DIR] [--max-progs N]
+        [--rounds N] [--layers L] [--plan-dir DIR] [--max-progs N]
         [--oracle WEIGHTS_DIR] [--stamps FILE] [--save-out PATH]
-        [--cpu] [--gpu]
+        [--pack-base DIR] [--no-envelope] [--cpu] [--gpu]
 
 BASE_DIR holds mm_gate/ mm_up/ silu_mul/ mm_down/ pack dirs (the v2
 dimension-true packs). X_NPY is [S,2048] fp16/fp32 or a single [2048]
@@ -36,6 +46,8 @@ y <- Wd @ (silu(Wg @ x) * (Wu @ x)) per row from gate/up/down.npy.
 MLX fp32 when mlx is importable.
 """
 import atexit
+import ctypes
+import fcntl
 import json
 import os
 import re
@@ -44,6 +56,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -55,12 +68,251 @@ sys.path.insert(0, str(HERE.parent))
 import session_mlp
 import session_mlp_plan
 
+try:
+    from ane_direct import Prog          # needs libane.so on this host
+except OSError:                          # no libane -> chain path only
+    Prog = None
+
 STRIDE = 32
 TILE_BYTES = 32768
 PACKS = session_mlp.PACKS
 pack = session_mlp.pack
 block_image = session_mlp_plan.block_image
 ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
+# Row counts whose envelope packs are emitted by mil-hwx-compiler's
+# multi-TD subsetter and verified PARITY-OK on jw16 via block_direct.py.
+ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512))
+# Pack search roots after --pack-base and $ANE_ENVELOPE_PACKS; tests
+# patch this to () so ambient packs cannot leak into assertions.
+PACK_FALLBACK_ROOTS = ("/tmp",)
+
+
+def envelope_blocks(rows):
+    """Partition rows into ENVELOPE_ROWS block sizes minimizing total
+    padded rows -- rows > 512 and off-family rows run as several
+    envelope evals (or one padded block when rows < 144). Pad rows
+    are numerically inert -- a matmul row reads only its own input
+    row -- and are sliced off after each eval."""
+    fams = sorted(ENVELOPE_ROWS)
+    best = [None] * (rows + 1)  # n -> (padded_total, [sizes])
+    for n in range(1, rows + 1):
+        pad = next((r for r in fams if r >= n), None)
+        if pad is not None:
+            best[n] = (pad, [pad])
+        for r in fams:
+            if r < n and best[n - r] is not None:
+                cand = (r + best[n - r][0], [r] + best[n - r][1])
+                if best[n] is None or (cand[0], len(cand[1])) < \
+                        (best[n][0], len(best[n][1])):
+                    best[n] = cand
+    return best[rows][1] if rows else []
+
+
+def _pack_rows(prog):
+    try:
+        return prog["inputs"][0]["shape"][0]
+    except (KeyError, IndexError, TypeError):
+        return -1
+
+
+def _pack_weights_ok(pack_dir, want):
+    try:
+        with open(os.path.join(pack_dir, "model", "weights.bin"),
+                  "rb") as f:
+            return f.read()[88:] == want.tobytes()
+    except OSError:
+        return False
+
+
+def weights_dir(*cands):
+    for c in cands:
+        if c and all(os.path.exists(os.path.join(c, n))
+                     for n in ("gate.npy", "up.npy", "down.npy")):
+            return c
+    return None
+
+
+def expected_payloads(wdir):
+    """The fp16 bytes each envelope pack's model/weights.bin must
+    carry, rebuilt from the reference npy weights: guN is gate rows
+    then up rows ([1024,2048] row-major), downK is down ([2048,512]
+    row-major) -- byte-exact, verified against the emitted packs."""
+    g16 = np.load(os.path.join(wdir, "gate.npy")).astype("<f2")
+    u16 = np.load(os.path.join(wdir, "up.npy")).astype("<f2")
+    d16 = np.load(os.path.join(wdir, "down.npy")).astype("<f2")
+    return {"envpack_guN": np.concatenate((g16, u16), axis=0),
+            "envpack_downK": d16}
+
+
+def envelope_packs(rows, pack_base, base, expect=None):
+    """(gu, down) .anec paths for rows, or None: the subset packs
+    emitted by mil-hwx-compiler's envelope-subset synthesis. A pack
+    dir whose manifest lists more than one program is a slicer
+    fallback, not an envelope subset, and a pack whose declared input
+    rows do not match --rows cannot serve this batch -- both are
+    skipped. expect maps a pack-dir prefix to the fp16 payload its
+    model/weights.bin must carry (expected_payloads); a pack whose
+    constants do not match the reference weights is skipped too, so
+    stale packs in fallback roots cannot silently run."""
+    roots = ([pack_base] if pack_base else []) + \
+        [os.environ.get("ANE_ENVELOPE_PACKS"), base] + \
+        list(PACK_FALLBACK_ROOTS)
+    for root in roots:
+        if not root:
+            continue
+        pair = []
+        for name in (f"envpack_guN{rows}", f"envpack_downK{rows}"):
+            od = os.path.join(root, name, "out")
+            try:
+                with open(os.path.join(od, "manifest.json")) as mf:
+                    progs = json.load(mf)["programs"]
+            except (OSError, KeyError, ValueError):
+                break
+            anec = os.path.join(od, "program-0.anec")
+            if (len(progs) != 1 or not os.path.exists(anec)
+                    or _pack_rows(progs[0]) != rows):
+                break
+            prefix = name[:-len(str(rows))]
+            if (expect is not None
+                    and not _pack_weights_ok(
+                        os.path.join(root, name), expect[prefix])):
+                break
+            pair.append(anec)
+        if len(pair) == 2:
+            return tuple(pair)
+    return None
+
+
+def rms_norm(y):
+    """Per-row unit-RMS rescale applied between chained layers --
+    mirrors the RMSNorm preceding every real shared-expert block and
+    keeps --layers feedback in-range (raw products contract to ~0
+    within a few layers, which would make parity vacuous)."""
+    y32 = y.astype(np.float32)
+    y32 /= np.sqrt((y32 * y32).mean(axis=1, keepdims=True) + 1e-6)
+    return y32.astype(y.dtype)
+
+
+def _load_swiglu_bridge():
+    override = os.environ.get("SWIGLU_BRIDGE_SO")
+    if override == "off":
+        return None
+    so = override or os.path.join(
+        tempfile.gettempdir(), f"swiglu_bridge_{os.getuid()}.so")
+    if not os.path.exists(so):
+        src = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "swiglu_bridge.c")
+        cc = shutil.which("cc")
+        if cc and os.path.exists(src):
+            try:
+                subprocess.run(
+                    [cc, "-O3", "-mcpu=native", "-shared", "-fPIC",
+                     "-o", so, src],
+                    check=True, capture_output=True, timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                pass
+    try:
+        lib = ctypes.CDLL(so)
+        lib.swiglu_bridge_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long]
+        return lib
+    except (OSError, AttributeError):
+        return None
+
+
+def envelope_run(packs, xs, rows, rounds, layers):
+    """xs [rows,2048] runs partitioned into ENVELOPE_ROWS blocks
+    (envelope_blocks); each block is two evals through the direct
+    libane binding (tools/qwen4/ane_direct.py): guN x[S,2048] ->
+    [S,1024] holding gate in [:, :512] and up in [:, 512:], a
+    silu*mul bridge into [S,512], then downK -> products [S,2048].
+    With --layers > 1 the real-row output feeds back as the next
+    layer's input (shared-expert prefill chain). Returns the same
+    (products, stamps, layer1) triple the per-row chain loop
+    produces."""
+    lock = open("/var/tmp/ane-run.lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    # Host silu*mul bridge: the NEON .so when it builds on this host,
+    # else two numpy row stripes (numpy releases the GIL in ufuncs).
+    swiglu = _load_swiglu_bridge()
+    progs, blocks = {}, []
+    row0 = 0
+    for fam in envelope_blocks(rows):
+        if fam not in progs:
+            progs[fam] = (Prog(packs[fam][0]), Prog(packs[fam][1]))
+        real = min(fam, rows - row0)
+        xin = np.zeros((fam, 2048), "<f2")
+        np.copyto(xin[:real], xs[row0:row0 + real])
+        blocks.append({"row0": row0, "real": real, "rows": fam,
+                       "gu": progs[fam][0], "dn": progs[fam][1],
+                       "xin": xin,
+                       "gu_out": np.zeros((fam, 1024), "<f2"),
+                       "xp": np.zeros((fam, 512), "<f2"),
+                       "y": np.zeros((fam, 2048), "<f2")})
+        row0 += real
+
+    def bridge(b, s0, n):
+        g = b["gu_out"][s0:s0 + n, :512].astype(np.float32)
+        u = b["gu_out"][s0:s0 + n, 512:1024].astype(np.float32)
+        np.copyto(b["xp"][s0:s0 + n],
+                  (g / (1.0 + np.exp(-g)) * u).astype("<f2"))
+
+    def assemble():
+        out = np.zeros((rows, 2048), "<f2")
+        for b in blocks:
+            np.copyto(out[b["row0"]:b["row0"] + b["real"]],
+                      b["y"][:b["real"]])
+        return out
+
+    stamps = []
+    layer1 = products = None
+    try:
+        for b in blocks:                  # warm each program once
+            b["gu"].exec([b["xin"]], [b["gu_out"]])
+            b["dn"].exec([b["xp"]], [b["y"]])
+        with ThreadPoolExecutor(2) as pool:
+            for rd in range(rounds):
+                for b in blocks:          # each round re-runs the
+                    np.copyto(b["xin"][:b["real"]],
+                              xs[b["row0"]:b["row0"] + b["real"]])
+                for ly in range(layers):  # same L-layer chain
+                    t0 = time.time()
+                    dev = 0.0
+                    for b in blocks:
+                        dev += b["gu"].exec([b["xin"]], [b["gu_out"]])
+                        if swiglu is not None:
+                            swiglu.swiglu_bridge_fp16(
+                                b["gu_out"].ctypes.data,
+                                b["xp"].ctypes.data, b["rows"])
+                        else:
+                            half = b["rows"] // 2
+                            list(pool.map(
+                                lambda sn: bridge(b, sn[0], sn[1]),
+                                ((0, half), (half, b["rows"] - half))))
+                        dev += b["dn"].exec([b["xp"]], [b["y"]])
+                    wall_dev = time.time() - t0
+                    if rd == 0 and ly == 0:
+                        layer1 = assemble()
+                    if rd == rounds - 1 and ly == layers - 1:
+                        products = assemble()
+                    stamps.append((round(wall_dev * 1000, 2),
+                                   round(dev * 1000, 3)))
+                    print(f"pass {rd} layer {ly}: wall {stamps[-1][0]} ms "
+                          f"device {stamps[-1][1]} ms "
+                          f"({stamps[-1][0] / rows:.3f} ms/token, "
+                          f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
+                          flush=True)
+                    if ly != layers - 1:
+                        for b in blocks:
+                            np.copyto(
+                                b["xin"][:b["real"]],
+                                rms_norm(b["y"][:b["real"]]))
+    finally:
+        for gu, dn in progs.values():
+            gu.free()
+            dn.free()
+        fcntl.flock(lock, fcntl.LOCK_UN)
+    return products, stamps, layer1
 
 
 def row_spec(r):
@@ -99,14 +351,33 @@ def row_spec(r):
     return spec, [s["program"] for s in steps]
 
 
-def oracle(wdir, xs):
-    """fp64 per-row reference: [S,2048] <- Wd @ (silu(Wg@x) * (Wu@x))."""
+def oracle(wdir, xs, layers=1, fp16_chain=0):
+    """fp64 per-row reference, composed --layers times:
+    [S,2048] <- Wd @ (silu(Wg@x) * (Wu@x)). fp16_chain=1 rounds each
+    layer's products to fp16 -- the precision the device carries
+    across the feedback loop. fp16_chain=2 additionally rounds the
+    gate/up products and the silu*mul bridge output inside each
+    layer, the second fp16 flavor the device actually computes; the
+    divergence between the two flavors measures how much this input's
+    trajectory amplifies intra-block rounding detail."""
     wg = np.load(os.path.join(wdir, "gate.npy")).astype(np.float64)
     wu = np.load(os.path.join(wdir, "up.npy")).astype(np.float64)
     wd = np.load(os.path.join(wdir, "down.npy")).astype(np.float64)
     y = xs.astype(np.float64)
-    g, u = y @ wg.T, y @ wu.T
-    return (g / (1 + np.exp(-g)) * u) @ wd.T
+    for i in range(layers):
+        if i:
+            y = rms_norm(y)  # device feedback rescales between layers
+        g, u = y @ wg.T, y @ wu.T
+        if fp16_chain > 1:
+            g = g.astype("<f2").astype(np.float64)
+            u = u.astype("<f2").astype(np.float64)
+        xp = g / (1 + np.exp(-g)) * u
+        if fp16_chain > 1:
+            xp = xp.astype("<f2").astype(np.float64)
+        y = xp @ wd.T
+        if fp16_chain:
+            y = y.astype("<f2").astype(np.float64)
+    return y
 
 
 def decode_row(out):
@@ -118,9 +389,10 @@ def decode_row(out):
 
 def main():
     session_bin, base, x_path = sys.argv[1:4]
-    rows, rounds = 8, 10
-    save_out = oracle_dir = stamps_file = plan_dir = None
+    rows, rounds, layers = 8, 10, 1
+    save_out = oracle_dir = stamps_file = plan_dir = pack_base = None
     max_progs = do_cpu = do_gpu = None
+    use_envelope = True
     i = 4
     while i < len(sys.argv):
         a = sys.argv[i]
@@ -128,6 +400,8 @@ def main():
             rows, i = int(sys.argv[i + 1]), i + 2
         elif a == "--rounds":
             rounds, i = int(sys.argv[i + 1]), i + 2
+        elif a == "--layers":
+            layers, i = int(sys.argv[i + 1]), i + 2
         elif a == "--save-out":
             save_out, i = sys.argv[i + 1], i + 2
         elif a == "--oracle":
@@ -136,6 +410,10 @@ def main():
             stamps_file, i = sys.argv[i + 1], i + 2
         elif a == "--plan-dir":
             plan_dir, i = sys.argv[i + 1], i + 2
+        elif a == "--pack-base":
+            pack_base, i = sys.argv[i + 1], i + 2
+        elif a == "--no-envelope":
+            use_envelope, i = False, i + 1
         elif a == "--max-progs":
             max_progs, i = int(sys.argv[i + 1]), i + 2
         elif a == "--cpu":
@@ -144,113 +422,152 @@ def main():
             do_gpu, i = True, i + 1
         else:
             raise SystemExit(f"bad arg {a}")
+    if layers < 1:
+        raise SystemExit("--layers must be >= 1")
+    if rounds < 1:
+        raise SystemExit("--rounds must be >= 1")
     if stamps_file is None:
         stamps_file = os.path.join(
             base if os.path.isdir(base) else ".",
             "session_prefill_stamps.json")
 
-    mans = session_mlp.load_manifests(base)
     xs = np.load(x_path).astype(np.float16)
     if xs.ndim == 1:
         xs = np.broadcast_to(xs, (rows, xs.shape[0])).copy()
     if xs.shape != (rows, 2048):
         raise SystemExit(f"x shape {xs.shape} != [{rows},2048]")
 
-    # One ANCP image per row (names differ -> distinct plan programs).
-    if not plan_dir:
-        plan_dir = tempfile.mkdtemp(prefix="prefill-plan-")
-        atexit.register(shutil.rmtree, plan_dir, True)
-    Path(plan_dir).mkdir(parents=True, exist_ok=True)
-    row_plans = []
-    for r in range(rows):
-        spec, names = row_spec(r)
-        path = os.path.join(plan_dir, f"row{r}.ancp")
-        Path(path).write_bytes(block_image(spec, names))
-        row_plans.append((names, path))
-
-    # LOADIDX name -> (anec path, n_ins, n_outs): the row's spec names
-    # map onto pack program indices in step order.
-    loads = {}
-    for r in range(rows):
-        sfx = f"r{r}"
-        for pre, (manifest, od) in mans.items():
-            for j, p in enumerate(manifest["programs"]):
-                ins_csv = ",".join(
-                    str(k) for k in range(len(p["inputs"]))) or "0"
-                outs_csv = ",".join(
-                    str(k) for k in range(len(p["outputs"]))) or "0"
-                loads[f"{pre}{j}{sfx}"] = (
-                    os.path.join(od, p["file"]), ins_csv, outs_csv)
-
-    chain_names = [[f"g{k}r{r}" for k in range(7)] +
-                   [f"u{k}r{r}" for k in range(7)] +
-                   [f"s0r{r}", f"s1r{r}"] +
-                   [f"d{k}r{r}" for k in range(4)]
-                   for r in range(rows)]
-
-    spans = [(s, min(s + ROWS_PER_SESSION, rows))
-             for s in range(0, rows, ROWS_PER_SESSION)]
-
-    def spawn(lock):
-        sess = session_mlp.Session.__new__(session_mlp.Session)
-        argv = [session_bin, "--lock", "/var/tmp/ane-run.lock"]
-        if max_progs:
-            argv += ["--max-progs", str(max_progs)]
-        sess.proc = subprocess.Popen(argv, stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE)
-        if lock:
-            sess.lock()
-        return sess
-
-    sesses = []
-    nlinks = 0
-    try:
-        for ci, (r0, r1) in enumerate(spans):
-            sess = spawn(ci == 0)
-            sesses.append(sess)
-            for r in range(r0, r1):
-                for nm in chain_names[r]:
-                    f, ins, outs = loads[nm]
-                    reply = sess.cmd(f"LOADIDX {nm} {f} {ins} {outs}")
-                    if not reply.startswith("OK LOADIDX"):
-                        raise RuntimeError(f"LOADIDX {nm}: {reply}")
-            for r in range(r0, r1):
-                reply = sess.cmd(f"PLAN {row_plans[r][1]}")
-                m = re.match(r"OK PLAN \S+ (\d+)", reply)
-                if not m:
-                    raise RuntimeError(f"PLAN r{r}: {reply}")
-                nlinks += int(m.group(1))
-        print(f"wired {nlinks} borrows via {rows} PLANs "
-              f"over {len(spans)} session(s)", flush=True)
-
-        # Per-row wire payload: gate slices 0..3 then up slices 0..3
-        # (same bytes -- gate and up both consume x[r]).
-        row_wire = [b"".join(
-            pack(xs[r][512 * k:512 * k + 512]) for _g in (0, 1)
-            for k in range(4)) for r in range(rows)]
-
-        stamps = []
-        products = np.empty((rows, 2048), dtype=np.float16)
-        for rd in range(rounds):
-            t0 = time.time()
-            dev = 0.0
-            for ci, (r0, r1) in enumerate(spans):
-                sess = sesses[ci]
-                for r in range(r0, r1):
-                    eu, out = sess.chain(chain_names[r], row_wire[r],
-                                         4 * TILE_BYTES)
-                    dev += eu / 1000.0
-                    products[r] = decode_row(out)
-            stamps.append((round((time.time() - t0) * 1000, 2),
-                           round(dev, 3)))
-            print(f"pass {rd}: wall {stamps[-1][0]} ms "
-                  f"device {stamps[-1][1]} ms "
-                  f"({stamps[-1][0] / rows:.2f} ms/token, "
-                  f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
+    env = None
+    layer1 = None
+    if use_envelope and Prog is not None:
+        wdir_bind = weights_dir(oracle_dir, base, ".")
+        expect = expected_payloads(wdir_bind) if wdir_bind else None
+        env = {s: envelope_packs(s, pack_base, base, expect)
+               for s in set(envelope_blocks(rows))}
+        if env and any(pair is None for pair in env.values()):
+            env = None
+        if env and wdir_bind:
+            print(f"pack weights bound to {wdir_bind} npy", flush=True)
+    if env:
+        plan = "+".join(str(s) for s in envelope_blocks(rows))
+        print(f"envelope fast path: rows {rows} as {plan} block(s)",
+              flush=True)
+        products, stamps, layer1 = envelope_run(env, xs,
+                                                rows, rounds, layers)
+    else:
+        if use_envelope:
+            print("envelope packs/libane not found; per-row chain path",
                   flush=True)
-    finally:
-        for sess in sesses:
-            sess.quit()
+
+        mans = session_mlp.load_manifests(base)
+
+        # One ANCP image per row (names differ -> distinct plan programs).
+        if not plan_dir:
+            plan_dir = tempfile.mkdtemp(prefix="prefill-plan-")
+            atexit.register(shutil.rmtree, plan_dir, True)
+        Path(plan_dir).mkdir(parents=True, exist_ok=True)
+        row_plans = []
+        for r in range(rows):
+            spec, names = row_spec(r)
+            path = os.path.join(plan_dir, f"row{r}.ancp")
+            Path(path).write_bytes(block_image(spec, names))
+            row_plans.append((names, path))
+
+        # LOADIDX name -> (anec path, n_ins, n_outs): the row's spec names
+        # map onto pack program indices in step order.
+        loads = {}
+        for r in range(rows):
+            sfx = f"r{r}"
+            for pre, (manifest, od) in mans.items():
+                for j, p in enumerate(manifest["programs"]):
+                    ins_csv = ",".join(
+                        str(k) for k in range(len(p["inputs"]))) or "0"
+                    outs_csv = ",".join(
+                        str(k) for k in range(len(p["outputs"]))) or "0"
+                    loads[f"{pre}{j}{sfx}"] = (
+                        os.path.join(od, p["file"]), ins_csv, outs_csv)
+
+        chain_names = [[f"g{k}r{r}" for k in range(7)] +
+                       [f"u{k}r{r}" for k in range(7)] +
+                       [f"s0r{r}", f"s1r{r}"] +
+                       [f"d{k}r{r}" for k in range(4)]
+                       for r in range(rows)]
+
+        spans = [(s, min(s + ROWS_PER_SESSION, rows))
+                 for s in range(0, rows, ROWS_PER_SESSION)]
+
+        def spawn(lock):
+            sess = session_mlp.Session.__new__(session_mlp.Session)
+            argv = [session_bin, "--lock", "/var/tmp/ane-run.lock"]
+            if max_progs:
+                argv += ["--max-progs", str(max_progs)]
+            sess.proc = subprocess.Popen(argv, stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE)
+            if lock:
+                sess.lock()
+            return sess
+
+        sesses = []
+        nlinks = 0
+        try:
+            for ci, (r0, r1) in enumerate(spans):
+                sess = spawn(ci == 0)
+                sesses.append(sess)
+                for r in range(r0, r1):
+                    for nm in chain_names[r]:
+                        f, ins, outs = loads[nm]
+                        reply = sess.cmd(f"LOADIDX {nm} {f} {ins} {outs}")
+                        if not reply.startswith("OK LOADIDX"):
+                            raise RuntimeError(f"LOADIDX {nm}: {reply}")
+                for r in range(r0, r1):
+                    reply = sess.cmd(f"PLAN {row_plans[r][1]}")
+                    m = re.match(r"OK PLAN \S+ (\d+)", reply)
+                    if not m:
+                        raise RuntimeError(f"PLAN r{r}: {reply}")
+                    nlinks += int(m.group(1))
+            print(f"wired {nlinks} borrows via {rows} PLANs "
+                  f"over {len(spans)} session(s)", flush=True)
+
+            # Per-row wire payload: gate slices 0..3 then up slices 0..3
+            # (same bytes -- gate and up both consume x[r]).
+            def pack_rows(xc):
+                return [b"".join(
+                    pack(xc[r][512 * k:512 * k + 512]) for _g in (0, 1)
+                    for k in range(4)) for r in range(rows)]
+
+            stamps = []
+            products = np.empty((rows, 2048), dtype=np.float16)
+            for rd in range(rounds):
+                x_cur = xs                    # each round re-runs the
+                row_wire = pack_rows(x_cur)   # same L-layer chain
+                for ly in range(layers):
+                    if ly:
+                        # --layers feedback: next layer reads the
+                        # unit-RMS-rescaled products (oracle matches).
+                        x_cur = rms_norm(products)
+                        row_wire = pack_rows(x_cur)
+                    t0 = time.time()
+                    dev = 0.0
+                    for ci, (r0, r1) in enumerate(spans):
+                        sess = sesses[ci]
+                        for r in range(r0, r1):
+                            eu, out = sess.chain(chain_names[r],
+                                                 row_wire[r],
+                                                 4 * TILE_BYTES)
+                            dev += eu / 1000.0
+                            products[r] = decode_row(out)
+                    if rd == 0 and ly == 0:
+                        layer1 = products.copy()
+                    stamps.append((round((time.time() - t0) * 1000, 2),
+                                   round(dev, 3)))
+                    print(f"pass {rd} layer {ly}: wall {stamps[-1][0]} ms "
+                          f"device {stamps[-1][1]} ms "
+                          f"({stamps[-1][0] / rows:.2f} ms/token, "
+                          f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
+                          flush=True)
+        finally:
+            for sess in sesses:
+                sess.quit()
 
     with open(stamps_file, "w") as f:
         json.dump({"rows": rows, "stamps": stamps, "plan_dir": plan_dir}, f)
@@ -263,11 +580,7 @@ def main():
     bench = {}
     wdir = oracle_dir
     if do_cpu or do_gpu or oracle_dir:
-        for cand in (oracle_dir, base, "."):
-            if cand and os.path.exists(
-                    os.path.join(cand, "gate.npy")):
-                wdir = cand
-                break
+        wdir = wdir or weights_dir(oracle_dir, base, ".")
         if not wdir:
             raise SystemExit(
                 "no gate.npy found for baseline/oracle; pass --oracle")
@@ -333,7 +646,9 @@ def main():
     if bench:
         with open(os.path.join(os.path.dirname(stamps_file) or ".",
                                "session_prefill_bench.json"), "w") as f:
-            json.dump({"rows": rows, **bench, "ane_ms": stamps[-1][0]}, f)
+            json.dump({"rows": rows, **bench,
+                       "ane_ms": stamps[-1][0],
+                       "ane_dev_ms": stamps[-1][1]}, f)
 
     if oracle_dir:
         got = products.astype(np.float64)
@@ -341,14 +656,44 @@ def main():
             print("oracle: NON-FINITE output")
             print("ORACLE-FAIL")
             sys.exit(1)
-        ref = oracle(oracle_dir, xs)
+        ref = oracle(oracle_dir, xs, layers)
         d = np.abs(got - ref).max(axis=1)
         print("oracle: per-row maxdiff "
               + " ".join(f"{v:.5f}" for v in d))
-        if float(d.max()) > 0.03:
+        tol = 0.03
+        if layers > 1:
+            # The renormed feedback chain amplifies rounding with
+            # depth by an input-dependent, chaotic factor, so no fixed
+            # bound can discriminate implementations at depth. Gate
+            # instead on the fp16 family itself: compare the device
+            # against the products-rounding oracle flavor and bound by
+            # 3x the spread that flavor's own intra-block rounding
+            # variant shows on this input (an honest fp16 chain sits
+            # inside the family it belongs to), plus the strict
+            # layer-1 gate below as the per-block correctness proof.
+            ref16 = oracle(oracle_dir, xs, layers, fp16_chain=1)
+            ref16b = oracle(oracle_dir, xs, layers, fp16_chain=2)
+            spread16 = float(np.abs(ref16 - ref16b).max())
+            tol = 0.03 + 3.0 * spread16
+            d16 = np.abs(got - ref16).max(axis=1)
+            print(f"oracle: fp16-family spread {spread16:.5f}, "
+                  f"depth maxdiff vs fp16 oracle {float(d16.max()):.5f}")
+            if layer1 is not None:
+                d1 = np.abs(layer1.astype(np.float64)
+                            - oracle(oracle_dir, xs, 1)).max()
+                print(f"oracle: layer-1 maxdiff {d1:.5f} (tol 0.03)")
+                if d1 > 0.03:
+                    print("ORACLE-FAIL")
+                    sys.exit(1)
+            if float(d16.max()) > tol:
+                print("ORACLE-FAIL")
+                sys.exit(1)
+        elif float(d.max()) > tol:
             print("ORACLE-FAIL")
             sys.exit(1)
-        print(f"ORACLE-OK all {rows} rows maxdiff {float(d.max()):.5f}")
+        print(f"ORACLE-OK all {rows} rows maxdiff {float(d.max()):.5f}"
+              + (f" (tol {tol:.3f}, {layers} layers)"
+                 if layers > 1 else ""))
     print("ANE-PREFILL-DONE")
 
 
