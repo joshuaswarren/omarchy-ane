@@ -203,6 +203,32 @@ def test_envelope_blocks_partition():
         assert cov == n and rem <= 0
 
 
+def test_envelope_plan_falls_back_to_available_sizes(tmp_path):
+    """A host with only envpack_*512 packs still gets the envelope
+    path for larger batches as [512, ...] blocks, never the per-row
+    chain; a dir with both sizes prefers the single 1024 block."""
+    _pair(tmp_path, 512)
+    env, blocks = session_prefill.envelope_plan(
+        1024, str(tmp_path), "none")
+    assert blocks == [512, 512] and set(env) == {512}
+    env, blocks = session_prefill.envelope_plan(
+        2048, str(tmp_path), "none")
+    assert blocks == [512] * 4
+    env, blocks = session_prefill.envelope_plan(
+        300, str(tmp_path), "none")
+    assert blocks == [512]          # padded, not chained
+    _pair(tmp_path, 1024)
+    env, blocks = session_prefill.envelope_plan(
+        1024, str(tmp_path), "none")
+    assert blocks == [1024] and set(env) == {1024}
+
+
+def test_envelope_plan_empty_dir_chains(tmp_path):
+    env, blocks = session_prefill.envelope_plan(
+        512, str(tmp_path), "none")
+    assert env is None and blocks is None
+
+
 def test_envelope_blocks_minimal_padding():
     import itertools
     fams = sorted(session_prefill.ENVELOPE_ROWS)
@@ -557,7 +583,9 @@ if __name__ == "__main__":
                    test_two_program_pack_is_slicer_fallback,
                    test_missing_manifest_falls_back,
                    test_missing_program_file_falls_back,
-                   test_pack_row_mismatch_falls_back):
+                   test_pack_row_mismatch_falls_back,
+                   test_envelope_plan_falls_back_to_available_sizes,
+                   test_envelope_plan_empty_dir_chains):
             fn(tp / fn.__name__)
             print(f"{fn.__name__}: ok")
     for fn in (test_pack_rows_helper, test_layers_zero_rejected,
