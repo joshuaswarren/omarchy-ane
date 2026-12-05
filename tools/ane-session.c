@@ -73,6 +73,14 @@
  *       a producer must sit before its consumers in the name list. A name that
  *       is not loaded refuses the chain before any device work (the payload
  *       length is unknowable then, so the session dies like a bad CALL).
+ *   PLAN <file>                   -> OK PLAN <file> <links> | ERR PLAN <what> <reason>
+ *       Reads an ANCP chain-plan image (tools/ane_chain_plan.py -o) and
+ *       records every edge the plan binds as a LINK borrow: each
+ *       produced non-emitted slot links its consumers to the producer's
+ *       output (dir "out"), and each host-supplied or emitted slot
+ *       links its second and later consumers to the first consumer's
+ *       input (dir "in"). Programs must already be LOADed under the
+ *       image's names; CALL order stays the caller's (plan order).
  *   RESET [<name>]                -> OK RESET   (zero the states of one or all names)
  *   LOCK | UNLOCK                 -> OK LOCK | OK UNLOCK   (flock the lock file; no flock when
  *       ANE_LOCK_HELD_FD names an inherited fd that is open on that same file: the idle guard
@@ -108,6 +116,10 @@
 #define main ane_run_main
 #include "ane-run.c"
 #undef main
+
+/* The PLAN command reads ANCP chain-plan images (see
+ * tools/ane_chain_plan.py and ane_chain_plan.h). */
+#include "ane_chain_plan.h"
 
 #define ANE_SESSION_MAX_PROGS 250
 #define ANE_SESSION_MAX_LINKS 64
@@ -973,23 +985,121 @@ static int cmd_state(struct session *s, const char *name, uint64_t in_idx,
 	return 0;
 }
 
-/* LINK <cons> <in-pos> <src> <dir> <pos>: device-carry an edge. The
- * consumer's CALL leaves input <in-pos> off the wire and its exec
- * binds the BO handle of the src port instead of the consumer's own,
- * so exec reads what the src port last held -- no host copy. With
+/* Validate and record one borrow: the consumer's input <in_pos> binds
+ * the BO handle of the src port (dir 0 = src's input <src_pos>, 1 =
+ * its output <src_pos>) at exec time, so exec reads what the src port
+ * last held -- no host copy. With dir 1 the producer's output also
+ * leaves the reply wire and is never read back. The borrow is
+ * recorded per name and applied per CALL, so names that share one
+ * cached program keep independent edge tables. Sizes must match.
+ * Returns NULL on success or a static reason string. */
+static const char *link_edge(struct session_prog *cons, uint32_t in_pos,
+			     struct session_prog *src, uint32_t dir,
+			     uint32_t src_pos)
+{
+	uint32_t handle = 0;
+	int ki, ks;
+	const char *why = NULL;
+
+	ki = port_at(&cons->key->pr, 0, in_pos);
+	ks = port_at(&src->key->pr, dir, src_pos);
+	if (ki < 0 || ks < 0) {
+		why = "no-such-port";
+	} else if (cons->key->pr.ports[ki].tile_bytes !=
+		   src->key->pr.ports[ks].tile_bytes) {
+		why = "tile-bytes-differ";
+	} else if (state_by_in(cons, in_pos) ||
+		   link_at_in(cons, in_pos)) {
+		why = "in-busy";
+	} else if (dir && state_by_out(src, src_pos)) {
+		why = "out-busy";
+	} else if (cons->nlink_in >= ANE_SESSION_MAX_LINKS) {
+		why = "too-many-links";
+	}
+	if (!why) {
+		if (dir) {
+			/* A linked output always spills to a private BO:
+			 * names sharing one key exec one ctx, and the
+			 * next sibling's exec would overwrite the
+			 * shared output BO before the consumer ran.
+			 * The producer's call borrows this BO as its
+			 * output; consumers borrow it as input. */
+			if (priv_out_get(src, src_pos,
+					 src->key->pr.ports[ks].tile_bytes,
+					 &handle)) {
+				why = "link-failed";
+			}
+		} else if (ane_io_handle(src->key->nn, dir, src_pos, &handle)) {
+			why = "link-failed";
+		}
+	}
+	if (why) {
+		return why;
+	}
+	{
+		uint32_t *li = realloc(cons->link_in,
+				       (cons->nlink_in + 1) *
+					       sizeof(*cons->link_in));
+		uint32_t *lh = realloc(cons->link_handle,
+				       (cons->nlink_in + 1) *
+					       sizeof(*cons->link_handle));
+		uint64_t *lt = realloc(cons->link_in_tile,
+				       (cons->nlink_in + 1) *
+					       sizeof(*cons->link_in_tile));
+
+		if (!li || !lh || !lt) {
+			free(li);
+			free(lh);
+			free(lt);
+			return "no-mem";
+		}
+		cons->link_in = li;
+		cons->link_handle = lh;
+		cons->link_in_tile = lt;
+	}
+	cons->link_in[cons->nlink_in] = in_pos;
+	cons->link_handle[cons->nlink_in] = handle;
+	cons->link_in_tile[cons->nlink_in] =
+		cons->key->pr.ports[port_at(&cons->key->pr, 0, in_pos)]
+			.tile_bytes;
+	cons->nlink_in++;
+	if (dir && !link_at_out(src, src_pos)) {
+		uint32_t *lo = realloc(src->link_out,
+				       (src->nlink_out + 1) *
+					       sizeof(*src->link_out));
+		uint64_t *lot = realloc(src->link_out_tile,
+					(src->nlink_out + 1) *
+						sizeof(*src->link_out_tile));
+
+		if (!lo || !lot) {
+			free(lo);
+			free(lot);
+			return "no-mem";
+		}
+		src->link_out = lo;
+		src->link_out_tile = lot;
+		src->link_out[src->nlink_out] = src_pos;
+		src->link_out_tile[src->nlink_out] =
+			src->key->pr.ports[port_at(&src->key->pr, 1,
+						   src_pos)]
+				.tile_bytes;
+		src->nlink_out++;
+	}
+	return NULL;
+}
+
+/* LINK <cons> <in-pos> <src> <dir> <pos>: device-carry an edge. With
  * dir "out" the producer's output leaves the wire too and is never
  * read back; with dir "in" the src CALL still sends it once and every
- * consumer shares the bytes. The borrow is recorded per name and
- * applied per CALL, so names that share one cached program keep
- * independent edge tables. Sizes must match. */
+ * consumer shares the bytes. See link_edge for the borrow
+ * semantics. */
 static int cmd_link(struct session *s, const char *cons_name,
 		    const char *in_s, const char *src_name,
 		    const char *dir_s, const char *pos_s)
 {
 	struct session_prog *cons, *src;
 	uint64_t in_pos, src_pos;
-	uint32_t dir, handle = 0;
-	int ki, ks;
+	uint32_t dir;
 	const char *why = NULL;
 
 	if (s->failed) {
@@ -1013,103 +1123,219 @@ static int cmd_link(struct session *s, const char *cons_name,
 		why = "not-loaded";
 	} else if (strcmp(dir_s, "in") && strcmp(dir_s, "out")) {
 		why = "bad-dir";
-	} else {
-		dir = !strcmp(dir_s, "out");
-		ki = port_at(&cons->key->pr, 0, (uint32_t)in_pos);
-		ks = port_at(&src->key->pr, dir, (uint32_t)src_pos);
-		if (ki < 0 || ks < 0) {
-			why = "no-such-port";
-		} else if (cons->key->pr.ports[ki].tile_bytes !=
-			   src->key->pr.ports[ks].tile_bytes) {
-			why = "tile-bytes-differ";
-		} else if (state_by_in(cons, (uint32_t)in_pos) ||
-			   link_at_in(cons, (uint32_t)in_pos)) {
-			why = "in-busy";
-		} else if (dir && state_by_out(src, (uint32_t)src_pos)) {
-			why = "out-busy";
-		} else if (cons->nlink_in >= ANE_SESSION_MAX_LINKS) {
-			why = "too-many-links";
-		}
-	}
-	if (!why) {
-		if (dir) {
-			/* A linked output always spills to a private BO:
-			 * names sharing one key exec one ctx, and the
-			 * next sibling's exec would overwrite the
-			 * shared output BO before the consumer ran.
-			 * The producer's call borrows this BO as its
-			 * output; consumers borrow it as input. */
-			if (priv_out_get(src, (uint32_t)src_pos,
-					 src->key->pr.ports[ks].tile_bytes,
-					 &handle)) {
-				why = "link-failed";
-			}
-		} else if (ane_io_handle(src->key->nn, dir, (uint32_t)src_pos,
-					 &handle)) {
-			why = "link-failed";
-		}
 	}
 	if (why) {
 		replyf("ERR LINK %s %s\n", cons_name, why);
 		s->failed = 1;
 		return -1;
 	}
-	{
-		uint32_t *li = realloc(cons->link_in,
-				       (cons->nlink_in + 1) *
-					       sizeof(*cons->link_in));
-		uint32_t *lh = realloc(cons->link_handle,
-				       (cons->nlink_in + 1) *
-					       sizeof(*cons->link_handle));
-		uint64_t *lt = realloc(cons->link_in_tile,
-				       (cons->nlink_in + 1) *
-					       sizeof(*cons->link_in_tile));
-
-		if (!li || !lh || !lt) {
-			free(li);
-			free(lh);
-			free(lt);
-			replyf("ERR LINK %s no-mem\n", cons_name);
-			s->failed = 1;
-			return -1;
-		}
-		cons->link_in = li;
-		cons->link_handle = lh;
-		cons->link_in_tile = lt;
-	}
-	cons->link_in[cons->nlink_in] = (uint32_t)in_pos;
-	cons->link_handle[cons->nlink_in] = handle;
-	cons->link_in_tile[cons->nlink_in] =
-		cons->key->pr.ports[port_at(&cons->key->pr, 0,
-					    (uint32_t)in_pos)]
-			.tile_bytes;
-	cons->nlink_in++;
-	if (dir && !link_at_out(src, (uint32_t)src_pos)) {
-		uint32_t *lo = realloc(src->link_out,
-				       (src->nlink_out + 1) *
-					       sizeof(*src->link_out));
-		uint64_t *lot = realloc(src->link_out_tile,
-					(src->nlink_out + 1) *
-						sizeof(*src->link_out_tile));
-
-		if (!lo || !lot) {
-			free(lo);
-			free(lot);
-			replyf("ERR LINK %s no-mem\n", cons_name);
-			s->failed = 1;
-			return -1;
-		}
-		src->link_out = lo;
-		src->link_out_tile = lot;
-		src->link_out[src->nlink_out] = (uint32_t)src_pos;
-		src->link_out_tile[src->nlink_out] =
-			src->key->pr.ports[port_at(&src->key->pr, 1,
-						   (uint32_t)src_pos)]
-				.tile_bytes;
-		src->nlink_out++;
+	dir = !strcmp(dir_s, "out");
+	why = link_edge(cons, (uint32_t)in_pos, src, dir,
+			(uint32_t)src_pos);
+	if (why) {
+		replyf("ERR LINK %s %s\n", cons_name, why);
+		s->failed = 1;
+		return -1;
 	}
 	replyf("OK LINK %s %s\n", cons_name, in_s);
 	return 0;
+}
+
+/* Dir-position of the port whose buffer_id is `surface`, or -1. On
+ * both load paths buffer_id carries the surface a chain spec binds:
+ * the ports.json buffer_id on the m2 path, the bind position on the
+ * M1-family index path. */
+static int pos_of_buffer(const struct port_read *pr, uint32_t dir,
+			 uint32_t surface)
+{
+	uint32_t k, pos = 0;
+
+	for (k = 0; k < pr->count; k++) {
+		if (pr->ports[k].dir != dir) {
+			continue;
+		}
+		if (pr->ports[k].buffer_id == surface) {
+			return (int)pos;
+		}
+		pos++;
+	}
+	return -1;
+}
+
+/* PLAN <file>: wire a whole chain's edges from an ANCP plan image
+ * (tools/ane_chain_plan.py -o, or ane_chain_plan.h ancp_emit_image).
+ * For every slot the plan binds, the bindings give its producer step
+ * and its consumer steps:
+ *   - a produced, non-emitted slot links each consumer's input to the
+ *     producer's output (dir "out"): the producer's reply drops that
+ *     output and every consumer's CALL leaves the input off the wire.
+ *   - a host-supplied slot, or a produced-but-emitted one (its bytes
+ *     must still reach the host), links its second and later
+ *     consumers to the first consumer's input (dir "in"): the first
+ *     consumer's CALL wires it once and the rest borrow that BO.
+ * Program names in the image must already be LOADed under the same
+ * names; the plan's surfaces resolve against each program's port
+ * buffer_ids. CALL order is still the caller's -- run the steps in
+ * plan order so each borrowed port holds fresh bytes. Replies the
+ * count of recorded borrows. */
+static int cmd_plan(struct session *s, const char *path)
+{
+	struct ancp_plan im;
+	struct session_prog **progs = NULL;
+	const struct ancp_binding **cons = NULL;
+	uint32_t *bpos = NULL;
+	uint8_t *img = NULL;
+	uint64_t nlinks = 0;
+	uint32_t si, i;
+	long got;
+	const char *why = NULL, *who = path;
+	FILE *fp = NULL;
+	int ret = -1;
+
+	if (s->failed) {
+		replyf("ERR PLAN %s session-failed\n", path);
+		return -1;
+	}
+	memset(&im, 0, sizeof(im));
+	if (session_dev_fd(s) < 0) {
+		why = "no-shared-fd";
+		goto out;
+	}
+	fp = fopen(path, "rb");
+	if (fp) {
+		img = malloc(ANCP_SIZE);
+		if (img) {
+			got = (long)fread(img, 1, ANCP_SIZE, fp);
+			if (got != (long)ANCP_SIZE || fgetc(fp) != EOF) {
+				free(img);
+				img = NULL;
+			}
+		}
+		fclose(fp);
+	}
+	if (!img || ancp_parse_image(img, ANCP_SIZE, &im)) {
+		why = "bad-image";
+		goto out;
+	}
+	progs = calloc(im.n_programs ? im.n_programs : 1, sizeof(*progs));
+	cons = calloc(im.n_bindings ? im.n_bindings : 1, sizeof(*cons));
+	bpos = calloc(im.n_bindings ? im.n_bindings : 1, sizeof(*bpos));
+	if (!progs || !cons || !bpos) {
+		why = "no-mem";
+		goto out;
+	}
+	/* Resolve every name and surface up front: a refusal leaves no
+	 * half-wired plan behind. */
+	for (i = 0; i < im.n_programs; i++) {
+		progs[i] = session_prog_find(s, im.programs[i].name);
+		if (!progs[i]) {
+			who = im.programs[i].name;
+			why = "not-loaded";
+			goto out;
+		}
+	}
+	for (i = 0; i < im.n_bindings; i++) {
+		const struct ancp_binding *b = &im.bindings[i];
+		struct session_prog *p =
+			progs[im.steps[b->step].program_idx];
+		int pos = pos_of_buffer(&p->key->pr, b->dir, b->surface);
+
+		if (pos < 0) {
+			who = im.programs[im.steps[b->step].program_idx]
+				.name;
+			why = "bad-surface";
+			goto out;
+		}
+		bpos[i] = (uint32_t)pos;
+	}
+	for (si = 0; si < im.n_slots; si++) {
+		const struct ancp_binding *prod = NULL;
+		uint32_t ncons = 0;
+		int emitted = 0;
+
+		for (i = 0; i < im.n_bindings; i++) {
+			const struct ancp_binding *b = &im.bindings[i];
+
+			if (b->slot != si) {
+				continue;
+			}
+			if (b->dir == 1) {
+				prod = b;
+			} else {
+				cons[ncons++] = b;
+			}
+		}
+		for (i = 0; i < im.n_bank2; i++) {
+			if (im.bank2[i].off == im.slots[si].off) {
+				emitted = 1;
+				break;
+			}
+		}
+		if (prod && !emitted) {
+			struct session_prog *src =
+				progs[im.steps[prod->step].program_idx];
+
+			for (i = 0; i < ncons; i++) {
+				const struct ancp_binding *b = cons[i];
+				struct session_prog *c =
+					progs[im.steps[b->step]
+						      .program_idx];
+				uint32_t ci = (uint32_t)(b -
+							 im.bindings);
+
+				why = link_edge(c, bpos[ci], src, 1,
+						bpos[(uint32_t)(prod -
+								im.bindings)]);
+				if (why) {
+					who = im.programs
+						[im.steps[b->step]
+							 .program_idx]
+							.name;
+					goto out;
+				}
+				nlinks++;
+			}
+		} else if (ncons >= 2) {
+			struct session_prog *src =
+				progs[im.steps[cons[0]->step]
+					      .program_idx];
+			uint32_t sp = bpos[(uint32_t)(cons[0] -
+						      im.bindings)];
+
+			for (i = 1; i < ncons; i++) {
+				const struct ancp_binding *b = cons[i];
+				struct session_prog *c =
+					progs[im.steps[b->step]
+						      .program_idx];
+				uint32_t ci = (uint32_t)(b -
+							 im.bindings);
+
+				why = link_edge(c, bpos[ci], src, 0,
+						sp);
+				if (why) {
+					who = im.programs
+						[im.steps[b->step]
+							 .program_idx]
+							.name;
+					goto out;
+				}
+				nlinks++;
+			}
+		}
+	}
+	replyf("OK PLAN %s %llu\n", path, (unsigned long long)nlinks);
+	ret = 0;
+out:
+	if (why) {
+		replyf("ERR PLAN %s %s\n", who, why);
+		s->failed = 1;
+	}
+	free(img);
+	free(progs);
+	free(cons);
+	free(bpos);
+	ancp_plan_free(&im);
+	return ret;
 }
 
 static void state_zero(struct session_prog *p)
@@ -1665,6 +1891,12 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			cmd_link(&s, cname, ip, sname, dir, sp);
+		} else if (!strcmp(cmd, "PLAN")) {
+			if (!p1 || strchr(p1, ' ')) {
+				fprintf(stderr, "ane-session: bad PLAN\n");
+				return 2;
+			}
+			cmd_plan(&s, p1);
 		} else if (!strcmp(cmd, "RESET")) {
 			cmd_reset(&s, p1 && *p1 ? p1 : NULL);
 		} else if (!strcmp(cmd, "CALL")) {

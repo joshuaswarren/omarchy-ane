@@ -4,6 +4,7 @@
  * builder's ANCP image, handle table and prime requests. */
 #include "ane_chain_plan.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static void put16(uint8_t *p, uint16_t v)
@@ -28,6 +29,11 @@ static uint32_t get32(const uint8_t *p)
 {
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
 	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint64_t get64(const uint8_t *p)
+{
+	return (uint64_t)get32(p) | ((uint64_t)get32(p + 4) << 32);
 }
 
 static int name_write(uint8_t *dst, const char *name, size_t cap)
@@ -276,4 +282,179 @@ int ancp_verify_image(const uint8_t *img, size_t len)
 	if (crc != ancp_crc32(img + ANCP_HDR_SIZE, used - ANCP_HDR_SIZE))
 		return -1;
 	return 0;
+}
+
+void ancp_plan_free(struct ancp_plan *plan)
+{
+	free((void *)plan->programs);
+	free((void *)plan->steps);
+	free((void *)plan->slots);
+	free((void *)plan->bindings);
+	free((void *)plan->bank1);
+	free((void *)plan->bank2);
+	free((void *)plan->input_set_of);
+	free((void *)plan->output_set_of);
+	memset(plan, 0, sizeof(*plan));
+}
+
+/* Ordinal of s among the distinct slots bound in direction dir, or
+ * ANCP_SLOT_FREE when s is never bound that way. Matches the builder:
+ * ordinals rank the distinct bound slots in slot order (slots <= 64,
+ * so a u64 mask is exact). */
+static uint32_t set_ordinal(const struct ancp_binding *binds,
+			  size_t n_binds, uint32_t dir, uint32_t s)
+{
+	uint64_t below = 0;
+	int bound = 0;
+	size_t j;
+
+	for (j = 0; j < n_binds; j++) {
+		if (binds[j].dir != dir)
+			continue;
+		if (binds[j].slot == s)
+			bound = 1;
+		else if (binds[j].slot < s)
+			below |= 1ull << binds[j].slot;
+	}
+	return bound ? (uint32_t)__builtin_popcountll(below)
+		     : ANCP_SLOT_FREE;
+}
+
+int ancp_parse_image(const uint8_t *img, size_t len,
+		     struct ancp_plan *out)
+{
+	size_t i;
+
+	memset(out, 0, sizeof(*out));
+	if (ancp_verify_image(img, len))
+		return -1;
+	out->n_programs = get32(img + ANCP_HDR_OFF + 0x08);
+	out->n_steps = get32(img + ANCP_HDR_OFF + 0x0c);
+	out->n_slots = get32(img + ANCP_HDR_OFF + 0x10);
+	out->n_bindings = get32(img + ANCP_HDR_OFF + 0x14);
+	out->arena_base = get64(img + ANCP_HDR_OFF + 0x18);
+	out->arena_size = get64(img + ANCP_HDR_OFF + 0x20);
+	out->programs = calloc(out->n_programs ? out->n_programs : 1,
+			       sizeof(*out->programs));
+	out->steps = calloc(out->n_steps ? out->n_steps : 1,
+			    sizeof(*out->steps));
+	out->slots = calloc(out->n_slots ? out->n_slots : 1,
+			    sizeof(*out->slots));
+	out->bindings = calloc(out->n_bindings ? out->n_bindings : 1,
+			       sizeof(*out->bindings));
+	out->bank1 = calloc(ANCP_HANDLE_BANK_CAP,
+			    sizeof(*out->bank1));
+	out->bank2 = calloc(ANCP_HANDLE_BANK_CAP,
+			    sizeof(*out->bank2));
+	out->input_set_of = calloc(out->n_slots ? out->n_slots : 1,
+				 sizeof(*out->input_set_of));
+	out->output_set_of = calloc(out->n_slots ? out->n_slots : 1,
+				  sizeof(*out->output_set_of));
+	if (!out->programs || !out->steps || !out->slots ||
+	    !out->bindings || !out->bank1 || !out->bank2 ||
+	    !out->input_set_of || !out->output_set_of)
+		goto oom;
+	for (i = 0; i < out->n_programs; i++) {
+		const uint8_t *r = img + ANCP_PROG_OFF +
+				   i * ANCP_PROG_STRIDE;
+		struct ancp_program *p = &((struct ancp_program *)
+					   out->programs)[i];
+
+		memcpy(p->name, r + 0x08, 15);
+		p->name[15] = 0;
+		p->engine = get32(r + 0x18);
+		p->kern_slot = get32(r + 0x1c);
+		p->bufs = get64(r + 0x20);
+		p->text = get64(r + 0x28);
+		p->kern = get64(r + 0x30);
+		p->text_const = get64(r + 0x38);
+	}
+	for (i = 0; i < out->n_steps; i++) {
+		const uint8_t *r = img + ANCP_STEP_OFF +
+				   i * ANCP_STEP_STRIDE;
+		struct ancp_step *s = &((struct ancp_step *)
+					out->steps)[i];
+
+		s->program_idx = get32(r + 0x00);
+		s->engine = get32(r + 0x04);
+		s->first_bind = get32(r + 0x08);
+		s->n_binds = get32(r + 0x0c);
+		if (s->program_idx >= out->n_programs)
+			goto bad;
+		if (s->n_binds &&
+		    (s->first_bind >= out->n_bindings ||
+		     s->n_binds > out->n_bindings - s->first_bind))
+			goto bad;
+	}
+	for (i = 0; i < out->n_slots; i++) {
+		const uint8_t *r = img + ANCP_SLOT_OFF +
+				   i * ANCP_SLOT_STRIDE;
+		struct ancp_slot *s = &((struct ancp_slot *)
+					out->slots)[i];
+
+		s->off = get64(r + 0x00);
+		s->size = get64(r + 0x08);
+		s->lo = get32(r + 0x10);
+		s->hi = get32(r + 0x14);
+		memcpy(s->name, r + 0x18, 31);
+		s->name[31] = 0;
+		s->n_names = get32(r + 0x38);
+	}
+	for (i = 0; i < out->n_bindings; i++) {
+		const uint8_t *r = img + ANCP_BIND_OFF +
+				   i * ANCP_BIND_STRIDE;
+		struct ancp_binding *b = &((struct ancp_binding *)
+					   out->bindings)[i];
+
+		b->surface = get32(r + 0x00);
+		b->dir = get32(r + 0x04);
+		b->slot = get32(r + 0x08);
+		b->step = get32(r + 0x0c);
+		if (b->dir > 1 || b->slot >= out->n_slots ||
+		    b->step >= out->n_steps)
+			goto bad;
+	}
+	{
+		const uint8_t *h = img + ANCP_HANDLE_OFF;
+
+		out->n_bank1 = get32(h + 0x00);
+		out->n_bank2 = get32(h + 0x04);
+		if (out->n_bank1 > ANCP_HANDLE_BANK_CAP ||
+		    out->n_bank2 > ANCP_HANDLE_BANK_CAP)
+			goto bad;
+		for (i = 0; i < out->n_bank1; i++) {
+			const uint8_t *r = h + ANCP_HANDLE_BANK1_OFF +
+					   i * ANCP_HANDLE_ENTRY_STRIDE;
+			struct ancp_handle *e =
+				&((struct ancp_handle *)out->bank1)[i];
+
+			e->handle = get32(r + 0x00);
+			e->off = get64(r + 0x08);
+			e->size = get64(r + 0x10);
+		}
+		for (i = 0; i < out->n_bank2; i++) {
+			const uint8_t *r = h + ANCP_HANDLE_BANK2_OFF +
+					   i * ANCP_HANDLE_ENTRY_STRIDE;
+			struct ancp_handle *e =
+				&((struct ancp_handle *)out->bank2)[i];
+
+			e->handle = get32(r + 0x00);
+			e->off = get64(r + 0x08);
+			e->size = get64(r + 0x10);
+		}
+	}
+	for (i = 0; i < out->n_slots; i++) {
+		((uint32_t *)out->input_set_of)[i] =
+			set_ordinal(out->bindings, out->n_bindings, 0,
+				    (uint32_t)i);
+		((uint32_t *)out->output_set_of)[i] =
+			set_ordinal(out->bindings, out->n_bindings, 1,
+				    (uint32_t)i);
+	}
+	return 0;
+
+bad:
+oom:
+	ancp_plan_free(out);
+	return -1;
 }

@@ -147,4 +147,16 @@ int ancp_emit_output_enqueue(const struct ancp_plan *plan,
  * CRC over [ANCP_HDR_SIZE, used). Returns 0, -1 on any mismatch. */
 int ancp_verify_image(const uint8_t *img, size_t len);
 
+/* Parse a verified ANCP image into plan form. Every in-image index is
+ * range-checked (step program, binding slot/step, binding-group
+ * bounds, handle counts) so a corrupt image cannot produce an
+ * out-of-range reference. The arrays out->programs ... out->bank2 and
+ * the derived out->input_set_of / out->output_set_of (the same
+ * distinct-slot ordinal the builder computes) are malloc'd; release
+ * them with ancp_plan_free. Returns 0, -1 on a bad image or an alloc
+ * failure (out is left fully freeable either way). */
+int ancp_parse_image(const uint8_t *img, size_t len,
+		     struct ancp_plan *out);
+void ancp_plan_free(struct ancp_plan *plan);
+
 #endif /* ANE_CHAIN_PLAN_H */
