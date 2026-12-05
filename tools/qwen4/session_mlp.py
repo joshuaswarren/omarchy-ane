@@ -364,7 +364,13 @@ def main():
                 for pos, nbytes in wire_outs:
                     saved[(name, pos)] = out[off : off + nbytes]
                     off += nbytes
-            final_out = out
+            # The saved/compared product is always the down pack's
+            # tiles -- no-link mode's wire carries intermediates too,
+            # so never compare against a raw prefix of `out`.
+            final_keys = [(name, pos) for name, _wi, wire_outs in calls
+                          if name.startswith(PACKS[-1][0])
+                          for pos, _nb in wire_outs]
+            final_out = b"".join(saved[k] for k in final_keys)
             stamps.append(
                 (round((time.time() - t0) * 1000, 2), round(dev, 3)))
             print(f"pass {r}: wall {stamps[-1][0]} ms "
@@ -380,12 +386,15 @@ def main():
         print(f"saved {len(final_out)} B -> {save_out}")
     if verify and ref_out and os.path.exists(ref_out):
         ref = open(ref_out, "rb").read()
-        if ref[: len(final_out)] == final_out:
+        # Down tiles are the wire's tail in every mode: a full-dump ref
+        # (655KB) and a products-only ref (131KB) both match at the tail.
+        expected = ref[-len(final_out):] if len(ref) >= len(final_out) else b""
+        if expected == final_out:
             print("VERIFY-OK block output bit-exact vs reference")
         else:
-            a = np.frombuffer(ref, dtype="<f2")
+            a = np.frombuffer(expected, dtype="<f2")
             b = np.frombuffer(final_out, dtype="<f2")
-            d = np.abs(a[: len(b)] - b).max() if len(a) >= len(b) else 9e9
+            d = np.abs(a - b).max() if len(a) == len(b) else 9e9
             print(f"VERIFY-DIFF maxabs {float(d)}")
     elif verify:
         print("VERIFY-SKIP no reference")

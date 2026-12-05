@@ -841,13 +841,15 @@ static int priv_out_get(struct session_prog *p, uint32_t pos,
 		}
 	}
 	{
-		struct session_priv_out *np =
-			realloc(p->priv_out,
-				(p->npriv_out + 1) * sizeof(*p->priv_out));
+		struct session_priv_out *np;
 		uint32_t h;
 
-		if (!np || ane_bo_create(p->key->nn, tile_bytes, &h)) {
-			free(np);
+		if (ane_bo_create(p->key->nn, tile_bytes, &h))
+			return -1;
+		np = realloc(p->priv_out,
+			     (p->npriv_out + 1) * sizeof(*p->priv_out));
+		if (!np) {
+			ane_bo_destroy(p->key->nn, h);
 			return -1;
 		}
 		p->priv_out = np;
