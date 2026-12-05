@@ -195,15 +195,18 @@ def rms_norm(y):
     return y32.astype(y.dtype)
 
 
-def _load_swiglu_bridge():
-    override = os.environ.get("SWIGLU_BRIDGE_SO")
+def _load_bridge(name, symbol):
+    """Compile (once, to /tmp/<name>_<uid>.so) and load a NEON bridge
+    library; <NAME>_SO overrides the path, "off" disables. None when
+    the host cannot build or load it."""
+    override = os.environ.get(f"{name.upper()}_SO")
     if override == "off":
         return None
     so = override or os.path.join(
-        tempfile.gettempdir(), f"swiglu_bridge_{os.getuid()}.so")
+        tempfile.gettempdir(), f"{name}_{os.getuid()}.so")
     if not os.path.exists(so):
         src = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "swiglu_bridge.c")
+            os.path.dirname(os.path.abspath(__file__)), f"{name}.c")
         cc = shutil.which("cc")
         if cc and os.path.exists(src):
             try:
@@ -215,11 +218,19 @@ def _load_swiglu_bridge():
                 pass
     try:
         lib = ctypes.CDLL(so)
-        lib.swiglu_bridge_fp16.argtypes = [
+        getattr(lib, symbol).argtypes = [
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long]
         return lib
     except (OSError, AttributeError):
         return None
+
+
+def _load_swiglu_bridge():
+    return _load_bridge("swiglu_bridge", "swiglu_bridge_fp16")
+
+
+def _load_rmsnorm_bridge():
+    return _load_bridge("rmsnorm_bridge", "rmsnorm_bridge_fp16")
 
 
 def envelope_run(packs, xs, rows, rounds, layers):
@@ -237,6 +248,7 @@ def envelope_run(packs, xs, rows, rounds, layers):
     # Host silu*mul bridge: the NEON .so when it builds on this host,
     # else two numpy row stripes (numpy releases the GIL in ufuncs).
     swiglu = _load_swiglu_bridge()
+    rmsn = _load_rmsnorm_bridge()
     # One Prog pair per block (not shared per family): a Prog owns its
     # surfaces, so only private handles let the host stage block i+1's
     # input while block i is still on the device.
@@ -246,14 +258,28 @@ def envelope_run(packs, xs, rows, rounds, layers):
         gu, dn = Prog(packs[fam][0]), Prog(packs[fam][1])
         progs += [gu, dn]
         real = min(fam, rows - row0)
+        # The programs' tile channels are driver mmaps, so when
+        # src_view/dst_view resolve the host writes inputs and reads
+        # outputs in place ("direct") and send/read staging becomes a
+        # no-op. A pack whose declared surface size differs from the
+        # logical tensor falls back to the staged buffers.
         xin = np.zeros((fam, 2048), "<f2")
+        gu_out = np.zeros((fam, 1024), "<f2")
+        xp = np.zeros((fam, 512), "<f2")
+        y = np.zeros((fam, 2048), "<f2")
+        direct = False
+        try:
+            xin = gu.src_view(0, (fam, 2048))
+            gu_out = gu.dst_view(0, (fam, 1024))
+            xp = dn.src_view(0, (fam, 512))
+            y = dn.dst_view(0, (fam, 2048))
+            direct = True
+        except (ValueError, AttributeError):
+            pass
         np.copyto(xin[:real], xs[row0:row0 + real])
         blocks.append({"row0": row0, "real": real, "rows": fam,
-                       "gu": gu, "dn": dn,
-                       "xin": xin,
-                       "gu_out": np.zeros((fam, 1024), "<f2"),
-                       "xp": np.zeros((fam, 512), "<f2"),
-                       "y": np.zeros((fam, 2048), "<f2")})
+                       "gu": gu, "dn": dn, "direct": direct,
+                       "xin": xin, "gu_out": gu_out, "xp": xp, "y": y})
         row0 += real
 
     def bridge(b, s0, n):
@@ -271,13 +297,21 @@ def envelope_run(packs, xs, rows, rounds, layers):
             list(pool.map(lambda sn: bridge(b, sn[0], sn[1]),
                           ((0, half), (half, b["rows"] - half))))
 
+    def renorm(b):
+        if rmsn is not None:
+            rmsn.rmsnorm_bridge_fp16(
+                b["y"].ctypes.data, b["xin"].ctypes.data, b["real"])
+        else:
+            np.copyto(b["xin"][:b["real"]],
+                      rms_norm(b["y"][:b["real"]]))
+
     def finish(b, do_rn, snap=None):
-        b["dn"].read([b["y"]])
+        if not b["direct"]:
+            b["dn"].read([b["y"]])
         if snap is not None:          # stream may overwrite y later;
             np.copyto(snap[:b["real"]], b["y"][:b["real"]])
         if do_rn:                     # next layer reads rescaled y
-            np.copyto(b["xin"][:b["real"]],
-                      rms_norm(b["y"][:b["real"]]))
+            renorm(b)
 
     def assemble():
         out = np.zeros((rows, 2048), "<f2")
@@ -312,16 +346,25 @@ def envelope_run(packs, xs, rows, rounds, layers):
         for ly in range(layers):
             rds = []
             for bi, b in enumerate(blocks):
+                # Under direct views xin/xp already live in the input
+                # channels and gu_out/y are the output channels, so the
+                # staging ops are no-ops that only keep the DAG edges.
                 sg = len(fns)
-                fns.append(lambda b=b: b["gu"].send([b["xin"]]))
+                fns.append(
+                    _noop if b["direct"] else
+                    (lambda b=b: b["gu"].send([b["xin"]])))
                 ge = len(fns)
                 fns.append(lambda b=b: b["gu"].exec_only())
                 rg = len(fns)
-                fns.append(lambda b=b: b["gu"].read([b["gu_out"]]))
+                fns.append(
+                    _noop if b["direct"] else
+                    (lambda b=b: b["gu"].read([b["gu_out"]])))
                 br = len(fns)
                 fns.append(lambda b=b: do_bridge(pool, b))
                 sd = len(fns)
-                fns.append(lambda b=b: b["dn"].send([b["xp"]]))
+                fns.append(
+                    _noop if b["direct"] else
+                    (lambda b=b: b["dn"].send([b["xp"]])))
                 de = len(fns)
                 fns.append(lambda b=b: b["dn"].exec_only())
                 rd = len(fns)
@@ -388,12 +431,23 @@ def envelope_run(packs, xs, rows, rounds, layers):
             raise errs[0]
         return end_t, dev_sum, t0[0], snaps
 
+    def _noop():
+        pass
+
+    def guexec(b):
+        return (b["gu"].exec_only() if b["direct"]
+                else b["gu"].exec([b["xin"]], [b["gu_out"]]))
+
+    def dnexec(b):
+        return (b["dn"].exec_only() if b["direct"]
+                else b["dn"].exec([b["xp"]], [b["y"]]))
+
     stamps = []
     layer1 = products = None
     try:
         for b in blocks:                  # warm each program once
-            b["gu"].exec([b["xin"]], [b["gu_out"]])
-            b["dn"].exec([b["xp"]], [b["y"]])
+            guexec(b)
+            dnexec(b)
         with ThreadPoolExecutor(2) as pool:
             for rd in range(rounds):
                 for b in blocks:          # each round re-runs the
@@ -421,13 +475,11 @@ def envelope_run(packs, xs, rows, rounds, layers):
                         dev = 0.0
                         do_rn = ly != layers - 1
                         for b in blocks:
-                            dev += b["gu"].exec([b["xin"]], [b["gu_out"]])
+                            dev += guexec(b)
                             do_bridge(pool, b)
-                            dev += b["dn"].exec([b["xp"]], [b["y"]])
+                            dev += dnexec(b)
                             if do_rn:             # next layer
-                                np.copyto(        # reads rescaled y
-                                    b["xin"][:b["real"]],
-                                    rms_norm(b["y"][:b["real"]]))
+                                renorm(b)         # reads rescaled y
                         wall_dev = time.perf_counter() - t0
                         if rd == 0 and ly == 0:
                             layer1 = assemble()

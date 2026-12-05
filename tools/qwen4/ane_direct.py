@@ -41,6 +41,24 @@ _src_size.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 _dst_size.restype = ctypes.c_uint64
 _dst_size.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 
+# struct ane_nn field offsets, pinned by libane/ane.h on the h18 line:
+# chans[] are the driver-mapped tile channels; bind.src/dst[pos] pick
+# the channel a dir-position rides. A view over chan.map lets the host
+# write inputs / read outputs in place, skipping __ane_send/__ane_read.
+_NN_CHANS = 1720
+_BO_SIZE = 32
+_NN_BIND_SRC = 2776
+_NN_BIND_DST = 2776 + 32
+
+
+def _chan_map(nn, direction, pos):
+    bind_off = _NN_BIND_SRC if direction == 0 else _NN_BIND_DST
+    bdx = ctypes.c_uint8.from_address(nn + bind_off + pos).value
+    if bdx >= 32:
+        raise ValueError(f"bind {direction}:{pos} -> bad channel {bdx}")
+    return ctypes.c_void_p.from_address(
+        nn + _NN_CHANS + bdx * _BO_SIZE).value
+
 
 class Prog:
     """A loaded .anec: __ane_init once, __ane_send/exec/__ane_read per call."""
@@ -84,6 +102,38 @@ class Prog:
         dev = self.exec_only()
         self.read(outs)
         return dev
+
+    def src_view(self, pos, shape):
+        """numpy fp16 view over this program's input surface at dir-0
+        position pos. Raises ValueError when the surface's declared
+        byte size differs from the logical tensor -- callers must fall
+        back to send() staging in that case."""
+        import numpy as np
+        nbytes = _src_size(self.nn, pos)
+        if int(np.prod(shape)) * 2 != nbytes:
+            raise ValueError(
+                f"src {pos}: surface {nbytes}B != shape {shape}")
+        ptr = _chan_map(self.nn, 0, pos)
+        if not ptr:
+            raise ValueError(f"src {pos}: channel has no host map")
+        return np.ndarray(
+            shape, "<f2",
+            buffer=(ctypes.c_char * nbytes).from_address(ptr))
+
+    def dst_view(self, pos, shape):
+        """numpy fp16 view over this program's output surface; same
+        contract as src_view."""
+        import numpy as np
+        nbytes = _dst_size(self.nn, pos)
+        if int(np.prod(shape)) * 2 != nbytes:
+            raise ValueError(
+                f"dst {pos}: surface {nbytes}B != shape {shape}")
+        ptr = _chan_map(self.nn, 1, pos)
+        if not ptr:
+            raise ValueError(f"dst {pos}: channel has no host map")
+        return np.ndarray(
+            shape, "<f2",
+            buffer=(ctypes.c_char * nbytes).from_address(ptr))
 
     def free(self):
         _free(self.nn)

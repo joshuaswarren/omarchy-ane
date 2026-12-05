@@ -262,19 +262,56 @@ def test_swiglu_bridge_numeric_parity():
     assert diff.max() <= 0.001  # within one fp16 ulp
 
 
-def test_pipelined_scheduler_products():
-    """The multi-block op stream must realize the same dataflow as the
-    per-op chain — fake Progs, no device. A deadlock shows up as the
-    watchdog firing; wrong dependency wiring shows up as mismatched
-    products, layer1, or exec counts."""
+def test_rmsnorm_bridge_off_disables():
+    import os
+    os.environ["RMSNORM_BRIDGE_SO"] = "off"
+    try:
+        assert session_prefill._load_rmsnorm_bridge() is None
+    finally:
+        del os.environ["RMSNORM_BRIDGE_SO"]
+
+
+def test_rmsnorm_bridge_bad_path_falls_back():
+    import os
+    os.environ["RMSNORM_BRIDGE_SO"] = "/nonexistent/rmsnorm_bridge.so"
+    try:
+        assert session_prefill._load_rmsnorm_bridge() is None
+    finally:
+        del os.environ["RMSNORM_BRIDGE_SO"]
+
+
+def test_rmsnorm_bridge_numeric_parity():
+    """When the .so builds on this host, its output must equal the
+    numpy fp32 renorm within fp16 rounding (skip otherwise)."""
+    import os
+    import numpy as np
+    os.environ.pop("RMSNORM_BRIDGE_SO", None)
+    lib = session_prefill._load_rmsnorm_bridge()
+    if lib is None:
+        print("rmsnorm_bridge .so unavailable; parity check skipped")
+        return
+    rng = np.random.default_rng(4)
+    y = (rng.standard_normal((65, 2048)) * 4).astype("<f2")
+    out = np.zeros((65, 2048), "<f2")
+    lib.rmsnorm_bridge_fp16(y.ctypes.data, out.ctypes.data, 65)
+    ref = session_prefill.rms_norm(y)
+    diff = np.abs(out.astype(np.float32) - ref.astype(np.float32))
+    assert diff.max() <= 0.001  # within one fp16 ulp
+
+
+def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2):
+    """Run envelope_run against fake Progs. Returns
+    (products, stamps, layer1, made) or raises the watchdog error."""
     import threading
-    import time
+    import time  # noqa: F401
 
     import numpy as np
 
-    rows, layers, rounds = 300, 3, 2
     fams = session_prefill.envelope_blocks(rows)
     assert len(fams) > 1  # the stream only runs for multi-block rows
+
+    fake_span = 0.0002                # seconds, like exec_only's unit
+    made = []
 
     def fold(arr):                    # fake gu: (fam,2048) -> (fam,1024)
         return (arr[:, :1024].astype(np.float32)
@@ -283,8 +320,43 @@ def test_pipelined_scheduler_products():
     def tile(arr):                    # fake dn: (fam,512) -> (fam,2048)
         return np.concatenate([arr] * 4, axis=1).astype("<f2")
 
-    fake_span = 0.0002                # seconds, like exec_only's unit
-    made = []
+    cls = prog_cls(fold, tile, fake_span, made)
+    rng = np.random.default_rng(7)
+    xs = (rng.standard_normal((rows, 2048)) * 0.05).astype("<f2")
+    packs = {fam: (f"/fake/envpack_guN{fam}", f"/fake/envpack_downK{fam}")
+             for fam in fams}
+
+    result = {}
+
+    def call():
+        old = (session_prefill.Prog,
+               session_prefill._load_swiglu_bridge,
+               session_prefill._load_rmsnorm_bridge)
+        try:
+            session_prefill.Prog = cls
+            session_prefill._load_swiglu_bridge = lambda: None
+            session_prefill._load_rmsnorm_bridge = lambda: None
+            result["r"] = session_prefill.envelope_run(
+                packs, xs, rows, rounds, layers)
+        finally:
+            (session_prefill.Prog,
+             session_prefill._load_swiglu_bridge,
+             session_prefill._load_rmsnorm_bridge) = old
+
+    watcher = threading.Thread(target=call, daemon=True)
+    watcher.start()
+    watcher.join(timeout=30)
+    assert not watcher.is_alive(), "pipelined scheduler deadlocked"
+    products, stamps, layer1 = result["r"]
+    return products, stamps, layer1, made, xs, fams
+
+
+def _staged_prog_cls(fold, tile, fake_span, made):
+    """FakeProg with no surface views: envelope_run must stage every
+    input/output through send/read."""
+    import time
+
+    import numpy as np
 
     class FakeProg:
         def __init__(self, path):
@@ -314,33 +386,77 @@ def test_pipelined_scheduler_products():
         def free(self):
             pass
 
-    rng = np.random.default_rng(7)
-    xs = (rng.standard_normal((rows, 2048)) * 0.05).astype("<f2")
-    packs = {fam: (f"/fake/envpack_guN{fam}", f"/fake/envpack_downK{fam}")
-             for fam in fams}
+    return FakeProg
 
-    result = {}
 
-    def call():
-        old_prog, old_bridge = (session_prefill.Prog,
-                                session_prefill._load_swiglu_bridge)
-        try:
-            session_prefill.Prog = FakeProg
-            session_prefill._load_swiglu_bridge = lambda: None
-            result["r"] = session_prefill.envelope_run(
-                packs, xs, rows, rounds, layers)
-        finally:
-            session_prefill.Prog = old_prog
-            session_prefill._load_swiglu_bridge = old_bridge
+def _direct_prog_cls(fold, tile, fake_span, made):
+    """FakeProg exposing src_view/dst_view channels: exec computes
+    from the input channel into the output channel, like the device."""
+    import time
 
-    watcher = threading.Thread(target=call, daemon=True)
-    watcher.start()
-    watcher.join(timeout=30)
-    assert not watcher.is_alive(), "pipelined scheduler deadlocked"
-    products, stamps, layer1 = result["r"]
+    import numpy as np
 
-    # Replicate the expected dataflow: per block, per layer,
-    # y = tile(silu(g)*u) from the fake gu fold, renorm between layers.
+    class FakeProg:
+        def __init__(self, path):
+            self.kind = "gu" if "guN" in path else "dn"
+            self._src = None
+            self._dst = None
+            self._in = []
+            self.execs = 0
+            made.append(self)
+
+        def src_view(self, pos, shape):
+            if self._src is None:
+                self._src = np.zeros(shape, "<f2")
+            return self._src
+
+        def dst_view(self, pos, shape):
+            if self._dst is None:
+                self._dst = np.zeros(shape, "<f2")
+            return self._dst
+
+        def send(self, ins):
+            self._in = [a.copy() for a in ins]
+
+        def exec_only(self):
+            self.execs += 1
+            src = self._src if self._src is not None else self._in[0]
+            out = fold(src) if self.kind == "gu" else tile(src)
+            if self._dst is not None:
+                np.copyto(self._dst, out)
+            self._out = out
+            time.sleep(fake_span)
+            return fake_span
+
+        def read(self, outs):
+            np.copyto(outs[0], self._out)
+
+        def free(self):
+            pass
+
+    return FakeProg
+
+
+def _expect_products(xs, fams, layers):
+    """Replicate the expected dataflow: per block, per layer,
+    y = tile(silu(g)*u) from the fake gu fold, renorm between layers."""
+    import numpy as np
+    rows = xs.shape[0]
+
+    def fold(arr):
+        return (arr[:, :1024].astype(np.float32)
+                + arr[:, 1024:].astype(np.float32)).astype("<f2")
+
+    def tile(arr):
+        return np.concatenate([arr] * 4, axis=1).astype("<f2")
+
+    def block_y(x):
+        gu_out = fold(x)
+        g = gu_out[:, :512].astype(np.float32)
+        u = gu_out[:, 512:].astype(np.float32)
+        xp = (g / (1.0 + np.exp(-g)) * u).astype("<f2")
+        return tile(xp)
+
     xin, meta = {}, []
     row0 = 0
     for fam in fams:
@@ -350,13 +466,6 @@ def test_pipelined_scheduler_products():
         xin[fam] = x
         meta.append((fam, row0, real))
         row0 += real
-
-    def block_y(x):
-        gu_out = fold(x)
-        g = gu_out[:, :512].astype(np.float32)
-        u = gu_out[:, 512:].astype(np.float32)
-        xp = (g / (1.0 + np.exp(-g)) * u).astype("<f2")
-        return tile(xp)
 
     expect_l1 = np.zeros((rows, 2048), "<f2")
     expect_y = np.zeros((rows, 2048), "<f2")
@@ -370,12 +479,22 @@ def test_pipelined_scheduler_products():
                           session_prefill.rms_norm(y[:real]))
             else:
                 np.copyto(expect_y[r0:r0 + real], y[:real])
+    return expect_y, expect_l1
 
+
+def _check_pipelined(prog_cls, layers=3, rounds=2):
+    """Shared assertions for both staging modes: products, layer1,
+    stamp count, per-exec device span and exec counts."""
+    import numpy as np
+    rows = 300
+    products, stamps, layer1, made, xs, fams = \
+        _run_pipelined(prog_cls, rows, layers, rounds)
+    expect_y, expect_l1 = _expect_products(xs, fams, layers)
     assert np.array_equal(layer1, expect_l1)
     assert np.array_equal(products, expect_y)
     assert len(stamps) == rounds * layers
     # every layer runs gu+dn execs for each block at the fake span
-    want_dev = round(len(fams) * 2 * fake_span * 1000, 3)
+    want_dev = round(len(fams) * 2 * 0.0002 * 1000, 3)
     for wall, dev in stamps:
         assert abs(dev - want_dev) < 0.001
     # Per-layer wall can dip below its own dev sum (layer L execs start
@@ -385,6 +504,33 @@ def test_pipelined_scheduler_products():
     # one warm exec + rounds*layers timed execs per program
     for prog in made:
         assert prog.execs == 1 + rounds * layers
+    return products, layer1
+
+
+def test_pipelined_scheduler_products():
+    """The multi-block op stream must realize the same dataflow as the
+    per-op chain — fake Progs, no device. A deadlock shows up as the
+    watchdog firing; wrong dependency wiring shows up as mismatched
+    products, layer1, or exec counts."""
+    import numpy as np  # noqa: F401 — np used inside helpers
+    _check_pipelined(_staged_prog_cls)
+
+
+def test_pipelined_scheduler_direct_products():
+    """Same stream on surface views: the staging ops must become
+    no-ops while products, layer1 and exec counts stay identical."""
+    import numpy as np  # noqa: F401
+    _check_pipelined(_direct_prog_cls)
+
+
+def test_pipelined_direct_staged_parity():
+    """Direct views and staged send/read must produce byte-identical
+    products and layer1 for the same inputs."""
+    import numpy as np
+    a_p, a_l = _check_pipelined(_direct_prog_cls)
+    b_p, b_l = _check_pipelined(_staged_prog_cls)
+    assert np.array_equal(a_p, b_p)
+    assert np.array_equal(a_l, b_l)
 
 
 if __name__ == "__main__":
@@ -405,7 +551,12 @@ if __name__ == "__main__":
                test_rms_norm_unit_rms, test_swiglu_bridge_off_disables,
                test_swiglu_bridge_bad_path_falls_back,
                test_swiglu_bridge_numeric_parity,
-               test_pipelined_scheduler_products):
+               test_rmsnorm_bridge_off_disables,
+               test_rmsnorm_bridge_bad_path_falls_back,
+               test_rmsnorm_bridge_numeric_parity,
+               test_pipelined_scheduler_products,
+               test_pipelined_scheduler_direct_products,
+               test_pipelined_direct_staged_parity):
         fn()
         print(f"{fn.__name__}: ok")
     print("session-prefill host checks: all ok")
