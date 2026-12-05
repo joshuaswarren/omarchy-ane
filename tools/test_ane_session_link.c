@@ -1,0 +1,470 @@
+// SPDX-License-Identifier: MIT
+/* Copyright 2026 Joshua Warren */
+
+/*
+// test_ane_session_link.c — host test for the ane-session LINK path:
+// a consumer's input port borrows the producer's output BO, the linked
+// ports leave the CALL wire in both directions (the producer's CALL
+// answers no payload for the carried output, the consumer's CALL reads
+// none for the carried input), and every BO_INIT is matched by exactly
+// one BO_FREE across the session (the borrowed slot frees with its
+// owner, once).
+//
+// Mutation: a consumer that still sends a linked input fails the
+// short-input check; a free path that releases a borrowed slot fails
+// the BO_FREE count; a CALL that reads a linked output back wires
+// bytes the reply no longer carries.
+*/
+
+#include <drm.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <ane_accel.h>
+
+#define ANE_SESSION_TEST
+#include "ane-session.c"
+
+/* ---- fake DRM node: counts BO_INITs/BO_FREEs/EXECs ---- */
+
+#define FAKE_NODE "/dev/accel/accel0"
+
+/* Every open of the fake node gets its own fd; a LINK session holds
+ * two loaded programs at once, so the fake must answer ioctls on all
+ * of them, not just the most recent open. */
+static int fake_fds[16];
+static unsigned n_fake_fds;
+static unsigned n_bo_inits;
+static unsigned n_bo_frees;
+static unsigned n_execs;
+static int failures;
+
+static int is_fake_fd(int fd)
+{
+	unsigned i;
+
+	for (i = 0; i < n_fake_fds; i++) {
+		if (fake_fds[i] == fd) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static void check(int cond, const char *what)
+{
+	if (!cond) {
+		fprintf(stderr, "FAIL %s\n", what);
+		failures++;
+	}
+}
+
+int __real_open(const char *path, int flags, ...);
+int __real_ioctl(int fd, unsigned long request, ...);
+void *__real_mmap(void *addr, size_t len, int prot, int flags, int fd,
+		  off_t off);
+
+static int refuse(const char *what, unsigned long request)
+{
+	fprintf(stderr, "FAIL fake: %s refused (req=%#lx)\n", what, request);
+	failures++;
+	errno = EINVAL;
+	return -1;
+}
+
+int __wrap_open(const char *path, int flags, ...)
+{
+	mode_t mode = 0;
+
+	if (flags & O_CREAT) {
+		va_list ap;
+
+		va_start(ap, flags);
+		mode = (mode_t)va_arg(ap, int);
+		va_end(ap);
+	}
+	if (!strcmp(path, FAKE_NODE)) {
+		int fd = __real_open("/dev/null", O_RDWR | O_CLOEXEC);
+
+		if (fd >= 0 && n_fake_fds < 16) {
+			fake_fds[n_fake_fds++] = fd;
+		}
+		return fd;
+	}
+	if (!strncmp(path, "/dev/accel/", strlen("/dev/accel/"))) {
+		errno = ENOENT;
+		return -1;
+	}
+	return __real_open(path, flags, mode);
+}
+
+void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fd,
+		  off_t off)
+{
+	if (!is_fake_fd(fd)) {
+		return __real_mmap(addr, len, prot, flags, fd, off);
+	}
+	return __real_mmap(NULL, len, prot, MAP_PRIVATE | MAP_ANONYMOUS, -1,
+			   0);
+}
+
+static int fake_ioctl(int fd, unsigned long request, void *arg)
+{
+	if (!is_fake_fd(fd)) {
+		return __real_ioctl(fd, request, arg);
+	}
+	switch (request) {
+	case DRM_IOCTL_VERSION: {
+		drm_version_t *v = arg;
+
+		if (v->name && v->name_len >= 3) {
+			memcpy(v->name, "ane", 3);
+		}
+		v->name_len = 3;
+		v->date_len = 0;
+		v->desc_len = 0;
+		v->version_major = ANE_ABI_MAJOR;	/* jw16 (t6001) reports ABI 1 */
+		v->version_minor = 0;
+		v->version_patchlevel = 0;
+		return 0;
+	}
+	case DRM_IOCTL_ANE_BO_INIT: {
+		struct drm_ane_bo_init *a = arg;
+		static uint32_t next_handle;
+
+		if (!a->size)
+			return refuse("BO_INIT size 0", request);
+		a->handle = ++next_handle;
+		a->offset = (uint64_t)next_handle << 32;
+		n_bo_inits++;
+		return 0;
+	}
+	case DRM_IOCTL_ANE_BO_FREE:
+		n_bo_frees++;
+		return 0;
+	case DRM_IOCTL_ANE_PROG_LOAD:
+		((struct drm_ane_prog_load *)arg)->prog_id_out = 1;
+		return 0;
+	case DRM_IOCTL_ANE_PROC_CREATE:
+		((struct drm_ane_proc_create *)arg)->proc_id_out = 1;
+		return 0;
+	case DRM_IOCTL_ANE_SUBMIT:
+		n_execs++;
+		return 0;
+	case DRM_IOCTL_ANE_PROG_LOOKUP:
+		((struct drm_ane_prog_lookup *)arg)->found_out = 0;
+		((struct drm_ane_prog_lookup *)arg)->prog_id_out = 0;
+		return 0;
+	case DRM_IOCTL_ANE_PROG_RELEASE:
+		return 0;
+	case ANE_V3_GET_CAPS_IOCTL:
+		errno = ENOTTY;
+		return -1;
+	}
+	return refuse("unknown ioctl", request);
+}
+
+int __wrap_ioctl(int fd, unsigned long request, ...)
+{
+	va_list ap;
+	void *arg;
+	int ret;
+
+	va_start(ap, request);
+	arg = va_arg(ap, void *);
+	va_end(ap);
+	ret = fake_ioctl(fd, request, arg);
+	if (ret < 0 && errno == 0)
+		errno = EINVAL;
+	return ret;
+}
+
+/* ---- the test ---- */
+
+static unsigned count_sub(const char *hay, long hay_len, const char *needle)
+{
+	unsigned n = 0;
+	const char *p, *end = hay + hay_len;
+	size_t nl = strlen(needle);
+
+	for (p = hay; p + nl <= end; p++) {
+		if (!memcmp(p, needle, nl)) {
+			n++;
+		}
+	}
+	return n;
+}
+
+static int run_session(const char *lockpath, const char *cmds,
+		       size_t cmds_len, const char *cmdpath,
+		       const char *outpath, char **out_p, long *out_len_p)
+{
+	char *argv[3];
+	int save_in = dup(0);
+	int save_out = dup(1);
+	int rc;
+	FILE *fp = fopen(cmdpath, "w");
+	long out_len;
+
+	if (!fp) {
+		*out_p = NULL;
+		return -1;
+	}
+	fwrite(cmds, 1, cmds_len, fp);
+	fclose(fp);
+	fp = fopen(outpath, "w");
+	fclose(fp);
+	if (freopen(cmdpath, "r", stdin) != stdin ||
+	    freopen(outpath, "w", stdout) != stdout) {
+		*out_p = NULL;
+		return -1;
+	}
+	argv[0] = (char *)"ane-session";
+	argv[1] = (char *)"--lock";
+	argv[2] = (char *)lockpath;
+	rc = ane_session_main(3, argv);
+	fflush(stdout);
+	dup2(save_out, 1);
+	dup2(save_in, 0);
+	close(save_out);
+	close(save_in);
+	fp = fopen(outpath, "rb");
+	fseek(fp, 0, SEEK_END);
+	out_len = ftell(fp);
+	fseek(fp, 0, SEEK_SET);
+	*out_p = malloc((size_t)out_len + 1);
+	if (fread(*out_p, 1, (size_t)out_len, fp) != (size_t)out_len)
+		out_len = 0;
+	(*out_p)[out_len] = 0;
+	fclose(fp);
+	*out_len_p = out_len;
+	return rc;
+}
+
+/* Byte count the CALL reply wires after its "OK CALL <name> ...\n"
+ * line, up to the next reply line. The fake's BO maps are anonymous
+ * zero pages, so a payload is all NULs and the first "OK" after the
+ * line is always the next reply, never payload content. */
+static long call_payload_bytes(const char *out, long out_len,
+			       const char *name)
+{
+	char want[64];
+	const char *line = NULL, *nl = NULL;
+	const char *p, *end = out + out_len;
+	size_t wlen;
+
+	snprintf(want, sizeof(want), "OK CALL %s ", name);
+	wlen = strlen(want);
+	for (p = out; p + wlen < end; p++) {
+		if (!memcmp(p, want, wlen)) {
+			line = p;
+			break;
+		}
+	}
+	if (!line) {
+		return -1;
+	}
+	for (nl = line + wlen; nl < end; nl++) {
+		if (*nl == '\n') {
+			break;
+		}
+	}
+	if (nl == end) {
+		return -1;
+	}
+	for (p = nl + 1; p + 1 < end; p++) {
+		if (p[0] == 'O' && p[1] == 'K') {
+			return p - (nl + 1);
+		}
+	}
+	return -1;
+}
+
+int main(void)
+{
+	char cmdpath[] = "/tmp/test_slnk_cmds-XXXXXX";
+	char outpath[] = "/tmp/test_slnk_out-XXXXXX";
+	char lockpath[] = "/tmp/test_slnk_lock-XXXXXX";
+	const char *add = "../fixtures/h14-anec/add/program-0.anec";
+	const char *mul = "../fixtures/h14-anec/mul-scalar/program-0.anec";
+	uint64_t a_in = 0, a_out = 0, m_in = 0, m_out = 0;
+	unsigned probe_inits = 0;
+	char *out = NULL;
+	char *cmds;
+	size_t clen;
+	int rc;
+	int fd;
+	long out_len = 0;
+	struct ane_nn *probe;
+	{
+		char *tmp[3] = { cmdpath, outpath, lockpath };
+		int i;
+
+		for (i = 0; i < 3; i++) {
+			fd = mkstemp(tmp[i]);
+			if (fd < 0) {
+				printf("FAIL session-link: cannot create a temp file\n");
+				return 1;
+			}
+			close(fd);
+		}
+	}
+
+	/* Probe both fixtures' dir-0 tiles, the same values the session
+	 * reads, so nothing is hardcoded. The link needs a's output
+	 * tile == b's input tile. */
+	probe = __ane_init(add, 0);
+	check(probe != NULL, "probe: __ane_init bound add");
+	if (!probe) {
+		return 1;
+	}
+	a_in = __ane_src_size(probe, 0);
+	a_out = __ane_dst_size(probe, 0);
+	ane_free(probe);
+	probe = __ane_init(mul, 0);
+	check(probe != NULL, "probe: __ane_init bound mul-scalar");
+	if (!probe) {
+		return 1;
+	}
+	m_in = __ane_src_size(probe, 0);
+	m_out = __ane_dst_size(probe, 0);
+	ane_free(probe);
+	check(a_in > 0 && a_out > 0 && m_in > 0 && m_out > 0,
+	      "probe: both fixtures expose dir-0 tiles");
+	check(a_out == m_in,
+	      "probe: add output tile == mul-scalar input tile");
+	if (a_out != m_in) {
+		fprintf(stderr, "add out %llu vs mul in %llu\n",
+			(unsigned long long)a_out, (unsigned long long)m_in);
+		return 1;
+	}
+	probe_inits = n_bo_inits;
+	n_bo_inits = 0;
+	n_bo_frees = 0;
+	n_execs = 0;
+
+	/* Scenario 1: a = add(ins 0,1 / out 0), b = mul-scalar(in 0 /
+	 * out 0), LINK b's input 0 to a's output 0. CALL a wires both
+	 * input tiles and answers no payload (its output is carried);
+	 * CALL b wires no input and answers its output tile. Every
+	 * BO_INIT is matched by one BO_FREE at QUIT -- the borrowed
+	 * slot is released once, by its owner. */
+	clen = 3 * (strlen(add) + strlen(mul)) + 512 + 2 * a_in + 1;
+	cmds = malloc(clen);
+	{
+		char *p = cmds;
+		int k;
+
+		p += sprintf(p, "LOADIDX a %s 0,1 0\n", add);
+		p += sprintf(p, "LOADIDX b %s 0 0\n", mul);
+		p += sprintf(p, "LINK b 0 a out 0\n");
+		p += sprintf(p, "CALL a\n");
+		for (k = 0; k < (int)(2 * a_in); k++) {
+			*p++ = (char)(k & 0x5a);
+		}
+		p += sprintf(p, "CALL b\n");
+		p += sprintf(p, "QUIT\n");
+		clen = (size_t)(p - cmds);
+	}
+	rc = run_session(lockpath, cmds, clen, cmdpath, outpath, &out,
+			 &out_len);
+	check(rc == 0, "scenario 1: session exit 0");
+	check(count_sub(out, out_len, "OK LINK b 0") == 1,
+	      "scenario 1: LINK answered OK");
+	check(!count_sub(out, out_len, "ERR"), "scenario 1: no ERR replies");
+	check(n_execs == 2,
+	      "scenario 1: two ANE_EXECs across the session");
+	check(call_payload_bytes(out, out_len, "a") == 0,
+	      "scenario 1: CALL a wires no payload (output carried)");
+	check(call_payload_bytes(out, out_len, "b") == (long)m_out,
+	      "scenario 1: CALL b wires exactly its output tile");
+	check(n_bo_inits == probe_inits,
+	      "scenario 1: LINK inits no BO (the borrow frees one)");
+	check(n_bo_frees == n_bo_inits,
+	      "scenario 1: every BO freed exactly once at QUIT");
+	free(out);
+	free(cmds);
+	n_bo_inits = 0;
+	n_bo_frees = 0;
+	n_execs = 0;
+
+	/* Scenario 2: the same dir-0 edge through dir "in" shares a's
+	 * input 0 with b -- a still wires its inputs, b wires none. */
+	clen = 3 * (strlen(add) + strlen(mul)) + 512 + 2 * a_in + 1;
+	cmds = malloc(clen);
+	{
+		char *p = cmds;
+		int k;
+
+		p += sprintf(p, "LOADIDX a %s 0,1 0\n", add);
+		p += sprintf(p, "LOADIDX b %s 0 0\n", mul);
+		p += sprintf(p, "LINK b 0 a in 0\n");
+		p += sprintf(p, "CALL a\n");
+		for (k = 0; k < (int)(2 * a_in); k++) {
+			*p++ = (char)(k & 0x5a);
+		}
+		p += sprintf(p, "CALL b\n");
+		p += sprintf(p, "QUIT\n");
+		clen = (size_t)(p - cmds);
+	}
+	rc = run_session(lockpath, cmds, clen, cmdpath, outpath, &out,
+			 &out_len);
+	check(rc == 0, "scenario 2: session exit 0");
+	check(count_sub(out, out_len, "OK LINK b 0") == 1,
+	      "scenario 2: dir-in LINK answered OK");
+	check(!count_sub(out, out_len, "ERR"), "scenario 2: no ERR replies");
+	check(call_payload_bytes(out, out_len, "a") == (long)a_out,
+	      "scenario 2: dir-in share keeps a's output on the wire");
+	check(call_payload_bytes(out, out_len, "b") == (long)m_out,
+	      "scenario 2: CALL b wires exactly its output tile");
+	free(out);
+	free(cmds);
+	n_bo_inits = 0;
+	n_bo_frees = 0;
+	n_execs = 0;
+
+	/* Scenario 3: two names on one cached key carry independent
+	 * borrow tables -- LINK answers OK for a self-edge (the borrow
+	 * is per name and applied per CALL, never mutating the shared
+	 * program). */
+	clen = 3 * strlen(add) + 256;
+	cmds = malloc(clen);
+	snprintf(cmds, clen,
+		 "LOADIDX x %s 0,1 0\nLOADIDX y %s 0,1 0\n"
+		 "LINK x 0 x out 0\nQUIT\n",
+		 add, add);
+	rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+			 &out, &out_len);
+	check(rc == 0, "scenario 3: session exit 0 (shared-key LINK)");
+	check(count_sub(out, out_len, "OK LINK x 0") == 1,
+	      "scenario 3: LINK on a shared key answered OK");
+	free(out);
+	free(cmds);
+
+	/* Scenario 4: a direction that is not in/out is refused. */
+	clen = 2 * strlen(add) + 128;
+	cmds = malloc(clen);
+	snprintf(cmds, clen, "LOADIDX a %s 0,1 0\nLINK a 0 a side 0\nQUIT\n",
+		 add);
+	rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+			 &out, &out_len);
+	check(rc == 1, "scenario 4: session exit 1 (bad dir)");
+	check(count_sub(out, out_len, "bad-dir") == 1,
+	      "scenario 4: non-in/out direction refused bad-dir");
+	free(out);
+	free(cmds);
+
+	if (!failures) {
+		printf("PASS session-link\n");
+	}
+	return failures ? 1 : 0;
+}

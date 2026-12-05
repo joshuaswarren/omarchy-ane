@@ -42,6 +42,25 @@
  *       payload and the reply. The state belongs to the NAME, never to the
  *       cached program, so names that share one cached program stay isolated.
  *       Indices are positions among the inputs and among the outputs.
+ *   LINK <cons> <in_pos> <src> <dir> <pos>
+ *                                 -> OK LINK <cons> <in_pos> | ERR LINK <cons> <reason>
+ *       Device-carries an edge: the consumer's CALL leaves input <in_pos> off
+ *       the wire and skips its send, and its exec binds the BO handle of the
+ *       src port instead of the consumer's own -- exec reads what the src port
+ *       last held, with no host copy on the edge. dir "out" carries src's
+ *       output <pos> (which then leaves the reply too, never read back); dir
+ *       "in" shares src's input <pos> (the src CALL still sends it once and
+ *       every linked consumer reads the bytes). Positions are dir-positions,
+ *       the ones send/read take. Sizes must match. Every program opens on
+ *       the session's shared accel fd, so the borrowed handle resolves in
+ *       the one GEM namespace all programs share -- this works on the M1
+ *       channel path (ABI-1) and the m2 port path (ABI-2); a v3 program
+ *       refuses. The borrow is per name and applied per CALL, so
+ *       names sharing one cached program keep independent edge tables. CALL
+ *       order is the caller's -- the producer's exec must run first so the
+ *       borrowed input holds fresh bytes. The borrowed BO lives with the src
+ *       program: FREE the consumer (or QUIT, which frees all) while src is
+ *       still loaded.
  *   RESET [<name>]                -> OK RESET   (zero the states of one or all names)
  *   LOCK | UNLOCK                 -> OK LOCK | OK UNLOCK   (flock the lock file; no flock when
  *       ANE_LOCK_HELD_FD names an inherited fd that is open on that same file: the idle guard
@@ -79,6 +98,7 @@
 #undef main
 
 #define ANE_SESSION_MAX_PROGS 250
+#define ANE_SESSION_MAX_LINKS 64
 #define ANE_SESSION_SYSFS "/sys/module/ane_t6021/parameters"
 /* Same default and env override as libane's ane_m2_guard(), so the
  * projection matches what bo_alloc will actually request. */
@@ -103,6 +123,13 @@ struct session_prog {
 	uint64_t out_total;
 	struct session_state *st;	/* per NAME, never shared through the key */
 	uint32_t nst;
+	uint32_t *link_in;	/* input dir-positions fed device-side */
+	uint32_t *link_handle;	/* the borrowed BO handle per link_in */
+	uint64_t *link_in_tile;
+	uint32_t nlink_in;
+	uint32_t *link_out;	/* output dir-positions carried to a consumer */
+	uint64_t *link_out_tile;
+	uint32_t nlink_out;
 };
 
 /* One loaded program per DISTINCT (anec bytes, ports bytes) pair. A
@@ -131,6 +158,11 @@ struct session {
 	uint64_t bo_used; /* driver-wide counter, 0 when unreadable */
 	uint32_t max_progs;
 	int dev;
+	int dev_fd;  /* shared accel node fd: every program opens on it so
+			* BO handles share one GEM namespace -- the
+			* precondition for LINK borrows. -1 until the first
+			* load opens it, or always -1 on a run with no
+			* device. */
 	int failed;
 	int lock_fd;
 	int lock_held; /* 1 once ANE_LOCK_HELD_FD proved the caller holds the lock file */
@@ -308,6 +340,11 @@ static void session_prog_free(struct session *s, struct session_prog *p)
 		free(p->st[i].buf);
 	}
 	free(p->st);
+	free(p->link_in);
+	free(p->link_handle);
+	free(p->link_in_tile);
+	free(p->link_out);
+	free(p->link_out_tile);
 	free(p->name);
 	s->nprogs--;
 	memset(p, 0, sizeof(*p));
@@ -327,6 +364,49 @@ static void replyf(const char *fmt, ...)
 static int read_stream(void *buf, uint64_t n)
 {
 	return n && fread(buf, 1, (size_t)n, stdin) != (size_t)n ? -1 : 0;
+}
+
+/* Shared accel node fd: every program inits on it so their BO handles
+ * share one drm_file's GEM namespace -- the precondition for LINK
+ * borrows (in a second open file the same handle number only aliases a
+ * local BO, which is why cross-program links read zeros before this).
+ * Opened lazily on the first real load; -1 on open failure and the
+ * loads fall back to per-program fds (unlinked sessions unchanged). */
+static int session_dev_fd(struct session *s)
+{
+	struct ane_dev_info info;
+
+	if (s->dev_fd >= 0) {
+		return s->dev_fd;
+	}
+	if (ane_device_info(s->dev, &info) < 0) {
+		return -1;
+	}
+	s->dev_fd = info.fd;
+	return s->dev_fd;
+}
+
+static struct ane_nn *session_init_shared(struct session *s,
+					  const char *anec,
+					  const struct port_read *pr)
+{
+	int fd = session_dev_fd(s);
+
+	if (fd >= 0) {
+		return ane_m2_init_ports_on(anec, pr->ports, pr->count, fd);
+	}
+	return ane_m2_init_ports(anec, pr->ports, pr->count, s->dev);
+}
+
+static struct ane_nn *session_init_shared_idx(struct session *s,
+					      const char *anec)
+{
+	int fd = session_dev_fd(s);
+
+	if (fd >= 0) {
+		return __ane_init_on(anec, fd);
+	}
+	return __ane_init(anec, s->dev);
 }
 
 static int cmd_load(struct session *s, const char *name, const char *anec,
@@ -411,7 +491,7 @@ static int cmd_load(struct session *s, const char *name, const char *anec,
 			s->failed = 1;
 			return -1;
 		}
-		nn = ane_m2_init_ports(anec, pr.ports, pr.count, s->dev);
+		nn = session_init_shared(s, anec, &pr);
 		if (!nn) {
 			replyf("ERR LOAD %s device-open-failed\n", name);
 			free_port_read(&pr);
@@ -559,7 +639,7 @@ static int cmd_loadidx(struct session *s, const char *name,
 			return -1;
 		}
 		memset(&pr, 0, sizeof(pr));
-		nn = __ane_init(anec, s->dev);
+		nn = session_init_shared_idx(s, anec);
 		if (!nn) {
 			replyf("ERR LOADIDX %s device-open-failed\n", name);
 			s->failed = 1;
@@ -695,6 +775,30 @@ static struct session_state *state_by_out(struct session_prog *p, uint32_t idx)
 	return NULL;
 }
 
+static int link_at_in(const struct session_prog *p, uint32_t idx)
+{
+	uint32_t i;
+
+	for (i = 0; i < p->nlink_in; i++) {
+		if (p->link_in[i] == idx) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static int link_at_out(const struct session_prog *p, uint32_t idx)
+{
+	uint32_t i;
+
+	for (i = 0; i < p->nlink_out; i++) {
+		if (p->link_out[i] == idx) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 #define ANE_SESSION_MAX_RUNS (1ull << 22)
 
 /* A decimal u64 and nothing else: no sign, no space, no suffix, no overflow. */
@@ -757,7 +861,9 @@ static int cmd_state(struct session *s, const char *name, uint64_t in_idx,
 		} else if (pr->ports[ki].tile_bytes != pr->ports[ko].tile_bytes) {
 			why = "tile-bytes-differ";
 		} else if (state_by_in(p, (uint32_t)in_idx) ||
-			   state_by_out(p, (uint32_t)out_idx)) {
+			   state_by_out(p, (uint32_t)out_idx) ||
+			   link_at_in(p, (uint32_t)in_idx) ||
+			   link_at_out(p, (uint32_t)out_idx)) {
 			why = "already-resident";
 		} else if (!run_bytes || run_bytes > pr->ports[ki].tile_bytes) {
 			why = "bad-run-bytes";
@@ -805,6 +911,114 @@ static int cmd_state(struct session *s, const char *name, uint64_t in_idx,
 	return 0;
 }
 
+/* LINK <cons> <in-pos> <src> <dir> <pos>: device-carry an edge. The
+ * consumer's CALL leaves input <in-pos> off the wire and its exec
+ * binds the BO handle of the src port instead of the consumer's own,
+ * so exec reads what the src port last held -- no host copy. With
+ * dir "out" the producer's output leaves the wire too and is never
+ * read back; with dir "in" the src CALL still sends it once and every
+ * consumer shares the bytes. The borrow is recorded per name and
+ * applied per CALL, so names that share one cached program keep
+ * independent edge tables. Sizes must match. */
+static int cmd_link(struct session *s, const char *cons_name,
+		    const char *in_s, const char *src_name,
+		    const char *dir_s, const char *pos_s)
+{
+	struct session_prog *cons, *src;
+	uint64_t in_pos, src_pos;
+	uint32_t dir, handle = 0;
+	int ki, ks;
+	const char *why = NULL;
+
+	if (s->failed) {
+		replyf("ERR LINK %s session-failed\n", cons_name);
+		return -1;
+	}
+	cons = session_prog_find(s, cons_name);
+	src = session_prog_find(s, src_name);
+	/* A borrow into a program that opened its own fd aliases a local
+	 * BO of the same handle number -- it would read the wrong buffer,
+	 * not fail. Refuse when the shared fd is not open. */
+	if (session_dev_fd(s) < 0) {
+		replyf("ERR LINK %s no-shared-fd\n", cons_name);
+		s->failed = 1;
+		return -1;
+	}
+	if (parse_u64(in_s, &in_pos) || in_pos > UINT32_MAX ||
+	    parse_u64(pos_s, &src_pos) || src_pos > UINT32_MAX) {
+		why = "bad-field";
+	} else if (!cons || !src) {
+		why = "not-loaded";
+	} else if (strcmp(dir_s, "in") && strcmp(dir_s, "out")) {
+		why = "bad-dir";
+	} else {
+		dir = !strcmp(dir_s, "out");
+		ki = port_at(&cons->key->pr, 0, (uint32_t)in_pos);
+		ks = port_at(&src->key->pr, dir, (uint32_t)src_pos);
+		if (ki < 0 || ks < 0) {
+			why = "no-such-port";
+		} else if (cons->key->pr.ports[ki].tile_bytes !=
+			   src->key->pr.ports[ks].tile_bytes) {
+			why = "tile-bytes-differ";
+		} else if (state_by_in(cons, (uint32_t)in_pos) ||
+			   link_at_in(cons, (uint32_t)in_pos)) {
+			why = "in-busy";
+		} else if (dir && state_by_out(src, (uint32_t)src_pos)) {
+			why = "out-busy";
+		}
+	}
+	if (!why && ane_io_handle(src->key->nn, dir, (uint32_t)src_pos,
+				  &handle)) {
+		why = "link-failed";
+	}
+	if (why) {
+		replyf("ERR LINK %s %s\n", cons_name, why);
+		s->failed = 1;
+		return -1;
+	}
+	cons->link_in = realloc(cons->link_in,
+				(cons->nlink_in + 1) * sizeof(*cons->link_in));
+	cons->link_handle = realloc(cons->link_handle,
+				    (cons->nlink_in + 1) *
+					    sizeof(*cons->link_handle));
+	cons->link_in_tile = realloc(cons->link_in_tile,
+				     (cons->nlink_in + 1) *
+					     sizeof(*cons->link_in_tile));
+	if (!cons->link_in || !cons->link_handle || !cons->link_in_tile) {
+		replyf("ERR LINK %s no-mem\n", cons_name);
+		s->failed = 1;
+		return -1;
+	}
+	cons->link_in[cons->nlink_in] = (uint32_t)in_pos;
+	cons->link_handle[cons->nlink_in] = handle;
+	cons->link_in_tile[cons->nlink_in] =
+		cons->key->pr.ports[port_at(&cons->key->pr, 0,
+					    (uint32_t)in_pos)]
+			.tile_bytes;
+	cons->nlink_in++;
+	if (dir && !link_at_out(src, (uint32_t)src_pos)) {
+		src->link_out = realloc(src->link_out,
+					(src->nlink_out + 1) *
+						sizeof(*src->link_out));
+		src->link_out_tile = realloc(src->link_out_tile,
+					     (src->nlink_out + 1) *
+						     sizeof(*src->link_out_tile));
+		if (!src->link_out || !src->link_out_tile) {
+			replyf("ERR LINK %s no-mem\n", cons_name);
+			s->failed = 1;
+			return -1;
+		}
+		src->link_out[src->nlink_out] = (uint32_t)src_pos;
+		src->link_out_tile[src->nlink_out] =
+			src->key->pr.ports[port_at(&src->key->pr, 1,
+						   (uint32_t)src_pos)]
+				.tile_bytes;
+		src->nlink_out++;
+	}
+	replyf("OK LINK %s %s\n", cons_name, in_s);
+	return 0;
+}
+
 static void state_zero(struct session_prog *p)
 {
 	uint32_t i;
@@ -849,6 +1063,7 @@ static int cmd_call(struct session *s, const char *name)
 	uint64_t in_wire, out_wire;
 	struct session_state *rs;
 	uint8_t *scratch = NULL;
+	int rc;
 
 	if (!p) {
 		/* The payload length is unknown for an unknown program, so
@@ -862,12 +1077,19 @@ static int cmd_call(struct session *s, const char *name)
 		return -1;
 	}
 	k = p->key;
-	/* Resident state inputs and outputs are not on the stream. */
+	/* Resident state and linked inputs and outputs are not on the
+	 * stream. */
 	in_wire = p->in_total;
 	out_wire = p->out_total;
 	for (k2 = 0; k2 < p->nst; k2++) {
 		in_wire -= p->st[k2].tile_bytes;
 		out_wire -= p->st[k2].tile_bytes;
+	}
+	for (k2 = 0; k2 < p->nlink_in; k2++) {
+		in_wire -= p->link_in_tile[k2];
+	}
+	for (k2 = 0; k2 < p->nlink_out; k2++) {
+		out_wire -= p->link_out_tile[k2];
 	}
 	buf = malloc(in_wire ? (size_t)in_wire : 1);
 	if (!buf) {
@@ -885,6 +1107,9 @@ static int cmd_call(struct session *s, const char *name)
 	for (k2 = 0; k2 < k->pr.count; k2++) {
 		if (k->pr.ports[k2].dir != 0) {
 			continue;
+		}
+		if (link_at_in(p, port_dir_index(&k->pr, k2, 0))) {
+			continue;	/* device-carried, not on the wire */
 		}
 		rs = state_by_in(p, port_dir_index(&k->pr, k2, 0));
 		if (rs) {
@@ -926,7 +1151,21 @@ static int cmd_call(struct session *s, const char *name)
 		return -1;
 	}
 	clock_gettime(CLOCK_MONOTONIC, &t0);
-	if ((k->idx_mode ? ane_exec(k->nn) : ane_m2_exec(k->nn)) < 0) {
+	if (p->nlink_in) {
+		struct ane_borrow borrows[ANE_SESSION_MAX_LINKS];
+		uint32_t nb = p->nlink_in > ANE_SESSION_MAX_LINKS
+			? ANE_SESSION_MAX_LINKS : p->nlink_in;
+		uint32_t b;
+
+		for (b = 0; b < nb; b++) {
+			borrows[b].in_pos = p->link_in[b];
+			borrows[b].bo_handle = p->link_handle[b];
+		}
+		rc = ane_exec_map(k->nn, borrows, nb);
+	} else {
+		rc = k->idx_mode ? ane_exec(k->nn) : ane_m2_exec(k->nn);
+	}
+	if (rc < 0) {
 		free(buf);
 		free(scratch);
 		replyf("ERR CALL %s exec-failed\n", name);
@@ -941,6 +1180,9 @@ static int cmd_call(struct session *s, const char *name)
 	for (k2 = 0; k2 < k->pr.count; k2++) {
 		if (k->pr.ports[k2].dir != 1) {
 			continue;
+		}
+		if (link_at_out(p, port_dir_index(&k->pr, k2, 1))) {
+			continue;	/* device-carried to a consumer */
 		}
 		if (state_by_out(p, port_dir_index(&k->pr, k2, 1))) {
 			continue;	/* carried after the reply, below */
@@ -1068,6 +1310,10 @@ static void session_free(struct session *s)
 		close(s->lock_fd);
 		s->lock_fd = -1;
 	}
+	if (s->dev_fd >= 0) {
+		close(s->dev_fd);
+		s->dev_fd = -1;
+	}
 }
 
 #ifdef ANE_SESSION_TEST
@@ -1076,7 +1322,7 @@ int ane_session_main(int argc, char **argv)
 int main(int argc, char **argv)
 #endif
 {
-	struct session s = { .lock_fd = -1, .dev = 0,
+	struct session s = { .lock_fd = -1, .dev = 0, .dev_fd = -1,
 			     .max_progs = ANE_SESSION_MAX_PROGS };
 	char *line = NULL;
 	size_t line_cap = 0;
@@ -1202,6 +1448,21 @@ int main(int argc, char **argv)
 			ok = !parse_u64(a, &ia) && !parse_u64(b, &ib) &&
 			     !parse_u64(c, &rb);
 			cmd_state(&s, name, ia, ib, rb, nr, ok);
+		} else if (!strcmp(cmd, "LINK")) {
+			char *cname, *ip, *sname, *dir, *sp, *extra;
+			char *save = NULL;
+
+			cname = p1 ? strtok_r(p1, " ", &save) : NULL;
+			ip = cname ? strtok_r(NULL, " ", &save) : NULL;
+			sname = ip ? strtok_r(NULL, " ", &save) : NULL;
+			dir = sname ? strtok_r(NULL, " ", &save) : NULL;
+			sp = dir ? strtok_r(NULL, " ", &save) : NULL;
+			extra = sp ? strtok_r(NULL, " ", &save) : NULL;
+			if (!sp || extra) {
+				fprintf(stderr, "ane-session: bad LINK\n");
+				return 2;
+			}
+			cmd_link(&s, cname, ip, sname, dir, sp);
 		} else if (!strcmp(cmd, "RESET")) {
 			cmd_reset(&s, p1 && *p1 ? p1 : NULL);
 		} else if (!strcmp(cmd, "CALL")) {

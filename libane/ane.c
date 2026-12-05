@@ -724,7 +724,7 @@ static inline void ane_model_free(struct ane_nn *nn)
 static struct ane_nn *ane_init_common(const char *path, int dev_id,
 				      uint32_t tile_shift,
 				      const struct ane_m2_port_spec *ports,
-				      uint32_t port_count)
+				      uint32_t port_count, int shared_fd)
 {
 	struct ane_nn *nn;
 	int abi_major = 0;
@@ -748,7 +748,15 @@ static struct ane_nn *ane_init_common(const char *path, int dev_id,
 	nn->tile_shift = tile_shift;
 
 	t = timing_start();
-	if (ane_device_open(nn, dev_id, &abi_major, &abi_minor) < 0) {
+	if (shared_fd >= 0) {
+		nn->fd = shared_fd;
+		nn->fd_shared = 1;
+		if (is_ane_device(shared_fd, &abi_major, &abi_minor) < 0) {
+			ane_err("shared fd is not an ANE device\n");
+			free(nn);
+			return NULL;
+		}
+	} else if (ane_device_open(nn, dev_id, &abi_major, &abi_minor) < 0) {
 		ane_err("failed to open device with dev_id %d\n", dev_id);
 		free(nn);
 		return NULL;
@@ -821,7 +829,7 @@ static struct ane_nn *ane_init_common(const char *path, int dev_id,
 struct ane_nn *__ane_init_shift(const char *path, int dev_id,
 				uint32_t tile_shift)
 {
-	return ane_init_common(path, dev_id, tile_shift, NULL, 0);
+	return ane_init_common(path, dev_id, tile_shift, NULL, 0, -1);
 }
 
 struct ane_nn *ane_m2_init_ports(const char *path,
@@ -829,7 +837,24 @@ struct ane_nn *ane_m2_init_ports(const char *path,
 				 uint32_t port_count, int dev_id)
 {
 	return ane_init_common(path, dev_id, TILE_SHIFT_DEFAULT, ports,
-			       port_count);
+			       port_count, -1);
+}
+
+/* Shared-fd variants: the caller opens the accel node once and lends
+ * the fd; every program on it shares one drm_file, so their GEM
+ * handles live in one namespace -- the precondition for ane_exec_map
+ * borrows across programs (a foreign handle number only aliases). */
+struct ane_nn *__ane_init_on(const char *path, int fd)
+{
+	return ane_init_common(path, -1, TILE_SHIFT_DEFAULT, NULL, 0, fd);
+}
+
+struct ane_nn *ane_m2_init_ports_on(const char *path,
+				    const struct ane_m2_port_spec *ports,
+				    uint32_t port_count, int fd)
+{
+	return ane_init_common(path, -1, TILE_SHIFT_DEFAULT, ports,
+			       port_count, fd);
 }
 
 struct ane_nn *__ane_init(const char *path, int dev_id)
@@ -846,7 +871,9 @@ void __ane_free(struct ane_nn *nn)
 	} else {
 		ane_chan_free(nn);
 	}
-	ane_device_close(nn);
+	if (!nn->fd_shared) {
+		ane_device_close(nn);
+	}
 	ane_model_free(nn);
 	free(nn);
 }
@@ -891,6 +918,74 @@ int ane_exec(struct ane_nn *nn)
 
 	timing_end("exec", t, 0);
 	return ret;
+}
+
+/* The BO handle bound to nn's port at direction `dir`, dir-position
+ * `pos` -- the same positions send/read take. Handles are what exec
+ * binds per call, so a handle taken here can be borrowed into another
+ * program's exec through ane_exec_map. */
+int ane_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
+		  uint32_t *handle)
+{
+	if (nn->m2) {
+		return ane_m2_io_handle(nn, dir, pos, handle);
+	}
+	if (nn->v3) {
+		return -EOPNOTSUPP;
+	}
+	if (dir == 0 && pos < ane_src_count(nn)) {
+		*handle = nn->chans[src_bdx(nn, pos)].handle;
+		return 0;
+	}
+	if (dir == 1 && pos < ane_dst_count(nn)) {
+		*handle = nn->chans[dst_bdx(nn, pos)].handle;
+		return 0;
+	}
+	return -EINVAL;
+}
+
+/* Exec with per-call handle overrides: each borrow pair redirects
+ * input dir-position `in_pos` to `bo_handle`, so the consumer reads
+ * whatever that BO last held -- a producer's output, or a shared
+ * input -- with no host copy. On the M1 path this is the same
+ * per-call handles[] mechanism the resident-state swap already uses;
+ * on ABI-2 it is the io table's bo_handle. Neither loaded program's
+ * buffers are touched. */
+int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
+		 uint32_t nborrows)
+{
+	const struct anec *anec;
+	struct drm_ane_submit args;
+	uint32_t b;
+	int bdx;
+
+	if (nn->m2) {
+		return ane_m2_exec_map(nn, borrows, nborrows);
+	}
+	if (nn->v3) {
+		return -EOPNOTSUPP;
+	}
+	anec = to_anec(nn);
+	for (b = 0; b < nborrows; b++) {
+		if (borrows[b].in_pos >= ane_src_count(nn)) {
+			return -EINVAL;
+		}
+	}
+	memset(&args, 0, sizeof(args));
+	args.tsk_size = anec->tsk_size;
+	args.td_count = anec->td_count;
+	args.td_size = anec->td_size;
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+		if (anec->tiles[bdx]) {
+			args.handles[bdx] = nn->chans[bdx].handle;
+		}
+	}
+	for (b = 0; b < nborrows; b++) {
+		args.handles[src_bdx(nn, borrows[b].in_pos)] =
+			borrows[b].bo_handle;
+	}
+	args.btsp_handle = nn->btsp_chan.handle;
+	return ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT, &args);
 }
 
 /* Batched exec: `batch` calls per DRM_ANE_EXEC (t6021 only; the M1 and
