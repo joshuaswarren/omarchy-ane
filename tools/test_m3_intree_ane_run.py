@@ -14,22 +14,40 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import m3_intree_ane_run as M
 
+SOC_T8122 = next(r for r in M.SOCS if r["soc"] == "t8122")
+SOC_T6030 = next(r for r in M.SOCS if r["soc"] == "t6030")
 
-def root_with(dt=True, driver="ane_t6021", accel=True):
+
+def root_with(dt=True, driver="ane_t6021", accel=True, soc="t8122"):
+    row = next(r for r in M.SOCS if r["soc"] == soc)
     root = Path(tempfile.mkdtemp(prefix="m3-intree-test."))
     if dt:
-        node = root / M.DT / M.ANE_NODE
+        node = root / M.DT / row["node"]
         node.mkdir(parents=True)
-        (node / "compatible").write_bytes(b"apple,t8122-ane\0apple,ane\0")
+        (node / "compatible").write_bytes(row["compatible"] + b"\0apple,ane\0")
         (node / "memory-region").write_bytes(b"\x00\x00\x00\x01\x00\x00\x00\x02")
-        (node / "apple,ane-type").write_bytes(struct.pack(">I", M.ANE_TYPE_T8122))
-        (node / "iommus").write_bytes(b"\x00" * (M.DART_STREAMS * 8))
+        (node / "apple,ane-type").write_bytes(struct.pack(">I", row["ane_type"]))
+        (node / "iommus").write_bytes(b"\x00" * (row["dart_streams"] * 8))
+        pre = row["preload"]
+        if pre:
+            (node / "apple,firmware-preloaded").write_bytes(b"\x00\x00\x00\x01")
+            (node / "apple,firmware-iovas").write_bytes(
+                struct.pack(f">{len(pre['iovas'])}Q", *pre["iovas"]))
+            (node / "apple,dapf-ranges").write_bytes(b"\x00" * (16 * pre["dapf_min"]))
+            chosen = root / M.DT / "chosen"
+            chosen.mkdir(parents=True, exist_ok=True)
+            (chosen / pre["cold_boot_prop"]).write_bytes(b"\x00\x00\x00\x01")
     if accel:
         device = root / "sys/class/accel/accel0/device"
         device.mkdir(parents=True)
         if driver:
             (device / "driver").symlink_to(f"../../../../bus/platform/drivers/{driver}")
     return root
+
+
+def ane_node(root, soc="t8122"):
+    row = next(r for r in M.SOCS if r["soc"] == soc)
+    return root / M.DT / row["node"]
 
 
 def refuse_of(fn, *args):
@@ -49,7 +67,7 @@ def test_pass_row():
 
 def test_missing_memory_region():
     root = root_with()
-    node = root / M.DT / M.ANE_NODE
+    node = ane_node(root)
     (node / "memory-region").unlink()
     assert "memory-region" in refuse_of(M.validate_dt, root)
     (node / "memory-region").write_bytes(b"\x00\x00\x00\x01\x00")  # not 4-aligned
@@ -58,7 +76,7 @@ def test_missing_memory_region():
 
 def test_wrong_ane_type():
     root = root_with()
-    node = root / M.DT / M.ANE_NODE
+    node = ane_node(root)
     for bad in (0xC0, 0xE0, 0x310):
         (node / "apple,ane-type").write_bytes(struct.pack(">I", bad))
         msg = refuse_of(M.validate_dt, root)
@@ -69,7 +87,7 @@ def test_wrong_ane_type():
 
 def test_wrong_dart_count():
     root = root_with()
-    node = root / M.DT / M.ANE_NODE
+    node = ane_node(root)
     for streams in (0, 2, 4):
         (node / "iommus").write_bytes(b"\x00" * (streams * 8))
         assert "DART" in refuse_of(M.validate_dt, root), streams
@@ -87,18 +105,59 @@ def test_driver_collision():
 
 def test_missing_pieces():
     root = root_with(dt=False)
-    assert "no ANE node" in refuse_of(M.validate_dt, root)
+    assert "no ane@ node" in refuse_of(M.validate_dt, root)
     root = root_with(accel=False)
     assert "no accel device" in refuse_of(M.accel_device, root, 0)
+    # A node at a served address whose compatible is not one of the
+    # served SoCs is refused, naming no-served-SoC.
     root = root_with()
-    node = root / M.DT / M.ANE_NODE
-    (node / "compatible").write_bytes(b"apple,t6030-ane\0")
-    assert "apple,t8122-ane" in refuse_of(M.validate_dt, root)
+    (ane_node(root) / "compatible").write_bytes(b"apple,t9999-ane\0")
+    assert "no served SoC" in refuse_of(M.validate_dt, root) or \
+        "matched no served SoC" in refuse_of(M.validate_dt, root)
+
+
+def test_t6030_pass_row():
+    # The T6030 node passes all gates: static preload IOVAs, preload
+    # evidence, >=5 DAPF records and the /chosen cold-boot prop.
+    root = root_with(soc="t6030")
+    assert "0xc0" in M.validate_dt(root) and "3 DART" in M.validate_dt(root)
+    # memory-region is optional for T6030.
+    (ane_node(root, "t6030") / "memory-region").unlink()
+    assert "0xc0" in M.validate_dt(root)
+
+
+def test_t6030_preload_gates():
+    root = root_with(soc="t6030")
+    node = ane_node(root, "t6030")
+    (node / "apple,firmware-preloaded").unlink()
+    assert "firmware-preloaded" in refuse_of(M.validate_dt, root)
+    root = root_with(soc="t6030")
+    node = ane_node(root, "t6030")
+    (node / "apple,firmware-iovas").write_bytes(struct.pack(">2Q", 1, 2))
+    assert "firmware-iovas" in refuse_of(M.validate_dt, root)
+    root = root_with(soc="t6030")
+    node = ane_node(root, "t6030")
+    (node / "apple,dapf-ranges").write_bytes(b"\x00" * (16 * 4))
+    assert "dapf-ranges" in refuse_of(M.validate_dt, root)
+    root = root_with(soc="t6030")
+    (root / M.DT / "chosen" / SOC_T6030["preload"]["cold_boot_prop"]).unlink()
+    assert "cold-boot" in refuse_of(M.validate_dt, root)
+
+
+def test_t6031_not_served():
+    # T6031 is in the of_match table but has no qualified platform row
+    # upstream; the runner must refuse it rather than run on luck.
+    root = root_with(dt=False)
+    node_t = root / M.DT / "soc/ane@308000001"
+    node_t.mkdir(parents=True)
+    (node_t / "compatible").write_bytes(b"apple,t6031-ane\0")
+    assert "matched no served SoC" in refuse_of(M.validate_dt, root) or \
+        "no served SoC" in refuse_of(M.validate_dt, root)
 
 
 def test_hwx_header_gate():
     root = root_with()
-    node = root / M.DT / M.ANE_NODE
+    node = ane_node(root)
     good = struct.pack("<8I", 0xBEEFFACE, 0x80, 6, 0, 0, 0, 0, 0)
     hwx = node.parent / "model.hwx"
     hwx.write_bytes(good)
@@ -158,6 +217,7 @@ def test_cli_refusal_exit():
 
 TESTS = [test_pass_row, test_missing_memory_region, test_wrong_ane_type,
          test_wrong_dart_count, test_driver_collision, test_missing_pieces,
+         test_t6030_pass_row, test_t6030_preload_gates, test_t6031_not_served,
          test_hwx_header_gate, test_golden_recomputed, test_submit_path_and_digest,
          test_self_test_flag, test_cli_refusal_exit]
 
