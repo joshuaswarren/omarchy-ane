@@ -126,6 +126,61 @@ and 16 blocks 0.00000 (fp16 reaches a fixed point).
     python3 session_mlp_plan.py tools/ane-session v2base x.npy \
         --blocks 16 --chain --oracle . --save-out out.f16
 
+## Whole-projection envelope matvecs (dense S-token batch)
+
+mil-hwxc's matmul parity envelope covers whole `{S,2048,2048}`
+projections as single programs on dense `[S,2048]` fp16 surfaces --
+the strided {512}-tile slicer never enters the picture. Padding the
+Qwen4 projections onto 2048x2048 (gate+up row-concatenated into one
+program, down K-padded) makes an entire S-token MLP block **two**
+program evals with a host-side silu*mul bridge:
+
+    x[S,2048] -> CALL gu<S>  -> gu[:, :512]=gate, [:512:1024]=up
+    host       h = silu(g)*u -> xp[:, :512]
+    xp        -> CALL down<S> -> y[S,2048]
+
+`build_wide_packs.py` emits the packs; `session_wide_block.py` drives
+them through ane-session CALLs and checks a real-weight fp64 oracle.
+
+Verified on jw16 (medians, fp64 maxdiff <= 0.009):
+
+| S | evals/block | wall ms/block | us/token | tok/s |
+|---|-------------|---------------|----------|-------|
+| 64 | 2 | 1.70 | 26.5 | 37,700 |
+| 128 | 2 | 1.68-1.98 | 13-15 | ~70,000 |
+
+Same-block baselines on jw16 (fp32): GPU-MLX batched 7-15 us/token
+(varies with clocks), CPU numpy 35-44 us/token, the strided
+{512}-tile PLAN prefill ~1400 us/token. The envelope block is
+~100x the strided path per token and decisively beats CPU; it is
+in GPU-batched territory but does not yet beat a warmed GPU -- the
+residual gap is the ~0.5 ms host bridge plus 4-8x padded-weight DMA
+(real K/N coverage or a repack program would close it).
+
+Two surface families exist and cannot meet on-device: decoded
+matmul/matvec templates use dense `[1,1,S,N]` planes; every decoded
+elementwise op (and the synthesized strided matvec) uses 64B-lane
+strided surfaces, and no repack program exists. The silu*mul and
+column slicing therefore run on the host between CALLs (~0.5 ms at
+S=128 -- the residual gap to the device-time floor).
+
+Honest limits:
+
+- ~0.6 ms per envelope eval is the 8 MB padded-weight DMA stream, not
+  compute; rows<=128 amortize it best. gate/up stream 4x padding.
+- Envelope rows {144..512} are a different 9-task-descriptor family
+  whose constants the current interleave packer mis-lays (outputs
+  wrong) -- S is capped at 128, compiler-side fix tracked on
+  mil-hwx-compiler.
+- `--matvec` uses dense `{64,1024,512}`/`{64,512,1024}` tiles (6
+  evals per 64-row group, ~0.12 ms each): ~21 us/token flat at any S
+  multiple of 64, the path that scales past S=128.
+- Decode (S=1) stays on the strided path; envelope programs need
+  rows>=16 to be useful.
+
+    python3 session_wide_block.py tools/ane-session PACKS 128 \
+        --weights .
+
 ## The single-engine baseline for the M6 dual-ANE A/B
 
 w73's dual-ANE M6 bring-up will A/B the gate/up engine split against the
