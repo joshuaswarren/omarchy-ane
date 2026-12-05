@@ -16,6 +16,7 @@ see block_direct.py for the pattern.
 """
 import ctypes
 import os
+import time
 from pathlib import Path
 
 _LIB_PATH = os.environ.get(
@@ -50,7 +51,10 @@ class Prog:
             raise RuntimeError(f"ane_init failed on {anec}")
 
     def exec(self, ins, outs):
-        """Run one eval. ins/outs: numpy arrays (or None) per dir position."""
+        """Run one eval; ins/outs are numpy arrays (or None) per dir
+        position. Returns the device span in seconds -- the wall time
+        around ane_exec alone, matching ane-session's exec_us stamp --
+        so callers can keep surface staging out of device timing."""
         for i, b in enumerate(ins):
             if b is not None:
                 need = _src_size(self.nn, i)
@@ -58,8 +62,10 @@ class Prog:
                     raise ValueError(
                         f"input {i}: {b.nbytes} bytes, surface needs {need}")
                 _send(self.nn, b.ctypes.data, i)
+        t0 = time.perf_counter()
         if _lib.ane_exec(self.nn) < 0:
             raise RuntimeError("ane_exec failed")
+        dev = time.perf_counter() - t0
         for i, b in enumerate(outs):
             if b is not None:
                 need = _dst_size(self.nn, i)
@@ -67,6 +73,7 @@ class Prog:
                     raise ValueError(
                         f"output {i}: {b.nbytes} bytes, surface needs {need}")
                 _read(self.nn, b.ctypes.data, i)
+        return dev
 
     def free(self):
         _free(self.nn)

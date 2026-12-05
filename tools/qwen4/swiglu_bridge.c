@@ -14,12 +14,14 @@
 // Cephes-style expf: range-reduce x = n*ln2 + r (|r| <= ln2/2), degree-8
 // Taylor on r, rescale by 2^n through the exponent field. ~1 ulp in fp32.
 static inline float32x4_t vexp_f32(float32x4_t x) {
+    float32x4_t nf, r, p;
+    int32x4_t mm;
     x = vmaxq_f32(x, vdupq_n_f32(-87.3f));
     x = vminq_f32(x, vdupq_n_f32(87.3f));
-    float32x4_t nf = vrndnq_f32(vmulq_f32(x, vdupq_n_f32(1.4426950408889634f)));
-    float32x4_t r = vmlsq_f32(x, nf, vdupq_n_f32(0.693359375f));
+    nf = vrndnq_f32(vmulq_f32(x, vdupq_n_f32(1.4426950408889634f)));
+    r = vmlsq_f32(x, nf, vdupq_n_f32(0.693359375f));
     r = vmlsq_f32(r, nf, vdupq_n_f32(-2.12194440e-4f));
-    float32x4_t p = vdupq_n_f32(1.9875691500e-4f);
+    p = vdupq_n_f32(1.9875691500e-4f);
     p = vfmaq_f32(vdupq_n_f32(1.3981999507e-3f), p, r);
     p = vfmaq_f32(vdupq_n_f32(8.3334519073e-3f), p, r);
     p = vfmaq_f32(vdupq_n_f32(4.1665795894e-2f), p, r);
@@ -27,7 +29,7 @@ static inline float32x4_t vexp_f32(float32x4_t x) {
     p = vfmaq_f32(vdupq_n_f32(5.0000001201e-1f), p, r);
     p = vfmaq_f32(vdupq_n_f32(1.0f), p, r);
     p = vfmaq_f32(vdupq_n_f32(1.0f), p, r);
-    int32x4_t mm = vshlq_n_s32(vaddq_s32(vcvtq_s32_f32(nf), vdupq_n_s32(127)), 23);
+    mm = vshlq_n_s32(vaddq_s32(vcvtq_s32_f32(nf), vdupq_n_s32(127)), 23);
     return vmulq_f32(p, vreinterpretq_f32_s32(mm));
 }
 

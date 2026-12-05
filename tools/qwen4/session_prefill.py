@@ -46,6 +46,8 @@ y <- Wd @ (silu(Wg @ x) * (Wu @ x)) per row from gate/up/down.npy.
 MLX fp32 when mlx is importable.
 """
 import atexit
+import ctypes
+import fcntl
 import json
 import os
 import re
@@ -54,6 +56,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -64,6 +67,11 @@ sys.path.insert(0, str(HERE.parent))
 
 import session_mlp
 import session_mlp_plan
+
+try:
+    from ane_direct import Prog          # needs libane.so on this host
+except OSError:                          # no libane -> chain path only
+    Prog = None
 
 STRIDE = 32
 TILE_BYTES = 32768
@@ -101,21 +109,51 @@ def envelope_blocks(rows):
 
 
 def _pack_rows(prog):
-    """Row count S declared by a pack program's first input shape,
-    or -1 when the manifest does not carry one."""
     try:
         return prog["inputs"][0]["shape"][0]
     except (KeyError, IndexError, TypeError):
         return -1
 
 
-def envelope_packs(rows, pack_base, base):
+def _pack_weights_ok(pack_dir, want):
+    try:
+        with open(os.path.join(pack_dir, "model", "weights.bin"),
+                  "rb") as f:
+            return f.read()[88:] == want.tobytes()
+    except OSError:
+        return False
+
+
+def weights_dir(*cands):
+    for c in cands:
+        if c and all(os.path.exists(os.path.join(c, n))
+                     for n in ("gate.npy", "up.npy", "down.npy")):
+            return c
+    return None
+
+
+def expected_payloads(wdir):
+    """The fp16 bytes each envelope pack's model/weights.bin must
+    carry, rebuilt from the reference npy weights: guN is gate rows
+    then up rows ([1024,2048] row-major), downK is down ([2048,512]
+    row-major) -- byte-exact, verified against the emitted packs."""
+    g16 = np.load(os.path.join(wdir, "gate.npy")).astype("<f2")
+    u16 = np.load(os.path.join(wdir, "up.npy")).astype("<f2")
+    d16 = np.load(os.path.join(wdir, "down.npy")).astype("<f2")
+    return {"envpack_guN": np.concatenate((g16, u16), axis=0),
+            "envpack_downK": d16}
+
+
+def envelope_packs(rows, pack_base, base, expect=None):
     """(gu, down) .anec paths for rows, or None: the subset packs
     emitted by mil-hwx-compiler's envelope-subset synthesis. A pack
     dir whose manifest lists more than one program is a slicer
     fallback, not an envelope subset, and a pack whose declared input
     rows do not match --rows cannot serve this batch -- both are
-    skipped."""
+    skipped. expect maps a pack-dir prefix to the fp16 payload its
+    model/weights.bin must carry (expected_payloads); a pack whose
+    constants do not match the reference weights is skipped too, so
+    stale packs in fallback roots cannot silently run."""
     roots = ([pack_base] if pack_base else []) + \
         [os.environ.get("ANE_ENVELOPE_PACKS"), base] + \
         list(PACK_FALLBACK_ROOTS)
@@ -134,6 +172,11 @@ def envelope_packs(rows, pack_base, base):
             if (len(progs) != 1 or not os.path.exists(anec)
                     or _pack_rows(progs[0]) != rows):
                 break
+            prefix = name[:-len(str(rows))]
+            if (expect is not None
+                    and not _pack_weights_ok(
+                        os.path.join(root, name), expect[prefix])):
+                break
             pair.append(anec)
         if len(pair) == 2:
             return tuple(pair)
@@ -151,14 +194,6 @@ def rms_norm(y):
 
 
 def _load_swiglu_bridge():
-    """The NEON fp16 silu*mul bridge (tools/qwen4/swiglu_bridge.c):
-    ~0.1-0.2 ms vs ~0.3-0.6 ms for the numpy path. Built once into the
-    temp dir when cc and the source are present; SWIGLU_BRIDGE_SO
-    overrides the load path ('off' disables). None -> numpy fallback."""
-    import ctypes
-    import shutil
-    import subprocess
-    import tempfile
     override = os.environ.get("SWIGLU_BRIDGE_SO")
     if override == "off":
         return None
@@ -195,9 +230,6 @@ def envelope_run(packs, xs, rows, rounds, layers):
     layer's input (shared-expert prefill chain). Returns the same
     (products, stamps, layer1) triple the per-row chain loop
     produces."""
-    import fcntl
-    from concurrent.futures import ThreadPoolExecutor
-    from ane_direct import Prog
     lock = open("/var/tmp/ane-run.lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
     # Host silu*mul bridge: the NEON .so when it builds on this host,
@@ -244,12 +276,10 @@ def envelope_run(packs, xs, rows, rounds, layers):
                     np.copyto(b["xin"][:b["real"]],
                               xs[b["row0"]:b["row0"] + b["real"]])
                 for ly in range(layers):  # same L-layer chain
-                    t0 = wall_dev = time.time()
+                    t0 = time.time()
                     dev = 0.0
                     for b in blocks:
-                        t = time.time()
-                        b["gu"].exec([b["xin"]], [b["gu_out"]])
-                        dev += time.time() - t
+                        dev += b["gu"].exec([b["xin"]], [b["gu_out"]])
                         if swiglu is not None:
                             swiglu.swiglu_bridge_fp16(
                                 b["gu_out"].ctypes.data,
@@ -259,9 +289,7 @@ def envelope_run(packs, xs, rows, rounds, layers):
                             list(pool.map(
                                 lambda sn: bridge(b, sn[0], sn[1]),
                                 ((0, half), (half, b["rows"] - half))))
-                        t = time.time()
-                        b["dn"].exec([b["xp"]], [b["y"]])
-                        dev += time.time() - t
+                        dev += b["dn"].exec([b["xp"]], [b["y"]])
                     wall_dev = time.time() - t0
                     if rd == 0 and ly == 0:
                         layer1 = assemble()
@@ -323,12 +351,15 @@ def row_spec(r):
     return spec, [s["program"] for s in steps]
 
 
-def oracle(wdir, xs, layers=1, fp16_chain=False):
+def oracle(wdir, xs, layers=1, fp16_chain=0):
     """fp64 per-row reference, composed --layers times:
-    [S,2048] <- Wd @ (silu(Wg@x) * (Wu@x)). fp16_chain rounds each
-    layer's products to fp16 -- the precision the device actually
-    carries across the feedback loop -- so |oracle - oracle(fp16)|
-    measures how much this input's trajectory amplifies rounding."""
+    [S,2048] <- Wd @ (silu(Wg@x) * (Wu@x)). fp16_chain=1 rounds each
+    layer's products to fp16 -- the precision the device carries
+    across the feedback loop. fp16_chain=2 additionally rounds the
+    gate/up products and the silu*mul bridge output inside each
+    layer, the second fp16 flavor the device actually computes; the
+    divergence between the two flavors measures how much this input's
+    trajectory amplifies intra-block rounding detail."""
     wg = np.load(os.path.join(wdir, "gate.npy")).astype(np.float64)
     wu = np.load(os.path.join(wdir, "up.npy")).astype(np.float64)
     wd = np.load(os.path.join(wdir, "down.npy")).astype(np.float64)
@@ -337,7 +368,13 @@ def oracle(wdir, xs, layers=1, fp16_chain=False):
         if i:
             y = rms_norm(y)  # device feedback rescales between layers
         g, u = y @ wg.T, y @ wu.T
-        y = (g / (1 + np.exp(-g)) * u) @ wd.T
+        if fp16_chain > 1:
+            g = g.astype("<f2").astype(np.float64)
+            u = u.astype("<f2").astype(np.float64)
+        xp = g / (1 + np.exp(-g)) * u
+        if fp16_chain > 1:
+            xp = xp.astype("<f2").astype(np.float64)
+        y = xp @ wd.T
         if fp16_chain:
             y = y.astype("<f2").astype(np.float64)
     return y
@@ -402,15 +439,15 @@ def main():
 
     env = None
     layer1 = None
-    if use_envelope:
-        try:
-            import ane_direct  # noqa: F401 -- libane.so present?
-            env = {s: envelope_packs(s, pack_base, base)
-                   for s in set(envelope_blocks(rows))}
-        except OSError:
-            env = None
+    if use_envelope and Prog is not None:
+        wdir_bind = weights_dir(oracle_dir, base, ".")
+        expect = expected_payloads(wdir_bind) if wdir_bind else None
+        env = {s: envelope_packs(s, pack_base, base, expect)
+               for s in set(envelope_blocks(rows))}
         if env and any(pair is None for pair in env.values()):
             env = None
+        if env and wdir_bind:
+            print(f"pack weights bound to {wdir_bind} npy", flush=True)
     if env:
         plan = "+".join(str(s) for s in envelope_blocks(rows))
         print(f"envelope fast path: rows {rows} as {plan} block(s)",
@@ -543,11 +580,7 @@ def main():
     bench = {}
     wdir = oracle_dir
     if do_cpu or do_gpu or oracle_dir:
-        for cand in (oracle_dir, base, "."):
-            if cand and os.path.exists(
-                    os.path.join(cand, "gate.npy")):
-                wdir = cand
-                break
+        wdir = wdir or weights_dir(oracle_dir, base, ".")
         if not wdir:
             raise SystemExit(
                 "no gate.npy found for baseline/oracle; pass --oracle")
@@ -613,7 +646,9 @@ def main():
     if bench:
         with open(os.path.join(os.path.dirname(stamps_file) or ".",
                                "session_prefill_bench.json"), "w") as f:
-            json.dump({"rows": rows, **bench, "ane_ms": stamps[-1][0]}, f)
+            json.dump({"rows": rows, **bench,
+                       "ane_ms": stamps[-1][0],
+                       "ane_dev_ms": stamps[-1][1]}, f)
 
     if oracle_dir:
         got = products.astype(np.float64)
@@ -627,15 +662,22 @@ def main():
               + " ".join(f"{v:.5f}" for v in d))
         tol = 0.03
         if layers > 1:
-            # The renormed feedback chain amplifies per-layer rounding
-            # with depth by an input-dependent, chaotic factor: bound
-            # the depth-L diff by the divergence an fp16-stored oracle
-            # chain itself shows on this input (x3 headroom for the
-            # device's extra intra-block fp16 rounding), and keep the
-            # strict per-block proof on the layer-1 comparison.
-            ref16 = oracle(oracle_dir, xs, layers, fp16_chain=True)
-            spread = float(np.abs(ref16 - ref).max())
-            tol = 0.03 + 3.0 * spread
+            # The renormed feedback chain amplifies rounding with
+            # depth by an input-dependent, chaotic factor, so no fixed
+            # bound can discriminate implementations at depth. Gate
+            # instead on the fp16 family itself: compare the device
+            # against the products-rounding oracle flavor and bound by
+            # 3x the spread that flavor's own intra-block rounding
+            # variant shows on this input (an honest fp16 chain sits
+            # inside the family it belongs to), plus the strict
+            # layer-1 gate below as the per-block correctness proof.
+            ref16 = oracle(oracle_dir, xs, layers, fp16_chain=1)
+            ref16b = oracle(oracle_dir, xs, layers, fp16_chain=2)
+            spread16 = float(np.abs(ref16 - ref16b).max())
+            tol = 0.03 + 3.0 * spread16
+            d16 = np.abs(got - ref16).max(axis=1)
+            print(f"oracle: fp16-family spread {spread16:.5f}, "
+                  f"depth maxdiff vs fp16 oracle {float(d16.max()):.5f}")
             if layer1 is not None:
                 d1 = np.abs(layer1.astype(np.float64)
                             - oracle(oracle_dir, xs, 1)).max()
@@ -643,7 +685,10 @@ def main():
                 if d1 > 0.03:
                     print("ORACLE-FAIL")
                     sys.exit(1)
-        if float(d.max()) > tol:
+            if float(d16.max()) > tol:
+                print("ORACLE-FAIL")
+                sys.exit(1)
+        elif float(d.max()) > tol:
             print("ORACLE-FAIL")
             sys.exit(1)
         print(f"ORACLE-OK all {rows} rows maxdiff {float(d.max()):.5f}"

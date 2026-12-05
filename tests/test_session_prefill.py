@@ -89,6 +89,80 @@ def test_pack_rows_helper():
     assert session_prefill._pack_rows({"inputs": [{}]}) == -1
 
 
+def _weights_bin(root, name, payload):
+    md = root / name / "model"
+    md.mkdir(parents=True, exist_ok=True)
+    (md / "weights.bin").write_bytes(b"\0" * 88 + payload)
+
+
+def _expect():
+    import numpy as np
+    rng = np.random.default_rng(0)
+    return {"envpack_guN": rng.standard_normal(
+                (1024, 2048)).astype("<f2"),
+            "envpack_downK": rng.standard_normal(
+                (2048, 512)).astype("<f2")}
+
+
+def _bound_pair(root, ex, s=144):
+    _pair(root, s)
+    _weights_bin(root, f"envpack_guN{s}",
+                 ex["envpack_guN"].tobytes())
+    _weights_bin(root, f"envpack_downK{s}",
+                 ex["envpack_downK"].tobytes())
+
+
+def test_pack_weights_bound_accepted(tmp_path):
+    ex = _expect()
+    _bound_pair(tmp_path, ex)
+    got = session_prefill.envelope_packs(
+        144, str(tmp_path), "none", ex)
+    assert got is not None
+
+
+def test_pack_weights_mismatch_rejected(tmp_path):
+    # A stale/wrong-model pack must not serve even when its manifest
+    # and anec pass every shape check.
+    ex = _expect()
+    _bound_pair(tmp_path, ex)
+    _weights_bin(tmp_path, "envpack_guN144",
+                 b"\x01" * (1024 * 2048 * 2))
+    assert session_prefill.envelope_packs(
+        144, str(tmp_path), "none", ex) is None
+
+
+def test_pack_weights_missing_blob_rejected(tmp_path):
+    ex = _expect()
+    _pair(tmp_path, 144)          # no model/weights.bin at all
+    assert session_prefill.envelope_packs(
+        144, str(tmp_path), "none", ex) is None
+
+
+def test_pack_weights_unbound_without_reference(tmp_path):
+    # With no reference weights the manifest/row checks still apply.
+    _pair(tmp_path, 144)
+    got = session_prefill.envelope_packs(144, str(tmp_path), "none")
+    assert got is not None
+
+
+def test_expected_payloads_layout(tmp_path):
+    import numpy as np
+    rng = np.random.default_rng(1)
+    g = rng.standard_normal((512, 2048))
+    u = rng.standard_normal((512, 2048))
+    d = rng.standard_normal((2048, 512))
+    np.save(tmp_path / "gate.npy", g)
+    np.save(tmp_path / "up.npy", u)
+    np.save(tmp_path / "down.npy", d)
+    ex = session_prefill.expected_payloads(str(tmp_path))
+    assert np.array_equal(
+        ex["envpack_guN"],
+        np.concatenate((g.astype("<f2"), u.astype("<f2")), axis=0))
+    assert np.array_equal(ex["envpack_downK"], d.astype("<f2"))
+    assert session_prefill.weights_dir(str(tmp_path)) == str(tmp_path)
+    assert session_prefill.weights_dir("/nonexistent") is None
+
+
 def _main_rejects(argv_tail):
     argv = ["session_prefill.py", "bin", "base", "x.npy"] + argv_tail
     old = sys.argv
