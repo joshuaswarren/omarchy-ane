@@ -53,6 +53,11 @@ verifies at the fp16 floor (3.9e-4 maxdiff on a [512,512] fp16 matvec).
 - probe4.py / probe11.py: the unit-vector matrix-recovery probes used to
   characterize the H13 constant-region/relocation numeric mismatch at the
   2048/8192-output shapes (the open issue behind the mil-hwx-compiler PR).
+- session_prefill.py: PLAN-wired batched prefill driver -- S tokens run
+  through S independent copies of the 20-program MLP block in chunked
+  ane-session spans, every intra-block edge borrowed by per-row ANCP
+  plan images. Verifies each row against the fp64 oracle and times the
+  block against numpy/MLX baselines (see below).
 
 ## The open issue (the mil-hwx-compiler side)
 
@@ -89,6 +94,16 @@ on the ANE host; on jw16 all 12 matmuls sit at <=5e-4, the chained
 end-to-end layer matches a stepwise on-device run bit-exact, and the
 fp64-oracle maxabs is 0.014 (accumulated fp16).
 
+Root cause, decoded 2026-12-05: the shipped packs' weights.bin carried a
+legacy header-relative BLOBFILE payloadOffset (24 = right after the
+subheader) which the resolver read as an absolute file offset, loading
+the payload 64 bytes early -- a flat -32-element rotation of every
+constant, hence the observed -32 column window. mil-hwxc #75 already
+rejects such packages loudly (ane.model.legacy-relative-blob-offset);
+the buggy packs predated it. mil-hwx-compiler#77 adds the regression
+test pinning lane j = column 512i+j + the manifest slice offsets, and
+fresh packs rebuilt at tip verify PARITY-OK on jw16 hardware.
+
 ## PLAN-wired multi-block chains
 
 `session_mlp_plan.py` drives the same packs through ane-session's
@@ -115,3 +130,41 @@ and 16 blocks 0.00000 (fp16 reaches a fixed point).
 
 w73's dual-ANE M6 bring-up will A/B the gate/up engine split against the
 single-engine numbers above, both arms through the build-4515672 compiler.
+
+## Batched prefill: S tokens through one PLAN-wired session
+
+`session_prefill.py` runs S independent copies of the 20-program MLP
+block in one ane-session: one ANCP plan image per row wires all 19
+intra-block edges as borrows (S=8 -> 152 borrows; S=64 -> 1216 across
+six 12-row session spans, under the 250-name table and 64-program plan
+bound). Rows carry no seams -- each answers its four down tiles on the
+wire.
+
+    session_prefill.py ~/ane-session v2base xs8.npy --rows 8 \
+        --rounds 10 --oracle . --cpu --gpu
+
+Verified on jw16 (2026-12-05, dimension-true v2 packs): every row
+matches the fp64 oracle (S=8 maxdiff <= 0.015, S=64 <= 0.021). Steady
+rate ~1.4 ms/token (~700 tok/s) at S=8..64 -- linear, i.e. ~65 us per
+program-eval dominates; the [512,512] fp16 tile math is sub-us. On
+wall-clock this loses to the same S=8 block on CPU (~1 ms numpy fp32)
+and on MLX/Vulkan GPU (~3 ms batched, ~0.6 ms/token sequential) at
+this tile granularity -- the per-eval launch bound, not the math, is
+the ceiling. Beating batched CPU/GPU needs multi-row kernels (wider
+decoded envelopes), the same gap class as RMSNorm.
+
+Why per-row copies rather than mil-hwxc's real batched pack
+([S,2048]x[2048,512] -> 35 programs): its add programs consume whole
+[S,512] partial planes (262144-byte tiles) while each (row,chunk)
+matvec produces a [1,512] row (32768-byte tile). A LINK borrow
+requires equal tile_bytes and the ANCP binding model carries no
+sub-surface offset, so the batched adds cannot be plan-wired today --
+closing that needs either offset bindings or a per-row add emission
+mode in the compiler.
+
+Pack provenance note: the mm_gate/mm_up/mm_down dirs under
+~/qwen4-ane on jw16 are the pre-fix (legacy blob-offset) builds --
+their program-i lanes decode as column 512i+j-32 and end-to-end runs
+fail the oracle at ~200 maxabs. The verified packs are mm_*_v2
+(rebuilt 2026-12-04); v2base/ symlinks them into the layout the
+drivers expect.
