@@ -4,8 +4,11 @@
 // NEON rms-norm for the envelope prefill feedback edge:
 // src[S,2048] fp16 -> dst[S,2048] fp16 with
 // dst = src / sqrt(mean(src^2) + eps) computed in fp32 (load-widening
-// vcvt, RNE narrowing store), matching the numpy fp32 renorm it
-// replaces inside fp16 output rounding. Two passes per row.
+// vcvt, RNE narrowing store). Not bit-identical to the numpy fp32
+// renorm it replaces: the lane-wise accumulation orders adds
+// differently than numpy's pairwise sum, so outputs agree within
+// 1 fp16 ulp (measured 0.001953 max at |x| ~ 2 on M1 Max). Two
+// passes per row.
 //
 // Build: cc -O3 -mcpu=native -shared -fPIC -o rmsnorm_bridge.so rmsnorm_bridge.c
 

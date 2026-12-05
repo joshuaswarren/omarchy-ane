@@ -21,7 +21,13 @@ Two host-side cuts to `tools/qwen4/`'s 2-eval envelope prefill path:
 2. `rmsnorm_bridge.c` — NEON fp16→fp32 rms-norm for the products → xin
    feedback edge (same loader pattern as `swiglu_bridge.c`,
    `RMSNORM_BRIDGE_SO` override). 0.244 ms vs ~0.8 ms numpy at
-   [512,2048]; 1-ulp parity vs the fp32 formula.
+   [512,2048] (1,048,576 fp16 elements, measured on the M1 Max bench
+   host). Parity vs the numpy fp32 renorm is <= 1 fp16 ulp, not
+   bit-identical: the NEON lane-wise accumulation orders adds
+   differently than numpy's pairwise reduction (measured max diff
+   0.001953 at |x| ~ 2). The direct-vs-staged byte-equality test
+   asserts identity for a single renorm implementation per run; it
+   does not bridge-vs-numpy compare.
 
 ## Matched ABBA (same window, interleaved, shared-ANE host load ~3)
 

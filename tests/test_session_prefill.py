@@ -241,6 +241,21 @@ def test_swiglu_bridge_bad_path_falls_back():
         del os.environ["SWIGLU_BRIDGE_SO"]
 
 
+def _assert_within_fp16_ulp(got, ref, diff):
+    """Per-element fp16 ulp bound: |got - ref| must not exceed the
+    spacing of the larger-magnitude element. A NEON lane-wise fp32
+    reduction orders additions differently than numpy's pairwise sum,
+    so honest parity is <= 1 fp16 ulp per element — a fixed absolute
+    bound both fails legitimate diffs (1 ulp at |x| >= 1 is >= 0.001)
+    and misses real ones at small magnitudes."""
+    import numpy as np
+    bigger = np.maximum(np.abs(got.astype(np.float32)),
+                        np.abs(ref.astype(np.float32))).astype("<f2")
+    ulp = np.abs(np.spacing(bigger)).astype(np.float32)
+    assert bool((diff <= ulp).all()), \
+        "maxdiff %r exceeds 1 fp16 ulp" % diff.max()
+
+
 def test_swiglu_bridge_numeric_parity():
     """When the .so builds on this host, its output must equal the
     numpy fp32 bridge within fp16 rounding (skip otherwise)."""
@@ -259,7 +274,7 @@ def test_swiglu_bridge_numeric_parity():
     u = gu[:, 512:].astype(np.float32)
     ref = (g / (1.0 + np.exp(-g)) * u).astype("<f2")
     diff = np.abs(xp.astype(np.float32) - ref.astype(np.float32))
-    assert diff.max() <= 0.001  # within one fp16 ulp
+    _assert_within_fp16_ulp(xp, ref, diff)
 
 
 def test_rmsnorm_bridge_off_disables():
@@ -296,14 +311,13 @@ def test_rmsnorm_bridge_numeric_parity():
     lib.rmsnorm_bridge_fp16(y.ctypes.data, out.ctypes.data, 65)
     ref = session_prefill.rms_norm(y)
     diff = np.abs(out.astype(np.float32) - ref.astype(np.float32))
-    assert diff.max() <= 0.001  # within one fp16 ulp
+    _assert_within_fp16_ulp(out, ref, diff)
 
 
 def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2):
     """Run envelope_run against fake Progs. Returns
     (products, stamps, layer1, made) or raises the watchdog error."""
     import threading
-    import time  # noqa: F401
 
     import numpy as np
 
@@ -512,20 +526,22 @@ def test_pipelined_scheduler_products():
     per-op chain — fake Progs, no device. A deadlock shows up as the
     watchdog firing; wrong dependency wiring shows up as mismatched
     products, layer1, or exec counts."""
-    import numpy as np  # noqa: F401 — np used inside helpers
     _check_pipelined(_staged_prog_cls)
 
 
 def test_pipelined_scheduler_direct_products():
     """Same stream on surface views: the staging ops must become
     no-ops while products, layer1 and exec counts stay identical."""
-    import numpy as np  # noqa: F401
     _check_pipelined(_direct_prog_cls)
 
 
 def test_pipelined_direct_staged_parity():
     """Direct views and staged send/read must produce byte-identical
-    products and layer1 for the same inputs."""
+    products and layer1 for the same inputs. Byte-equality holds
+    because both modes run the same renorm path in a run (the NEON
+    bridge where the .so builds, else the numpy fallback) — it does
+    not claim the bridge and numpy renorms are bit-identical (they
+    differ by <= 1 fp16 ulp; see test_rmsnorm_bridge_numeric_parity)."""
     import numpy as np
     a_p, a_l = _check_pipelined(_direct_prog_cls)
     b_p, b_l = _check_pipelined(_staged_prog_cls)
