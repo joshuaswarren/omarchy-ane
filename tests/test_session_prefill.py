@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Host checks for tools/qwen4/session_prefill.py. No device, no packs.
+
+envelope_packs must accept only a single-program subset pack whose
+manifest input rows equal the requested S: a multi-program manifest is
+a slicer fallback (it would run but cost ~10x), a pack built for a
+different S silently computes the wrong batch, and a manifest whose
+named program file is absent would fail inside the binding. All three
+must fall back to the per-row chain path, i.e. return None.
+
+--layers/--rounds <= 0 must be rejected at parse time, before any
+file load.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "qwen4"))
+
+import session_prefill  # noqa: E402
+
+
+def _prog(s, k, n):
+    return {"file": "program-0.anec",
+            "inputs": [{"shape": [s, k]}],
+            "outputs": [{"shape": [s, n]}]}
+
+
+def _pack(root, name, progs, anec=True):
+    od = root / name / "out"
+    od.mkdir(parents=True)
+    (od / "manifest.json").write_text(json.dumps({"programs": progs}))
+    if anec:
+        (od / "program-0.anec").write_bytes(b"\0" * 64)
+
+
+def _pair(root, s, gu_progs=None, dn_progs=None, gu_anec=True,
+          dn_anec=True):
+    _pack(root, f"envpack_guN{s}",
+          gu_progs or [_prog(s, 2048, 1024)], gu_anec)
+    _pack(root, f"envpack_downK{s}",
+          dn_progs or [_prog(s, 512, 2048)], dn_anec)
+
+
+def test_matching_pair_accepted(tmp_path):
+    _pair(tmp_path, 144)
+    got = session_prefill.envelope_packs(144, str(tmp_path), "none")
+    assert got is not None
+    assert got[0].endswith("envpack_guN144/out/program-0.anec")
+    assert got[1].endswith("envpack_downK144/out/program-0.anec")
+
+
+def test_two_program_pack_is_slicer_fallback(tmp_path):
+    _pair(tmp_path, 144,
+          gu_progs=[_prog(144, 2048, 1024), _prog(144, 2048, 1024)])
+    assert session_prefill.envelope_packs(144, str(tmp_path), "none") \
+        is None
+
+
+def test_missing_manifest_falls_back(tmp_path):
+    od = tmp_path / "envpack_guN144" / "out"
+    od.mkdir(parents=True)
+    (od / "program-0.anec").write_bytes(b"\0" * 64)
+    _pack(tmp_path, "envpack_downK144", [_prog(144, 512, 2048)])
+    assert session_prefill.envelope_packs(144, str(tmp_path), "none") \
+        is None
+
+
+def test_missing_program_file_falls_back(tmp_path):
+    _pair(tmp_path, 144, dn_anec=False)
+    assert session_prefill.envelope_packs(144, str(tmp_path), "none") \
+        is None
+
+
+def test_pack_row_mismatch_falls_back(tmp_path):
+    # Pack emitted for S=160 must not serve a --rows 144 batch.
+    _pair(tmp_path, 144, gu_progs=[_prog(160, 2048, 1024)])
+    assert session_prefill.envelope_packs(144, str(tmp_path), "none") \
+        is None
+
+
+def test_pack_rows_helper():
+    assert session_prefill._pack_rows(_prog(224, 512, 2048)) == 224
+    assert session_prefill._pack_rows({}) == -1
+    assert session_prefill._pack_rows({"inputs": [{}]}) == -1
+
+
+def _main_rejects(argv_tail):
+    argv = ["session_prefill.py", "bin", "base", "x.npy"] + argv_tail
+    old = sys.argv
+    sys.argv = argv
+    try:
+        session_prefill.main()
+    except SystemExit:
+        return
+    finally:
+        sys.argv = old
+    raise AssertionError(f"expected SystemExit for {argv_tail}")
+
+
+def test_layers_zero_rejected():
+    _main_rejects(["--layers", "0"])
+
+
+def test_layers_negative_rejected():
+    _main_rejects(["--layers", "-2"])
+
+
+def test_rounds_zero_rejected():
+    _main_rejects(["--rounds", "0"])
+
+
+def test_rms_norm_unit_rms():
+    import numpy as np
+    y = np.array([[1.0, -2.0, 3.0, -4.0]] * 3, dtype=np.float64) * 37
+    z = session_prefill.rms_norm(y)
+    rms = np.sqrt((z * z).mean(axis=1))
+    assert np.all(np.abs(rms - 1.0) < 0.01)
+    assert z.dtype == y.dtype
+
+
+if __name__ == "__main__":
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        tp = Path(td)
+        for fn in (test_matching_pair_accepted,
+                   test_two_program_pack_is_slicer_fallback,
+                   test_missing_manifest_falls_back,
+                   test_missing_program_file_falls_back,
+                   test_pack_row_mismatch_falls_back):
+            fn(tp / fn.__name__)
+            print(f"{fn.__name__}: ok")
+    for fn in (test_pack_rows_helper, test_layers_zero_rejected,
+               test_layers_negative_rejected, test_rounds_zero_rejected,
+               test_rms_norm_unit_rms):
+        fn()
+        print(f"{fn.__name__}: ok")
+    print("session-prefill host checks: all ok")

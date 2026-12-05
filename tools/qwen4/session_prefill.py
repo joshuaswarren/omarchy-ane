@@ -70,14 +70,27 @@ PACKS = session_mlp.PACKS
 pack = session_mlp.pack
 block_image = session_mlp_plan.block_image
 ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
+# Row counts whose envelope packs are emitted by mil-hwx-compiler's
+# multi-TD subsetter and verified PARITY-OK on jw16 via block_direct.py.
 ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512))
+
+
+def _pack_rows(prog):
+    """Row count S declared by a pack program's first input shape,
+    or -1 when the manifest does not carry one."""
+    try:
+        return prog["inputs"][0]["shape"][0]
+    except (KeyError, IndexError, TypeError):
+        return -1
 
 
 def envelope_packs(rows, pack_base, base):
     """(gu, down) .anec paths for rows, or None: the subset packs
     emitted by mil-hwx-compiler's envelope-subset synthesis. A pack
     dir whose manifest lists more than one program is a slicer
-    fallback, not an envelope subset -- it is skipped."""
+    fallback, not an envelope subset, and a pack whose declared input
+    rows do not match --rows cannot serve this batch -- both are
+    skipped."""
     roots = [pack_base] if pack_base else \
         [os.environ.get("ANE_ENVELOPE_PACKS"), base, "/tmp"]
     for root in roots:
@@ -92,12 +105,23 @@ def envelope_packs(rows, pack_base, base):
             except (OSError, KeyError, ValueError):
                 break
             anec = os.path.join(od, "program-0.anec")
-            if len(progs) != 1 or not os.path.exists(anec):
+            if (len(progs) != 1 or not os.path.exists(anec)
+                    or _pack_rows(progs[0]) != rows):
                 break
             pair.append(anec)
         if len(pair) == 2:
             return tuple(pair)
     return None
+
+
+def rms_norm(y):
+    """Per-row unit-RMS rescale applied between chained layers --
+    mirrors the RMSNorm preceding every real shared-expert block and
+    keeps --layers feedback in-range (raw products contract to ~0
+    within a few layers, which would make parity vacuous)."""
+    y32 = y.astype(np.float32)
+    y32 /= np.sqrt((y32 * y32).mean(axis=1, keepdims=True) + 1e-6)
+    return y32.astype(y.dtype)
 
 
 def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
@@ -122,7 +146,6 @@ def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
     # Host silu*mul bridge: numpy releases the GIL inside ufuncs, so two
     # row stripes halve the ~0.3-0.8 ms bridge at zero extra deps.
     stripes = (rows // 2, rows - rows // 2)
-    pool = ThreadPoolExecutor(2)
 
     def bridge(s0, n):
         g = gu_out[s0:s0 + n, :512].astype(np.float32)
@@ -131,34 +154,39 @@ def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
                   (g / (1.0 + np.exp(-g)) * u).astype("<f2"))
 
     stamps = []
+    layer1 = None
     try:
         gu.exec([xin], [gu_out])          # warm both programs once
         dn.exec([xp], [products])
-        for rd in range(rounds):
-            for ly in range(layers):
-                t0 = time.time()
-                t = time.time()
-                gu.exec([xin], [gu_out])
-                dev = time.time() - t
-                list(pool.map(
-                    bridge, (0, stripes[0]), stripes))
-                t = time.time()
-                dn.exec([xp], [products])
-                dev += time.time() - t
-                stamps.append((round((time.time() - t0) * 1000, 2),
-                               round(dev * 1000, 3)))
-                print(f"pass {rd} layer {ly}: wall {stamps[-1][0]} ms "
-                      f"device {stamps[-1][1]} ms "
-                      f"({stamps[-1][0] / rows:.3f} ms/token, "
-                      f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
-                      flush=True)
-                if rd != rounds - 1 or ly != layers - 1:
-                    np.copyto(xin, products)
+        with ThreadPoolExecutor(2) as pool:
+            for rd in range(rounds):
+                np.copyto(xin, xs)        # each round re-runs the
+                for ly in range(layers):  # same L-layer chain
+                    t0 = time.time()
+                    t = time.time()
+                    gu.exec([xin], [gu_out])
+                    dev = time.time() - t
+                    list(pool.map(
+                        bridge, (0, stripes[0]), stripes))
+                    t = time.time()
+                    dn.exec([xp], [products])
+                    dev += time.time() - t
+                    if rd == 0 and ly == 0:
+                        layer1 = products.copy()
+                    stamps.append((round((time.time() - t0) * 1000, 2),
+                                   round(dev * 1000, 3)))
+                    print(f"pass {rd} layer {ly}: wall {stamps[-1][0]} ms "
+                          f"device {stamps[-1][1]} ms "
+                          f"({stamps[-1][0] / rows:.3f} ms/token, "
+                          f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
+                          flush=True)
+                    if ly != layers - 1:
+                        np.copyto(xin, rms_norm(products))
     finally:
         gu.free()
         dn.free()
         fcntl.flock(lock, fcntl.LOCK_UN)
-    return products, stamps
+    return products, stamps, layer1
 
 
 def row_spec(r):
@@ -204,7 +232,9 @@ def oracle(wdir, xs, layers=1):
     wu = np.load(os.path.join(wdir, "up.npy")).astype(np.float64)
     wd = np.load(os.path.join(wdir, "down.npy")).astype(np.float64)
     y = xs.astype(np.float64)
-    for _ in range(layers):
+    for i in range(layers):
+        if i:
+            y = rms_norm(y)  # device feedback rescales between layers
         g, u = y @ wg.T, y @ wu.T
         y = (g / (1 + np.exp(-g)) * u) @ wd.T
     return y
@@ -252,6 +282,10 @@ def main():
             do_gpu, i = True, i + 1
         else:
             raise SystemExit(f"bad arg {a}")
+    if layers < 1:
+        raise SystemExit("--layers must be >= 1")
+    if rounds < 1:
+        raise SystemExit("--rounds must be >= 1")
     if stamps_file is None:
         stamps_file = os.path.join(
             base if os.path.isdir(base) else ".",
@@ -264,6 +298,7 @@ def main():
         raise SystemExit(f"x shape {xs.shape} != [{rows},2048]")
 
     env = None
+    layer1 = None
     if use_envelope and rows in ENVELOPE_ROWS:
         try:
             import ane_direct  # noqa: F401 -- libane.so present?
@@ -273,8 +308,8 @@ def main():
     if env:
         print(f"envelope fast path: {env[0].split('/')[-3]} + "
               f"{env[1].split('/')[-3]}", flush=True)
-        products, stamps = envelope_run(env[0], env[1], xs, rows,
-                                        rounds, layers)
+        products, stamps, layer1 = envelope_run(env[0], env[1], xs,
+                                                rows, rounds, layers)
     else:
         if use_envelope:
             why = (f"rows {rows} outside envelope family"
@@ -353,22 +388,22 @@ def main():
 
             # Per-row wire payload: gate slices 0..3 then up slices 0..3
             # (same bytes -- gate and up both consume x[r]).
-            row_wire = [b"".join(
-                pack(xs[r][512 * k:512 * k + 512]) for _g in (0, 1)
-                for k in range(4)) for r in range(rows)]
+            def pack_rows(xc):
+                return [b"".join(
+                    pack(xc[r][512 * k:512 * k + 512]) for _g in (0, 1)
+                    for k in range(4)) for r in range(rows)]
 
             stamps = []
             products = np.empty((rows, 2048), dtype=np.float16)
-            x_cur = xs
             for rd in range(rounds):
+                x_cur = xs                    # each round re-runs the
+                row_wire = pack_rows(x_cur)   # same L-layer chain
                 for ly in range(layers):
-                    if ly or rd:
-                        # --layers feedback: next layer reads products.
-                        x_cur = products
-                        row_wire = [b"".join(
-                            pack(x_cur[r][512 * k:512 * k + 512])
-                            for _g in (0, 1) for k in range(4))
-                            for r in range(rows)]
+                    if ly:
+                        # --layers feedback: next layer reads the
+                        # unit-RMS-rescaled products (oracle matches).
+                        x_cur = rms_norm(products)
+                        row_wire = pack_rows(x_cur)
                     t0 = time.time()
                     dev = 0.0
                     for ci, (r0, r1) in enumerate(spans):
@@ -379,6 +414,8 @@ def main():
                                                  4 * TILE_BYTES)
                             dev += eu / 1000.0
                             products[r] = decode_row(out)
+                    if rd == 0 and ly == 0:
+                        layer1 = products.copy()
                     stamps.append((round((time.time() - t0) * 1000, 2),
                                    round(dev, 3)))
                     print(f"pass {rd} layer {ly}: wall {stamps[-1][0]} ms "
@@ -483,10 +520,27 @@ def main():
         d = np.abs(got - ref).max(axis=1)
         print("oracle: per-row maxdiff "
               + " ".join(f"{v:.5f}" for v in d))
-        if float(d.max()) > 0.03:
+        tol = 0.03
+        if layers > 1:
+            # fp16 rounding compounds down the renormed chain (~0.001
+            # per layer on these weights): the strict per-block gate is
+            # the layer-1 comparison, the depth-L number is reported
+            # against a scaled bound that still catches structural
+            # breakage (wrong-weights diffs land ~2.4).
+            tol = 0.03 + 0.006 * (layers - 1)
+            if layer1 is not None:
+                d1 = np.abs(layer1.astype(np.float64)
+                            - oracle(oracle_dir, xs, 1)).max()
+                print(f"oracle: layer-1 maxdiff {d1:.5f} (tol 0.03)")
+                if d1 > 0.03:
+                    print("ORACLE-FAIL")
+                    sys.exit(1)
+        if float(d.max()) > tol:
             print("ORACLE-FAIL")
             sys.exit(1)
-        print(f"ORACLE-OK all {rows} rows maxdiff {float(d.max()):.5f}")
+        print(f"ORACLE-OK all {rows} rows maxdiff {float(d.max()):.5f}"
+              + (f" (tol {tol:.3f}, {layers} layers)"
+                 if layers > 1 else ""))
     print("ANE-PREFILL-DONE")
 
 
