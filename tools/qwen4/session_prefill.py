@@ -24,8 +24,10 @@ batch of more than 12 rows gets one resident session per 12-row span
 
 Envelope fast path (default on): any --rows is partitioned into the
 multi-TD envelope family {144,160,176,192,224,256,512} with minimal
-padding (envelope_blocks), and when the mil-hwxc subset packs
-envpack_guN<S> + envpack_downK<S> for every needed size are found
+padding (envelope_blocks over the sizes found on disk via
+envelope_plan -- a missing size degrades to smaller blocks, not to
+the chain), and when the mil-hwxc subset packs
+envpack_guN<S> + envpack_downK<S> for those sizes are found
 (searched under --pack-base, $ANE_ENVELOPE_PACKS, BASE_DIR, then
 /tmp), each block runs as two evals through the ane_direct ctypes
 binding -- guN x[S,2048] -> [S,1024] (gate|up), host fp32 silu*mul
@@ -83,19 +85,23 @@ block_image = session_mlp_plan.block_image
 ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
 # Row counts whose envelope packs are emitted by mil-hwx-compiler's
 # multi-TD subsetter and verified PARITY-OK on jw16 via block_direct.py.
-ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512))
+ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512, 1024,
+                            2048))
 # Pack search roots after --pack-base and $ANE_ENVELOPE_PACKS; tests
 # patch this to () so ambient packs cannot leak into assertions.
 PACK_FALLBACK_ROOTS = ("/tmp",)
 
 
-def envelope_blocks(rows):
-    """Partition rows into ENVELOPE_ROWS block sizes minimizing total
+def envelope_blocks(rows, fams=None):
+    """Partition rows into envelope block sizes minimizing total
     padded rows -- rows > 512 and off-family rows run as several
-    envelope evals (or one padded block when rows < 144). Pad rows
-    are numerically inert -- a matmul row reads only its own input
-    row -- and are sliced off after each eval."""
-    fams = sorted(ENVELOPE_ROWS)
+    envelope evals (or one padded block when rows < the smallest
+    size). Pad rows are numerically inert -- a matmul row reads only
+    its own input row -- and are sliced off after each eval. fams
+    restricts the allowed sizes (default ENVELOPE_ROWS); pass the
+    sizes whose packs exist on disk so a missing pack degrades to
+    smaller blocks, never to the per-row chain."""
+    fams = sorted(ENVELOPE_ROWS if fams is None else fams)
     best = [None] * (rows + 1)  # n -> (padded_total, [sizes])
     for n in range(1, rows + 1):
         pad = next((r for r in fams if r >= n), None)
@@ -107,7 +113,7 @@ def envelope_blocks(rows):
                 if best[n] is None or (cand[0], len(cand[1])) < \
                         (best[n][0], len(best[n][1])):
                     best[n] = cand
-    return best[rows][1] if rows else []
+    return best[rows][1] if rows and best[rows] is not None else []
 
 
 def _pack_rows(prog):
@@ -185,6 +191,24 @@ def envelope_packs(rows, pack_base, base, expect=None):
     return None
 
 
+def envelope_plan(rows, pack_base, base, expect=None):
+    """(env, blocks) for rows using only pack sizes on disk, or
+    (None, None): probe every ENVELOPE_ROWS size for a usable pack,
+    then partition rows over the sizes found. A missing pack
+    degrades to smaller available blocks (a host with only
+    envpack_*512 packs runs rows 1024 as [512, 512]), never to the
+    per-row chain while any usable size remains."""
+    avail = {}
+    for s in sorted(ENVELOPE_ROWS):
+        pair = envelope_packs(s, pack_base, base, expect)
+        if pair is not None:
+            avail[s] = pair
+    blocks = envelope_blocks(rows, sorted(avail))
+    if not blocks:
+        return None, None
+    return {s: avail[s] for s in set(blocks)}, blocks
+
+
 def rms_norm(y):
     """Per-row unit-RMS rescale applied between chained layers --
     mirrors the RMSNorm preceding every real shared-expert block and
@@ -233,9 +257,10 @@ def _load_rmsnorm_bridge():
     return _load_bridge("rmsnorm_bridge", "rmsnorm_bridge_fp16")
 
 
-def envelope_run(packs, xs, rows, rounds, layers):
-    """xs [rows,2048] runs partitioned into ENVELOPE_ROWS blocks
-    (envelope_blocks); each block is two evals through the direct
+def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
+    """xs [rows,2048] runs partitioned into envelope blocks
+    (envelope_blocks, or the caller's chosen --sizes); each block
+    is two evals through the direct
     libane binding (tools/qwen4/ane_direct.py): guN x[S,2048] ->
     [S,1024] holding gate in [:, :512] and up in [:, 512:], a
     silu*mul bridge into [S,512], then downK -> products [S,2048].
@@ -254,7 +279,8 @@ def envelope_run(packs, xs, rows, rounds, layers):
     # input while block i is still on the device.
     progs, blocks = [], []
     row0 = 0
-    for fam in envelope_blocks(rows):
+    for fam in (sizes if sizes is not None
+                else envelope_blocks(rows)):
         gu, dn = Prog(packs[fam][0]), Prog(packs[fam][1])
         progs += [gu, dn]
         real = min(fam, rows - row0)
@@ -627,18 +653,16 @@ def main():
     if use_envelope and Prog is not None:
         wdir_bind = weights_dir(oracle_dir, base, ".")
         expect = expected_payloads(wdir_bind) if wdir_bind else None
-        env = {s: envelope_packs(s, pack_base, base, expect)
-               for s in set(envelope_blocks(rows))}
-        if env and any(pair is None for pair in env.values()):
-            env = None
+        env, blocks = envelope_plan(rows, pack_base, base, expect)
         if env and wdir_bind:
             print(f"pack weights bound to {wdir_bind} npy", flush=True)
     if env:
-        plan = "+".join(str(s) for s in envelope_blocks(rows))
+        plan = "+".join(str(s) for s in blocks)
         print(f"envelope fast path: rows {rows} as {plan} block(s)",
               flush=True)
         products, stamps, layer1 = envelope_run(env, xs,
-                                                rows, rounds, layers)
+                                                rows, rounds, layers,
+                                                sizes=blocks)
     else:
         if use_envelope:
             print("envelope packs/libane not found; per-row chain path",
