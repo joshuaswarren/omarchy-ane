@@ -262,6 +262,131 @@ def test_swiglu_bridge_numeric_parity():
     assert diff.max() <= 0.001  # within one fp16 ulp
 
 
+def test_pipelined_scheduler_products():
+    """The multi-block op stream must realize the same dataflow as the
+    per-op chain — fake Progs, no device. A deadlock shows up as the
+    watchdog firing; wrong dependency wiring shows up as mismatched
+    products, layer1, or exec counts."""
+    import threading
+    import time
+
+    import numpy as np
+
+    rows, layers, rounds = 300, 3, 2
+    fams = session_prefill.envelope_blocks(rows)
+    assert len(fams) > 1  # the stream only runs for multi-block rows
+
+    def fold(arr):                    # fake gu: (fam,2048) -> (fam,1024)
+        return (arr[:, :1024].astype(np.float32)
+                + arr[:, 1024:].astype(np.float32)).astype("<f2")
+
+    def tile(arr):                    # fake dn: (fam,512) -> (fam,2048)
+        return np.concatenate([arr] * 4, axis=1).astype("<f2")
+
+    fake_span = 0.0002                # seconds, like exec_only's unit
+    made = []
+
+    class FakeProg:
+        def __init__(self, path):
+            self.kind = "gu" if "guN" in path else "dn"
+            self._in = []
+            self.execs = 0
+            made.append(self)
+
+        def send(self, ins):
+            self._in = [a.copy() for a in ins]
+
+        def exec_only(self):
+            self.execs += 1
+            time.sleep(fake_span)
+            return fake_span
+
+        def read(self, outs):
+            np.copyto(outs[0], fold(self._in[0]) if self.kind == "gu"
+                      else tile(self._in[0]))
+
+        def exec(self, ins, outs):
+            self.send(ins)
+            span = self.exec_only()
+            self.read(outs)
+            return span
+
+        def free(self):
+            pass
+
+    rng = np.random.default_rng(7)
+    xs = (rng.standard_normal((rows, 2048)) * 0.05).astype("<f2")
+    packs = {fam: (f"/fake/envpack_guN{fam}", f"/fake/envpack_downK{fam}")
+             for fam in fams}
+
+    result = {}
+
+    def call():
+        old_prog, old_bridge = (session_prefill.Prog,
+                                session_prefill._load_swiglu_bridge)
+        try:
+            session_prefill.Prog = FakeProg
+            session_prefill._load_swiglu_bridge = lambda: None
+            result["r"] = session_prefill.envelope_run(
+                packs, xs, rows, rounds, layers)
+        finally:
+            session_prefill.Prog = old_prog
+            session_prefill._load_swiglu_bridge = old_bridge
+
+    watcher = threading.Thread(target=call, daemon=True)
+    watcher.start()
+    watcher.join(timeout=30)
+    assert not watcher.is_alive(), "pipelined scheduler deadlocked"
+    products, stamps, layer1 = result["r"]
+
+    # Replicate the expected dataflow: per block, per layer,
+    # y = tile(silu(g)*u) from the fake gu fold, renorm between layers.
+    xin, meta = {}, []
+    row0 = 0
+    for fam in fams:
+        real = min(fam, rows - row0)
+        x = np.zeros((fam, 2048), "<f2")
+        np.copyto(x[:real], xs[row0:row0 + real])
+        xin[fam] = x
+        meta.append((fam, row0, real))
+        row0 += real
+
+    def block_y(x):
+        gu_out = fold(x)
+        g = gu_out[:, :512].astype(np.float32)
+        u = gu_out[:, 512:].astype(np.float32)
+        xp = (g / (1.0 + np.exp(-g)) * u).astype("<f2")
+        return tile(xp)
+
+    expect_l1 = np.zeros((rows, 2048), "<f2")
+    expect_y = np.zeros((rows, 2048), "<f2")
+    for ly in range(layers):
+        for fam, r0, real in meta:
+            y = block_y(xin[fam])
+            if ly == 0:
+                np.copyto(expect_l1[r0:r0 + real], y[:real])
+            if ly != layers - 1:
+                np.copyto(xin[fam][:real],
+                          session_prefill.rms_norm(y[:real]))
+            else:
+                np.copyto(expect_y[r0:r0 + real], y[:real])
+
+    assert np.array_equal(layer1, expect_l1)
+    assert np.array_equal(products, expect_y)
+    assert len(stamps) == rounds * layers
+    # every layer runs gu+dn execs for each block at the fake span
+    want_dev = round(len(fams) * 2 * fake_span * 1000, 3)
+    for wall, dev in stamps:
+        assert abs(dev - want_dev) < 0.001
+    # Per-layer wall can dip below its own dev sum (layer L execs start
+    # during L-1's drain), but total wall must cover total device time.
+    assert (sum(w for w, _ in stamps)
+            >= sum(d for _, d in stamps) - 0.05)
+    # one warm exec + rounds*layers timed execs per program
+    for prog in made:
+        assert prog.execs == 1 + rounds * layers
+
+
 if __name__ == "__main__":
     import tempfile
     with tempfile.TemporaryDirectory() as td:
@@ -279,7 +404,8 @@ if __name__ == "__main__":
                test_envelope_blocks_minimal_padding,
                test_rms_norm_unit_rms, test_swiglu_bridge_off_disables,
                test_swiglu_bridge_bad_path_falls_back,
-               test_swiglu_bridge_numeric_parity):
+               test_swiglu_bridge_numeric_parity,
+               test_pipelined_scheduler_products):
         fn()
         print(f"{fn.__name__}: ok")
     print("session-prefill host checks: all ok")

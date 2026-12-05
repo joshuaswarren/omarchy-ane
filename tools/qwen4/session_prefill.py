@@ -353,11 +353,12 @@ def envelope_run(packs, xs, rows, rounds, layers):
             while (i := q.get()) is not None:
                 try:
                     v = fns[i]()
-                    if layer_of[i] is not None and isinstance(v, float):
-                        dev_sum[layer_of[i]] += v
                 except Exception as e:  # recorded; barrier re-raises
                     errs.append(e)
+                    v = None
                 with cond:
+                    if layer_of[i] is not None and isinstance(v, float):
+                        dev_sum[layer_of[i]] += v
                     for s in succ[i]:
                         npend[s] -= 1
                         if npend[s] == 0:
