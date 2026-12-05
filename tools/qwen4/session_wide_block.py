@@ -150,8 +150,11 @@ def main():
     print(f"S={S}: median block {med:.2f} ms ({med / S * 1000:.1f} "
           f"us/token, {S * 1000 / med:.0f} tok/s) device-sum "
           f"{dev / 1000 / rounds:.3f} ms/block")
+    ok = d < 0.05
     print(f"block vs fp64 oracle maxdiff: {d:.4g} "
-          + ("PARITY-OK" if d < 0.05 else "PARITY-FAIL"))
+          + ("PARITY-OK" if ok else "PARITY-FAIL"))
+    if not ok:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
