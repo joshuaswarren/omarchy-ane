@@ -121,6 +121,45 @@ def test_rms_norm_unit_rms():
     assert z.dtype == y.dtype
 
 
+def test_swiglu_bridge_off_disables(monkeypatch=None):
+    import os
+    os.environ["SWIGLU_BRIDGE_SO"] = "off"
+    try:
+        assert session_prefill._load_swiglu_bridge() is None
+    finally:
+        del os.environ["SWIGLU_BRIDGE_SO"]
+
+
+def test_swiglu_bridge_bad_path_falls_back():
+    import os
+    os.environ["SWIGLU_BRIDGE_SO"] = "/nonexistent/swiglu_bridge.so"
+    try:
+        assert session_prefill._load_swiglu_bridge() is None
+    finally:
+        del os.environ["SWIGLU_BRIDGE_SO"]
+
+
+def test_swiglu_bridge_numeric_parity():
+    """When the .so builds on this host, its output must equal the
+    numpy fp32 bridge within fp16 rounding (skip otherwise)."""
+    import os
+    import numpy as np
+    os.environ.pop("SWIGLU_BRIDGE_SO", None)
+    lib = session_prefill._load_swiglu_bridge()
+    if lib is None:
+        print("swiglu_bridge .so unavailable; parity check skipped")
+        return
+    rng = np.random.default_rng(3)
+    gu = (rng.standard_normal((65, 1024)) * 4).astype("<f2")
+    xp = np.zeros((65, 512), "<f2")
+    lib.swiglu_bridge_fp16(gu.ctypes.data, xp.ctypes.data, 65)
+    g = gu[:, :512].astype(np.float32)
+    u = gu[:, 512:].astype(np.float32)
+    ref = (g / (1.0 + np.exp(-g)) * u).astype("<f2")
+    diff = np.abs(xp.astype(np.float32) - ref.astype(np.float32))
+    assert diff.max() <= 0.001  # within one fp16 ulp
+
+
 if __name__ == "__main__":
     import tempfile
     with tempfile.TemporaryDirectory() as td:
@@ -134,7 +173,9 @@ if __name__ == "__main__":
             print(f"{fn.__name__}: ok")
     for fn in (test_pack_rows_helper, test_layers_zero_rejected,
                test_layers_negative_rejected, test_rounds_zero_rejected,
-               test_rms_norm_unit_rms):
+               test_rms_norm_unit_rms, test_swiglu_bridge_off_disables,
+               test_swiglu_bridge_bad_path_falls_back,
+               test_swiglu_bridge_numeric_parity):
         fn()
         print(f"{fn.__name__}: ok")
     print("session-prefill host checks: all ok")

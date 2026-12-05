@@ -124,10 +124,45 @@ def rms_norm(y):
     return y32.astype(y.dtype)
 
 
+def _load_swiglu_bridge():
+    """The NEON fp16 silu*mul bridge (tools/qwen4/swiglu_bridge.c):
+    ~0.1-0.2 ms vs ~0.3-0.6 ms for the numpy path. Built once into the
+    temp dir when cc and the source are present; SWIGLU_BRIDGE_SO
+    overrides the load path ('off' disables). None -> numpy fallback."""
+    import ctypes
+    import shutil
+    import subprocess
+    import tempfile
+    override = os.environ.get("SWIGLU_BRIDGE_SO")
+    if override == "off":
+        return None
+    so = override or os.path.join(
+        tempfile.gettempdir(), f"swiglu_bridge_{os.getuid()}.so")
+    if not os.path.exists(so):
+        src = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "swiglu_bridge.c")
+        cc = shutil.which("cc")
+        if cc and os.path.exists(src):
+            try:
+                subprocess.run(
+                    [cc, "-O3", "-mcpu=native", "-shared", "-fPIC",
+                     "-o", so, src],
+                    check=True, capture_output=True, timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                pass
+    try:
+        lib = ctypes.CDLL(so)
+        lib.swiglu_bridge_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long]
+        return lib
+    except (OSError, AttributeError):
+        return None
+
+
 def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
     """The S-row block as two evals through the direct libane binding
     (tools/qwen4/ane_direct.py): guN x[S,2048] -> [S,1024] holding
-    gate in [:, :512] and up in [:, 512:], a host fp32 silu*mul into
+    gate in [:, :512] and up in [:, 512:], a silu*mul bridge into
     [S,512], then downK -> products [S,2048]. With --layers > 1 the
     block output feeds back as the next layer's input (shared-expert
     prefill chain). Returns the same (products, stamps) pair the
@@ -143,8 +178,9 @@ def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
     gu_out = np.zeros((rows, 1024), "<f2")
     xp = np.zeros((rows, 512), "<f2")
     products = np.zeros((rows, 2048), "<f2")
-    # Host silu*mul bridge: numpy releases the GIL inside ufuncs, so two
-    # row stripes halve the ~0.3-0.8 ms bridge at zero extra deps.
+    # Host silu*mul bridge: the NEON .so when it builds on this host,
+    # else two numpy row stripes (numpy releases the GIL in ufuncs).
+    swiglu = _load_swiglu_bridge()
     stripes = (rows // 2, rows - rows // 2)
 
     def bridge(s0, n):
@@ -166,8 +202,12 @@ def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
                     t = time.time()
                     gu.exec([xin], [gu_out])
                     dev = time.time() - t
-                    list(pool.map(
-                        bridge, (0, stripes[0]), stripes))
+                    if swiglu is not None:
+                        swiglu.swiglu_bridge_fp16(
+                            gu_out.ctypes.data, xp.ctypes.data, rows)
+                    else:
+                        list(pool.map(
+                            bridge, (0, stripes[0]), stripes))
                     t = time.time()
                     dn.exec([xp], [products])
                     dev += time.time() - t
