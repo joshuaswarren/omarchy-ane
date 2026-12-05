@@ -29,6 +29,28 @@ static uint64_t le64(const uint8_t *p)
 	return (uint64_t)le32(p) | ((uint64_t)le32(p + 4) << 32);
 }
 
+/* Mutate a table field and repair the header CRC, so parse reaches
+ * its own range checks instead of failing verification first. */
+static void poke32(uint8_t *img, size_t off, uint32_t v)
+{
+	uint32_t n_binds = le32(img + ANCP_HDR_OFF + 0x14);
+	size_t used = ANCP_BIND_OFF + n_binds * ANCP_BIND_STRIDE;
+	uint32_t crc;
+
+	img[off] = (uint8_t)v;
+	img[off + 1] = (uint8_t)(v >> 8);
+	img[off + 2] = (uint8_t)(v >> 16);
+	img[off + 3] = (uint8_t)(v >> 24);
+	if (ANCP_HANDLE_OFF + ANCP_HANDLE_SIZE > used) {
+		used = ANCP_HANDLE_OFF + ANCP_HANDLE_SIZE;
+	}
+	crc = ancp_crc32(img + ANCP_HDR_SIZE, used - ANCP_HDR_SIZE);
+	img[ANCP_HDR_OFF + 0x28] = (uint8_t)crc;
+	img[ANCP_HDR_OFF + 0x29] = (uint8_t)(crc >> 8);
+	img[ANCP_HDR_OFF + 0x2a] = (uint8_t)(crc >> 16);
+	img[ANCP_HDR_OFF + 0x2b] = (uint8_t)(crc >> 24);
+}
+
 static struct ancp_plan golden_plan(void)
 {
 	struct ancp_plan plan;
@@ -179,6 +201,42 @@ int main(void)
 		expect("inputs ready rejects wrapped group",
 		       ancp_emit_inputs_ready(&plan, &wrap, 0,
 					      req, &n) == -1);
+	}
+	{
+		struct ancp_plan back;
+		static uint8_t image2[ANCP_SIZE];
+
+		expect("parse image",
+		       ancp_parse_image(image, ANCP_SIZE, &back) == 0);
+		expect("parse counts",
+		       back.n_programs == GOLD_N_PROGRAMS &&
+		       back.n_steps == GOLD_N_STEPS &&
+		       back.n_slots == GOLD_N_SLOTS &&
+		       back.n_bindings == GOLD_N_BINDINGS &&
+		       back.n_bank1 == GOLD_N_BANK1 &&
+		       back.n_bank2 == GOLD_N_BANK2);
+		expect("parse ordinals",
+		       back.input_set_of[0] == plan.input_set_of[0] &&
+		       back.output_set_of[0] == plan.output_set_of[0]);
+		expect("parse re-emits identical image",
+		       ancp_emit_image(&back, image2) == 0 &&
+		       !memcmp(image, image2, ANCP_SIZE));
+		ancp_plan_free(&back);
+	}
+	{
+		static uint8_t corrupt[ANCP_SIZE];
+		struct ancp_plan back;
+
+		memcpy(corrupt, image, ANCP_SIZE);
+		poke32(corrupt, ANCP_STEP_OFF + 0x00, GOLD_N_PROGRAMS);
+		expect("parse rejects oob step program",
+		       ancp_parse_image(corrupt, ANCP_SIZE, &back) == -1);
+		ancp_plan_free(&back);
+		memcpy(corrupt, image, ANCP_SIZE);
+		poke32(corrupt, ANCP_BIND_OFF + 0x08, GOLD_N_SLOTS);
+		expect("parse rejects oob binding slot",
+		       ancp_parse_image(corrupt, ANCP_SIZE, &back) == -1);
+		ancp_plan_free(&back);
 	}
 
 	printf("%s\n", bad ? "FAIL" : "ok");

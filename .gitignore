@@ -98,3 +98,4 @@ tools/test_cpu_floor
 tools/test_cpu_floor_serve
 tools/test_chain_plan
 tools/test_ane_session_link
+tools/test_ane_session_plan

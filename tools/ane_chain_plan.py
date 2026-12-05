@@ -200,6 +200,14 @@ def build_plan(spec, arena_base=0):
         raise PlanError("%d steps exceed the %d-entry table"
                         % (len(steps), MAX_STEPS))
     values, step_ios = _collect_steps(spec)
+    seen_programs = set()
+    for i, step in enumerate(steps):
+        pname = step["program"]
+        if pname in seen_programs:
+            raise PlanError(
+                "step %d: program %r is used at more than one step; the "
+                "session's borrows apply per program name" % (i, pname))
+        seen_programs.add(pname)
     for name, blob in data.items():
         if name in values:
             values[name]["size"] = len(blob)
