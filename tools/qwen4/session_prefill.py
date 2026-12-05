@@ -23,7 +23,7 @@ batch of more than 12 rows gets one resident session per 12-row span
 (spans are independent -- no boundary tiles cross the pipe).
 
 Envelope fast path (default on): when --rows lands in the multi-TD
-envelope family {128,144,160,176,192,224,256,512} and the mil-hwxc
+envelope family {144,160,176,192,224,256,512} and the mil-hwxc
 subset packs envpack_guN<S> + envpack_downK<S> are found (searched
 under --pack-base, $ANE_ENVELOPE_PACKS, BASE_DIR, then /tmp), the
 block runs as two evals through the ane_direct ctypes binding --
@@ -70,23 +70,33 @@ PACKS = session_mlp.PACKS
 pack = session_mlp.pack
 block_image = session_mlp_plan.block_image
 ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
-ENVELOPE_ROWS = frozenset((128, 144, 160, 176, 192, 224, 256, 512))
+ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512))
 
 
 def envelope_packs(rows, pack_base, base):
     """(gu, down) .anec paths for rows, or None: the subset packs
-    emitted by mil-hwx-compiler's envelope-subset synthesis."""
+    emitted by mil-hwx-compiler's envelope-subset synthesis. A pack
+    dir whose manifest lists more than one program is a slicer
+    fallback, not an envelope subset -- it is skipped."""
     roots = [pack_base] if pack_base else \
         [os.environ.get("ANE_ENVELOPE_PACKS"), base, "/tmp"]
     for root in roots:
         if not root:
             continue
-        gu = os.path.join(root, f"envpack_guN{rows}", "out",
-                          "program-0.anec")
-        dn = os.path.join(root, f"envpack_downK{rows}", "out",
-                          "program-0.anec")
-        if os.path.exists(gu) and os.path.exists(dn):
-            return gu, dn
+        pair = []
+        for name in (f"envpack_guN{rows}", f"envpack_downK{rows}"):
+            od = os.path.join(root, name, "out")
+            try:
+                with open(os.path.join(od, "manifest.json")) as mf:
+                    progs = json.load(mf)["programs"]
+            except (OSError, KeyError, ValueError):
+                break
+            anec = os.path.join(od, "program-0.anec")
+            if len(progs) != 1 or not os.path.exists(anec):
+                break
+            pair.append(anec)
+        if len(pair) == 2:
+            return tuple(pair)
     return None
 
 
