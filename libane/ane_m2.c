@@ -2085,7 +2085,7 @@ struct ane_m2_ctx {
  * 2026-09-30 on the island programs, DART faults at exactly the end of the
  * output BO (write) and at end + 0x100 of an input BO (read). One extra
  * DART page (16 KiB) behind every BO keeps those accesses mapped. */
-static uint64_t ane_m2_guard(void)
+uint64_t ane_m2_guard(void)
 {
 	const char *e = getenv("ANE_M2_GUARD");
 
@@ -2551,8 +2551,8 @@ int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 	struct ane_m2_ctx *ctx = nn->m2;
 	struct drm_ane_exec_io io[ANE_M2_MAX_BINDS];
 	struct drm_ane_exec args;
-	uint32_t i, in_pos;
-	uint32_t in_seen = 0;
+	uint32_t i, in_pos, out_pos;
+	uint32_t in_seen = 0, out_seen = 0;
 
 	if (!ctx) {
 		return -EINVAL;
@@ -2565,7 +2565,17 @@ int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 		if (ctx->model.io[i].dir == 0) {
 			in_pos = in_seen++;
 			for (b = 0; b < nborrows; b++) {
-				if (borrows[b].in_pos == in_pos) {
+				if (!borrows[b].dir &&
+				    borrows[b].pos == in_pos) {
+					handle = borrows[b].bo_handle;
+					break;
+				}
+			}
+		} else if (ctx->model.io[i].dir == 1) {
+			out_pos = out_seen++;
+			for (b = 0; b < nborrows; b++) {
+				if (borrows[b].dir == 1 &&
+				    borrows[b].pos == out_pos) {
 					handle = borrows[b].bo_handle;
 					break;
 				}

@@ -153,21 +153,28 @@ void __ane_free(struct ane_nn *nn);
 #define ane_free(nn) (__ane_free(nn))
 
 int ane_exec(struct ane_nn *nn);
-/* A borrow pair for ane_exec_map: redirect the consumer's input
- * dir-position `in_pos` to another program's BO (a handle taken
- * through ane_io_handle). Every ABI binds buffer handles per call,
- * so the consumer reads whatever the borrowed BO last held -- a
- * producer's output tile (src dir 1) or a shared input tile (dir 0) --
- * with no host copy on the edge and no change to either loaded
- * program. */
+/* A borrow pair for ane_exec_map: redirect the program's port at
+ * direction `dir` (0 = input, 1 = output), dir-position `pos`, to a
+ * foreign BO handle (taken through ane_io_handle or ane_bo_create).
+ * Every ABI binds buffer handles per call, so the port reads or
+ * writes whatever that BO last held -- a producer's output tile or a
+ * shared input tile on dir 0, a private spill buffer on dir 1 -- with
+ * no host copy on the edge and no change to either loaded program. */
 struct ane_borrow {
-	uint32_t in_pos;
+	uint32_t dir;
+	uint32_t pos;
 	uint32_t bo_handle;
 };
 int ane_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
 		  uint32_t *handle);
 int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 		 uint32_t nborrows);
+
+/* A bare BO in nn's GEM handle namespace, no CPU mapping: for exec_map
+ * borrows only -- a buffer the device reads/writes but the host never
+ * touches. The caller owns the handle; destroy frees it. */
+int ane_bo_create(struct ane_nn *nn, uint64_t size, uint32_t *handle);
+void ane_bo_destroy(struct ane_nn *nn, uint32_t handle);
 int ane_exec_batch(struct ane_nn *nn, uint32_t batch);
 int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,
 		  uint32_t state_src_idx, uint32_t state_dst_idx);

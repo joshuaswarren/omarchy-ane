@@ -46,6 +46,8 @@ static unsigned n_fake_fds;
 static unsigned n_bo_inits;
 static unsigned n_bo_frees;
 static unsigned n_execs;
+static uint32_t last_bo_handle;
+static uint32_t exec_handles[8][ANE_TILE_COUNT];
 static int failures;
 
 static int is_fake_fd(int fd)
@@ -145,6 +147,7 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 			return refuse("BO_INIT size 0", request);
 		a->handle = ++next_handle;
 		a->offset = (uint64_t)next_handle << 32;
+		last_bo_handle = a->handle;
 		n_bo_inits++;
 		return 0;
 	}
@@ -158,6 +161,12 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 		((struct drm_ane_proc_create *)arg)->proc_id_out = 1;
 		return 0;
 	case DRM_IOCTL_ANE_SUBMIT:
+		if (n_execs < 8) {
+			struct drm_ane_submit *a = arg;
+
+			memcpy(exec_handles[n_execs], a->handles,
+			       sizeof(exec_handles[n_execs]));
+		}
 		n_execs++;
 		return 0;
 	case DRM_IOCTL_ANE_PROG_LOOKUP:
@@ -189,6 +198,18 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 }
 
 /* ---- the test ---- */
+
+static int handles_contain(unsigned exec, uint32_t handle)
+{
+	unsigned i;
+
+	for (i = 0; i < ANE_TILE_COUNT; i++) {
+		if (exec_handles[exec][i] == handle) {
+			return 1;
+		}
+	}
+	return 0;
+}
 
 static unsigned count_sub(const char *hay, long hay_len, const char *needle)
 {
@@ -387,8 +408,15 @@ int main(void)
 	      "scenario 1: CALL a wires no payload (output carried)");
 	check(call_payload_bytes(out, out_len, "b") == (long)m_out,
 	      "scenario 1: CALL b wires exactly its output tile");
-	check(n_bo_inits == probe_inits,
-	      "scenario 1: LINK inits no BO (the borrow frees one)");
+	/* The dir-out link gives a's output a private BO (the ctx's own
+	 * out BO could be a sibling's on a shared key): a's exec binds
+	 * it as the output and b's exec binds it as the input. */
+	check(n_bo_inits == probe_inits + 1,
+	      "scenario 1: LINK inits exactly the private output BO");
+	check(handles_contain(0, last_bo_handle),
+	      "scenario 1: producer exec binds the private output BO");
+	check(handles_contain(1, last_bo_handle),
+	      "scenario 1: consumer exec binds the private output BO");
 	check(n_bo_frees == n_bo_inits,
 	      "scenario 1: every BO freed exactly once at QUIT");
 	free(out);
