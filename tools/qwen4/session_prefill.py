@@ -271,8 +271,10 @@ def envelope_run(packs, xs, rows, rounds, layers):
             list(pool.map(lambda sn: bridge(b, sn[0], sn[1]),
                           ((0, half), (half, b["rows"] - half))))
 
-    def finish(b, do_rn):
+    def finish(b, do_rn, snap=None):
         b["dn"].read([b["y"]])
+        if snap is not None:          # stream may overwrite y later;
+            np.copyto(snap[:b["real"]], b["y"][:b["real"]])
         if do_rn:                     # next layer reads rescaled y
             np.copyto(b["xin"][:b["real"]],
                       rms_norm(b["y"][:b["real"]]))
@@ -284,40 +286,81 @@ def envelope_run(packs, xs, rows, rounds, layers):
                       b["y"][:b["real"]])
         return out
 
-    def pipelined_layer(pool, do_rn):
-        """One layer across independent blocks with host work hidden
-        under device execs: send/read/bridge run on a host thread,
-        ane_exec spans serialize on a device thread. Per block the
-        chain is sg->ge->rg->br->sd->de->rd; blocks interleave, so the
-        bridge and surface staging of block i overlap the exec of
-        block i+1. Returns the summed exec-only span (like-for-like
-        with the sequential path's dev stamp)."""
-        fns, kinds, succ = [], [], []
-        for b in blocks:
-            sg = len(fns); fns.append(lambda b=b: b["gu"].send([b["xin"]]))
-            ge = len(fns); fns.append(lambda b=b: b["gu"].exec_only())
-            rg = len(fns); fns.append(lambda b=b: b["gu"].read([b["gu_out"]]))
-            br = len(fns); fns.append(lambda b=b: do_bridge(pool, b))
-            sd = len(fns); fns.append(lambda b=b: b["dn"].send([b["xp"]]))
-            de = len(fns); fns.append(lambda b=b: b["dn"].exec_only())
-            rd = len(fns); fns.append(lambda b=b: finish(b, do_rn))
-            kinds += "hdhhhdh"
-            succ += [[ge], [rg], [br], [sd], [de], [rd], []]
+    def assemble_snap(snaps):
+        out = np.zeros((rows, 2048), "<f2")
+        for b, s in zip(blocks, snaps):
+            np.copyto(out[b["row0"]:b["row0"] + b["real"]],
+                      s[:b["real"]])
+        return out
+
+    def pipelined_layers(pool, layers, snap_l1):
+        """Whole multi-layer run as one op stream. Per block each
+        layer is a 7-op chain sg->ge->rg->br->sd->de->rd, and block i's
+        layer L+1 sg depends only on block i's layer L rd: host
+        staging/bridge/read and the layer-boundary renorm of every
+        block stay hidden under device execs of other blocks (and of
+        the same block's next layer). One extra op per layer is a
+        barrier that depends on all blocks' rd — it only stamps the
+        drain time, never gates other work. Returns (wall_t, dev_sum)
+        per layer: wall_t is the barrier timestamp, dev_sum the
+        exec-only span total for that layer."""
+        fns, kinds, prereq, layer_of = [], [], [], []
+        end_t = [None] * layers
+        snaps = ([np.zeros((b["rows"], 2048), "<f2") for b in blocks]
+                 if snap_l1 else None)
+        prev_rds = [None] * len(blocks)
+        for ly in range(layers):
+            rds = []
+            for bi, b in enumerate(blocks):
+                sg = len(fns)
+                fns.append(lambda b=b: b["gu"].send([b["xin"]]))
+                ge = len(fns)
+                fns.append(lambda b=b: b["gu"].exec_only())
+                rg = len(fns)
+                fns.append(lambda b=b: b["gu"].read([b["gu_out"]]))
+                br = len(fns)
+                fns.append(lambda b=b: do_bridge(pool, b))
+                sd = len(fns)
+                fns.append(lambda b=b: b["dn"].send([b["xp"]]))
+                de = len(fns)
+                fns.append(lambda b=b: b["dn"].exec_only())
+                rd = len(fns)
+                snap = snaps[bi] if snap_l1 and ly == 0 else None
+                fns.append(lambda b=b, rn=ly != layers - 1, s=snap:
+                           finish(b, rn, s))
+                kinds += "hdhhhdh"
+                pre = [] if prev_rds[bi] is None else [prev_rds[bi]]
+                prereq += [pre, [sg], [ge], [rg], [br], [sd], [de]]
+                layer_of += [ly] * 7
+                rds.append(rd)
+            fns.append(lambda ly=ly:
+                       end_t.__setitem__(ly, time.perf_counter()))
+            kinds += "h"
+            prereq.append(rds)
+            layer_of.append(None)
+            prev_rds = rds
         dev_q, host_q = queue.Queue(), queue.Queue()
-        # sg is the only prereq-free op per block; every other op has
-        # exactly one prereq (its predecessor in the per-block chain).
-        npend = [0 if i % 7 == 0 else 1 for i in range(len(fns))]
-        cond, errs, dev_sum, done = threading.Condition(), [], [0.0], [0]
+        succ = [[] for _ in fns]
+        npend = [len(p) for p in prereq]
+        for i, ps in enumerate(prereq):
+            for p in ps:
+                succ[p].append(i)
+        cond = threading.Condition()
+        errs, dev_sum, done = [], [0.0] * layers, [0]
+        t0 = [time.perf_counter()]
 
         def work(q):
             while (i := q.get()) is not None:
                 try:
                     v = fns[i]()
-                    if isinstance(v, float):
-                        dev_sum[0] += v
-                except Exception as e:  # recorded; barrier re-raises
-                    errs.append(e)
+                    e = None
+                except Exception as err:  # recorded; barrier re-raises
+                    e, v = err, None
                 with cond:
+                    if e is not None:
+                        errs.append(e)
+                    if layer_of[i] is not None and isinstance(v, float):
+                        dev_sum[layer_of[i]] += v
                     for s in succ[i]:
                         npend[s] -= 1
                         if npend[s] == 0:
@@ -325,20 +368,25 @@ def envelope_run(packs, xs, rows, rounds, layers):
                     done[0] += 1
                     cond.notify_all()
 
+        # Seed every initially-ready op before the workers start: a fast
+        # worker can release a successor while the seed scan is still
+        # running, and seeding after start double-enqueues it.
+        for i in range(len(fns)):
+            if npend[i] == 0:
+                (dev_q if kinds[i] == "d" else host_q).put(i)
+        t0[0] = time.perf_counter()
         td = threading.Thread(target=work, args=(dev_q,), daemon=True)
         th = threading.Thread(target=work, args=(host_q,), daemon=True)
         td.start(), th.start()
-        for i in range(0, len(fns), 7):
-            host_q.put(i)
         with cond:
-            cond.wait_for(lambda: done[0] == len(fns))
+            cond.wait_for(lambda: done[0] >= len(fns))
         dev_q.put(None)
         host_q.put(None)
         td.join()
         th.join()
         if errs:
             raise errs[0]
-        return dev_sum[0]
+        return end_t, dev_sum, t0[0], snaps
 
     stamps = []
     layer1 = products = None
@@ -351,33 +399,48 @@ def envelope_run(packs, xs, rows, rounds, layers):
                 for b in blocks:          # each round re-runs the
                     np.copyto(b["xin"][:b["real"]],
                               xs[b["row0"]:b["row0"] + b["real"]])
-                for ly in range(layers):  # same L-layer chain
-                    t0 = time.time()
-                    do_rn = ly != layers - 1
-                    if len(blocks) > 1:
-                        dev = pipelined_layer(pool, do_rn)
-                    else:
+                if len(blocks) > 1:
+                    end_t, dev_sum, t0, snaps = pipelined_layers(
+                        pool, layers, snap_l1=(rd == 0))
+                    if rd == 0:
+                        layer1 = assemble_snap(snaps)
+                    for ly in range(layers):
+                        wall_dev = end_t[ly] - (
+                            end_t[ly - 1] if ly else t0)
+                        stamps.append((round(wall_dev * 1000, 2),
+                                       round(dev_sum[ly] * 1000, 3)))
+                        print(f"pass {rd} layer {ly}: wall "
+                              f"{stamps[-1][0]} ms device "
+                              f"{stamps[-1][1]} ms "
+                              f"({stamps[-1][0] / rows:.3f} ms/token, "
+                              f"{rows * 1000.0 / stamps[-1][0]:.0f} "
+                              "tok/s)", flush=True)
+                else:
+                    for ly in range(layers):  # same L-layer chain
+                        t0 = time.perf_counter()
                         dev = 0.0
+                        do_rn = ly != layers - 1
                         for b in blocks:
                             dev += b["gu"].exec([b["xin"]], [b["gu_out"]])
                             do_bridge(pool, b)
                             dev += b["dn"].exec([b["xp"]], [b["y"]])
-                            if do_rn:                 # next layer
-                                np.copyto(            # reads rescaled y
+                            if do_rn:             # next layer
+                                np.copyto(        # reads rescaled y
                                     b["xin"][:b["real"]],
                                     rms_norm(b["y"][:b["real"]]))
-                    wall_dev = time.time() - t0
-                    if rd == 0 and ly == 0:
-                        layer1 = assemble()
-                    if rd == rounds - 1 and ly == layers - 1:
-                        products = assemble()
-                    stamps.append((round(wall_dev * 1000, 2),
-                                   round(dev * 1000, 3)))
-                    print(f"pass {rd} layer {ly}: wall {stamps[-1][0]} ms "
-                          f"device {stamps[-1][1]} ms "
-                          f"({stamps[-1][0] / rows:.3f} ms/token, "
-                          f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
-                          flush=True)
+                        wall_dev = time.perf_counter() - t0
+                        if rd == 0 and ly == 0:
+                            layer1 = assemble()
+                        stamps.append((round(wall_dev * 1000, 2),
+                                       round(dev * 1000, 3)))
+                        print(f"pass {rd} layer {ly}: wall "
+                              f"{stamps[-1][0]} ms device "
+                              f"{stamps[-1][1]} ms "
+                              f"({stamps[-1][0] / rows:.3f} ms/token, "
+                              f"{rows * 1000.0 / stamps[-1][0]:.0f} "
+                              "tok/s)", flush=True)
+                if rd == rounds - 1:
+                    products = assemble()
     finally:
         for p in progs:
             p.free()
