@@ -965,6 +965,8 @@ static int cmd_link(struct session *s, const char *cons_name,
 			why = "in-busy";
 		} else if (dir && state_by_out(src, (uint32_t)src_pos)) {
 			why = "out-busy";
+		} else if (cons->nlink_in >= ANE_SESSION_MAX_LINKS) {
+			why = "too-many-links";
 		}
 	}
 	if (!why && ane_io_handle(src->key->nn, dir, (uint32_t)src_pos,
@@ -976,18 +978,28 @@ static int cmd_link(struct session *s, const char *cons_name,
 		s->failed = 1;
 		return -1;
 	}
-	cons->link_in = realloc(cons->link_in,
-				(cons->nlink_in + 1) * sizeof(*cons->link_in));
-	cons->link_handle = realloc(cons->link_handle,
-				    (cons->nlink_in + 1) *
-					    sizeof(*cons->link_handle));
-	cons->link_in_tile = realloc(cons->link_in_tile,
-				     (cons->nlink_in + 1) *
-					     sizeof(*cons->link_in_tile));
-	if (!cons->link_in || !cons->link_handle || !cons->link_in_tile) {
-		replyf("ERR LINK %s no-mem\n", cons_name);
-		s->failed = 1;
-		return -1;
+	{
+		uint32_t *li = realloc(cons->link_in,
+				       (cons->nlink_in + 1) *
+					       sizeof(*cons->link_in));
+		uint32_t *lh = realloc(cons->link_handle,
+				       (cons->nlink_in + 1) *
+					       sizeof(*cons->link_handle));
+		uint64_t *lt = realloc(cons->link_in_tile,
+				       (cons->nlink_in + 1) *
+					       sizeof(*cons->link_in_tile));
+
+		if (!li || !lh || !lt) {
+			free(li);
+			free(lh);
+			free(lt);
+			replyf("ERR LINK %s no-mem\n", cons_name);
+			s->failed = 1;
+			return -1;
+		}
+		cons->link_in = li;
+		cons->link_handle = lh;
+		cons->link_in_tile = lt;
 	}
 	cons->link_in[cons->nlink_in] = (uint32_t)in_pos;
 	cons->link_handle[cons->nlink_in] = handle;
@@ -997,17 +1009,22 @@ static int cmd_link(struct session *s, const char *cons_name,
 			.tile_bytes;
 	cons->nlink_in++;
 	if (dir && !link_at_out(src, (uint32_t)src_pos)) {
-		src->link_out = realloc(src->link_out,
+		uint32_t *lo = realloc(src->link_out,
+				       (src->nlink_out + 1) *
+					       sizeof(*src->link_out));
+		uint64_t *lot = realloc(src->link_out_tile,
 					(src->nlink_out + 1) *
-						sizeof(*src->link_out));
-		src->link_out_tile = realloc(src->link_out_tile,
-					     (src->nlink_out + 1) *
-						     sizeof(*src->link_out_tile));
-		if (!src->link_out || !src->link_out_tile) {
+						sizeof(*src->link_out_tile));
+
+		if (!lo || !lot) {
+			free(lo);
+			free(lot);
 			replyf("ERR LINK %s no-mem\n", cons_name);
 			s->failed = 1;
 			return -1;
 		}
+		src->link_out = lo;
+		src->link_out_tile = lot;
 		src->link_out[src->nlink_out] = (uint32_t)src_pos;
 		src->link_out_tile[src->nlink_out] =
 			src->key->pr.ports[port_at(&src->key->pr, 1,
@@ -1153,8 +1170,7 @@ static int cmd_call(struct session *s, const char *name)
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	if (p->nlink_in) {
 		struct ane_borrow borrows[ANE_SESSION_MAX_LINKS];
-		uint32_t nb = p->nlink_in > ANE_SESSION_MAX_LINKS
-			? ANE_SESSION_MAX_LINKS : p->nlink_in;
+		uint32_t nb = p->nlink_in; /* LINK refuses past the cap */
 		uint32_t b;
 
 		for (b = 0; b < nb; b++) {
