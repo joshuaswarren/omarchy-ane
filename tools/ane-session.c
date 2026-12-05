@@ -51,8 +51,12 @@
  *       output <pos> (which then leaves the reply too, never read back); dir
  *       "in" shares src's input <pos> (the src CALL still sends it once and
  *       every linked consumer reads the bytes). Positions are dir-positions,
- *       the ones send/read take. Sizes must match. Every program opens on
- *       the session's shared accel fd, so the borrowed handle resolves in
+ *       the ones send/read take. Sizes must match. A dir "out" link gives the
+ *       src's position a private BO its exec borrows as the output: names
+ *       sharing one cached program exec one ctx, so the ctx's own output BO
+ *       would be overwritten by the next sibling's exec before the consumer
+ *       ran. Every program opens on the session's shared accel fd, so the
+ *       borrowed handle resolves in
  *       the one GEM namespace all programs share -- this works on the M1
  *       channel path (ABI-1) and the m2 port path (ABI-2); a v3 program
  *       refuses. The borrow is per name and applied per CALL, so
@@ -114,6 +118,11 @@
 
 /* One resident state pair of a name: the logical bytes of output out_idx
  * (the runs) become input in_idx of the next CALL, zero elsewhere. */
+struct session_priv_out {
+	uint32_t pos;
+	uint32_t handle;
+};
+
 struct session_state {
 	uint32_t in_idx;
 	uint32_t out_idx;
@@ -138,6 +147,12 @@ struct session_prog {
 	uint32_t *link_out;	/* output dir-positions carried to a consumer */
 	uint64_t *link_out_tile;
 	uint32_t nlink_out;
+	/* Private producer BO per linked-out position: sibling names on
+	 * one cached key exec the same ctx and overwrite the shared
+	 * output BO before the consumer runs, so a linked output must
+	 * leave it. */
+	struct session_priv_out *priv_out;
+	uint32_t npriv_out;
 };
 
 /* One loaded program per DISTINCT (anec bytes, ports bytes) pair. A
@@ -353,6 +368,10 @@ static void session_prog_free(struct session *s, struct session_prog *p)
 	free(p->link_in_tile);
 	free(p->link_out);
 	free(p->link_out_tile);
+	for (i = 0; i < p->npriv_out; i++) {
+		ane_bo_destroy(p->key->nn, p->priv_out[i].handle);
+	}
+	free(p->priv_out);
 	free(p->name);
 	s->nprogs--;
 	memset(p, 0, sizeof(*p));
@@ -807,6 +826,41 @@ static int link_at_out(const struct session_prog *p, uint32_t idx)
 	return 0;
 }
 
+/* The private output BO for (p, out_pos): created on first use so a
+ * linked output of a shared-key program survives sibling execs. The
+ * producer's call borrows it as its output and consumers read it. */
+static int priv_out_get(struct session_prog *p, uint32_t pos,
+			uint64_t tile_bytes, uint32_t *handle)
+{
+	uint32_t i;
+
+	for (i = 0; i < p->npriv_out; i++) {
+		if (p->priv_out[i].pos == pos) {
+			*handle = p->priv_out[i].handle;
+			return 0;
+		}
+	}
+	{
+		struct session_priv_out *np;
+		uint32_t h;
+
+		if (ane_bo_create(p->key->nn, tile_bytes, &h))
+			return -1;
+		np = realloc(p->priv_out,
+			     (p->npriv_out + 1) * sizeof(*p->priv_out));
+		if (!np) {
+			ane_bo_destroy(p->key->nn, h);
+			return -1;
+		}
+		p->priv_out = np;
+		p->priv_out[p->npriv_out].pos = pos;
+		p->priv_out[p->npriv_out].handle = h;
+		p->npriv_out++;
+		*handle = h;
+	}
+	return 0;
+}
+
 #define ANE_SESSION_MAX_RUNS (1ull << 22)
 
 /* A decimal u64 and nothing else: no sign, no space, no suffix, no overflow. */
@@ -977,9 +1031,23 @@ static int cmd_link(struct session *s, const char *cons_name,
 			why = "too-many-links";
 		}
 	}
-	if (!why && ane_io_handle(src->key->nn, dir, (uint32_t)src_pos,
-				  &handle)) {
-		why = "link-failed";
+	if (!why) {
+		if (dir) {
+			/* A linked output always spills to a private BO:
+			 * names sharing one key exec one ctx, and the
+			 * next sibling's exec would overwrite the
+			 * shared output BO before the consumer ran.
+			 * The producer's call borrows this BO as its
+			 * output; consumers borrow it as input. */
+			if (priv_out_get(src, (uint32_t)src_pos,
+					 src->key->pr.ports[ks].tile_bytes,
+					 &handle)) {
+				why = "link-failed";
+			}
+		} else if (ane_io_handle(src->key->nn, dir, (uint32_t)src_pos,
+					 &handle)) {
+			why = "link-failed";
+		}
 	}
 	if (why) {
 		replyf("ERR LINK %s %s\n", cons_name, why);
@@ -1155,14 +1223,22 @@ static int call_one(struct session *s, struct session_prog *p,
 		}
 	}
 	clock_gettime(CLOCK_MONOTONIC, &t0);
-	if (p->nlink_in) {
-		struct ane_borrow borrows[ANE_SESSION_MAX_LINKS];
-		uint32_t nb = p->nlink_in; /* LINK refuses past the cap */
+	if (p->nlink_in || p->npriv_out) {
+		struct ane_borrow borrows[2 * ANE_SESSION_MAX_LINKS];
+		uint32_t nb = 0;
 		uint32_t b;
 
-		for (b = 0; b < nb; b++) {
-			borrows[b].in_pos = p->link_in[b];
-			borrows[b].bo_handle = p->link_handle[b];
+		for (b = 0; b < p->nlink_in; b++) {
+			borrows[nb].dir = 0;
+			borrows[nb].pos = p->link_in[b];
+			borrows[nb].bo_handle = p->link_handle[b];
+			nb++;
+		}
+		for (b = 0; b < p->npriv_out; b++) {
+			borrows[nb].dir = 1;
+			borrows[nb].pos = p->priv_out[b].pos;
+			borrows[nb].bo_handle = p->priv_out[b].handle;
+			nb++;
 		}
 		rc = ane_exec_map(k->nn, borrows, nb);
 	} else {

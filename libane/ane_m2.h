@@ -195,6 +195,9 @@ int ane_m2_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
 		     uint32_t *handle);
 int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 		    uint32_t nborrows);
+/* The DART guard page added behind every ABI-2 BO -- ane_bo_create
+ * sizes to match. */
+uint64_t ane_m2_guard(void);
 uint64_t ane_m2_src_size(struct ane_nn *nn, uint32_t idx);
 uint64_t ane_m2_dst_size(struct ane_nn *nn, uint32_t idx);
 

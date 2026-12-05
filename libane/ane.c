@@ -967,7 +967,10 @@ int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 	}
 	anec = to_anec(nn);
 	for (b = 0; b < nborrows; b++) {
-		if (borrows[b].in_pos >= ane_src_count(nn)) {
+		uint32_t n = borrows[b].dir ? ane_dst_count(nn)
+					    : ane_src_count(nn);
+
+		if (borrows[b].dir > 1 || borrows[b].pos >= n) {
 			return -EINVAL;
 		}
 	}
@@ -981,11 +984,40 @@ int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 		}
 	}
 	for (b = 0; b < nborrows; b++) {
-		args.handles[src_bdx(nn, borrows[b].in_pos)] =
-			borrows[b].bo_handle;
+		if (borrows[b].dir) {
+			args.handles[dst_bdx(nn, borrows[b].pos)] =
+				borrows[b].bo_handle;
+		} else {
+			args.handles[src_bdx(nn, borrows[b].pos)] =
+				borrows[b].bo_handle;
+		}
 	}
 	args.btsp_handle = nn->btsp_chan.handle;
 	return ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT, &args);
+}
+
+int ane_bo_create(struct ane_nn *nn, uint64_t size, uint32_t *handle)
+{
+	struct drm_ane_bo_init args = { 0 };
+
+	if (nn->v3) {
+		return -EOPNOTSUPP;
+	}
+	args.size = nn->m2 ? size + ane_m2_guard() : size;
+	if (ioctl(nn->fd, DRM_IOCTL_ANE_BO_INIT, &args) < 0) {
+		return -EINVAL;
+	}
+	*handle = args.handle;
+	return 0;
+}
+
+void ane_bo_destroy(struct ane_nn *nn, uint32_t handle)
+{
+	struct drm_ane_bo_free args = { .handle = handle };
+
+	if (handle && !nn->v3) {
+		ioctl(nn->fd, DRM_IOCTL_ANE_BO_FREE, &args);
+	}
 }
 
 /* Batched exec: `batch` calls per DRM_ANE_EXEC (t6021 only; the M1 and
