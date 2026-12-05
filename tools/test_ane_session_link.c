@@ -463,6 +463,77 @@ int main(void)
 	free(out);
 	free(cmds);
 
+	/* Scenario 5: CHAIN a b runs both calls in one round-trip --
+	 * the payload is a's two input tiles (b's input is carried),
+	 * the reply is exactly b's output tile. */
+	clen = 3 * (strlen(add) + strlen(mul)) + 512 + 2 * a_in + 1;
+	cmds = malloc(clen);
+	{
+		char *p = cmds;
+		int k;
+
+		p += sprintf(p, "LOADIDX a %s 0,1 0\n", add);
+		p += sprintf(p, "LOADIDX b %s 0 0\n", mul);
+		p += sprintf(p, "LINK b 0 a out 0\n");
+		p += sprintf(p, "CHAIN a b\n");
+		for (k = 0; k < (int)(2 * a_in); k++) {
+			*p++ = (char)(k & 0x5a);
+		}
+		p += sprintf(p, "QUIT\n");
+		clen = (size_t)(p - cmds);
+	}
+	rc = run_session(lockpath, cmds, clen, cmdpath, outpath, &out,
+			 &out_len);
+	check(rc == 0, "scenario 5: session exit 0 (CHAIN)");
+	check(count_sub(out, out_len, "OK CHAIN ") == 1,
+	      "scenario 5: CHAIN answered OK");
+	check(!count_sub(out, out_len, "ERR"), "scenario 5: no ERR replies");
+	check(n_execs == 2, "scenario 5: two execs inside the chain");
+	{
+		/* Bytes between the OK CHAIN newline and the next reply
+		 * are the concatenated wire outputs: a wires none (its
+		 * output is carried), b wires its output tile. */
+		const char *line = NULL, *nl = NULL, *p, *end = out + out_len;
+		long pay = -1;
+
+		for (p = out; p + 9 < end; p++) {
+			if (!memcmp(p, "OK CHAIN ", 9)) {
+				line = p;
+				break;
+			}
+		}
+		if (line) {
+			for (nl = line + 9; nl < end && *nl != '\n'; nl++) {
+			}
+			for (p = nl; p + 1 < end; p++) {
+				if (p[0] == 'O' && p[1] == 'K') {
+					pay = p - nl - 1;
+					break;
+				}
+			}
+		}
+		check(pay == (long)m_out,
+		      "scenario 5: CHAIN wires exactly b's output tile");
+	}
+	free(out);
+	free(cmds);
+	n_execs = 0;
+
+	/* Scenario 6: a chain naming a program that is not loaded
+	 * refuses before device work and kills the session -- the
+	 * payload length is unknowable. */
+	clen = 2 * strlen(add) + 128;
+	cmds = malloc(clen);
+	snprintf(cmds, clen, "LOADIDX a %s 0,1 0\nCHAIN a ghost\nQUIT\n",
+		 add);
+	rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+			 &out, &out_len);
+	check(rc == 1, "scenario 6: session exit 1 (chain not-loaded)");
+	check(count_sub(out, out_len, "not-loaded") == 1,
+	      "scenario 6: chain member not-loaded refused");
+	free(out);
+	free(cmds);
+
 	if (!failures) {
 		printf("PASS session-link\n");
 	}

@@ -19,7 +19,12 @@ against <pack>/run/<last>.out.f16 when --verify is given.
 
 Usage:
     session_block.py SESSION_BIN PACK_DIR X_NPY [--rounds N]
-                     [--link|--no-link] [--verify] [--stamps FILE]
+                     [--link|--no-link|--chain] [--verify] [--stamps FILE]
+                     [--save-out PATH]
+
+--chain implies --link and batches every call of a round into one
+CHAIN command (one round-trip; intermediates are device-carried and
+never cross the host).
 """
 import json
 import os
@@ -66,18 +71,31 @@ class Session:
         if reply != "OK LOCK":
             raise RuntimeError(f"LOCK: {reply}")
 
+    def _read(self, out_bytes, tag):
+        out = b""
+        while len(out) < out_bytes:
+            chunk = self.proc.stdout.read(out_bytes - len(out))
+            if not chunk:
+                raise RuntimeError(f"{tag}: short output")
+            out += chunk
+        return out
+
     def call(self, name, payload, out_bytes):
         reply = self.cmd(f"CALL {name}", payload)
         m = re.match(r"OK CALL (\S+) (\d+)", reply)
         if not m:
             raise RuntimeError(f"CALL {name}: {reply}")
-        out = b""
-        while len(out) < out_bytes:
-            chunk = self.proc.stdout.read(out_bytes - len(out))
-            if not chunk:
-                raise RuntimeError(f"CALL {name}: short output")
-            out += chunk
-        return int(m.group(2)), out
+        return int(m.group(2)), self._read(out_bytes, f"CALL {name}")
+
+    def chain(self, names, payload, out_bytes):
+        reply = self.cmd(f"CHAIN {' '.join(names)}", payload)
+        m = re.match(r"OK CHAIN (\d+) (\d+)", reply)
+        if not m:
+            raise RuntimeError(f"CHAIN: {reply}")
+        if int(m.group(2)) != out_bytes:
+            raise RuntimeError(
+                f"CHAIN: reply says {m.group(2)} B, want {out_bytes}")
+        return int(m.group(1)), self._read(out_bytes, "CHAIN")
 
     def quit(self):
         try:
@@ -178,7 +196,7 @@ def build_plan(manifest, link):
 
 def main():
     session_bin, pack_dir, x_path = sys.argv[1:4]
-    rounds, link, verify = 30, True, False
+    rounds, link, chain, verify = 30, True, False, False
     save_out = None
     stamps_file = os.path.join(pack_dir, "session_block_stamps.json")
     i = 4
@@ -191,6 +209,8 @@ def main():
             link, i = True, i + 1
         elif a == "--no-link":
             link, i = False, i + 1
+        elif a == "--chain":
+            chain, link, i = True, True, i + 1
         elif a == "--verify":
             verify, i = True, i + 1
         elif a == "--save-out":
@@ -234,25 +254,49 @@ def main():
                 raise RuntimeError(f"LINK {cons}: {reply}")
 
         stamps = []
+        names = [name for name, _wi, _wo in calls]
         for r in range(rounds):
             t0 = time.time()
             dev = 0.0
             saved = {}  # (name, out_pos) -> tile bytes from the reply
-            for name, wire_ins, wire_outs in calls:
-                parts = []
-                for k, src, spos, _inp in wire_ins:
-                    if src is None:
-                        parts.append(xparts[(name, k)])
-                    else:
-                        parts.append(saved[(src, spos)])
-                out_tile = sum(b for _p, b in wire_outs)
-                eu, out = sess.call(name, b"".join(parts), out_tile)
+            if chain:
+                # Every wire input is an x slice in link mode; a
+                # chained intermediate never crosses the host. The
+                # reply concatenates each call's wire outputs.
+                payload = b"".join(
+                    b"".join(
+                        xparts[(name, k)] if src is None else b""
+                        for k, src, _sp, _inp in wire_ins)
+                    for name, wire_ins, _wo in calls)
+                if any(src is not None
+                       for _n, wi, _o in calls for _k, src, _s, _i in wi):
+                    raise RuntimeError(
+                        "--chain needs every intermediate LINKed")
+                eu, out = sess.chain(
+                    names, payload,
+                    sum(b for _n, _w, wo in calls for _p, b in wo))
                 dev += eu / 1000.0
                 off = 0
-                for pos, nbytes in wire_outs:
-                    saved[(name, pos)] = out[off : off + nbytes]
-                    off += nbytes
-            final_out = out
+                for name, _wi, wire_outs in calls:
+                    for pos, nbytes in wire_outs:
+                        saved[(name, pos)] = out[off : off + nbytes]
+                        off += nbytes
+            else:
+                for name, wire_ins, wire_outs in calls:
+                    parts = []
+                    for k, src, spos, _inp in wire_ins:
+                        if src is None:
+                            parts.append(xparts[(name, k)])
+                        else:
+                            parts.append(saved[(src, spos)])
+                    out_tile = sum(b for _p, b in wire_outs)
+                    eu, out = sess.call(name, b"".join(parts), out_tile)
+                    dev += eu / 1000.0
+                    off = 0
+                    for pos, nbytes in wire_outs:
+                        saved[(name, pos)] = out[off : off + nbytes]
+                        off += nbytes
+            final_out = out[-wire_outs[-1][1]:] if wire_outs else out
             stamps.append(
                 (round((time.time() - t0) * 1000, 2), round(dev, 3)))
             print(f"pass {r}: wall {stamps[-1][0]} ms "
@@ -260,7 +304,8 @@ def main():
     finally:
         sess.quit()
 
-    json.dump({"link": link, "stamps": stamps}, open(stamps_file, "w"))
+    json.dump({"link": link, "chain": chain, "stamps": stamps},
+              open(stamps_file, "w"))
 
     if save_out:
         open(save_out, "wb").write(final_out)

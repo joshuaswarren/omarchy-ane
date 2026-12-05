@@ -72,3 +72,10 @@ Working notes. Mistakes first, then conventions that cost time to learn.
 - append_ticket.py: ticket arg and --requires are FILE PATHS, not inline text. Row = `cap\tlabel\tdir\tcommand\n`, cap ≤30 (else longcap=), label needs `lane=` and `class=`, exactly one ` ;; ` (space BOTH sides). Requires JSON: {files:[abs host paths incl .anec], cards:{}, target:H13}.
 - rsync to jw16: deploy with explicit per-dir rsync; `rsync a/ b/ file dst/` flattens into the repo root — caused a stale-binary deploy that reproduced the old zero-read bug.
 - LINK A/B on jw16: bit-exact on mm_gate/mm_up/mm_down; wall ~0.53-0.56ms vs 0.55-0.57 no-link (~1.02-1.08x). Guard ticket `w7z-session-block-abba` queued pos 3.
+
+## CHAIN batched dispatch (2026-12-05, #647)
+- `CHAIN n1...nk` = all CALLs in one round-trip; payload is wire-ins concatenated in name order. Intermediates can't round-trip inside a batch — CHAIN needs every edge LINKed.
+- Refactor pattern: extracted `call_one` (send/exec/read/carry) + `wire_bytes` so CALL and CHAIN share the device half. CHAIN output offsets need their own running sum, not the total.
+- Direct ABBA on jw16: chain ≈ parity-1.03× vs per-call link — pipe overhead is ~0.01ms/call here, far below the 0.15ms estimate. LINK stays the transport win.
+- No H13 SiLU/elementwise-mul anec exists in jw16's pack dir — full silu(gate)*up chaining blocked on packing one.
+- Guard queue/tool live on `omp-studio-local`: `append_ticket.py jw16 ane <tkt-file> <sha> --requires <json>`; ticket = 4-field TSV (cap, label w/ lane= + quiet-ane, out path, `preflight: ... ;; cmd`). Requires JSON needs .anec files + `target: H13`.
