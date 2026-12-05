@@ -50,11 +50,13 @@ import ctypes
 import fcntl
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -235,16 +237,19 @@ def envelope_run(packs, xs, rows, rounds, layers):
     # Host silu*mul bridge: the NEON .so when it builds on this host,
     # else two numpy row stripes (numpy releases the GIL in ufuncs).
     swiglu = _load_swiglu_bridge()
-    progs, blocks = {}, []
+    # One Prog pair per block (not shared per family): a Prog owns its
+    # surfaces, so only private handles let the host stage block i+1's
+    # input while block i is still on the device.
+    progs, blocks = [], []
     row0 = 0
     for fam in envelope_blocks(rows):
-        if fam not in progs:
-            progs[fam] = (Prog(packs[fam][0]), Prog(packs[fam][1]))
+        gu, dn = Prog(packs[fam][0]), Prog(packs[fam][1])
+        progs += [gu, dn]
         real = min(fam, rows - row0)
         xin = np.zeros((fam, 2048), "<f2")
         np.copyto(xin[:real], xs[row0:row0 + real])
         blocks.append({"row0": row0, "real": real, "rows": fam,
-                       "gu": progs[fam][0], "dn": progs[fam][1],
+                       "gu": gu, "dn": dn,
                        "xin": xin,
                        "gu_out": np.zeros((fam, 1024), "<f2"),
                        "xp": np.zeros((fam, 512), "<f2"),
@@ -257,12 +262,83 @@ def envelope_run(packs, xs, rows, rounds, layers):
         np.copyto(b["xp"][s0:s0 + n],
                   (g / (1.0 + np.exp(-g)) * u).astype("<f2"))
 
+    def do_bridge(pool, b):
+        if swiglu is not None:
+            swiglu.swiglu_bridge_fp16(
+                b["gu_out"].ctypes.data, b["xp"].ctypes.data, b["rows"])
+        else:
+            half = b["rows"] // 2
+            list(pool.map(lambda sn: bridge(b, sn[0], sn[1]),
+                          ((0, half), (half, b["rows"] - half))))
+
+    def finish(b, do_rn):
+        b["dn"].read([b["y"]])
+        if do_rn:                     # next layer reads rescaled y
+            np.copyto(b["xin"][:b["real"]],
+                      rms_norm(b["y"][:b["real"]]))
+
     def assemble():
         out = np.zeros((rows, 2048), "<f2")
         for b in blocks:
             np.copyto(out[b["row0"]:b["row0"] + b["real"]],
                       b["y"][:b["real"]])
         return out
+
+    def pipelined_layer(pool, do_rn):
+        """One layer across independent blocks with host work hidden
+        under device execs: send/read/bridge run on a host thread,
+        ane_exec spans serialize on a device thread. Per block the
+        chain is sg->ge->rg->br->sd->de->rd; blocks interleave, so the
+        bridge and surface staging of block i overlap the exec of
+        block i+1. Returns the summed exec-only span (like-for-like
+        with the sequential path's dev stamp)."""
+        fns, kinds, succ = [], [], []
+        for b in blocks:
+            sg = len(fns); fns.append(lambda b=b: b["gu"].send([b["xin"]]))
+            ge = len(fns); fns.append(lambda b=b: b["gu"].exec_only())
+            rg = len(fns); fns.append(lambda b=b: b["gu"].read([b["gu_out"]]))
+            br = len(fns); fns.append(lambda b=b: do_bridge(pool, b))
+            sd = len(fns); fns.append(lambda b=b: b["dn"].send([b["xp"]]))
+            de = len(fns); fns.append(lambda b=b: b["dn"].exec_only())
+            rd = len(fns); fns.append(lambda b=b: finish(b, do_rn))
+            kinds += "hdhhhdh"
+            succ += [[ge], [rg], [br], [sd], [de], [rd], []]
+        dev_q, host_q = queue.Queue(), queue.Queue()
+        # sg is the only prereq-free op per block; every other op has
+        # exactly one prereq (its predecessor in the per-block chain).
+        npend = [0 if i % 7 == 0 else 1 for i in range(len(fns))]
+        cond, errs, dev_sum, done = threading.Condition(), [], [0.0], [0]
+
+        def work(q):
+            while (i := q.get()) is not None:
+                try:
+                    v = fns[i]()
+                    if isinstance(v, float):
+                        dev_sum[0] += v
+                except Exception as e:  # recorded; barrier re-raises
+                    errs.append(e)
+                with cond:
+                    for s in succ[i]:
+                        npend[s] -= 1
+                        if npend[s] == 0:
+                            (dev_q if kinds[s] == "d" else host_q).put(s)
+                    done[0] += 1
+                    cond.notify_all()
+
+        td = threading.Thread(target=work, args=(dev_q,), daemon=True)
+        th = threading.Thread(target=work, args=(host_q,), daemon=True)
+        td.start(), th.start()
+        for i in range(0, len(fns), 7):
+            host_q.put(i)
+        with cond:
+            cond.wait_for(lambda: done[0] == len(fns))
+        dev_q.put(None)
+        host_q.put(None)
+        td.join()
+        th.join()
+        if errs:
+            raise errs[0]
+        return dev_sum[0]
 
     stamps = []
     layer1 = products = None
@@ -277,19 +353,19 @@ def envelope_run(packs, xs, rows, rounds, layers):
                               xs[b["row0"]:b["row0"] + b["real"]])
                 for ly in range(layers):  # same L-layer chain
                     t0 = time.time()
-                    dev = 0.0
-                    for b in blocks:
-                        dev += b["gu"].exec([b["xin"]], [b["gu_out"]])
-                        if swiglu is not None:
-                            swiglu.swiglu_bridge_fp16(
-                                b["gu_out"].ctypes.data,
-                                b["xp"].ctypes.data, b["rows"])
-                        else:
-                            half = b["rows"] // 2
-                            list(pool.map(
-                                lambda sn: bridge(b, sn[0], sn[1]),
-                                ((0, half), (half, b["rows"] - half))))
-                        dev += b["dn"].exec([b["xp"]], [b["y"]])
+                    do_rn = ly != layers - 1
+                    if len(blocks) > 1:
+                        dev = pipelined_layer(pool, do_rn)
+                    else:
+                        dev = 0.0
+                        for b in blocks:
+                            dev += b["gu"].exec([b["xin"]], [b["gu_out"]])
+                            do_bridge(pool, b)
+                            dev += b["dn"].exec([b["xp"]], [b["y"]])
+                            if do_rn:                 # next layer
+                                np.copyto(            # reads rescaled y
+                                    b["xin"][:b["real"]],
+                                    rms_norm(b["y"][:b["real"]]))
                     wall_dev = time.time() - t0
                     if rd == 0 and ly == 0:
                         layer1 = assemble()
@@ -302,15 +378,9 @@ def envelope_run(packs, xs, rows, rounds, layers):
                           f"({stamps[-1][0] / rows:.3f} ms/token, "
                           f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
                           flush=True)
-                    if ly != layers - 1:
-                        for b in blocks:
-                            np.copyto(
-                                b["xin"][:b["real"]],
-                                rms_norm(b["y"][:b["real"]]))
     finally:
-        for gu, dn in progs.values():
-            gu.free()
-            dn.free()
+        for p in progs:
+            p.free()
         fcntl.flock(lock, fcntl.LOCK_UN)
     return products, stamps, layer1
 
