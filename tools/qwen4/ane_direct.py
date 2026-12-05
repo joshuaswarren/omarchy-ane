@@ -33,6 +33,12 @@ _free.argtypes = [ctypes.c_void_p]
 _lib.ane_exec.argtypes = [ctypes.c_void_p]
 _send.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
 _read.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+_src_size = getattr(_lib, "__ane_src_size")
+_dst_size = getattr(_lib, "__ane_dst_size")
+_src_size.restype = ctypes.c_uint64
+_src_size.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+_dst_size.restype = ctypes.c_uint64
+_dst_size.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 
 
 class Prog:
@@ -47,11 +53,19 @@ class Prog:
         """Run one eval. ins/outs: numpy arrays (or None) per dir position."""
         for i, b in enumerate(ins):
             if b is not None:
+                need = _src_size(self.nn, i)
+                if b.nbytes < need:
+                    raise ValueError(
+                        f"input {i}: {b.nbytes} bytes, surface needs {need}")
                 _send(self.nn, b.ctypes.data, i)
         if _lib.ane_exec(self.nn) < 0:
             raise RuntimeError("ane_exec failed")
         for i, b in enumerate(outs):
             if b is not None:
+                need = _dst_size(self.nn, i)
+                if b.nbytes < need:
+                    raise ValueError(
+                        f"output {i}: {b.nbytes} bytes, surface needs {need}")
                 _read(self.nn, b.ctypes.data, i)
 
     def free(self):

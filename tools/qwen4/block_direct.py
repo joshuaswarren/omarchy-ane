@@ -62,7 +62,7 @@ def main():
 
     rng = np.random.default_rng(3)
     x = rng.standard_normal((S, 2048))
-    x16 = np.ascontiguousarray(x.astype("<f2"))
+    xin16 = np.ascontiguousarray(x.astype("<f2"))
     gu_out = np.zeros((S, 1024), "<f2")
     xp16 = np.zeros((S, 512), "<f2")
     y16 = np.zeros((S, 2048), "<f2")
@@ -74,11 +74,11 @@ def main():
     dev, stamps = 0.0, []
     try:
         for _ in range(2):
-            gu.exec([x16], [gu_out])
+            gu.exec([xin16], [gu_out])
         for _ in range(rounds):
             t0 = time.time()
             t = time.time()
-            gu.exec([x16], [gu_out])
+            gu.exec([xin16], [gu_out])
             dev += time.time() - t
             g = gu_out[:, :512].astype(np.float32)
             u = gu_out[:, 512:1024].astype(np.float32)
