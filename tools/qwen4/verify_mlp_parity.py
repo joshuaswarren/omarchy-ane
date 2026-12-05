@@ -81,6 +81,10 @@ def main():
             else:
                 ref = w[512 * i:512 * i + 512, :] @ x[:512].astype(np.float64)
                 got = unpack(run(ane_run, anec, [pack(x[:512])], work))
+            if not np.all(np.isfinite(got)):
+                print(f"{pk}/program-{i}: NON-FINITE output")
+                fails.append(f"{pk}/program-{i}-nan")
+                continue
             d = float(np.abs(got - ref).max())
             tag = f"{pk}/program-{i}"
             print(f"{tag}: maxdiff {d:.5f}")
@@ -102,7 +106,12 @@ def main():
             ref = wd @ (g / (1 + np.exp(-g)) * u)
             surf = np.fromfile(out_path, dtype="<f2")
             got = surf[::STRIDE][:2048].astype(np.float64)
-            d = float(np.abs(got - ref).max())
+            if not np.all(np.isfinite(got)):
+                print("end-to-end chain: NON-FINITE output")
+                fails.append("chain-nan")
+                d = float("inf")
+            else:
+                d = float(np.abs(got - ref).max())
             print(f"end-to-end chain vs fp64 oracle: maxdiff {d:.5f}")
             if d > TOL_E2E:
                 fails.append("chain-oracle")

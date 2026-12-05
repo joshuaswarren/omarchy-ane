@@ -89,6 +89,28 @@ on the ANE host; on jw16 all 12 matmuls sit at <=5e-4, the chained
 end-to-end layer matches a stepwise on-device run bit-exact, and the
 fp64-oracle maxabs is 0.014 (accumulated fp16).
 
+## PLAN-wired multi-block chains
+
+`session_mlp_plan.py` drives the same packs through ane-session's
+`PLAN` command (#648): it emits one ANCP chain-plan image per MLP
+block (all 20 programs, every $-intermediate and cross-pack seam as
+plan-bound slots), PLAN derives the intra-block borrows, and the eight
+block-boundary edges stay explicit LINKs. More than 12 blocks exceeds
+the session name table (250), so the driver splits the chain into
+<=12-block spans, one resident session per span, and carries each span
+boundary's four down tiles over the host pipe once per round.
+
+On jw16 (v2 packs, medians of interleaved arms): 4 blocks chain
+5.73 ms vs 11.16 ms no-link (1.95x), 8 blocks 10.84 ms vs 28.76 ms
+(2.65x), 16 blocks 21.69 ms chained (~1.35 ms/block; the no-link arm
+cannot run past 12 blocks in one session). Output is bit-exact vs the
+LINK-wired `session_mlp.py --chain` at 1 and 8 blocks, and the fp64
+iterated oracle converges: 1 block maxabs 0.014, 4 blocks 0.0025, 8
+and 16 blocks 0.00000 (fp16 reaches a fixed point).
+
+    python3 session_mlp_plan.py tools/ane-session v2base x.npy \
+        --blocks 16 --chain --oracle . --save-out out.f16
+
 ## The single-engine baseline for the M6 dual-ANE A/B
 
 w73's dual-ANE M6 bring-up will A/B the gate/up engine split against the
