@@ -68,6 +68,27 @@ constant-region/relocation investigation (encodeMatvec's relocations at
 0x74 + i*4, bindTasks, and the ane-run upload path) is the compiler-side
 PR.
 
+### Resolved: the K-split input window is shifted -32 channels
+
+Unit-vector probing on jw16 (2026-12-04) found the concrete mechanism:
+in packs mil-hwxc K-splits from one `[1,2048]` matmul, program i treats
+input slot j as weight column `512*i + j - 32`. Its window
+`[off-32, off+480)` is self-consistent (feeding it produces exact
+partials), but program 0's slots 0..31 land on columns -32..-1 -- the
+embedded constants there are amplified garbage -- and columns
+2016..2047 are covered by no program. The packs are therefore
+structurally unable to produce a real-weight product (prior bit-exact
+receipts were transport-only).
+
+`build_mlp_packs.py` sidesteps the split path: every matmul is compiled
+as its own standalone `[1,512]x[512,512]` MIL (slot-0 stride-32 packing,
+verified vs the October oracle recipe), and the pack dirs keep the
+original manifest/program shape so `session_mlp.py` needs no changes.
+`verify_mlp_parity.py` checks every stage against a real-weight oracle
+on the ANE host; on jw16 all 12 matmuls sit at <=5e-4, the chained
+end-to-end layer matches a stepwise on-device run bit-exact, and the
+fp64-oracle maxabs is 0.014 (accumulated fp16).
+
 ## The single-engine baseline for the M6 dual-ANE A/B
 
 w73's dual-ANE M6 bring-up will A/B the gate/up engine split against the
