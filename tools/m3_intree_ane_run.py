@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Run the H15 add HWX on the base M3 (T8122 / J615) through the in-tree
-aurora-silicon/linux ANE driver (/dev/accel/accelN, DRM ABI 3) and check the
-output against the shared add golden.
+"""Run the H15 add HWX on an M3-family ANE (base M3 T8122 / J615, M3 Pro
+T6030 / J514s-J516s) through the in-tree aurora-silicon/linux ANE driver
+(/dev/accel/accelN, DRM ABI 3) and check the output against the shared
+add golden.
 
 Route gates, in order:
 
-  1. /soc/ane@310000000 in the live device tree carries the loader-injected
-     memory-region (the two no-map reserved-memory regions), apple,ane-type
-     0xb0, and three ANE DART streams on iommus.
-  2. /dev/accel/accelN is bound to the in-tree driver, whose platform driver
-     name is ane_t6021 on every SoC it serves. An ane_h15 binding is the
-     out-of-tree module claiming the device and is refused as a collision.
+  1. The live device tree's ANE node matches a SoC row the in-tree driver
+     is qualified to serve (the SoC's node path, apple,<soc>-ane
+     compatible, apple,ane-type, DART stream count, and -- on parts whose
+     binding admits them -- the loader-injected memory-region plus the
+     preload properties the in-tree preflight requires: on T6030
+     apple,firmware-preloaded, the static apple,firmware-iovas pair,
+     apple,dapf-ranges, and /chosen/apple,ane-cold-boot ownership
+     evidence). --soc forces one row; without it the node's compatible
+     picks the row.
+  2. /dev/accel/accelN is bound to the in-tree driver, whose platform
+     driver name is ane_t6021 on every SoC it serves. An ane_h15 binding
+     is the out-of-tree module claiming the device and is refused as a
+     collision.
   3. The HWX is an H15 program (magic 0xbeefface, cpu type 0x80,
      hwx_subtype 6): fixtures/h15-hwx/add/model.hwx by default.
   4. The output digests to the shared golden
@@ -35,11 +43,41 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 DT = "sys/firmware/devicetree/base"
-ANE_NODE = "soc/ane@310000000"
 INTREE_DRIVER = "ane_t6021"
 OUT_OF_TREE = "ane_h15"
-ANE_TYPE_T8122 = 0xB0
-DART_STREAMS = 3
+
+# SoC rows the in-tree driver is qualified to serve (its of_match binds
+# every listed compatible, but only qualified platform rows reach probe).
+# T8122: memory-region carries the loader's preload reservations.
+# T6030 (in-tree support merged in aurora-silicon/linux#4342): the preload
+# layout is the static firmware-iovas pair, memory-region stays optional
+# in the binding, and the in-tree preflight additionally requires
+# apple,firmware-preloaded, >=5 DAPF records and /chosen cold-boot
+# ownership evidence; memory-region is still checked when present.
+SOCS = (
+    {
+        "soc": "t8122",
+        "node": "soc/ane@310000000",
+        "compatible": b"apple,t8122-ane",
+        "ane_type": 0xB0,
+        "dart_streams": 3,
+        "need_memory_region": True,
+        "preload": None,
+    },
+    {
+        "soc": "t6030",
+        "node": "soc/ane@308000000",
+        "compatible": b"apple,t6030-ane",
+        "ane_type": 0xC0,
+        "dart_streams": 3,
+        "need_memory_region": False,
+        "preload": {
+            "iovas": (0x10000000000, 0x100000C8000),
+            "dapf_min": 5,
+            "cold_boot_prop": "apple,ane-cold-boot",
+        },
+    },
+)
 H15_ADD = "h15-hwx/add/model.hwx"
 GOLDEN = "94041b7cc10a66dfd76ecfd469728ad9d66f68b508f4a9744ce41208d6a4de0b"
 LANES, PLANE = 512, 64
@@ -57,31 +95,80 @@ def read_prop(node: Path, name: str) -> bytes:
         raise Refuse(f"{node}: cannot read {name}: {e.strerror}") from e
 
 
-def validate_dt(root: Path) -> str:
-    """Gate 1: the live ANE node has its reserved memory, type and DARTs."""
-    node = root / DT / ANE_NODE
-    if not node.is_dir():
-        raise Refuse(f"{node}: no ANE node; the t8122 device tree must describe /soc/ane@310000000")
-    compatible = read_prop(node, "compatible").split(b"\0")
-    if b"apple,t8122-ane" not in compatible:
-        raise Refuse(f"{node}: compatible lacks apple,t8122-ane "
-                     f"({compatible[0].decode('ascii', 'replace')!r})")
-    memory_region = read_prop(node, "memory-region")
-    if not memory_region or len(memory_region) % 4:
-        raise Refuse(f"{node}: missing memory-region; the loader must inject the two "
-                     "no-map reserved-memory regions")
+def find_soc(root: Path, forced: str | None) -> dict:
+    """Pick the SoC row the live device tree's ANE node belongs to."""
+    rows = {r["soc"]: r for r in SOCS}
+    if forced:
+        if forced not in rows:
+            raise Refuse(f"--soc {forced}: no row; known SoCs are "
+                         + ", ".join(sorted(rows)))
+        return rows[forced]
+    soc_dir = root / DT / "soc"
+    seen = []
+    try:
+        seen = sorted(p.name for p in soc_dir.iterdir() if p.name.startswith("ane@"))
+    except OSError:
+        pass
+    for row in SOCS:
+        node = root / DT / row["node"]
+        if not node.is_dir():
+            continue
+        compatible = read_prop(node, "compatible").split(b"\0")
+        if row["compatible"] in compatible:
+            return row
+    if seen:
+        raise Refuse(f"{soc_dir}: ANE node(s) {seen} matched no served SoC; "
+                     "the in-tree driver is not qualified on this part")
+    raise Refuse(f"{soc_dir}: no ane@ node; the device tree must describe "
+                 "one of " + ", ".join("/" + r["node"] for r in SOCS))
+
+
+def validate_dt(root: Path, soc: str | None = None) -> str:
+    """Gate 1: the live ANE node has its preload evidence, type and DARTs."""
+    row = find_soc(root, soc)
+    node = root / DT / row["node"]
+    memory_region = read_prop(node, "memory-region") if (
+        node / "memory-region").exists() else b""
+    if row["need_memory_region"]:
+        if not memory_region or len(memory_region) % 4:
+            raise Refuse(f"{node}: missing memory-region; the loader must inject the two "
+                         "no-map reserved-memory regions")
+    elif memory_region and len(memory_region) % 4:
+        raise Refuse(f"{node}: memory-region is {len(memory_region)} B, "
+                     "not an array of 32-bit phandles")
     raw = read_prop(node, "apple,ane-type")
     if len(raw) != 4:
         raise Refuse(f"{node}: apple,ane-type is {len(raw)} B, expected 4")
     ane_type = struct.unpack(">I", raw)[0]
-    if ane_type != ANE_TYPE_T8122:
-        raise Refuse(f"{node}: apple,ane-type {ane_type:#x} != {ANE_TYPE_T8122:#x} (T8122); "
-                     "this device is not the base-M3 ANE this route covers")
+    if ane_type != row["ane_type"]:
+        raise Refuse(f"{node}: apple,ane-type {ane_type:#x} != {row['ane_type']:#x} "
+                     f"({row['soc']}); this device is not the M3 ANE this route covers")
     iommus = read_prop(node, "iommus")
-    if len(iommus) != DART_STREAMS * 8:
+    if len(iommus) != row["dart_streams"] * 8:
         raise Refuse(f"{node}: iommus lists {len(iommus) // 8} DART stream(s), "
-                     f"expected {DART_STREAMS} (each <phandle, stream> pair is 8 B)")
-    return f"memory-region {len(memory_region)} B, ane-type {ANE_TYPE_T8122:#x}, {DART_STREAMS} DART streams"
+                     f"expected {row['dart_streams']} (each <phandle, stream> pair is 8 B)")
+    pre = row["preload"]
+    if pre:
+        if not (node / "apple,firmware-preloaded").exists():
+            raise Refuse(f"{node}: missing apple,firmware-preloaded; the in-tree "
+                         "preflight only boots a bootloader-preloaded engine")
+        raw = read_prop(node, "apple,firmware-iovas")
+        iovas = struct.unpack(f">{len(raw) // 8}Q", raw) if len(raw) % 8 == 0 else ()
+        if tuple(iovas) != pre["iovas"]:
+            raise Refuse(f"{node}: apple,firmware-iovas "
+                         f"{tuple(hex(i) for i in iovas)} != "
+                         f"{tuple(hex(i) for i in pre['iovas'])}; "
+                         "the preload layout the in-tree row pins differs")
+        dapf = read_prop(node, "apple,dapf-ranges")
+        if len(dapf) % 16 or len(dapf) // 16 < pre["dapf_min"]:
+            raise Refuse(f"{node}: apple,dapf-ranges is {len(dapf)} B, expected "
+                         f"at least {pre['dapf_min']} 16-byte records")
+        chosen = root / DT / "chosen" / pre["cold_boot_prop"]
+        if not chosen.exists():
+            raise Refuse(f"{chosen}: missing cold-boot ownership evidence; "
+                         "the in-tree preflight refuses preload boot without it")
+    got = f"memory-region {len(memory_region)} B" if memory_region else "static preload iovas"
+    return f"{row['soc']}: {got}, ane-type {ane_type:#x}, {row['dart_streams']} DART streams"
 
 
 def accel_device(root: Path, index: int) -> Path:
@@ -207,16 +294,36 @@ def submit(runner: Path, hwx: Path, accel_index: int, repeat: int) -> str:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _ane_node(root: Path, row: dict, darts: int = 3) -> Path:
+    """Materialize a synthetic live-DT ane node for a SoC row."""
+    node = root / DT / row["node"]
+    node.mkdir(parents=True)
+    (node / "compatible").write_bytes(row["compatible"] + b"\0apple,ane\0")
+    (node / "apple,ane-type").write_bytes(struct.pack(">I", row["ane_type"]))
+    (node / "iommus").write_bytes(b"\x00" * (darts * 8))
+    return node
+
+
+def _t6030_props(root: Path, node: Path, row: dict) -> None:
+    pre = row["preload"]
+    (node / "apple,firmware-preloaded").touch()
+    (node / "apple,firmware-iovas").write_bytes(
+        struct.pack(">2Q", *pre["iovas"]))
+    (node / "apple,dapf-ranges").write_bytes(b"\x00" * (pre["dapf_min"] * 16))
+    chosen = root / DT / "chosen"
+    chosen.mkdir(parents=True, exist_ok=True)
+    (chosen / pre["cold_boot_prop"]).touch()
+
+
 def self_test() -> None:
     """Exercise every gate against a synthetic root; never touches a device."""
+    import shutil
     root = Path(tempfile.mkdtemp(prefix="m3-intree-selftest."))
     try:
-        node = root / DT / ANE_NODE
-        node.mkdir(parents=True)
-        (node / "compatible").write_bytes(b"apple,t8122-ane\0apple,ane\0")
+        t8122 = next(r for r in SOCS if r["soc"] == "t8122")
+        t6030 = next(r for r in SOCS if r["soc"] == "t6030")
+        node = _ane_node(root, t8122)
         (node / "memory-region").write_bytes(b"\x00\x00\x00\x01\x00\x00\x00\x02")
-        (node / "apple,ane-type").write_bytes(struct.pack(">I", ANE_TYPE_T8122))
-        (node / "iommus").write_bytes(b"\x00" * (DART_STREAMS * 8))
         device = root / "sys/class/accel/accel0/device"
         device.mkdir(parents=True)
         (device / "driver").symlink_to(f"../../../../bus/platform/drivers/{INTREE_DRIVER}")
@@ -242,7 +349,7 @@ def self_test() -> None:
             assert "ane-type" in str(e), e
         else:
             raise AssertionError("wrong ane-type accepted")
-        (node / "apple,ane-type").write_bytes(struct.pack(">I", ANE_TYPE_T8122))
+        (node / "apple,ane-type").write_bytes(struct.pack(">I", t8122["ane_type"]))
 
         (node / "iommus").write_bytes(b"\x00" * 8)
         try:
@@ -251,7 +358,7 @@ def self_test() -> None:
             assert "DART" in str(e), e
         else:
             raise AssertionError("wrong DART stream count accepted")
-        (node / "iommus").write_bytes(b"\x00" * (DART_STREAMS * 8))
+        (node / "iommus").write_bytes(b"\x00" * (t8122["dart_streams"] * 8))
 
         (device / "driver").unlink()
         (device / "driver").symlink_to(f"../../../../bus/platform/drivers/{OUT_OF_TREE}")
@@ -279,18 +386,102 @@ def self_test() -> None:
         else:
             raise AssertionError("unbound accel device accepted")
 
+        # T6030 (in-tree since aurora-silicon/linux#4342): the preload
+        # evidence set is static firmware-iovas + firmware-preloaded +
+        # dapf-ranges + /chosen cold-boot, no memory-region required.
+        r2 = root / "t6030"
+        n2 = _ane_node(r2, t6030)
+        _t6030_props(r2, n2, t6030)
+        assert "t6030" in validate_dt(r2), "T6030 row did not pass its own gates"
+        (n2 / "memory-region").write_bytes(b"\x00\x00\x00\x01\x00\x00\x00\x02")
+        validate_dt(r2)  # optional memory-region present stays a pass
+        (n2 / "memory-region").write_bytes(b"\x00\x01")
+        try:
+            validate_dt(r2)
+        except Refuse as e:
+            assert "phandles" in str(e), e
+        else:
+            raise AssertionError("misaligned memory-region accepted")
+        (n2 / "memory-region").unlink()
+
+        pre = t6030["preload"]
+        for prop, needle, restore in (
+            ("apple,firmware-preloaded", "firmware-preloaded",
+             lambda p: p.touch()),
+            ("apple,firmware-iovas", "firmware-iovas",
+             lambda p: p.write_bytes(struct.pack(">2Q", *pre["iovas"]))),
+            ("apple,dapf-ranges", "dapf-ranges",
+             lambda p: p.write_bytes(b"\x00" * (pre["dapf_min"] * 16))),
+        ):
+            (n2 / prop).unlink()
+            try:
+                validate_dt(r2)
+            except Refuse as e:
+                assert needle in str(e), (needle, e)
+            else:
+                raise AssertionError(f"missing {prop} accepted")
+            restore(n2 / prop)
+
+        # Wrong firmware-iovas contents refuse too, not just absence.
+        (n2 / "apple,firmware-iovas").write_bytes(
+            struct.pack(">2Q", pre["iovas"][0], 0xDEAD0000))
+        try:
+            validate_dt(r2)
+        except Refuse as e:
+            assert "firmware-iovas" in str(e), e
+        else:
+            raise AssertionError("wrong firmware-iovas accepted")
+        (n2 / "apple,firmware-iovas").write_bytes(
+            struct.pack(">2Q", *pre["iovas"]))
+        (r2 / DT / "chosen" / t6030["preload"]["cold_boot_prop"]).unlink()
+        try:
+            validate_dt(r2)
+        except Refuse as e:
+            assert "cold-boot" in str(e), e
+        else:
+            raise AssertionError("missing cold-boot evidence accepted")
+        _t6030_props(r2, n2, t6030)
+
+        # An ANE node whose compatible matches no served SoC (e.g. T6031)
+        # refuses as unqualified, and a wrong forced row refuses too.
+        r3 = root / "t6031"
+        n3 = _ane_node(r3, {**t6030, "node": "soc/ane@299999999",
+                            "compatible": b"apple,t6031-ane",
+                            "ane_type": 0xE0})
+        try:
+            validate_dt(r3)
+        except Refuse as e:
+            assert "no served SoC" in str(e), e
+        else:
+            raise AssertionError("T6031 node accepted")
+        try:
+            validate_dt(r3, "t6030")
+        except Refuse:
+            pass
+        else:
+            raise AssertionError("forced wrong SoC row accepted")
+        try:
+            validate_dt(r3, "t9000")
+        except Refuse as e:
+            assert "no row" in str(e), e
+        else:
+            raise AssertionError("unknown --soc accepted")
+
         print("self-test: dt pass, memory-region refusal, ane-type refusal, "
               "DART-count refusal, ane_h15 collision refusal, wrong-driver "
-              "refusal, unbound-device refusal, fixture header, golden "
-              "recompute — all ok")
+              "refusal, unbound-device refusal, T6030 preload gates and "
+              "refusals, unserved-SoC and forced-row refusals, fixture "
+              "header, golden recompute — all ok")
     finally:
-        import shutil
         shutil.rmtree(root, ignore_errors=True)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", type=Path, default=Path("/"), help="system root (tests)")
+    ap.add_argument("--soc", type=str, default=None,
+                    help="force one SoC row (" + ", ".join(r["soc"] for r in SOCS) +
+                    "); default auto-detects from the live DT compatible")
     ap.add_argument("--accel", type=int, default=0, help="/dev/accel/accelN index")
     ap.add_argument("--hwx", type=Path, default=None, help=f"program (default fixtures/{H15_ADD})")
     ap.add_argument("--repeat", type=int, default=REPEAT, help=f"executions per submit (default {REPEAT})")
@@ -303,7 +494,7 @@ def main(argv=None) -> int:
         return 0
     hwx = args.hwx or REPO / "fixtures" / H15_ADD
     try:
-        print(f"GATE dt: {validate_dt(args.root)}")
+        print(f"GATE dt: {validate_dt(args.root, args.soc)}")
         accel_device(args.root, args.accel)
         print(f"GATE accel: /dev/accel/accel{args.accel} bound to {INTREE_DRIVER}")
         check_hwx(hwx)
