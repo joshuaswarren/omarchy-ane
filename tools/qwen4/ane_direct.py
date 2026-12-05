@@ -50,11 +50,7 @@ class Prog:
         if not self.nn:
             raise RuntimeError(f"ane_init failed on {anec}")
 
-    def exec(self, ins, outs):
-        """Run one eval; ins/outs are numpy arrays (or None) per dir
-        position. Returns the device span in seconds -- the wall time
-        around ane_exec alone, matching ane-session's exec_us stamp --
-        so callers can keep surface staging out of device timing."""
+    def send(self, ins):
         for i, b in enumerate(ins):
             if b is not None:
                 need = _src_size(self.nn, i)
@@ -62,10 +58,15 @@ class Prog:
                     raise ValueError(
                         f"input {i}: {b.nbytes} bytes, surface needs {need}")
                 _send(self.nn, b.ctypes.data, i)
+
+    def exec_only(self):
+        """The ane_exec span alone, matching ane-session's exec_us."""
         t0 = time.perf_counter()
         if _lib.ane_exec(self.nn) < 0:
             raise RuntimeError("ane_exec failed")
-        dev = time.perf_counter() - t0
+        return time.perf_counter() - t0
+
+    def read(self, outs):
         for i, b in enumerate(outs):
             if b is not None:
                 need = _dst_size(self.nn, i)
@@ -73,6 +74,15 @@ class Prog:
                     raise ValueError(
                         f"output {i}: {b.nbytes} bytes, surface needs {need}")
                 _read(self.nn, b.ctypes.data, i)
+
+    def exec(self, ins, outs):
+        """Run one eval; ins/outs are numpy arrays (or None) per dir
+        position. Returns the device span in seconds -- the wall time
+        around ane_exec alone, matching ane-session's exec_us stamp --
+        so callers can keep surface staging out of device timing."""
+        self.send(ins)
+        dev = self.exec_only()
+        self.read(outs)
         return dev
 
     def free(self):
