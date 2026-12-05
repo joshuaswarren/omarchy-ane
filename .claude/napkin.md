@@ -88,3 +88,10 @@ Working notes. Mistakes first, then conventions that cost time to learn.
 - Full MLP on jw16: 20 progs, 19 links, wire 655KB→131KB/pass; chain+link bit-exact, 1.35-1.43x wall vs no-link; device identical. CPU fp32 = 0.28ms — ANE wins on offload, not latency at this size.
 - Guard live append is N-owned since 10/30 — `append_ticket.refusal-stub` says hand over frozen artifacts, do not retry. Bundle = row file + requires file on omp-studio-local:/tmp/ + verified runner script on the target.
 - lane-send.sh lives in omarchy-mplus-private/tools/, not the omarchy-ane repo.
+
+## Review fixes on #649 (2026-12-05)
+- priv_out_get: realloc-then-fail freed the grown array while p->priv_out still pointed at it (dangling + double-free in session_prog_free). Pattern: acquire the dependent resource BEFORE the container growth; on container failure, unwind the resource.
+- session_mlp.py compare-prefix bug: concatenated wire `out` differs per mode (no-link carries intermediates). Always select the final product explicitly by (name,pos) keys in BOTH modes; comparing `ref[:len(out)]` to a mode-dependent blob was vacuous.
+- jw16's real build tree is `~/src/omarchy-ane-w7z` (has tools/Makefile); `~/src/omarchy-ane` is a partial rsync sink with NO Makefile. Deploy there. Its uapi/h15/h18 headers + libane Makefile had drifted — sync libane/*.{c,h,Makefile} AND ane/**/*.h together.
+- lane-send host-down filter: the word "down pack"/"down-tile" trips it — write "mm_down pack".
+- lane-send.sh usage: `lane-send.sh <lane> "<msg>"` — forgetting the lane arg poisons the filename with the whole message (File name too long).
