@@ -353,10 +353,12 @@ def envelope_run(packs, xs, rows, rounds, layers):
             while (i := q.get()) is not None:
                 try:
                     v = fns[i]()
-                except Exception as e:  # recorded; barrier re-raises
-                    errs.append(e)
-                    v = None
+                    e = None
+                except Exception as err:  # recorded; barrier re-raises
+                    e, v = err, None
                 with cond:
+                    if e is not None:
+                        errs.append(e)
                     if layer_of[i] is not None and isinstance(v, float):
                         dev_sum[layer_of[i]] += v
                     for s in succ[i]:
@@ -366,14 +368,18 @@ def envelope_run(packs, xs, rows, rounds, layers):
                     done[0] += 1
                     cond.notify_all()
 
+        # Seed every initially-ready op before the workers start: a fast
+        # worker can release a successor while the seed scan is still
+        # running, and seeding after start double-enqueues it.
+        for i in range(len(fns)):
+            if npend[i] == 0:
+                (dev_q if kinds[i] == "d" else host_q).put(i)
+        t0[0] = time.perf_counter()
         td = threading.Thread(target=work, args=(dev_q,), daemon=True)
         th = threading.Thread(target=work, args=(host_q,), daemon=True)
         td.start(), th.start()
-        for i in range(len(fns)):
-            if npend[i] == 0:
-                host_q.put(i)
         with cond:
-            cond.wait_for(lambda: done[0] == len(fns))
+            cond.wait_for(lambda: done[0] >= len(fns))
         dev_q.put(None)
         host_q.put(None)
         td.join()
@@ -411,7 +417,7 @@ def envelope_run(packs, xs, rows, rounds, layers):
                               "tok/s)", flush=True)
                 else:
                     for ly in range(layers):  # same L-layer chain
-                        t0 = time.time()
+                        t0 = time.perf_counter()
                         dev = 0.0
                         do_rn = ly != layers - 1
                         for b in blocks:
@@ -422,7 +428,7 @@ def envelope_run(packs, xs, rows, rounds, layers):
                                 np.copyto(        # reads rescaled y
                                     b["xin"][:b["real"]],
                                     rms_norm(b["y"][:b["real"]]))
-                        wall_dev = time.time() - t0
+                        wall_dev = time.perf_counter() - t0
                         if rd == 0 and ly == 0:
                             layer1 = assemble()
                         stamps.append((round(wall_dev * 1000, 2),
