@@ -109,6 +109,7 @@ def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
     prefill chain). Returns the same (products, stamps) pair the
     per-row chain loop produces."""
     import fcntl
+    from concurrent.futures import ThreadPoolExecutor
     from ane_direct import Prog
     lock = open("/var/tmp/ane-run.lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
@@ -118,6 +119,17 @@ def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
     gu_out = np.zeros((rows, 1024), "<f2")
     xp = np.zeros((rows, 512), "<f2")
     products = np.zeros((rows, 2048), "<f2")
+    # Host silu*mul bridge: numpy releases the GIL inside ufuncs, so two
+    # row stripes halve the ~0.3-0.8 ms bridge at zero extra deps.
+    stripes = (rows // 2, rows - rows // 2)
+    pool = ThreadPoolExecutor(2)
+
+    def bridge(s0, n):
+        g = gu_out[s0:s0 + n, :512].astype(np.float32)
+        u = gu_out[s0:s0 + n, 512:1024].astype(np.float32)
+        np.copyto(xp[s0:s0 + n],
+                  (g / (1.0 + np.exp(-g)) * u).astype("<f2"))
+
     stamps = []
     try:
         gu.exec([xin], [gu_out])          # warm both programs once
@@ -128,10 +140,8 @@ def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
                 t = time.time()
                 gu.exec([xin], [gu_out])
                 dev = time.time() - t
-                g = gu_out[:, :512].astype(np.float32)
-                u = gu_out[:, 512:1024].astype(np.float32)
-                np.copyto(xp,
-                          (g / (1.0 + np.exp(-g)) * u).astype("<f2"))
+                list(pool.map(
+                    bridge, (0, stripes[0]), stripes))
                 t = time.time()
                 dn.exec([xp], [products])
                 dev += time.time() - t
