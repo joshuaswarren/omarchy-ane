@@ -193,6 +193,28 @@ Honest limits:
     python3 tools/qwen4/block_direct.py 256 30 \
         --weights . --pack-base /tmp
 
+`build_envpacks.py MIL-HWXC WEIGHTS_DIR OUT_ROOT [S ...]` emits the
+subset packs the fast path consumes (one apple-parity-matvec program
+each; guN<S> is the fused gate|up [S,2048]x[1024,2048] eval, downK<S>
+the [S,512]x[2048,512] down eval). ENVELOPE_ROWS covers
+{144..512,1024,2048}: the m{640,768,1024,2048} donors are
+mil-hwx-compiler >= #81/#82.
+
+Measured on m1max-host (merged #660+#661, multi-block pipelined):
+
+    S=512   2.15 ms dev / ~2.8 ms wall   ~183-219k tok/s
+    S=2048  7.78 ms dev / 7.6-8.5 ms     ~241-271k (4x512)
+    S=2048  7.43 ms dev / 8.1-9.2 ms     ~222-251k (1x2048, host tax
+                                          exposed with one block)
+    S=4096 14.86 ms dev / 13.9-16.6 ms   ~247-294k (2x2048)
+    S=8192 29.78 ms dev / 28.8-31.8 ms   ~275-284k (4x2048)
+
+The m2048 donors are ~4.5% device-cheaper per row than 512-blocks and
+pay off once S >= 4096 pipelines them; at exactly S=2048 the 4x512
+partition hides the host bridge better, so batching that whole 2048
+prompt as a single block is a small wall regression. Device time is
+~linear in rows -- ~275k tok/s is the device floor for this MLP pair.
+
 ## The single-engine baseline for the M6 dual-ANE A/B
 
 w73's dual-ANE M6 bring-up will A/B the gate/up engine split against the

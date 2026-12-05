@@ -83,7 +83,8 @@ block_image = session_mlp_plan.block_image
 ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
 # Row counts whose envelope packs are emitted by mil-hwx-compiler's
 # multi-TD subsetter and verified PARITY-OK on jw16 via block_direct.py.
-ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512))
+ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512, 1024,
+                            2048))
 # Pack search roots after --pack-base and $ANE_ENVELOPE_PACKS; tests
 # patch this to () so ambient packs cannot leak into assertions.
 PACK_FALLBACK_ROOTS = ("/tmp",)

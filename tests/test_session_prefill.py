@@ -190,7 +190,7 @@ def test_rounds_zero_rejected():
 
 def test_envelope_blocks_partition():
     cases = {144: [144], 256: [256], 512: [512],
-             1024: [512, 512], 2048: [512] * 4}
+             1024: [1024], 2048: [2048]}
     for n, want in cases.items():
         assert session_prefill.envelope_blocks(n) == want, n
     for n in (1, 8, 100, 143, 300, 513, 530, 600, 700, 1500, 2048):
