@@ -188,14 +188,24 @@ def test_rounds_zero_rejected():
     _main_rejects(["--rounds", "0"])
 
 
-def test_envelope_blocks_partition():
-    cases = {144: [144], 256: [256], 512: [512],
-             1024: [1024], 2048: [2048]}
-    for n, want in cases.items():
-        assert session_prefill.envelope_blocks(n) == want, n
+def test_envelope_partition_wall_aware():
+    """Wall-aware partition: device time dominates the model, so the
+    dev-cheapest cover wins; a lone block pays its exposed host tail
+    on every real row, so multi-block covers beat one large block of
+    comparable device time; coverage invariants hold for any rows."""
+    part = session_prefill.envelope_partition
+    # Two pipelined 1024s beat one 2048 (its full tail shows) and
+    # four 512s (higher device total) -- the measured m1max winner.
+    assert part(2048, [512, 1024, 2048]) == [1024, 1024]
+    # Two pipelined 512s hide the tail a lone 1024 pays in full.
+    assert part(1024, [512, 1024]) == [512, 512]
+    assert part(1024, [512]) == [512, 512]     # single available fam
+    assert part(300, [512]) == [512]           # padded, not chained
+    assert part(600, []) == []
+    fams = sorted(session_prefill.ENVELOPE_ROWS)
     for n in (1, 8, 100, 143, 300, 513, 530, 600, 700, 1500, 2048):
-        blocks = session_prefill.envelope_blocks(n)
-        assert all(r in session_prefill.ENVELOPE_ROWS for r in blocks)
+        blocks = part(n, fams)
+        assert blocks and all(r in fams for r in blocks)
         rem, cov = n, 0
         for fam in blocks:
             cov += min(fam, rem)
@@ -206,7 +216,8 @@ def test_envelope_blocks_partition():
 def test_envelope_plan_falls_back_to_available_sizes(tmp_path):
     """A host with only envpack_*512 packs still gets the envelope
     path for larger batches as [512, ...] blocks, never the per-row
-    chain; a dir with both sizes prefers the single 1024 block."""
+    chain; a dir with both sizes runs 1024 rows as two pipelined
+    512s -- their hidden host tail beats the lone-1024 exposure."""
     _pair(tmp_path, 512)
     env, blocks = session_prefill.envelope_plan(
         1024, str(tmp_path), "none")
@@ -220,24 +231,13 @@ def test_envelope_plan_falls_back_to_available_sizes(tmp_path):
     _pair(tmp_path, 1024)
     env, blocks = session_prefill.envelope_plan(
         1024, str(tmp_path), "none")
-    assert blocks == [1024] and set(env) == {1024}
+    assert blocks == [512, 512]
 
 
 def test_envelope_plan_empty_dir_chains(tmp_path):
     env, blocks = session_prefill.envelope_plan(
         512, str(tmp_path), "none")
     assert env is None and blocks is None
-
-
-def test_envelope_blocks_minimal_padding():
-    import itertools
-    fams = sorted(session_prefill.ENVELOPE_ROWS)
-    for n in (300, 530, 640, 1000):
-        kmax = n // fams[0] + 1
-        best = min(sum(c) for k in range(1, kmax + 1)
-                   for c in itertools.product(fams, repeat=k)
-                   if sum(c) >= n)
-        assert sum(session_prefill.envelope_blocks(n)) == best, n
 
 
 def test_rms_norm_unit_rms():
@@ -347,7 +347,8 @@ def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2):
 
     import numpy as np
 
-    fams = session_prefill.envelope_blocks(rows)
+    fams = session_prefill.envelope_partition(
+        rows, sorted(session_prefill.ENVELOPE_ROWS))
     assert len(fams) > 1  # the stream only runs for multi-block rows
 
     fake_span = 0.0002                # seconds, like exec_only's unit
@@ -590,8 +591,7 @@ if __name__ == "__main__":
             print(f"{fn.__name__}: ok")
     for fn in (test_pack_rows_helper, test_layers_zero_rejected,
                test_layers_negative_rejected, test_rounds_zero_rejected,
-               test_envelope_blocks_partition,
-               test_envelope_blocks_minimal_padding,
+               test_envelope_partition_wall_aware,
                test_rms_norm_unit_rms, test_swiglu_bridge_off_disables,
                test_swiglu_bridge_bad_path_falls_back,
                test_swiglu_bridge_numeric_parity,
