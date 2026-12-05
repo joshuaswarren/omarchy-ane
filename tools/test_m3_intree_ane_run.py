@@ -155,6 +155,15 @@ def test_t6031_not_served():
         "no served SoC" in refuse_of(M.validate_dt, root)
 
 
+def test_forced_soc_still_checks_compatible():
+    # --soc picks the row but never skips the node's compatible.
+    root = root_with(soc="t6030")
+    (ane_node(root, "t6030") / "compatible").write_bytes(b"apple,t6031-ane\0")
+    assert "compatible" in refuse_of(M.validate_dt, root, "t6030")
+    root = root_with(dt=False)
+    assert "absent" in refuse_of(M.validate_dt, root, "t6030")
+
+
 def test_hwx_header_gate():
     root = root_with()
     node = ane_node(root)
@@ -218,6 +227,7 @@ def test_cli_refusal_exit():
 TESTS = [test_pass_row, test_missing_memory_region, test_wrong_ane_type,
          test_wrong_dart_count, test_driver_collision, test_missing_pieces,
          test_t6030_pass_row, test_t6030_preload_gates, test_t6031_not_served,
+         test_forced_soc_still_checks_compatible,
          test_hwx_header_gate, test_golden_recomputed, test_submit_path_and_digest,
          test_self_test_flag, test_cli_refusal_exit]
 

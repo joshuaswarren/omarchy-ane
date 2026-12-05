@@ -102,7 +102,16 @@ def find_soc(root: Path, forced: str | None) -> dict:
         if forced not in rows:
             raise Refuse(f"--soc {forced}: no row; known SoCs are "
                          + ", ".join(sorted(rows)))
-        return rows[forced]
+        row = rows[forced]
+        node = root / DT / row["node"]
+        if not node.is_dir():
+            raise Refuse(f"{node}: --soc {forced} but the node is absent")
+        compatible = read_prop(node, "compatible").split(b"\0")
+        if row["compatible"] not in compatible:
+            raise Refuse(f"{node}: --soc {forced} but compatible is "
+                         f"{[c.decode(errors='replace') for c in compatible]}, "
+                         f"expected {row['compatible'].decode()}")
+        return row
     soc_dir = root / DT / "soc"
     seen = []
     try:
@@ -460,6 +469,17 @@ def self_test() -> None:
             pass
         else:
             raise AssertionError("forced wrong SoC row accepted")
+        # A node at the row's own address with a different compatible
+        # must still refuse under --soc (the forced row is not a
+        # compatible skip).
+        r4 = root / "t6031-at-t6030"
+        n4 = _ane_node(r4, {**t6030, "compatible": b"apple,t6031-ane"})
+        try:
+            validate_dt(r4, "t6030")
+        except Refuse as e:
+            assert "compatible" in str(e), e
+        else:
+            raise AssertionError("forced row skipped the compatible check")
         try:
             validate_dt(r3, "t9000")
         except Refuse as e:
