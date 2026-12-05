@@ -79,3 +79,12 @@ Working notes. Mistakes first, then conventions that cost time to learn.
 - Direct ABBA on jw16: chain ≈ parity-1.03× vs per-call link — pipe overhead is ~0.01ms/call here, far below the 0.15ms estimate. LINK stays the transport win.
 - No H13 SiLU/elementwise-mul anec exists in jw16's pack dir — full silu(gate)*up chaining blocked on packing one.
 - Guard queue/tool live on `omp-studio-local`: `append_ticket.py jw16 ane <tkt-file> <sha> --requires <json>`; ticket = 4-field TSV (cap, label w/ lane= + quiet-ane, out path, `preflight: ... ;; cmd`). Requires JSON needs .anec files + `target: H13`.
+
+## Shared-key output-BO aliasing + private dir=out BOs (2026-12-05, #649)
+- Byte-identical .anecs share ONE session_key/ctx and therefore ONE output BO (g4/5/6 + u4/5/6 = same add prog 6x). Intra-pack sequential aliasing is benign; cross-pack LINK dir=out read the shared BO AFTER a sibling exec overwrote it. Symptom: every seam individually link-exact, full graph wrong; `--link-skip` bisected it to `s0:0`.
+- Probes that feed identical inputs to both sides of a seam MASK aliasing bugs — feed distinguishable data per producer.
+- A "hang" was my probe's bug: LINK takes the producer output off the wire; expecting its bytes deadlocks on stdin. Always recompute expected wire bytes after linking.
+- Fix: LINK always privatizes dir=out sources (private BO per name+pos, bound into producer exec via output-side borrow `handles[dst_bdx]`). One BO per linked output; order-proof, no key-share check needed.
+- Full MLP on jw16: 20 progs, 19 links, wire 655KB→131KB/pass; chain+link bit-exact, 1.35-1.43x wall vs no-link; device identical. CPU fp32 = 0.28ms — ANE wins on offload, not latency at this size.
+- Guard live append is N-owned since 10/30 — `append_ticket.refusal-stub` says hand over frozen artifacts, do not retry. Bundle = row file + requires file on omp-studio-local:/tmp/ + verified runner script on the target.
+- lane-send.sh lives in omarchy-mplus-private/tools/, not the omarchy-ane repo.
