@@ -113,7 +113,7 @@ def envelope_packs(rows, pack_base, base):
     fallback, not an envelope subset, and a pack whose declared input
     rows do not match --rows cannot serve this batch -- both are
     skipped."""
-    roots = [pack_base] if pack_base else \
+    roots = ([pack_base] if pack_base else []) + \
         [os.environ.get("ANE_ENVELOPE_PACKS"), base, "/tmp"]
     for root in roots:
         if not root:
