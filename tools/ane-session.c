@@ -59,8 +59,16 @@
  *       names sharing one cached program keep independent edge tables. CALL
  *       order is the caller's -- the producer's exec must run first so the
  *       borrowed input holds fresh bytes. The borrowed BO lives with the src
- *       program: FREE the consumer (or QUIT, which frees all) while src is
  *       still loaded.
+ *   CHAIN <n1> <n2> ... <nk> + every name's wire input bytes, concatenated in name order
+ *                                 -> OK CHAIN <exec_us total> <out_bytes> + every
+ *                                    name's wire output bytes, concatenated
+ *                                  | ERR CHAIN <reason>
+ *       One round-trip runs every named program's CALL in the given order.
+ *       Linked inputs of an earlier name's producer still resolve per call, so
+ *       a producer must sit before its consumers in the name list. A name that
+ *       is not loaded refuses the chain before any device work (the payload
+ *       length is unknowable then, so the session dies like a bad CALL).
  *   RESET [<name>]                -> OK RESET   (zero the states of one or all names)
  *   LOCK | UNLOCK                 -> OK LOCK | OK UNLOCK   (flock the lock file; no flock when
  *       ANE_LOCK_HELD_FD names an inherited fd that is open on that same file: the idle guard
@@ -1069,66 +1077,52 @@ static int cmd_reset(struct session *s, const char *name)
 	return 0;
 }
 
-static int cmd_call(struct session *s, const char *name)
+/* Bytes of one direction that still cross the stream: totals minus
+ * resident state and linked ports. */
+static uint64_t wire_bytes(const struct session_prog *p, int dir)
 {
-	struct session_prog *p = session_prog_find(s, name);
-	struct session_key *k;
-	uint64_t off;
-	uint32_t k2;
+	uint64_t w = dir ? p->out_total : p->in_total;
+	uint32_t i;
+
+	for (i = 0; i < p->nst; i++) {
+		w -= p->st[i].tile_bytes;
+	}
+	if (dir) {
+		for (i = 0; i < p->nlink_out; i++) {
+			w -= p->link_out_tile[i];
+		}
+	} else {
+		for (i = 0; i < p->nlink_in; i++) {
+			w -= p->link_in_tile[i];
+		}
+	}
+	return w;
+}
+
+/* One call's device half: send p's wire inputs from `in` (in_wire
+ * bytes), exec, read its wire outputs into `out` (out_wire bytes),
+ * and carry any resident state. exec_us gets the device span. -1 with
+ * the session failed and the reply already written on error. */
+static int call_one(struct session *s, struct session_prog *p,
+		    uint8_t *in, uint8_t *out, uint64_t *exec_us)
+{
+	struct session_key *k = p->key;
+	uint64_t off = 0;
+	uint32_t k2, pos;
 	struct timespec t0, t1;
-	uint8_t *buf;
-	uint64_t in_wire, out_wire;
 	struct session_state *rs;
 	uint8_t *scratch = NULL;
 	int rc;
 
-	if (!p) {
-		/* The payload length is unknown for an unknown program, so
-		 * the stream is unrecoverable: fail the session. */
-		replyf("ERR CALL %s not-loaded\n", name);
-		s->failed = 1;
-		return -1;
-	}
-	if (s->failed) {
-		replyf("ERR CALL %s session-failed\n", name);
-		return -1;
-	}
-	k = p->key;
-	/* Resident state and linked inputs and outputs are not on the
-	 * stream. */
-	in_wire = p->in_total;
-	out_wire = p->out_total;
-	for (k2 = 0; k2 < p->nst; k2++) {
-		in_wire -= p->st[k2].tile_bytes;
-		out_wire -= p->st[k2].tile_bytes;
-	}
-	for (k2 = 0; k2 < p->nlink_in; k2++) {
-		in_wire -= p->link_in_tile[k2];
-	}
-	for (k2 = 0; k2 < p->nlink_out; k2++) {
-		out_wire -= p->link_out_tile[k2];
-	}
-	buf = malloc(in_wire ? (size_t)in_wire : 1);
-	if (!buf) {
-		replyf("ERR CALL %s no-mem\n", name);
-		s->failed = 1;
-		return -1;
-	}
-	if (read_stream(buf, in_wire)) {
-		replyf("ERR CALL %s short-input\n", name);
-		free(buf);
-		s->failed = 1;
-		return -1;
-	}
-	off = 0;
 	for (k2 = 0; k2 < k->pr.count; k2++) {
 		if (k->pr.ports[k2].dir != 0) {
 			continue;
 		}
-		if (link_at_in(p, port_dir_index(&k->pr, k2, 0))) {
+		pos = port_dir_index(&k->pr, k2, 0);
+		if (link_at_in(p, pos)) {
 			continue;	/* device-carried, not on the wire */
 		}
-		rs = state_by_in(p, port_dir_index(&k->pr, k2, 0));
+		rs = state_by_in(p, pos);
 		if (rs) {
 			if (k->idx_mode) {
 				__ane_send(k->nn, rs->buf,
@@ -1139,17 +1133,12 @@ static int cmd_call(struct session *s, const char *name)
 			continue;
 		}
 		if (k->idx_mode) {
-			__ane_send(k->nn, buf + off, k->pr.ports[k2].buffer_id);
+			__ane_send(k->nn, in + off, k->pr.ports[k2].buffer_id);
 		} else {
-			ane_m2_send(k->nn, buf + off,
-				    port_dir_index(&k->pr, k2, 0));
+			ane_m2_send(k->nn, in + off, pos);
 		}
 		off += k->pr.ports[k2].tile_bytes;
 	}
-	free(buf);
-	/* Every buffer the reply needs is allocated before the device runs, so a
-	 * failure answers ERR CALL with nothing half sent and no state touched. */
-	buf = malloc(p->out_total ? (size_t)p->out_total : 1);
 	if (p->nst) {
 		uint64_t big = 0;
 
@@ -1159,13 +1148,11 @@ static int cmd_call(struct session *s, const char *name)
 			}
 		}
 		scratch = malloc((size_t)big);
-	}
-	if (!buf || (p->nst && !scratch)) {
-		free(buf);
-		free(scratch);
-		replyf("ERR CALL %s no-mem\n", name);
-		s->failed = 1;
-		return -1;
+		if (!scratch) {
+			replyf("ERR CALL %s no-mem\n", p->name);
+			s->failed = 1;
+			return -1;
+		}
 	}
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	if (p->nlink_in) {
@@ -1182,50 +1169,38 @@ static int cmd_call(struct session *s, const char *name)
 		rc = k->idx_mode ? ane_exec(k->nn) : ane_m2_exec(k->nn);
 	}
 	if (rc < 0) {
-		free(buf);
 		free(scratch);
-		replyf("ERR CALL %s exec-failed\n", name);
+		replyf("ERR CALL %s exec-failed\n", p->name);
 		s->failed = 1;
 		return -1;
 	}
 	clock_gettime(CLOCK_MONOTONIC, &t1);
-	replyf("OK CALL %s %lld\n", name,
-	       (long long)((t1.tv_sec - t0.tv_sec) * 1000000ll +
-			   (t1.tv_nsec - t0.tv_nsec) / 1000));
+	*exec_us = (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000ll +
+			      (t1.tv_nsec - t0.tv_nsec) / 1000);
 	off = 0;
 	for (k2 = 0; k2 < k->pr.count; k2++) {
 		if (k->pr.ports[k2].dir != 1) {
 			continue;
 		}
-		if (link_at_out(p, port_dir_index(&k->pr, k2, 1))) {
+		pos = port_dir_index(&k->pr, k2, 1);
+		if (link_at_out(p, pos)) {
 			continue;	/* device-carried to a consumer */
 		}
-		if (state_by_out(p, port_dir_index(&k->pr, k2, 1))) {
+		if (state_by_out(p, pos)) {
 			continue;	/* carried after the reply, below */
 		}
 		if (k->idx_mode) {
-			__ane_read(k->nn, buf + off, k->pr.ports[k2].buffer_id);
+			__ane_read(k->nn, out + off, k->pr.ports[k2].buffer_id);
 		} else {
-			ane_m2_read(k->nn, buf + off,
-				    port_dir_index(&k->pr, k2, 1));
+			ane_m2_read(k->nn, out + off, pos);
 		}
 		off += k->pr.ports[k2].tile_bytes;
 	}
-	if (out_wire && fwrite(buf, 1, (size_t)out_wire, stdout) !=
-				(size_t)out_wire) {
-		free(buf);
-		free(scratch);
-		s->failed = 1;
-		return -1;
-	}
-	fflush(stdout);
-	free(buf);
-	/* The carry runs after the reply payload is on the pipe, so the decoder
-	 * is not kept waiting for it; the session is single threaded and reads
-	 * the next command only after this returns, so the next CALL always
-	 * sees the carried state. Only the logical runs enter the state: the
-	 * device's bytes outside them never reach the next input, which is what
-	 * the host-side pack (zeros plus the tensor) produces. */
+	/* The carry runs after the wire reads: the session reads the next
+	 * command only after this returns, so the next CALL always sees
+	 * the carried state. Only the logical runs enter the state: the
+	 * device's bytes outside them never reach the next input, which is
+	 * what the host-side pack (zeros plus the tensor) produces. */
 	for (k2 = 0; k2 < k->pr.count; k2++) {
 		uint64_t r;
 
@@ -1249,6 +1224,141 @@ static int cmd_call(struct session *s, const char *name)
 	}
 	free(scratch);
 	return 0;
+}
+
+static int cmd_call(struct session *s, const char *name)
+{
+	struct session_prog *p = session_prog_find(s, name);
+	uint8_t *buf, *out;
+	uint64_t in_wire, out_wire, exec_us = 0;
+
+	if (!p) {
+		/* The payload length is unknown for an unknown program, so
+		 * the stream is unrecoverable: fail the session. */
+		replyf("ERR CALL %s not-loaded\n", name);
+		s->failed = 1;
+		return -1;
+	}
+	if (s->failed) {
+		replyf("ERR CALL %s session-failed\n", name);
+		return -1;
+	}
+	in_wire = wire_bytes(p, 0);
+	out_wire = wire_bytes(p, 1);
+	buf = malloc((size_t)(in_wire ? in_wire : 1));
+	out = malloc((size_t)(out_wire ? out_wire : 1));
+	if (!buf || !out) {
+		free(buf);
+		free(out);
+		replyf("ERR CALL %s no-mem\n", name);
+		s->failed = 1;
+		return -1;
+	}
+	if (read_stream(buf, in_wire)) {
+		replyf("ERR CALL %s short-input\n", name);
+		free(buf);
+		free(out);
+		s->failed = 1;
+		return -1;
+	}
+	if (call_one(s, p, buf, out, &exec_us)) {
+		free(buf);
+		free(out);
+		return -1;
+	}
+	replyf("OK CALL %s %llu\n", name, (unsigned long long)exec_us);
+	if (out_wire && fwrite(out, 1, (size_t)out_wire, stdout) !=
+				(size_t)out_wire) {
+		s->failed = 1;
+	}
+	fflush(stdout);
+	free(buf);
+	free(out);
+	return s->failed ? -1 : 0;
+}
+
+/* CHAIN <n1> <n2> ... <nk>: every named program's CALL in order, one
+ * round-trip. The payload is their in_wire bytes concatenated in name
+ * order; the reply is OK CHAIN <exec_us total> <out_bytes> followed by
+ * their out_wire bytes concatenated. Programs with a not-loaded name
+ * refuse the whole chain before any device work -- the payload length
+ * is unknowable then, so the session must die. */
+static int cmd_chain(struct session *s, char *names)
+{
+	struct session_prog *progs[ANE_SESSION_MAX_PROGS];
+	char *save = NULL, *w;
+	uint8_t *inbuf, *outbuf;
+	uint64_t in_total = 0, out_total = 0, us = 0;
+	uint32_t n = 0, i;
+	uint64_t off;
+
+	if (s->failed) {
+		replyf("ERR CHAIN session-failed\n");
+		return -1;
+	}
+	for (w = strtok_r(names, " ", &save); w;
+	     w = strtok_r(NULL, " ", &save)) {
+		struct session_prog *p = session_prog_find(s, w);
+
+		if (!p) {
+			replyf("ERR CHAIN %s not-loaded\n", w);
+			s->failed = 1;
+			return -1;
+		}
+		progs[n++] = p;
+		in_total += wire_bytes(p, 0);
+		out_total += wire_bytes(p, 1);
+	}
+	if (!n) {
+		replyf("ERR CHAIN empty\n");
+		s->failed = 1;
+		return -1;
+	}
+	inbuf = malloc((size_t)(in_total ? in_total : 1));
+	outbuf = malloc((size_t)(out_total ? out_total : 1));
+	if (!inbuf || !outbuf) {
+		free(inbuf);
+		free(outbuf);
+		replyf("ERR CHAIN no-mem\n");
+		s->failed = 1;
+		return -1;
+	}
+	if (read_stream(inbuf, in_total)) {
+		replyf("ERR CHAIN short-input\n");
+		free(inbuf);
+		free(outbuf);
+		s->failed = 1;
+		return -1;
+	}
+	off = 0;
+	for (i = 0; i < n; i++) {
+		uint64_t eu = 0;
+		uint64_t ooff = 0;
+		uint32_t j;
+
+		for (j = 0; j < i; j++) {
+			ooff += wire_bytes(progs[j], 1);
+		}
+		if (call_one(s, progs[i], inbuf + off, outbuf + ooff,
+			     &eu)) {
+			/* reply already written by call_one */
+			free(inbuf);
+			free(outbuf);
+			return -1;
+		}
+		us += eu;
+		off += wire_bytes(progs[i], 0);
+	}
+	replyf("OK CHAIN %llu %llu\n", (unsigned long long)us,
+	       (unsigned long long)out_total);
+	if (out_total && fwrite(outbuf, 1, (size_t)out_total, stdout) !=
+				  (size_t)out_total) {
+		s->failed = 1;
+	}
+	fflush(stdout);
+	free(inbuf);
+	free(outbuf);
+	return s->failed ? -1 : 0;
 }
 
 /* The idle guard runs a ticket with the ANE lock held on an inherited fd and names it in
@@ -1487,6 +1597,12 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			cmd_call(&s, p1);
+		} else if (!strcmp(cmd, "CHAIN")) {
+			if (!p1) {
+				fprintf(stderr, "ane-session: bad CHAIN\n");
+				return 2;
+			}
+			cmd_chain(&s, p1);
 		} else {
 			fprintf(stderr, "ane-session: unknown command %s\n",
 				cmd);
