@@ -22,11 +22,20 @@ Session-name cap: one session holds <=250 names (--max-progs), so a
 batch of more than 12 rows gets one resident session per 12-row span
 (spans are independent -- no boundary tiles cross the pipe).
 
+Envelope fast path (default on): when --rows lands in the multi-TD
+envelope family {128,144,160,176,192,224,256,512} and the mil-hwxc
+subset packs envpack_guN<S> + envpack_downK<S> are found (searched
+under --pack-base, $ANE_ENVELOPE_PACKS, BASE_DIR, then /tmp), the
+block runs as two evals through the ane_direct ctypes binding --
+guN x[S,2048] -> [S,1024] (gate|up), host fp32 silu*mul -> [S,512],
+downK -> [S,2048] -- at ~5-6 us/token instead of ~1.4 ms/token.
+--no-envelope forces the per-row chain path.
+
 Usage:
     session_prefill.py SESSION_BIN BASE_DIR X_NPY [--rows S]
         [--rounds N] [--plan-dir DIR] [--max-progs N]
         [--oracle WEIGHTS_DIR] [--stamps FILE] [--save-out PATH]
-        [--cpu] [--gpu]
+        [--pack-base DIR] [--no-envelope] [--cpu] [--gpu]
 
 BASE_DIR holds mm_gate/ mm_up/ silu_mul/ mm_down/ pack dirs (the v2
 dimension-true packs). X_NPY is [S,2048] fp16/fp32 or a single [2048]
@@ -61,6 +70,69 @@ PACKS = session_mlp.PACKS
 pack = session_mlp.pack
 block_image = session_mlp_plan.block_image
 ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
+ENVELOPE_ROWS = frozenset((128, 144, 160, 176, 192, 224, 256, 512))
+
+
+def envelope_packs(rows, pack_base, base):
+    """(gu, down) .anec paths for rows, or None: the subset packs
+    emitted by mil-hwx-compiler's envelope-subset synthesis."""
+    roots = [pack_base] if pack_base else \
+        [os.environ.get("ANE_ENVELOPE_PACKS"), base, "/tmp"]
+    for root in roots:
+        if not root:
+            continue
+        gu = os.path.join(root, f"envpack_guN{rows}", "out",
+                          "program-0.anec")
+        dn = os.path.join(root, f"envpack_downK{rows}", "out",
+                          "program-0.anec")
+        if os.path.exists(gu) and os.path.exists(dn):
+            return gu, dn
+    return None
+
+
+def envelope_run(gu_path, dn_path, xs, rows, rounds):
+    """The S-row block as two evals through the direct libane binding
+    (tools/qwen4/ane_direct.py): guN x[S,2048] -> [S,1024] holding
+    gate in [:, :512] and up in [:, 512:], a host fp32 silu*mul into
+    [S,512], then downK -> products [S,2048]. Returns the same
+    (products, stamps) pair the per-row chain loop produces."""
+    import fcntl
+    from ane_direct import Prog
+    lock = open("/var/tmp/ane-run.lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    gu = Prog(gu_path)
+    dn = Prog(dn_path)
+    xin = np.ascontiguousarray(xs.astype("<f2"))
+    gu_out = np.zeros((rows, 1024), "<f2")
+    xp = np.zeros((rows, 512), "<f2")
+    products = np.zeros((rows, 2048), "<f2")
+    stamps = []
+    try:
+        gu.exec([xin], [gu_out])          # warm both programs once
+        dn.exec([xp], [products])
+        for rd in range(rounds):
+            t0 = time.time()
+            t = time.time()
+            gu.exec([xin], [gu_out])
+            dev = time.time() - t
+            g = gu_out[:, :512].astype(np.float32)
+            u = gu_out[:, 512:1024].astype(np.float32)
+            np.copyto(xp, (g / (1.0 + np.exp(-g)) * u).astype("<f2"))
+            t = time.time()
+            dn.exec([xp], [products])
+            dev += time.time() - t
+            stamps.append((round((time.time() - t0) * 1000, 2),
+                           round(dev * 1000, 3)))
+            print(f"pass {rd}: wall {stamps[-1][0]} ms "
+                  f"device {stamps[-1][1]} ms "
+                  f"({stamps[-1][0] / rows:.3f} ms/token, "
+                  f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
+                  flush=True)
+    finally:
+        gu.free()
+        dn.free()
+        fcntl.flock(lock, fcntl.LOCK_UN)
+    return products, stamps
 
 
 def row_spec(r):
@@ -119,8 +191,9 @@ def decode_row(out):
 def main():
     session_bin, base, x_path = sys.argv[1:4]
     rows, rounds = 8, 10
-    save_out = oracle_dir = stamps_file = plan_dir = None
+    save_out = oracle_dir = stamps_file = plan_dir = pack_base = None
     max_progs = do_cpu = do_gpu = None
+    use_envelope = True
     i = 4
     while i < len(sys.argv):
         a = sys.argv[i]
@@ -136,6 +209,10 @@ def main():
             stamps_file, i = sys.argv[i + 1], i + 2
         elif a == "--plan-dir":
             plan_dir, i = sys.argv[i + 1], i + 2
+        elif a == "--pack-base":
+            pack_base, i = sys.argv[i + 1], i + 2
+        elif a == "--no-envelope":
+            use_envelope, i = False, i + 1
         elif a == "--max-progs":
             max_progs, i = int(sys.argv[i + 1]), i + 2
         elif a == "--cpu":
@@ -149,108 +226,127 @@ def main():
             base if os.path.isdir(base) else ".",
             "session_prefill_stamps.json")
 
-    mans = session_mlp.load_manifests(base)
     xs = np.load(x_path).astype(np.float16)
     if xs.ndim == 1:
         xs = np.broadcast_to(xs, (rows, xs.shape[0])).copy()
     if xs.shape != (rows, 2048):
         raise SystemExit(f"x shape {xs.shape} != [{rows},2048]")
 
-    # One ANCP image per row (names differ -> distinct plan programs).
-    if not plan_dir:
-        plan_dir = tempfile.mkdtemp(prefix="prefill-plan-")
-        atexit.register(shutil.rmtree, plan_dir, True)
-    Path(plan_dir).mkdir(parents=True, exist_ok=True)
-    row_plans = []
-    for r in range(rows):
-        spec, names = row_spec(r)
-        path = os.path.join(plan_dir, f"row{r}.ancp")
-        Path(path).write_bytes(block_image(spec, names))
-        row_plans.append((names, path))
+    env = None
+    if use_envelope and rows in ENVELOPE_ROWS:
+        try:
+            import ane_direct  # noqa: F401 -- libane.so present?
+            env = envelope_packs(rows, pack_base, base)
+        except OSError:
+            env = None
+    if env:
+        print(f"envelope fast path: {env[0].split('/')[-3]} + "
+              f"{env[1].split('/')[-3]}", flush=True)
+        products, stamps = envelope_run(env[0], env[1], xs, rows, rounds)
+    else:
+        if use_envelope:
+            why = (f"rows {rows} outside envelope family"
+                   if rows not in ENVELOPE_ROWS
+                   else "envelope packs/libane not found")
+            print(f"{why}; per-row chain path", flush=True)
 
-    # LOADIDX name -> (anec path, n_ins, n_outs): the row's spec names
-    # map onto pack program indices in step order.
-    loads = {}
-    for r in range(rows):
-        sfx = f"r{r}"
-        for pre, (manifest, od) in mans.items():
-            for j, p in enumerate(manifest["programs"]):
-                ins_csv = ",".join(
-                    str(k) for k in range(len(p["inputs"]))) or "0"
-                outs_csv = ",".join(
-                    str(k) for k in range(len(p["outputs"]))) or "0"
-                loads[f"{pre}{j}{sfx}"] = (
-                    os.path.join(od, p["file"]), ins_csv, outs_csv)
+        mans = session_mlp.load_manifests(base)
 
-    chain_names = [[f"g{k}r{r}" for k in range(7)] +
-                   [f"u{k}r{r}" for k in range(7)] +
-                   [f"s0r{r}", f"s1r{r}"] +
-                   [f"d{k}r{r}" for k in range(4)]
-                   for r in range(rows)]
+        # One ANCP image per row (names differ -> distinct plan programs).
+        if not plan_dir:
+            plan_dir = tempfile.mkdtemp(prefix="prefill-plan-")
+            atexit.register(shutil.rmtree, plan_dir, True)
+        Path(plan_dir).mkdir(parents=True, exist_ok=True)
+        row_plans = []
+        for r in range(rows):
+            spec, names = row_spec(r)
+            path = os.path.join(plan_dir, f"row{r}.ancp")
+            Path(path).write_bytes(block_image(spec, names))
+            row_plans.append((names, path))
 
-    spans = [(s, min(s + ROWS_PER_SESSION, rows))
-             for s in range(0, rows, ROWS_PER_SESSION)]
+        # LOADIDX name -> (anec path, n_ins, n_outs): the row's spec names
+        # map onto pack program indices in step order.
+        loads = {}
+        for r in range(rows):
+            sfx = f"r{r}"
+            for pre, (manifest, od) in mans.items():
+                for j, p in enumerate(manifest["programs"]):
+                    ins_csv = ",".join(
+                        str(k) for k in range(len(p["inputs"]))) or "0"
+                    outs_csv = ",".join(
+                        str(k) for k in range(len(p["outputs"]))) or "0"
+                    loads[f"{pre}{j}{sfx}"] = (
+                        os.path.join(od, p["file"]), ins_csv, outs_csv)
 
-    def spawn(lock):
-        sess = session_mlp.Session.__new__(session_mlp.Session)
-        argv = [session_bin, "--lock", "/var/tmp/ane-run.lock"]
-        if max_progs:
-            argv += ["--max-progs", str(max_progs)]
-        sess.proc = subprocess.Popen(argv, stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE)
-        if lock:
-            sess.lock()
-        return sess
+        chain_names = [[f"g{k}r{r}" for k in range(7)] +
+                       [f"u{k}r{r}" for k in range(7)] +
+                       [f"s0r{r}", f"s1r{r}"] +
+                       [f"d{k}r{r}" for k in range(4)]
+                       for r in range(rows)]
 
-    sesses = []
-    nlinks = 0
-    try:
-        for ci, (r0, r1) in enumerate(spans):
-            sess = spawn(ci == 0)
-            sesses.append(sess)
-            for r in range(r0, r1):
-                for nm in chain_names[r]:
-                    f, ins, outs = loads[nm]
-                    reply = sess.cmd(f"LOADIDX {nm} {f} {ins} {outs}")
-                    if not reply.startswith("OK LOADIDX"):
-                        raise RuntimeError(f"LOADIDX {nm}: {reply}")
-            for r in range(r0, r1):
-                reply = sess.cmd(f"PLAN {row_plans[r][1]}")
-                m = re.match(r"OK PLAN \S+ (\d+)", reply)
-                if not m:
-                    raise RuntimeError(f"PLAN r{r}: {reply}")
-                nlinks += int(m.group(1))
-        print(f"wired {nlinks} borrows via {rows} PLANs "
-              f"over {len(spans)} session(s)", flush=True)
+        spans = [(s, min(s + ROWS_PER_SESSION, rows))
+                 for s in range(0, rows, ROWS_PER_SESSION)]
 
-        # Per-row wire payload: gate slices 0..3 then up slices 0..3
-        # (same bytes -- gate and up both consume x[r]).
-        row_wire = [b"".join(
-            pack(xs[r][512 * k:512 * k + 512]) for _g in (0, 1)
-            for k in range(4)) for r in range(rows)]
+        def spawn(lock):
+            sess = session_mlp.Session.__new__(session_mlp.Session)
+            argv = [session_bin, "--lock", "/var/tmp/ane-run.lock"]
+            if max_progs:
+                argv += ["--max-progs", str(max_progs)]
+            sess.proc = subprocess.Popen(argv, stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE)
+            if lock:
+                sess.lock()
+            return sess
 
-        stamps = []
-        products = np.empty((rows, 2048), dtype=np.float16)
-        for rd in range(rounds):
-            t0 = time.time()
-            dev = 0.0
+        sesses = []
+        nlinks = 0
+        try:
             for ci, (r0, r1) in enumerate(spans):
-                sess = sesses[ci]
+                sess = spawn(ci == 0)
+                sesses.append(sess)
                 for r in range(r0, r1):
-                    eu, out = sess.chain(chain_names[r], row_wire[r],
-                                         4 * TILE_BYTES)
-                    dev += eu / 1000.0
-                    products[r] = decode_row(out)
-            stamps.append((round((time.time() - t0) * 1000, 2),
-                           round(dev, 3)))
-            print(f"pass {rd}: wall {stamps[-1][0]} ms "
-                  f"device {stamps[-1][1]} ms "
-                  f"({stamps[-1][0] / rows:.2f} ms/token, "
-                  f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
-                  flush=True)
-    finally:
-        for sess in sesses:
-            sess.quit()
+                    for nm in chain_names[r]:
+                        f, ins, outs = loads[nm]
+                        reply = sess.cmd(f"LOADIDX {nm} {f} {ins} {outs}")
+                        if not reply.startswith("OK LOADIDX"):
+                            raise RuntimeError(f"LOADIDX {nm}: {reply}")
+                for r in range(r0, r1):
+                    reply = sess.cmd(f"PLAN {row_plans[r][1]}")
+                    m = re.match(r"OK PLAN \S+ (\d+)", reply)
+                    if not m:
+                        raise RuntimeError(f"PLAN r{r}: {reply}")
+                    nlinks += int(m.group(1))
+            print(f"wired {nlinks} borrows via {rows} PLANs "
+                  f"over {len(spans)} session(s)", flush=True)
+
+            # Per-row wire payload: gate slices 0..3 then up slices 0..3
+            # (same bytes -- gate and up both consume x[r]).
+            row_wire = [b"".join(
+                pack(xs[r][512 * k:512 * k + 512]) for _g in (0, 1)
+                for k in range(4)) for r in range(rows)]
+
+            stamps = []
+            products = np.empty((rows, 2048), dtype=np.float16)
+            for rd in range(rounds):
+                t0 = time.time()
+                dev = 0.0
+                for ci, (r0, r1) in enumerate(spans):
+                    sess = sesses[ci]
+                    for r in range(r0, r1):
+                        eu, out = sess.chain(chain_names[r], row_wire[r],
+                                             4 * TILE_BYTES)
+                        dev += eu / 1000.0
+                        products[r] = decode_row(out)
+                stamps.append((round((time.time() - t0) * 1000, 2),
+                               round(dev, 3)))
+                print(f"pass {rd}: wall {stamps[-1][0]} ms "
+                      f"device {stamps[-1][1]} ms "
+                      f"({stamps[-1][0] / rows:.2f} ms/token, "
+                      f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
+                      flush=True)
+        finally:
+            for sess in sesses:
+                sess.quit()
 
     with open(stamps_file, "w") as f:
         json.dump({"rows": rows, "stamps": stamps, "plan_dir": plan_dir}, f)
