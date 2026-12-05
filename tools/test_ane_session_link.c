@@ -562,6 +562,31 @@ int main(void)
 	free(out);
 	free(cmds);
 
+	/* Scenario 7: a chain of more than ANE_SESSION_MAX_PROGS names
+	 * (repeats count) refuses before device work and kills the
+	 * session -- it must not write past the fixed progs array. */
+	clen = strlen(add) + 2 * (ANE_SESSION_MAX_PROGS + 1) + 128;
+	cmds = malloc(clen);
+	{
+		char *p = cmds;
+		int k;
+
+		p += sprintf(p, "LOADIDX a %s 0,1 0\nCHAIN", add);
+		for (k = 0; k <= ANE_SESSION_MAX_PROGS; k++) {
+			p += sprintf(p, " a");
+		}
+		p += sprintf(p, "\nQUIT\n");
+		clen = (size_t)(p - cmds);
+	}
+	rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+			 &out, &out_len);
+	check(rc == 1, "scenario 7: session exit 1 (chain too-many)");
+	check(count_sub(out, out_len, "ERR CHAIN too-many") == 1,
+	      "scenario 7: over-long chain refused too-many");
+	check(n_execs == 0, "scenario 7: no execs inside the refused chain");
+	free(out);
+	free(cmds);
+
 	if (!failures) {
 		printf("PASS session-link\n");
 	}

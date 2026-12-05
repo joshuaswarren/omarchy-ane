@@ -71,8 +71,9 @@
  *       One round-trip runs every named program's CALL in the given order.
  *       Linked inputs of an earlier name's producer still resolve per call, so
  *       a producer must sit before its consumers in the name list. A name that
- *       is not loaded refuses the chain before any device work (the payload
- *       length is unknowable then, so the session dies like a bad CALL).
+ *       is not loaded, or a chain longer than ANE_SESSION_MAX_PROGS names,
+ *       refuses the chain before any device work (the payload length is
+ *       unknowable then, so the session dies like a bad CALL).
  *   PLAN <file>                   -> OK PLAN <file> <links> | ERR PLAN <what> <reason>
  *       Reads an ANCP chain-plan image (tools/ane_chain_plan.py -o) and
  *       records every edge the plan binds as a LINK borrow: each
@@ -1600,8 +1601,14 @@ static int cmd_chain(struct session *s, char *names)
 	}
 	for (w = strtok_r(names, " ", &save); w;
 	     w = strtok_r(NULL, " ", &save)) {
-		struct session_prog *p = session_prog_find(s, w);
+		struct session_prog *p;
 
+		if (n == ANE_SESSION_MAX_PROGS) {
+			replyf("ERR CHAIN too-many\n");
+			s->failed = 1;
+			return -1;
+		}
+		p = session_prog_find(s, w);
 		if (!p) {
 			replyf("ERR CHAIN %s not-loaded\n", w);
 			s->failed = 1;
