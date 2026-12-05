@@ -2521,6 +2521,78 @@ int ane_m2_read(struct ane_nn *nn, void *to, uint32_t idx)
 	return 0;
 }
 
+/* The BO handle bound to nn's port at direction `dir`, dir-position
+ * `pos` -- the same positions send/read take. Handles are what EXEC
+ * binds per call, so a handle taken here can be borrowed into another
+ * program's exec through ane_m2_exec_map. */
+int ane_m2_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
+		     uint32_t *handle)
+{
+	struct ane_m2_ctx *ctx = nn->m2;
+	struct ane_m2_io *io;
+
+	if (!ctx || !(io = nth_io(ctx, dir, pos)) ||
+	    (dir != 0 && dir != 1)) {
+		return -EINVAL;
+	}
+	*handle = ctx->io_bo[io - ctx->model.io].handle;
+	return 0;
+}
+
+/* EXEC with per-call BO-handle overrides: each borrow pair redirects
+ * input dir-position `in_pos` to `bo_handle`, so the consumer reads
+ * whatever that BO last held -- a producer's output, or a shared input
+ * -- with no host copy and no change to the loaded program's own
+ * buffers (ctx->io_bo is untouched, so the same ctx can serve callers
+ * holding different borrow sets). */
+int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
+		    uint32_t nborrows)
+{
+	struct ane_m2_ctx *ctx = nn->m2;
+	struct drm_ane_exec_io io[ANE_M2_MAX_BINDS];
+	struct drm_ane_exec args;
+	uint32_t i, in_pos;
+	uint32_t in_seen = 0;
+
+	if (!ctx) {
+		return -EINVAL;
+	}
+	ane_latency_touch();
+	for (i = 0; i < ctx->model.io_count; i++) {
+		uint32_t handle = ctx->io_bo[i].handle;
+		uint32_t b;
+
+		if (ctx->model.io[i].dir == 0) {
+			in_pos = in_seen++;
+			for (b = 0; b < nborrows; b++) {
+				if (borrows[b].in_pos == in_pos) {
+					handle = borrows[b].bo_handle;
+					break;
+				}
+			}
+		}
+		io[i].buffer_id = ctx->model.io[i].buffer_id;
+		io[i].bo_handle = handle;
+		io[i].type = ctx->model.io[i].dir == 2
+			? 0 : ctx->model.io[i].dir;
+		io[i].flags = 0;
+		io[i].dma = 0;
+		io[i].size = ctx->model.io[i].size;
+	}
+	args.prog_id = ctx->prog_id;
+	args.proc_id = ctx->proc_id;
+	args.priority = ANE_M2_PRIORITY_DEFAULT;
+	args.timeout_ms = ANE_M2_EXEC_TIMEOUT_MS;
+	args.count = ctx->model.io_count;
+	args.pad = 0;
+	args.io_ptr = (uint64_t)(uintptr_t)io;
+	if (ioctl(nn->fd, DRM_IOCTL_ANE_EXEC, &args) < 0) {
+		ane_m2_err("DRM_IOCTL_ANE_EXEC failed: %s\n", strerror(errno));
+		return -EINVAL;
+	}
+	return 0;
+}
+
 uint64_t ane_m2_src_size(struct ane_nn *nn, uint32_t idx)
 {
 	struct ane_m2_io *io;

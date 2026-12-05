@@ -141,6 +141,9 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 		return 0;
 	case DRM_IOCTL_ANE_PROG_RELEASE:
 		return 0;
+	case ANE_V3_GET_CAPS_IOCTL:
+		errno = ENOTTY;
+		return -1;
 	}
 	return refuse("unknown ioctl");
 }

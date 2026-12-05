@@ -1,0 +1,74 @@
+# napkin — omarchy-ane
+
+Working notes. Mistakes first, then conventions that cost time to learn.
+
+## Mistakes made (2026-12-04, w7Z LOADIDX session)
+
+- `strlen(cmds)` to write a test command file that embeds a binary CALL
+  payload: truncates at the first NUL byte inside the payload (k&0x5a==0
+  at k=0). Tests driving `ane-session` must track command-byte length
+  explicitly.
+- Building the LOADIDX cache key by snprintf'ing the csv strings after
+  `parse_idx_csv` had zeroed their commas: "5,6" keyed as "5". Build
+  canonical keys from the parsed arrays.
+- Sized the key buffer for 8 binds; `ANE_M2_MAX_BINDS` is 64 and a
+  64-entry csv needs ~1.4 KB. `kp += snprintf(...)` overshoots the
+  buffer when the return value exceeds remaining space — bound the
+  array by the real constant, not by what the test used.
+- A refused command sets `s->failed` and the session exits nonzero —
+  a bad-input scenario cannot be asserted inline before a CALL; it
+  needs its own session run.
+- A bad LOADIDX position can't be refused before `__ane_init` (channel
+  sizes come from the device), so "refusal does zero device work" is
+  not assertable; init→refuse→free does transient work by design.
+
+## Conventions that cost time
+
+- `check:` fakes drift with the driver: #638 added unconditional
+  `DRM_IOCTL_ANE_PROG_RELEASE` in `ane_m2_close`; fakes without a case
+  for it `refuse("unknown ioctl")` and count a failure. Fake ioctl
+  tables must ack every ioctl teardown can issue. CI can pass while
+  local fails because teardown ioctls land on stale fds (ENOTTY is
+  uncounted) — green CI does not prove the fake is right.
+- Test/tool ELFs: `make` rebuilds them; root `.gitignore` line ~91
+  lists the artifacts ("never recommit", w7X audit). `ane-session`,
+  `ane-run`, `test_ane_session_state` are ignored; a few old binaries
+  (`test_ane_session_cache`) are still tracked from before the audit —
+  don't "fix" that by committing your own rebuild.
+- Local libane full-build fails on `ane_h18_resident.c` (`<drm/drm.h>`
+  — this host's libdrm is flat under /usr/include/libdrm). Test
+  binaries compile `LIBANE_SRC` directly and build fine; `ane-session`
+  itself needs a host with the drm/ subdir (jw16 builds it).
+- `--in N`/`--out N` in ane-run index mode are bind-table positions
+  (bind positions on ABI-1, m2 io positions on ABI-2), NOT manifest
+  channel ids. `__ane_init` on an ABI-2 node routes through
+  `ane_m2_open`; `__ane_send`/`__ane_read` on m2 are pure memcpy, and
+  `ane_m2_exec` uses `io[].buffer_id` = bind position.
+- jw16's `~/src/omarchy-ane` is a sparse rsync, not a git repo; live
+  work tree is `~/src/omarchy-ane-w7z` (jw16) / `~/src/omarchy-ane`
+  (this host). jw16 SSH alias: `jw16mbp1-linux`.
+- idle-guard lives on `omp-studio-local`, queues at
+  `~/.local/share/idle-guard/<host>-<class>.queue`; submit via
+  `~/.local/bin/append_ticket.py jw16 ane <tsv> <sha8> --requires <json>`
+  (requires: files+cards+target H13/H14/H18; anec required in files
+  for H13). Rejected rows land in `<queue>.rejected`.
+
+## idle-guard (learned the hard way, 2026-12-04)
+
+- `holds-ane-lock` on a queue row means THE GUARD holds
+  `/var/tmp/ane-run.lock` for the whole ticket. A job whose inner
+  script re-flocks the same file self-deadlocks: every `flock -w 60`
+  burns its 60s and the row dies at `max=10m` with no DONE line.
+  Tickets that manage their own locking must not carry the tag.
+- `append_ticket.py` refuses a re-append while the live ticket's
+  ~16-min claim window is open, even after the job died — wait it out.
+- Guard-run rows don't echo their command output into the queue log;
+  receipts live wherever the row's own log path points on the target.
+
+## LINK bring-up (w7Z, 2026-12-04)
+
+- GEM BO handles are namespaced per open file (drm_gem_object_lookup(file,...)). A foreign handle under a second fd silently aliases a consumer BO → deterministic zeros, no error. No PRIME/dma-buf in the ane driver → share ONE fd across all session programs (`ane_device_info` + `__ane_init_on`/`ane_m2_init_ports_on`).
+- Self-flock AGAIN: `session_block.py` uses `ane-session --lock /var/tmp/ane-run.lock` internally — wrapping it in an outer `flock` deadlocks. Never outer-flock a command that self-locks.
+- append_ticket.py: ticket arg and --requires are FILE PATHS, not inline text. Row = `cap\tlabel\tdir\tcommand\n`, cap ≤30 (else longcap=), label needs `lane=` and `class=`, exactly one ` ;; ` (space BOTH sides). Requires JSON: {files:[abs host paths incl .anec], cards:{}, target:H13}.
+- rsync to jw16: deploy with explicit per-dir rsync; `rsync a/ b/ file dst/` flattens into the repo root — caused a stale-binary deploy that reproduced the old zero-read bug.
+- LINK A/B on jw16: bit-exact on mm_gate/mm_up/mm_down; wall ~0.53-0.56ms vs 0.55-0.57 no-link (~1.02-1.08x). Guard ticket `w7z-session-block-abba` queued pos 3.

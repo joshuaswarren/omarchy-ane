@@ -84,6 +84,11 @@ struct ane_bind {
 
 struct ane_nn {
 	int fd; /* file descriptor to accel node (index dev_id) */
+	int fd_shared; /* 1 = fd lent by the caller (__ane_init_on /
+			* ane_m2_init_ports_on): freed by the caller, not
+			* here. Programs on one fd share a GEM handle
+			* namespace, which is what lets ane_exec_map borrow
+			* one program's BO into another's submit. */
 	void *data; /* anec content loaded from path */
 	struct anec anec; /* anec header loaded from path */
 	struct ane_bo chans[TILE_COUNT]; /* mmap-ed tile channels */
@@ -117,6 +122,7 @@ struct ane_nn {
 #endif /* LIBANE_CONFIG_NO_STATIC_ASSERT */
 
 struct ane_nn *__ane_init(const char *path, int dev_id);
+struct ane_nn *__ane_init_on(const char *path, int fd);
 #define ane_init(path) (__ane_init(path, 0))
 
 /*
@@ -147,6 +153,21 @@ void __ane_free(struct ane_nn *nn);
 #define ane_free(nn) (__ane_free(nn))
 
 int ane_exec(struct ane_nn *nn);
+/* A borrow pair for ane_exec_map: redirect the consumer's input
+ * dir-position `in_pos` to another program's BO (a handle taken
+ * through ane_io_handle). Every ABI binds buffer handles per call,
+ * so the consumer reads whatever the borrowed BO last held -- a
+ * producer's output tile (src dir 1) or a shared input tile (dir 0) --
+ * with no host copy on the edge and no change to either loaded
+ * program. */
+struct ane_borrow {
+	uint32_t in_pos;
+	uint32_t bo_handle;
+};
+int ane_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
+		  uint32_t *handle);
+int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
+		 uint32_t nborrows);
 int ane_exec_batch(struct ane_nn *nn, uint32_t batch);
 int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,
 		  uint32_t state_src_idx, uint32_t state_dst_idx);

@@ -181,11 +181,20 @@ void ane_m2_close(struct ane_nn *nn);
 struct ane_nn *ane_m2_init_ports(const char *path,
 				 const struct ane_m2_port_spec *ports,
 				 uint32_t port_count, int dev_id);
+struct ane_nn *ane_m2_init_ports_on(const char *path,
+				    const struct ane_m2_port_spec *ports,
+				    uint32_t port_count, int fd);
 
 int ane_m2_exec(struct ane_nn *nn);
 int ane_m2_exec_batch(struct ane_nn *nn, uint32_t batch);
 int ane_m2_send(struct ane_nn *nn, const void *from, uint32_t idx);
 int ane_m2_read(struct ane_nn *nn, void *to, uint32_t idx);
+/* ABI-2 halves of ane_io_handle/ane_exec_map (struct ane_borrow is in
+ * ane.h). */
+int ane_m2_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
+		     uint32_t *handle);
+int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
+		    uint32_t nborrows);
 uint64_t ane_m2_src_size(struct ane_nn *nn, uint32_t idx);
 uint64_t ane_m2_dst_size(struct ane_nn *nn, uint32_t idx);
 
