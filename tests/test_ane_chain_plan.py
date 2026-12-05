@@ -26,12 +26,15 @@ PACK = ROOT / "tests" / "fixtures" / "h18-relu" / "pack-plain.anep"
 SURFACE = 32768          # relu pack: input 5 and output 4, 32 KiB each
 
 
-def _spec(tmp_path, steps, programs=None, data=None, emit=None):
+def _spec(tmp_path, steps, programs=None, data=None, emit=None,
+          names=None):
     pack = tmp_path / "p.anep"
     pack.write_bytes(PACK.read_bytes())
+    if programs is None:
+        programs = {n: {"file": str(pack)} for n in (names or ("p",))}
     spec = {
         "engines": ["eng0"],
-        "programs": programs or {"p": {"file": str(pack)}},
+        "programs": programs,
         "data": data or {},
         "steps": steps,
     }
@@ -41,11 +44,14 @@ def _spec(tmp_path, steps, programs=None, data=None, emit=None):
 
 
 def _two_step(tmp_path, emit=None):
-    """x -> p -> mid -> p -> out: the canonical reuse chain."""
+    """x -> p0 -> mid -> p1 -> out: the canonical reuse chain, named
+    per step on one cached key so the session's per-name borrows stay
+    unambiguous."""
     return _spec(tmp_path, [
-        {"program": "p", "inputs": {"5": "x"}, "outputs": {"4": "mid"}},
-        {"program": "p", "inputs": {"5": "mid"}, "outputs": {"4": "out"}},
-    ], data={"x": {"hex": "00" * 16}}, emit=emit or {"out": "out.bin"})
+        {"program": "p0", "inputs": {"5": "x"}, "outputs": {"4": "mid"}},
+        {"program": "p1", "inputs": {"5": "mid"}, "outputs": {"4": "out"}},
+    ], names=("p0", "p1"),
+        data={"x": {"hex": "00" * 16}}, emit=emit or {"out": "out.bin"})
 
 
 def test_two_step_arena_and_slots(tmp_path):
@@ -68,11 +74,12 @@ def test_dead_value_slot_is_reused(tmp_path):
     """A produced-once, consumed-once intermediate frees its slot for a
     later chain segment with a disjoint live range."""
     steps = [
-        {"program": "p", "inputs": {"5": "x"}, "outputs": {"4": "a"}},
-        {"program": "p", "inputs": {"5": "a"}, "outputs": {"4": "b"}},
-        {"program": "p", "inputs": {"5": "b"}, "outputs": {"4": "c"}},
+        {"program": "p0", "inputs": {"5": "x"}, "outputs": {"4": "a"}},
+        {"program": "p1", "inputs": {"5": "a"}, "outputs": {"4": "b"}},
+        {"program": "p2", "inputs": {"5": "b"}, "outputs": {"4": "c"}},
     ]
-    spec = _spec(tmp_path, steps, data={"x": {"hex": "00" * 16}},
+    spec = _spec(tmp_path, steps, names=("p0", "p1", "p2"),
+                 data={"x": {"hex": "00" * 16}},
                  emit={"c": "c.bin"})
     plan, _ = build_plan(spec)
     # Live ranges x(*,0), a(0,1), b(1,2), c(2,end): a shares with c
@@ -107,11 +114,12 @@ def test_diamond_disjoint_branches_share(tmp_path):
     pack = tmp_path / "p.anep"
     pack.write_bytes(PACK.read_bytes())
     spec = _spec(tmp_path, [
-        {"program": "p", "inputs": {"5": "x"}, "outputs": {"4": "a"}},
-        {"program": "p", "inputs": {"5": "y"}, "outputs": {"4": "b"}},
-        {"program": "p", "inputs": {"5": "a"}, "outputs": {"4": "out_a"}},
-        {"program": "p", "inputs": {"5": "b"}, "outputs": {"4": "out_b"}},
-    ], data={"x": {"hex": "00" * 16}, "y": {"hex": "11" * 16}},
+        {"program": "p0", "inputs": {"5": "x"}, "outputs": {"4": "a"}},
+        {"program": "p1", "inputs": {"5": "y"}, "outputs": {"4": "b"}},
+        {"program": "p2", "inputs": {"5": "a"}, "outputs": {"4": "out_a"}},
+        {"program": "p3", "inputs": {"5": "b"}, "outputs": {"4": "out_b"}},
+    ], names=("p0", "p1", "p2", "p3"),
+        data={"x": {"hex": "00" * 16}, "y": {"hex": "11" * 16}},
         emit={"out_a": "a.bin", "out_b": "b.bin"})
     plan, _ = build_plan(spec)
     # a[0,2] and b[1,3] overlap; out_a[2,end] vs b[1,3] overlap; out_b
@@ -138,10 +146,10 @@ def test_image_layout(tmp_path):
     (magic, ver, n_progs, n_steps, n_slots, n_binds,
      base, size) = struct.unpack_from("<6I2Q", image, 0)
     assert magic == 0x50434E41 and ver == 1
-    assert (n_progs, n_steps, n_slots, n_binds) == (1, 2, 2, 4)
+    assert (n_progs, n_steps, n_slots, n_binds) == (2, 2, 2, 4)
     assert base == 0 and size == 0x10000
     prog = image[0x40:0x80]
-    assert prog[8:9] == b"p"
+    assert prog[8:10] == b"p0"
     engine, kern_slot, bufs, text, kern, tc = \
         struct.unpack_from("<2I4Q", prog, 0x18)
     assert (engine, kern_slot, bufs, text, tc) == \
@@ -187,7 +195,7 @@ def test_inputs_ready_request_wire(tmp_path):
     rec = inputs_ready_request(plan["steps"][1], plan)
     assert len(rec) == 0xC18
     assert struct.unpack_from("<Q", rec, 0x00)[0] == 0   # kernel-planted
-    assert struct.unpack_from("<Q", rec, 0x08)[0] == 1   # program handle
+    assert struct.unpack_from("<Q", rec, 0x08)[0] == 2   # program handle
     assert struct.unpack_from("<I", rec, 0x10)[0] == 1   # seq = step 1
     assert struct.unpack_from("<I", rec, 0x14)[0] == 1   # one input
     mid_slot = plan["values"]["mid"]["slot"]
@@ -208,7 +216,7 @@ def test_output_enqueue_requests_wire(tmp_path):
     rec = recs[0]
     assert len(rec) == 0x28
     assert struct.unpack_from("<Q", rec, 0x00)[0] == 0
-    assert struct.unpack_from("<Q", rec, 0x08)[0] == 1
+    assert struct.unpack_from("<Q", rec, 0x08)[0] == 2
     out_slot = plan["values"]["out"]["slot"]
     idx = struct.unpack_from("<I", rec, 0x14)[0]
     assert idx == plan["output_sets"][out_slot] < 0xD
@@ -222,12 +230,13 @@ def test_output_set_table_bound(tmp_path):
     output-set table and must be refused."""
     steps = []
     for i in range(14):
-        steps.append({"program": "p",
+        steps.append({"program": "p%d" % i,
                       "inputs": {"5": "x%d" % i},
                       "outputs": {"4": "o%d" % i}})
     # Every output is emitted, so all 14 live ranges overlap the chain
     # end and each needs its own slot.
     spec = _spec(tmp_path, steps,
+                 names=tuple("p%d" % i for i in range(14)),
                  data={"x%d" % i: {"hex": "00" * 16} for i in range(14)},
                  emit={"o%d" % i: "o%d.bin" % i for i in range(14)})
     with pytest.raises(PlanError, match="output-set table"):
@@ -264,6 +273,15 @@ def test_producer_graph_refusals(tmp_path):
     ):
         with pytest.raises(PlanError, match=msg):
             build_plan(_spec(tmp_path, steps))
+    # A valid producer graph that still runs one program at two steps is
+    # refused: the session's borrows apply per program name, so both
+    # steps would see the union of their edges.
+    spec = _spec(tmp_path, [
+        {"program": "p", "inputs": {"5": "x"}, "outputs": {"4": "a"}},
+        {"program": "p", "inputs": {"5": "a"}, "outputs": {"4": "b"}},
+    ], data={"x": {"hex": "00" * 16}})
+    with pytest.raises(PlanError, match="more than one step"):
+        build_plan(spec)
 
 
 def test_io_count_and_step_bounds(tmp_path):
@@ -279,12 +297,19 @@ def test_io_count_and_step_bounds(tmp_path):
 
 
 def test_slot_bank_overflow_refused(tmp_path):
-    """65 simultaneously-live values cannot fit the 64-entry bank. All
-    data inputs are live from chain start, so they pairwise overlap."""
-    steps = [{"program": "p", "inputs": {"5": "x%d" % i}}
-             for i in range(70)]
+    """65 simultaneously-live values cannot fit the 64-entry bank. A
+    broadcast input read by every step stays live to the last call, and
+    all 64 outputs are emitted (live to chain end): 65 ranges pairwise
+    overlap. Steps are per-name programs on one cached key, which the
+    64-entry program table admits."""
+    steps = [{"program": "p%d" % i,
+              "inputs": {"5": "x"},
+              "outputs": {"4": "o%d" % i}}
+             for i in range(64)]
     spec = _spec(tmp_path, steps,
-                 data={"x%d" % i: {"hex": "00" * 16} for i in range(70)})
+                 names=tuple("p%d" % i for i in range(64)),
+                 data={"x": {"hex": "00" * 16}},
+                 emit={"o%d" % i: "o%d.bin" % i for i in range(64)})
     with pytest.raises(PlanError, match="handle bank"):
         build_plan(spec)
 

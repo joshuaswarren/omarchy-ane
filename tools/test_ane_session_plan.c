@@ -450,8 +450,8 @@ int main(void)
 	      "scenario 1: CALL a wires no payload (mid edge carried)");
 	check(call_payload_bytes(out, out_len, "b") == (long)a_out,
 	      "scenario 1: CALL b answers the emitted tile");
-	check(n_bo_inits == probe_inits,
-	      "scenario 1: PLAN inits no BO (borrows only)");
+	check(n_bo_inits == probe_inits + 1,
+	      "scenario 1: PLAN inits one private BO (the dir=out mid edge)");
 	check(n_bo_frees == n_bo_inits,
 	      "scenario 1: every BO freed exactly once at QUIT");
 	free(out);
@@ -461,11 +461,11 @@ int main(void)
 	n_execs = 0;
 
 	/* Scenario 2: a three-step plan where the produced value v is
-	 * emitted AND consumed twice. Emitted keeps v off the link wire
-	 * on the producer side (a still answers it), while the second
-	 * consumer borrows the first consumer's input. The broadcast
-	 * input w (read by all three steps) links its second and third
-	 * consumers onto a's input -- three borrows total. */
+	 * emitted AND consumed twice. Emission changes no borrow: the
+	 * host reads v's bytes through its bank2 handle, so both
+	 * consumers still link onto a's output. The broadcast input w
+	 * (read by all three steps) links its second and third
+	 * consumers onto a's input -- four borrows total. */
 	{
 		struct ancp_program progs[3] = {
 			{ "a", 0, 0, 0x30000000ull, 0x400000ull,
@@ -524,7 +524,7 @@ int main(void)
 		      "scenario 2: plan image written");
 	}
 	clen = 6 * strlen(add) + strlen(planpath) +
-	       512 + 2 * a_in + a_in + 1;
+	       512 + 2 * a_in + 1;
 	cmds = malloc(clen);
 	{
 		char *p = cmds;
@@ -539,9 +539,6 @@ int main(void)
 			*p++ = (char)(k & 0x5a);
 		}
 		p += sprintf(p, "CALL b\n");
-		for (k = 0; k < (int)a_in; k++) {
-			*p++ = (char)(k & 0x5a);
-		}
 		p += sprintf(p, "CALL c\n");
 		p += sprintf(p, "QUIT\n");
 		clen = (size_t)(p - cmds);
@@ -552,15 +549,16 @@ int main(void)
 	{
 		char want[80];
 
-		snprintf(want, sizeof(want), "OK PLAN %s 3", planpath);
+		snprintf(want, sizeof(want), "OK PLAN %s 4", planpath);
 		check(count_sub(out, out_len, want) == 1,
-		      "scenario 2: PLAN recorded three borrows");
+		      "scenario 2: PLAN recorded four borrows");
 	}
 	check(!count_sub(out, out_len, "ERR"), "scenario 2: no ERR replies");
 	check(n_execs == 3,
 	      "scenario 2: three ANE_EXECs across the session");
-	check(call_payload_bytes(out, out_len, "a") == (long)a_out,
-	      "scenario 2: emitted v still answers on a's reply");
+	check(call_payload_bytes(out, out_len, "a") == 0,
+	      "scenario 2: CALL a wires nothing (v carried, host "
+	      "reads it through bank2)");
 	check(call_payload_bytes(out, out_len, "b") == (long)a_out,
 	      "scenario 2: CALL b answers its emitted tile");
 	check(call_payload_bytes(out, out_len, "c") == (long)a_out,
@@ -659,6 +657,195 @@ int main(void)
 	check(rc == 1, "scenario 5: session exit 1 (bad surface)");
 	check(count_sub(out, out_len, "ERR PLAN a bad-surface") == 1,
 	      "scenario 5: unknown surface refused bad-surface");
+	free(out);
+	free(cmds);
+
+	/* Scenario 6: one packed slot carries two live ranges -- a
+	 * produces m1 (read by b at step 1), then c produces m2 into
+	 * the same slot (read by d at step 3). Each consumer must
+	 * borrow the producer of its own range: b links onto a's
+	 * output, d onto c's. The broadcast input w links b, c and d
+	 * onto a's input -- five borrows. The mis-wire to watch:
+	 * b must not borrow c's later output; CALL a answers no tile
+	 * because m1 is carried. */
+	{
+		struct ancp_program progs[4] = {
+			{ "a", 0, 0, 0x30000000ull, 0x400000ull,
+			  0x8000ull, 0x8000ull },
+			{ "b", 0, 0, 0x30000000ull, 0x400000ull,
+			  0x8000ull, 0x8000ull },
+			{ "c", 0, 0, 0x30000000ull, 0x400000ull,
+			  0x8000ull, 0x8000ull },
+			{ "d", 0, 0, 0x30000000ull, 0x400000ull,
+			  0x8000ull, 0x8000ull },
+		};
+		struct ancp_step steps[4] = {
+			{ 0, 0, 0, 3 },
+			{ 1, 0, 3, 3 },
+			{ 2, 0, 6, 3 },
+			{ 3, 0, 9, 3 },
+		};
+		struct ancp_slot slots[6] = {
+			{ 0x00000, 0x8000, 0, 0, 1, "x" },
+			{ 0x08000, 0x8000, 0, 3, 1, "w" },
+			{ 0x10000, 0x8000, 0, 3, 2, "m1" },
+			{ 0x18000, 0x8000, 1, 1, 1, "j1" },
+			{ 0x20000, 0x8000, 2, 2, 1, "r" },
+			{ 0x28000, 0x8000, 3, 3, 1, "out" },
+		};
+		struct ancp_binding binds[12] = {
+			{ 0, 0, 0, 0 },
+			{ 1, 0, 1, 0 },
+			{ 0, 1, 2, 0 },
+			{ 0, 0, 2, 1 },
+			{ 1, 0, 1, 1 },
+			{ 0, 1, 3, 1 },
+			{ 0, 0, 4, 2 },
+			{ 1, 0, 1, 2 },
+			{ 0, 1, 2, 2 },
+			{ 0, 0, 2, 3 },
+			{ 1, 0, 1, 3 },
+			{ 0, 1, 5, 3 },
+		};
+		struct ancp_handle bank1[6] = {
+			{ 1, 0x00000, 0x8000 },
+			{ 2, 0x08000, 0x8000 },
+			{ 3, 0x10000, 0x8000 },
+			{ 4, 0x18000, 0x8000 },
+			{ 5, 0x20000, 0x8000 },
+			{ 6, 0x28000, 0x8000 },
+		};
+		struct ancp_handle bank2[1] = {
+			{ 0x100, 0x28000, 0x8000 },
+		};
+		uint32_t iset[6] = { 0, 1, 2, ANCP_SLOT_FREE, 3,
+				   ANCP_SLOT_FREE };
+		uint32_t oset[6] = { ANCP_SLOT_FREE, ANCP_SLOT_FREE, 0, 1,
+				   ANCP_SLOT_FREE, 2 };
+		struct ancp_plan plan = {
+			0x400000000ull, 0x30000ull,
+			progs, 4, steps, 4, slots, 6, binds, 12,
+			bank1, 6, bank2, 1, iset, oset,
+		};
+
+		check(write_plan(planpath, &plan) == 0,
+		      "scenario 6: plan image written");
+	}
+	clen = 8 * strlen(add) + strlen(planpath) +
+	       512 + 3 * a_in + 1;
+	cmds = malloc(clen);
+	{
+		char *p = cmds;
+		int k;
+
+		p += sprintf(p, "LOADIDX a %s 0,1 0\n", add);
+		p += sprintf(p, "LOADIDX b %s 0,1 0\n", add);
+		p += sprintf(p, "LOADIDX c %s 0,1 0\n", add);
+		p += sprintf(p, "LOADIDX d %s 0,1 0\n", add);
+		p += sprintf(p, "PLAN %s\n", planpath);
+		p += sprintf(p, "CALL a\n");
+		for (k = 0; k < (int)(2 * a_in); k++) {
+			*p++ = (char)(k & 0x5a);
+		}
+		p += sprintf(p, "CALL b\n");
+		p += sprintf(p, "CALL c\n");
+		for (k = 0; k < (int)a_in; k++) {
+			*p++ = (char)(k & 0x5a);
+		}
+		p += sprintf(p, "CALL d\n");
+		p += sprintf(p, "QUIT\n");
+		clen = (size_t)(p - cmds);
+	}
+	rc = run_session(lockpath, cmds, clen, cmdpath, outpath, &out,
+			 &out_len);
+	check(rc == 0, "scenario 6: session exit 0");
+	{
+		char want[80];
+
+		snprintf(want, sizeof(want), "OK PLAN %s 5", planpath);
+		check(count_sub(out, out_len, want) == 1,
+		      "scenario 6: PLAN recorded five borrows");
+	}
+	check(!count_sub(out, out_len, "ERR"), "scenario 6: no ERR replies");
+	check(n_execs == 4,
+	      "scenario 6: four ANE_EXECs across the session");
+	check(call_payload_bytes(out, out_len, "a") == 0,
+	      "scenario 6: CALL a wires nothing -- b borrowed a's "
+	      "output, not c's later value in the same slot");
+	check(call_payload_bytes(out, out_len, "c") == 0,
+	      "scenario 6: CALL c wires nothing (m2 carried by d)");
+	check(call_payload_bytes(out, out_len, "b") == (long)a_out,
+	      "scenario 6: CALL b answers its unborrowed tile");
+	check(call_payload_bytes(out, out_len, "d") == (long)a_out,
+	      "scenario 6: CALL d answers the emitted tile");
+	check(n_bo_frees == n_bo_inits,
+	      "scenario 6: every BO freed exactly once at QUIT");
+	free(out);
+	free(cmds);
+	n_bo_inits = 0;
+	n_bo_frees = 0;
+	n_execs = 0;
+
+	/* Scenario 7: a plan that runs one program at two steps is
+	 * refused re-used -- borrows live on the session_prog and
+	 * apply to every CALL of that name, so the two steps' edges
+	 * could not be told apart. */
+	{
+		struct ancp_program progs[2] = {
+			{ "a", 0, 0, 0x30000000ull, 0x400000ull,
+			  0x8000ull, 0x8000ull },
+			{ "b", 0, 0, 0x30000000ull, 0x400000ull,
+			  0x8000ull, 0x8000ull },
+		};
+		struct ancp_step steps[3] = {
+			{ 0, 0, 0, 3 },
+			{ 1, 0, 3, 3 },
+			{ 0, 0, 6, 3 },
+		};
+		struct ancp_slot slots[4] = {
+			{ 0x00000, 0x8000, 0, 0, 1, "x" },
+			{ 0x08000, 0x8000, 0, 0, 1, "w" },
+			{ 0x10000, 0x8000, 0, 2, 2, "m1" },
+			{ 0x18000, 0x8000, 1, 2, 1, "out" },
+		};
+		struct ancp_binding binds[9] = {
+			{ 0, 0, 0, 0 },
+			{ 1, 0, 1, 0 },
+			{ 0, 1, 2, 0 },
+			{ 0, 0, 2, 1 },
+			{ 1, 0, 1, 1 },
+			{ 0, 1, 3, 1 },
+			{ 0, 0, 2, 2 },
+			{ 1, 0, 1, 2 },
+			{ 0, 1, 3, 2 },
+		};
+		struct ancp_handle bank1[4] = {
+			{ 1, 0x00000, 0x8000 },
+			{ 2, 0x08000, 0x8000 },
+			{ 3, 0x10000, 0x8000 },
+			{ 4, 0x18000, 0x8000 },
+		};
+		uint32_t iset[4] = { 0, 1, 2, ANCP_SLOT_FREE };
+		uint32_t oset[4] = { ANCP_SLOT_FREE, ANCP_SLOT_FREE, 0, 1 };
+		struct ancp_plan plan = {
+			0x400000000ull, 0x20000ull,
+			progs, 2, steps, 3, slots, 4, binds, 9,
+			bank1, 4, NULL, 0, iset, oset,
+		};
+
+		check(write_plan(planpath, &plan) == 0,
+		      "scenario 7: plan image written");
+	}
+	clen = 4 * strlen(add) + strlen(planpath) + 128;
+	cmds = malloc(clen);
+	snprintf(cmds, clen,
+		 "LOADIDX a %s 0,1 0\nLOADIDX b %s 0,1 0\nPLAN %s\nQUIT\n",
+		 add, add, planpath);
+	rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+			 &out, &out_len);
+	check(rc == 1, "scenario 7: session exit 1 (re-used program)");
+	check(count_sub(out, out_len, "ERR PLAN a re-used") == 1,
+	      "scenario 7: repeated program refused re-used");
 	free(out);
 	free(cmds);
 

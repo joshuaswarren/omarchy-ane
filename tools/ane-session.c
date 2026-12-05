@@ -1165,25 +1165,29 @@ static int pos_of_buffer(const struct port_read *pr, uint32_t dir,
 
 /* PLAN <file>: wire a whole chain's edges from an ANCP plan image
  * (tools/ane_chain_plan.py -o, or ane_chain_plan.h ancp_emit_image).
- * For every slot the plan binds, the bindings give its producer step
- * and its consumer steps:
- *   - a produced, non-emitted slot links each consumer's input to the
- *     producer's output (dir "out"): the producer's reply drops that
- *     output and every consumer's CALL leaves the input off the wire.
- *   - a host-supplied slot, or a produced-but-emitted one (its bytes
- *     must still reach the host), links its second and later
- *     consumers to the first consumer's input (dir "in"): the first
- *     consumer's CALL wires it once and the rest borrow that BO.
+ * A packed slot carries several live ranges; the bindings give every
+ * range its producer step and its consumer steps:
+ *   - a consumer wires its input to the producer of its own range --
+ *     the most recent dir-1 binding on the slot strictly before its
+ *     step (dir "out"): the producer's reply drops that output and
+ *     the consumer's CALL leaves the input off the wire, whether or
+ *     not the slot is emitted (the host reads emitted bytes through
+ *     the bank2 handle).
+ *   - consumers bound before the slot's first producer share one
+ *     host-fed input: each wires to the earliest reader's input
+ *     (dir "in"), whose CALL carries the bytes once.
  * Program names in the image must already be LOADed under the same
  * names; the plan's surfaces resolve against each program's port
- * buffer_ids. CALL order is still the caller's -- run the steps in
- * plan order so each borrowed port holds fresh bytes. Replies the
- * count of recorded borrows. */
+ * buffer_ids. Borrows live on the session_prog and apply to every
+ * CALL of that name, so a plan that runs one program at two steps --
+ * or two plan names resolving to one LOADed name -- is refused
+ * re-used. CALL order is still the caller's -- run the steps in plan
+ * order so each borrowed port holds fresh bytes. Replies the count
+ * of recorded borrows. */
 static int cmd_plan(struct session *s, const char *path)
 {
 	struct ancp_plan im;
 	struct session_prog **progs = NULL;
-	const struct ancp_binding **cons = NULL;
 	uint32_t *bpos = NULL;
 	uint8_t *img = NULL;
 	uint64_t nlinks = 0;
@@ -1219,20 +1223,40 @@ static int cmd_plan(struct session *s, const char *path)
 		goto out;
 	}
 	progs = calloc(im.n_programs ? im.n_programs : 1, sizeof(*progs));
-	cons = calloc(im.n_bindings ? im.n_bindings : 1, sizeof(*cons));
 	bpos = calloc(im.n_bindings ? im.n_bindings : 1, sizeof(*bpos));
-	if (!progs || !cons || !bpos) {
+	if (!progs || !bpos) {
 		why = "no-mem";
 		goto out;
 	}
 	/* Resolve every name and surface up front: a refusal leaves no
-	 * half-wired plan behind. */
+	 * half-wired plan behind. Borrows live on the session_prog and
+	 * fire at every CALL of that name, so a plan must not run one
+	 * program at two steps -- two plan names resolving to one
+	 * session_prog have the same problem. */
 	for (i = 0; i < im.n_programs; i++) {
 		progs[i] = session_prog_find(s, im.programs[i].name);
 		if (!progs[i]) {
 			who = im.programs[i].name;
 			why = "not-loaded";
 			goto out;
+		}
+		for (si = 0; si < i; si++) {
+			if (progs[si] == progs[i]) {
+				who = im.programs[i].name;
+				why = "re-used";
+				goto out;
+			}
+		}
+	}
+	for (i = 0; i < im.n_steps; i++) {
+		for (si = 0; si < i; si++) {
+			if (im.steps[si].program_idx ==
+			    im.steps[i].program_idx) {
+				who = im.programs
+					[im.steps[i].program_idx].name;
+				why = "re-used";
+				goto out;
+			}
 		}
 	}
 	for (i = 0; i < im.n_bindings; i++) {
@@ -1250,78 +1274,67 @@ static int cmd_plan(struct session *s, const char *path)
 		bpos[i] = (uint32_t)pos;
 	}
 	for (si = 0; si < im.n_slots; si++) {
-		const struct ancp_binding *prod = NULL;
-		uint32_t ncons = 0;
-		int emitted = 0;
+		const struct ancp_binding *head = NULL;
 
+		/* A packed slot carries several live ranges. Each
+		 * consumer (dir 0) wires to the producer (dir 1) of its
+		 * own range -- the most recent write strictly before
+		 * its step. Consumers ahead of the first write share a
+		 * host-fed input and alias the range's earliest
+		 * reader. Emission (bank2) changes nothing here: the
+		 * host reads an emitted slot through its handle
+		 * whatever borrows the range carries. */
 		for (i = 0; i < im.n_bindings; i++) {
 			const struct ancp_binding *b = &im.bindings[i];
 
-			if (b->slot != si) {
+			if (b->slot == si && b->dir == 0 &&
+			    (!head || b->step < head->step)) {
+				head = b;
+			}
+		}
+		for (i = 0; i < im.n_bindings; i++) {
+			const struct ancp_binding *b = &im.bindings[i];
+			const struct ancp_binding *prod = NULL;
+			const struct ancp_binding *src;
+			uint32_t j;
+			int sdir;
+
+			if (b->slot != si || b->dir != 0) {
 				continue;
 			}
-			if (b->dir == 1) {
-				prod = b;
+			for (j = 0; j < im.n_bindings; j++) {
+				const struct ancp_binding *p =
+					&im.bindings[j];
+
+				if (p->slot != si || p->dir != 1 ||
+				    p->step >= b->step) {
+					continue;
+				}
+				if (!prod || p->step > prod->step) {
+					prod = p;
+				}
+			}
+			if (prod) {
+				src = prod;
+				sdir = 1;
+			} else if (b == head) {
+				continue;
 			} else {
-				cons[ncons++] = b;
+				src = head;
+				sdir = 0;
 			}
-		}
-		for (i = 0; i < im.n_bank2; i++) {
-			if (im.bank2[i].off == im.slots[si].off) {
-				emitted = 1;
-				break;
+			why = link_edge(
+				progs[im.steps[b->step].program_idx],
+				bpos[i],
+				progs[im.steps[src->step].program_idx],
+				sdir,
+				bpos[(uint32_t)(src - im.bindings)]);
+			if (why) {
+				who = im.programs
+					[im.steps[b->step].program_idx].name;
+				goto out;
 			}
-		}
-		if (prod && !emitted) {
-			struct session_prog *src =
-				progs[im.steps[prod->step].program_idx];
-
-			for (i = 0; i < ncons; i++) {
-				const struct ancp_binding *b = cons[i];
-				struct session_prog *c =
-					progs[im.steps[b->step]
-						      .program_idx];
-				uint32_t ci = (uint32_t)(b -
-							 im.bindings);
-
-				why = link_edge(c, bpos[ci], src, 1,
-						bpos[(uint32_t)(prod -
-								im.bindings)]);
-				if (why) {
-					who = im.programs
-						[im.steps[b->step]
-							 .program_idx]
-							.name;
-					goto out;
-				}
-				nlinks++;
-			}
-		} else if (ncons >= 2) {
-			struct session_prog *src =
-				progs[im.steps[cons[0]->step]
-					      .program_idx];
-			uint32_t sp = bpos[(uint32_t)(cons[0] -
-						      im.bindings)];
-
-			for (i = 1; i < ncons; i++) {
-				const struct ancp_binding *b = cons[i];
-				struct session_prog *c =
-					progs[im.steps[b->step]
-						      .program_idx];
-				uint32_t ci = (uint32_t)(b -
-							 im.bindings);
-
-				why = link_edge(c, bpos[ci], src, 0,
-						sp);
-				if (why) {
-					who = im.programs
-						[im.steps[b->step]
-							 .program_idx]
-							.name;
-					goto out;
-				}
-				nlinks++;
-			}
+			nlinks++;
 		}
 	}
 	replyf("OK PLAN %s %llu\n", path, (unsigned long long)nlinks);
@@ -1333,7 +1346,6 @@ out:
 	}
 	free(img);
 	free(progs);
-	free(cons);
 	free(bpos);
 	ancp_plan_free(&im);
 	return ret;
