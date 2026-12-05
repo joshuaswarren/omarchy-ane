@@ -43,6 +43,42 @@
       "kind": "hw-adt",
       "ref": "macOS 13.5 ANE DART page-size evidence as recorded in the lab receipt adt-13.5.txt; used only for the explicitly marked T8110-family inference.",
       "sha256": "e4628cbf45c5735c8cd2d67b937421d4098870a36a1920cf7ac21855441412d8"
+    },
+    {
+      "id": "S8",
+      "kind": "aurora-src",
+      "ref": "aurora-silicon/linux pull #4342 merge commit 4fcda801 (accel/ane: support M3 Pro T6030 H15 27.2 ANE on shared H16 backend), drivers/accel/ane/ane_fw_platform.c; SHA-256 of this source file.",
+      "sha256": "1baba6493dcc867a985a8ace4ffec781946e667286c204f1671b119c311b9f88"
+    },
+    {
+      "id": "S9",
+      "kind": "aurora-src",
+      "ref": "aurora-silicon/linux pull #4342 merge commit 4fcda801, drivers/accel/ane/ane_h16_boot_data.h; SHA-256 of this source file.",
+      "sha256": "a57de6b367a0d9f3090dabfdd603596a0cf0cfdbb78c2d2819a710fb920fed68"
+    },
+    {
+      "id": "S10",
+      "kind": "aurora-dts",
+      "ref": "aurora-silicon/linux pull #4342 merge commit 4fcda801, arch/arm64/boot/dts/apple/t6030-peripherals.dtsi; SHA-256 of this source file.",
+      "sha256": "d363508527d5e10186c951b8c7f1100f71bebb9e5aa0e52709e4974377323e42"
+    },
+    {
+      "id": "S11",
+      "kind": "aurora-src",
+      "ref": "aurora-silicon/linux pull #4342 merge commit 4fcda801, drivers/accel/ane/ane_fw_platform.h; SHA-256 of this source file.",
+      "sha256": "a2902c5cddd425aa1127f0332878d9b23ca045e07a0e4cfd484b3716e4cba9f3"
+    },
+    {
+      "id": "S12",
+      "kind": "aurora-src",
+      "ref": "aurora-silicon/linux pull #4342 merge commit 4fcda801, Documentation/devicetree/bindings/npu/apple,ane.yaml; SHA-256 of this source file.",
+      "sha256": "60d12362994d58eefa3e6238174b2ae2d98bfd353fcfe050f8af5b47b5b6a046"
+    },
+    {
+      "id": "S13",
+      "kind": "aurora-dts",
+      "ref": "aurora-silicon/linux pull #4342 merge commit 4fcda801, arch/arm64/boot/dts/apple/t6030-j516s.dts; SHA-256 of this source file.",
+      "sha256": "3da918cda3b417384842e35fdbf8de6973f1fa6e7ed994b1c24e3787d2d90350"
     }
   ],
   "marketing": {
@@ -325,5 +361,346 @@
       "hwx_bytes": 49152
     },
     "src": "S6"
+  },
+  "intree": {
+    "upstream": {
+      "v": "aurora-silicon/linux#4342, merged at commit 4fcda801",
+      "src": "S8"
+    },
+    "backend": {
+      "v": "shared H16 AP-direct backend (ane_h16_backend)",
+      "src": "S8"
+    },
+    "platform_symbol": {
+      "v": "ane_t6030_platform",
+      "src": "S8"
+    },
+    "dt": {
+      "node": {
+        "v": "soc/ane@308000000",
+        "src": "S10"
+      },
+      "compatible": {
+        "v": "apple,t6030-ane",
+        "src": "S10"
+      },
+      "status": {
+        "v": "disabled",
+        "src": "S10"
+      },
+      "reg_names": {
+        "v": [
+          "engine",
+          "pmgr",
+          "aux-0",
+          "aux-1",
+          "aux-2",
+          "aux-4"
+        ],
+        "src": "S10"
+      },
+      "interrupts": {
+        "v": [
+          "AIC_IRQ 576, level high"
+        ],
+        "src": "S10"
+      },
+      "iommus": {
+        "v": [
+          "ane_dart0",
+          "ane_dart1",
+          "ane_dart2"
+        ],
+        "src": "S10"
+      },
+      "power_domains": {
+        "v": [
+          "ps_ane_sys",
+          "ps_ane_cpu",
+          "ps_ane_mpm",
+          "ps_ane_td",
+          "ps_ane_base"
+        ],
+        "src": "S10"
+      },
+      "dapf_ranges": {
+        "v": [
+          "0x350700498-0x35070049b",
+          "0x35070c000-0x35070c01b",
+          "0x350726c6c-0x350726c6f",
+          "0x2c9468000-0x2c9468003",
+          "0x292468000-0x292468003"
+        ],
+        "src": "S10"
+      },
+      "firmware_iovas": {
+        "v": [
+          "0x10000000000",
+          "0x100000c8000"
+        ],
+        "src": "S10"
+      },
+      "firmware_preloaded_prop": {
+        "v": true,
+        "src": "S10"
+      },
+      "ane_type_prop": {
+        "v": 192,
+        "src": "S10"
+      }
+    },
+    "platform": {
+      "soc": {
+        "v": 24624,
+        "src": "S8"
+      },
+      "chip_family": {
+        "v": 15,
+        "src": "S8"
+      },
+      "ane_type": {
+        "v": 192,
+        "src": "S8"
+      },
+      "hwx_subtype": {
+        "v": 6,
+        "src": "S8"
+      },
+      "task_generation": {
+        "v": 15,
+        "src": "S8"
+      },
+      "owner": {
+        "v": "ANE_FW_OWNER_AP",
+        "src": "S8"
+      },
+      "interrupt_count": {
+        "v": 1,
+        "src": "S8"
+      },
+      "irq_role": {
+        "v": "ANE_FW_IRQ_UNKNOWN",
+        "src": "S8"
+      },
+      "reg_sizes": {
+        "v": [
+          "0x2000000",
+          "0x18000",
+          "0x4000",
+          "0x24000",
+          "0xf74000",
+          "0x4000"
+        ],
+        "src": "S8"
+      },
+      "wrapper": {
+        "v": "0x1400000",
+        "src": "S8"
+      },
+      "mailbox": {
+        "v": "0x1408000",
+        "src": "S8"
+      },
+      "scratch": {
+        "v": "0x1840050",
+        "src": "S8"
+      },
+      "doorbell": {
+        "v": "0x1844000",
+        "src": "S8"
+      },
+      "irq_status": {
+        "v": "0x184c000",
+        "src": "S8"
+      },
+      "irq_ack": {
+        "v": "0x1850000",
+        "src": "S8"
+      },
+      "power_words": {
+        "v": [
+          "0x498",
+          "0xc008",
+          "0xc000",
+          "0xc010",
+          "0xc018"
+        ],
+        "src": "S8"
+      },
+      "pwgate": {
+        "v": {
+          "window": "aux-0",
+          "offset": "0x2b6c",
+          "domain": 1
+        },
+        "src": "S8"
+      },
+      "dapf": {
+        "v": {
+          "dart": 0,
+          "offset": "0x4000",
+          "size": "0x4000",
+          "count": 5,
+          "params": "0x8"
+        },
+        "src": "S8"
+      },
+      "preload_dva": {
+        "v": [
+          "0x10000000000",
+          "0x100000c8000"
+        ],
+        "src": "S8"
+      },
+      "preload_size": {
+        "v": [
+          "0xc8000",
+          "0x2a4000"
+        ],
+        "src": "S8"
+      },
+      "h16_mmio_table": {
+        "v": "ane_h15_mmio_t8122 (shared with T8122)",
+        "src": "S8"
+      },
+      "build_name": {
+        "v": "27.2 26B123",
+        "src": "S8"
+      },
+      "stream_mask": {
+        "v": "BIT(0)",
+        "src": "S8"
+      },
+      "sleep_cold": {
+        "v": true,
+        "src": "S8"
+      },
+      "boot_qualified": {
+        "v": true,
+        "src": "S8"
+      },
+      "firmware_preloaded": {
+        "v": true,
+        "src": "S8"
+      },
+      "safe_reset": {
+        "v": false,
+        "src": "S8"
+      },
+      "require_cold_boot": {
+        "v": true,
+        "src": "S8"
+      }
+    },
+    "preload_profile": {
+      "identity": {
+        "v": "H15 T6030 27.2 26B123 J516s",
+        "src": "S9"
+      },
+      "rule": {
+        "v": "ane_h15_preload_26b123_j516s",
+        "src": "S9"
+      },
+      "build": {
+        "v": "ane_h15_build_t8122_26b123 (shared with T8122)",
+        "src": "S9"
+      },
+      "text_size": {
+        "v": "0xc8000",
+        "src": "S9"
+      },
+      "data_size": {
+        "v": "0x2a4000",
+        "src": "S9"
+      },
+      "patchbay": {
+        "v": [
+          {
+            "cell": "GKTS",
+            "offset": "0x65f0",
+            "width": 8,
+            "mutable": true
+          },
+          {
+            "cell": "ECAP",
+            "offset": "0x66e3",
+            "width": 8,
+            "mutable": true
+          },
+          {
+            "cell": "ARcM",
+            "offset": "0x67b8",
+            "width": 4,
+            "mutable": true
+          },
+          {
+            "cell": "ABOI",
+            "offset": "0x6815",
+            "width": 8,
+            "mutable": false
+          },
+          {
+            "cell": "ZSOI",
+            "offset": "0x6825",
+            "width": 4,
+            "mutable": false
+          }
+        ],
+        "src": "S9"
+      },
+      "zero_range": {
+        "v": {
+          "start": "0x2a4000",
+          "end": "0x2a4000"
+        },
+        "src": "S9"
+      },
+      "digest": {
+        "v": "d50a4ec846ebde7ccd95bb51296da41f4d84aadccee1f81b01c440952d0128a4",
+        "src": "S9"
+      },
+      "patchbay_note": {
+        "v": "same patchbay cell shape as T8122, shifted 0x260 bytes earlier in DATA",
+        "src": "S9"
+      }
+    },
+    "gates": {
+      "cold_boot": {
+        "v": "ane_fw_preload_check(): soc->require_cold_boot && !ane_fw_raw_boot() -> -ENODEV (ane_fw_platform.c:826)",
+        "src": "S8"
+      },
+      "preload_handoff": {
+        "v": "ane_fw_preload_handoff() requires apple,firmware-preloaded, two memory-regions named firmware-text and firmware-data, two apple,firmware-iovas and a raw (cold) boot (ane_fw_platform.c:737-757)",
+        "src": "S8"
+      },
+      "ane_type_mismatch": {
+        "v": "node ane-type must equal soc->ane_type (0xc0) or probe fails -EINVAL",
+        "src": "S8"
+      },
+      "exclave": {
+        "v": "apple,exclave-assigned -> -EOPNOTSUPP; ANE_FW_OWNER_EXCLAVE soc -> -ENODEV",
+        "src": "S8"
+      }
+    },
+    "siblings": {
+      "t6031": {
+        "v": "unqualified upstream: ane_t6031_platform carries only soc 0xe0 until its preload pin, DAPF set and power sequencing are verified on hardware",
+        "src": "S8"
+      }
+    },
+    "binding": {
+      "t6030_memory_region": {
+        "v": "optional: the binding lifts the memory-region/memory-region-names ban for apple,t6030-ane so a boot-time preload reservation can be attached",
+        "src": "S12"
+      },
+      "t6031_excluded": {
+        "v": "apple,ane-type 0xe0 forbids memory-region, firmware-iovas and dapf-ranges; T6031 is not served by the in-tree driver",
+        "src": "S12"
+      }
+    },
+    "board_enable": {
+      "v": "t6030-j516s.dts sets status okay on ane, ane_dart0, ane_dart1 and ane_dart2",
+      "src": "S13"
+    }
   }
 }
