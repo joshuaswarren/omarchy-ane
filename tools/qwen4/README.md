@@ -142,20 +142,27 @@ program evals with a host-side silu*mul bridge:
 `build_wide_packs.py` emits the packs; `session_wide_block.py` drives
 them through ane-session CALLs and checks a real-weight fp64 oracle.
 
-Verified on jw16 (medians, fp64 maxdiff <= 0.009):
+Verified on jw16 (medians, fp64 oracle):
 
-| S | evals/block | wall ms/block | us/token | tok/s |
-|---|-------------|---------------|----------|-------|
-| 64 | 2 | 1.70 | 26.5 | 37,700 |
-| 128 | 2 | 1.68-1.98 | 13-15 | ~70,000 |
+| S | evals/block | wall ms/block | us/token | tok/s | path |
+|---|-------------|---------------|----------|-------|------|
+| 64 | 2 | 1.70 | 26.5 | 37,700 | envelope, session CALLs |
+| 128 | 2 | 1.68-1.98 | 13-15 | ~70,000 | envelope, session CALLs |
+| 256 | 2 | 1.31 | 5.1 | ~195,000 | subset, direct binding |
+| 512 | 2 | 2.87 | 5.6 | ~178,000 | subset, direct binding |
+
+The subset path pairs mil-hwx-compiler's envelope-subset synthesis
+(#79/#80) -- guN<S> `{S,2048,1024}` at 4 MB and downK<S>
+`{S,512,2048}` at 2 MB constants, replacing the 16 MB padded floor --
+with `ane_direct.py`, a ctypes binding straight into libane that
+drops the ~0.8-1.9 ms/block stdio-pipe CALL overhead. `block_direct.py`
+drives it; both rows are PARITY-OK (maxdiff <= 0.017).
 
 Same-block baselines on jw16 (fp32): GPU-MLX batched 7-15 us/token
 (varies with clocks), CPU numpy 35-44 us/token, the strided
 {512}-tile PLAN prefill ~1400 us/token. The envelope block is
-~100x the strided path per token and decisively beats CPU; it is
-in GPU-batched territory but does not yet beat a warmed GPU -- the
-residual gap is the ~0.5 ms host bridge plus 4-8x padded-weight DMA
-(real K/N coverage or a repack program would close it).
+~100x the strided path per token, decisively beats CPU, and with the
+subset+binding path beats a warmed GPU-MLX outright.
 
 Two surface families exist and cannot meet on-device: decoded
 matmul/matvec templates use dense `[1,1,S,N]` planes; every decoded
@@ -166,12 +173,12 @@ S=128 -- the residual gap to the device-time floor).
 
 Honest limits:
 
-- ~0.6 ms per envelope eval is the 8 MB padded-weight DMA stream, not
-  compute; rows<=128 amortize it best. gate/up stream 4x padding.
-- Envelope rows {144..512} are a different 9-task-descriptor family
-  whose constants the current interleave packer mis-lays (outputs
-  wrong) -- S is capped at 128, compiler-side fix tracked on
-  mil-hwx-compiler.
+- ~0.6 ms per envelope eval is the padded-weight DMA stream, not
+  compute; the subset synthesis cuts gate/up from 4x to 2x and down
+  from 4x to 1x padding (6 MB total per block at any S>=144).
+- Envelope rows {144..512} were a different multi-descriptor family
+  whose interleave constants mis-packed until mil-hwx-compiler#78;
+  the K-subset's per-tile sub-plane order is #80.
 - `--matvec` uses dense `{64,1024,512}`/`{64,512,1024}` tiles (6
   evals per 64-row group, ~0.12 ms each): ~21 us/token flat at any S
   multiple of 64, the path that scales past S=128.
@@ -180,6 +187,11 @@ Honest limits:
 
     python3 session_wide_block.py tools/ane-session PACKS 128 \
         --weights .
+
+    # subset packs (mil-hwx-compiler >= #80) through the direct binding:
+    make -C libane libane.so
+    python3 tools/qwen4/block_direct.py 256 30 \
+        --weights . --pack-base /tmp
 
 ## The single-engine baseline for the M6 dual-ANE A/B
 
