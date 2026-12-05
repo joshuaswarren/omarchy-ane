@@ -33,7 +33,7 @@ downK -> [S,2048] -- at ~5-6 us/token instead of ~1.4 ms/token.
 
 Usage:
     session_prefill.py SESSION_BIN BASE_DIR X_NPY [--rows S]
-        [--rounds N] [--plan-dir DIR] [--max-progs N]
+        [--rounds N] [--layers L] [--plan-dir DIR] [--max-progs N]
         [--oracle WEIGHTS_DIR] [--stamps FILE] [--save-out PATH]
         [--pack-base DIR] [--no-envelope] [--cpu] [--gpu]
 
@@ -100,12 +100,14 @@ def envelope_packs(rows, pack_base, base):
     return None
 
 
-def envelope_run(gu_path, dn_path, xs, rows, rounds):
+def envelope_run(gu_path, dn_path, xs, rows, rounds, layers):
     """The S-row block as two evals through the direct libane binding
     (tools/qwen4/ane_direct.py): guN x[S,2048] -> [S,1024] holding
     gate in [:, :512] and up in [:, 512:], a host fp32 silu*mul into
-    [S,512], then downK -> products [S,2048]. Returns the same
-    (products, stamps) pair the per-row chain loop produces."""
+    [S,512], then downK -> products [S,2048]. With --layers > 1 the
+    block output feeds back as the next layer's input (shared-expert
+    prefill chain). Returns the same (products, stamps) pair the
+    per-row chain loop produces."""
     import fcntl
     from ane_direct import Prog
     lock = open("/var/tmp/ane-run.lock", "w")
@@ -121,23 +123,27 @@ def envelope_run(gu_path, dn_path, xs, rows, rounds):
         gu.exec([xin], [gu_out])          # warm both programs once
         dn.exec([xp], [products])
         for rd in range(rounds):
-            t0 = time.time()
-            t = time.time()
-            gu.exec([xin], [gu_out])
-            dev = time.time() - t
-            g = gu_out[:, :512].astype(np.float32)
-            u = gu_out[:, 512:1024].astype(np.float32)
-            np.copyto(xp, (g / (1.0 + np.exp(-g)) * u).astype("<f2"))
-            t = time.time()
-            dn.exec([xp], [products])
-            dev += time.time() - t
-            stamps.append((round((time.time() - t0) * 1000, 2),
-                           round(dev * 1000, 3)))
-            print(f"pass {rd}: wall {stamps[-1][0]} ms "
-                  f"device {stamps[-1][1]} ms "
-                  f"({stamps[-1][0] / rows:.3f} ms/token, "
-                  f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
-                  flush=True)
+            for ly in range(layers):
+                t0 = time.time()
+                t = time.time()
+                gu.exec([xin], [gu_out])
+                dev = time.time() - t
+                g = gu_out[:, :512].astype(np.float32)
+                u = gu_out[:, 512:1024].astype(np.float32)
+                np.copyto(xp,
+                          (g / (1.0 + np.exp(-g)) * u).astype("<f2"))
+                t = time.time()
+                dn.exec([xp], [products])
+                dev += time.time() - t
+                stamps.append((round((time.time() - t0) * 1000, 2),
+                               round(dev * 1000, 3)))
+                print(f"pass {rd} layer {ly}: wall {stamps[-1][0]} ms "
+                      f"device {stamps[-1][1]} ms "
+                      f"({stamps[-1][0] / rows:.3f} ms/token, "
+                      f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
+                      flush=True)
+                if rd != rounds - 1 or ly != layers - 1:
+                    np.copyto(xin, products)
     finally:
         gu.free()
         dn.free()
@@ -181,14 +187,17 @@ def row_spec(r):
     return spec, [s["program"] for s in steps]
 
 
-def oracle(wdir, xs):
-    """fp64 per-row reference: [S,2048] <- Wd @ (silu(Wg@x) * (Wu@x))."""
+def oracle(wdir, xs, layers=1):
+    """fp64 per-row reference, composed --layers times:
+    [S,2048] <- Wd @ (silu(Wg@x) * (Wu@x))."""
     wg = np.load(os.path.join(wdir, "gate.npy")).astype(np.float64)
     wu = np.load(os.path.join(wdir, "up.npy")).astype(np.float64)
     wd = np.load(os.path.join(wdir, "down.npy")).astype(np.float64)
     y = xs.astype(np.float64)
-    g, u = y @ wg.T, y @ wu.T
-    return (g / (1 + np.exp(-g)) * u) @ wd.T
+    for _ in range(layers):
+        g, u = y @ wg.T, y @ wu.T
+        y = (g / (1 + np.exp(-g)) * u) @ wd.T
+    return y
 
 
 def decode_row(out):
@@ -200,7 +209,7 @@ def decode_row(out):
 
 def main():
     session_bin, base, x_path = sys.argv[1:4]
-    rows, rounds = 8, 10
+    rows, rounds, layers = 8, 10, 1
     save_out = oracle_dir = stamps_file = plan_dir = pack_base = None
     max_progs = do_cpu = do_gpu = None
     use_envelope = True
@@ -211,6 +220,8 @@ def main():
             rows, i = int(sys.argv[i + 1]), i + 2
         elif a == "--rounds":
             rounds, i = int(sys.argv[i + 1]), i + 2
+        elif a == "--layers":
+            layers, i = int(sys.argv[i + 1]), i + 2
         elif a == "--save-out":
             save_out, i = sys.argv[i + 1], i + 2
         elif a == "--oracle":
@@ -252,7 +263,8 @@ def main():
     if env:
         print(f"envelope fast path: {env[0].split('/')[-3]} + "
               f"{env[1].split('/')[-3]}", flush=True)
-        products, stamps = envelope_run(env[0], env[1], xs, rows, rounds)
+        products, stamps = envelope_run(env[0], env[1], xs, rows,
+                                        rounds, layers)
     else:
         if use_envelope:
             why = (f"rows {rows} outside envelope family"
@@ -337,23 +349,33 @@ def main():
 
             stamps = []
             products = np.empty((rows, 2048), dtype=np.float16)
+            x_cur = xs
             for rd in range(rounds):
-                t0 = time.time()
-                dev = 0.0
-                for ci, (r0, r1) in enumerate(spans):
-                    sess = sesses[ci]
-                    for r in range(r0, r1):
-                        eu, out = sess.chain(chain_names[r], row_wire[r],
-                                             4 * TILE_BYTES)
-                        dev += eu / 1000.0
-                        products[r] = decode_row(out)
-                stamps.append((round((time.time() - t0) * 1000, 2),
-                               round(dev, 3)))
-                print(f"pass {rd}: wall {stamps[-1][0]} ms "
-                      f"device {stamps[-1][1]} ms "
-                      f"({stamps[-1][0] / rows:.2f} ms/token, "
-                      f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
-                      flush=True)
+                for ly in range(layers):
+                    if ly or rd:
+                        # --layers feedback: next layer reads products.
+                        x_cur = products
+                        row_wire = [b"".join(
+                            pack(x_cur[r][512 * k:512 * k + 512])
+                            for _g in (0, 1) for k in range(4))
+                            for r in range(rows)]
+                    t0 = time.time()
+                    dev = 0.0
+                    for ci, (r0, r1) in enumerate(spans):
+                        sess = sesses[ci]
+                        for r in range(r0, r1):
+                            eu, out = sess.chain(chain_names[r],
+                                                 row_wire[r],
+                                                 4 * TILE_BYTES)
+                            dev += eu / 1000.0
+                            products[r] = decode_row(out)
+                    stamps.append((round((time.time() - t0) * 1000, 2),
+                                   round(dev, 3)))
+                    print(f"pass {rd} layer {ly}: wall {stamps[-1][0]} ms "
+                          f"device {stamps[-1][1]} ms "
+                          f"({stamps[-1][0] / rows:.2f} ms/token, "
+                          f"{rows * 1000.0 / stamps[-1][0]:.0f} tok/s)",
+                          flush=True)
         finally:
             for sess in sesses:
                 sess.quit()
@@ -447,7 +469,7 @@ def main():
             print("oracle: NON-FINITE output")
             print("ORACLE-FAIL")
             sys.exit(1)
-        ref = oracle(oracle_dir, xs)
+        ref = oracle(oracle_dir, xs, layers)
         d = np.abs(got - ref).max(axis=1)
         print("oracle: per-row maxdiff "
               + " ".join(f"{v:.5f}" for v in d))
