@@ -538,11 +538,38 @@ def test_h18g_dense_manifest_io_is_tile_strided(tmp_path):
     assert [(b[0], b[1], b[2]) for b in ios] == [(5, 0, 0x80000),
                                                (4, 1, 0x80000)]
 
+    # Expansion shifts the loader's ladder off the compiled HWX addresses:
+    # the plan reports the mapped positions and flags compiled section
+    # IOVAs that now sit inside a buffer's range (ane_h18_io_at maps each
+    # buffer after the previous one's aligned ANEP size).
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path),
+         "--h18g", "--print-plan"],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "addr=0x30080000 (compiled at 0x30004000)" in result.stdout
+    assert "inside the buffer range" in result.stdout
+
+    # A dense declaration without a dtype has no element width to size
+    # the surface with: fail loud instead of guessing fp16.
+    for entry in manifest["inputs"] + manifest["outputs"]:
+        entry.pop("dtype", None)
+    man_path.write_text(json.dumps(manifest))
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path),
+         "--h18g", "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "names no dtype" in result.stderr
+
     # The floored case: [1,256] fp16 declares 16 KiB-floored
     # allocationBytes with a 512-byte logical surface - the pack keeps
     # the elements * 64 size (mv18p's 16 KiB), not a re-expansion.
     for entry in manifest["inputs"] + manifest["outputs"]:
         entry["logicalBytes"] = 0x200
+        entry["dtype"] = "float16"
     man_path.write_text(json.dumps(manifest))
     result = subprocess.run(
         [sys.executable, str(CONVERTER),

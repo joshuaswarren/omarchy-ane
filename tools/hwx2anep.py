@@ -338,11 +338,27 @@ def build(hwx, manifest, input_data=None, h18g=False):
                 # (elementwise H18G emits, e.g. relu-c512's 512 -> 32
                 # KiB). Expanding again would 32x the surface.
                 continue
-            width = dtype_bytes.get(entry["dtype"] or "float16")
+            if not entry["dtype"]:
+                # The element width sizes the surface; guessing fp16
+                # would silently halve an int8 buffer.
+                raise ValueError("buffer %d is dense-declared but names "
+                                 "no dtype" % entry["id"])
+            width = dtype_bytes.get(entry["dtype"])
             if width is None:
                 raise ValueError("buffer %d dtype %r has no known element "
                                  "width" % (entry["id"], entry["dtype"]))
             entry["size"] = (entry["logical"] // width) * 64
+        # The loader maps buffers consecutively from prog_iova_bufs, each
+        # after the previous buffer's aligned ANEP size
+        # (ane/h18/ane_h18_main.c ane_h18_io_at) - an expansion shifts
+        # every later buffer off its compiled HWX address. Recompute the
+        # ladder so the plan reports the positions the driver will map;
+        # compiled_addr keeps the address the stream was built against.
+        at = ios[0]["addr"] if ios else 0
+        for entry in ios:
+            entry["compiled_addr"] = entry["addr"]
+            entry["addr"] = at
+            at += (entry["size"] + 0x3FFF) & ~0x3FFF
 
     # The firmware's program parser walks the LOAD_PROGRAM section table and
     # asserts pbuf->size != 0 on a record the task stream expects but that was
@@ -554,10 +570,27 @@ def main():
                   % (plan["kern_addr"], plan["kern_slot"]))
         else:
             print("kern           absent (no weights)")
+        ladder_end = 0
         for entry in plan["buffers"]:
-            print("buffer id=%d dir=%d size=%d addr=0x%x name=%s"
+            compiled = entry.get("compiled_addr")
+            moved = (" (compiled at 0x%x)" % compiled
+                     if compiled is not None and compiled != entry["addr"]
+                     else "")
+            ladder_end = entry["addr"] + ((entry["size"] + 0x3FFF) & ~0x3FFF)
+            print("buffer id=%d dir=%d size=%d addr=0x%x%s name=%s"
                   % (entry["id"], entry["dir"], entry["size"], entry["addr"],
-                     entry["name"]))
+                     moved, entry["name"]))
+        sections_in_ladder = [
+            addr for addr in (plan["text_addr"], plan["const_addr"],
+                              plan["kern_addr"])
+            if addr is not None and plan["buffers"]
+            and plan["buffers"][0]["addr"] <= addr < ladder_end]
+        if sections_in_ladder:
+            print("io ladder ends 0x%x: the compiled section IOVA(s) %s sit "
+                  "inside the buffer range - map text/kern at or above the "
+                  "ladder end" % (ladder_end,
+                                  ", ".join("0x%x" % a
+                                            for a in sections_in_ladder)))
         return 0
     with open(args.output, "wb") as handle:
         handle.write(blob)
