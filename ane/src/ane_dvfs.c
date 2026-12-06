@@ -68,9 +68,13 @@ int apple_pmp_report_set_request(const struct device_node *report_np, unsigned i
 #define PTD_REG_PS_REQ		0x0f8
 #define PTD_REG_PS_ACK		0x100
 #define PTD_REG_ANE_LEVEL	0x10c
+#define PTD_REG_ANE_DIE1_LEVEL	0x120
 #define PTD_PMP_RUNNING		0x1
 #define ANE_DVFS_MAX_TIMEOUTS	3
 #define PTD_LEVEL_WORD		0x2000000000000000ULL
+
+#define T6002_DIE1_ENGINE_BASE	0x2285c04000ULL
+#define T6002_DIE1_DVFS_BASE	0x2285868000ULL
 
 #define ANE_DVFS_LEVEL_MAX	5
 #define ANE_DVFS_LEVEL_DEFAULT	5
@@ -94,7 +98,7 @@ static u64 ptd_read(struct ane_device *ane, u32 reg)
  */
 static unsigned int dvfs_level = ANE_DVFS_LEVEL_DEFAULT;
 module_param(dvfs_level, uint, 0644);
-MODULE_PARM_DESC(dvfs_level, "ANE clock level asked for at power-up on the 16-inch M1 Max: 0 (the boot level, no request), 1 to 5 (default 5); read at each power-up");
+MODULE_PARM_DESC(dvfs_level, "ANE clock level asked for at power-up on M1 Max / M1 Ultra (T6001/T6002): 0 (the boot level, no request), 1 to 5 (default 5); read at each power-up");
 
 static void ptd_write(struct ane_device *ane, u32 reg, u64 val)
 {
@@ -128,22 +132,23 @@ static DEFINE_SPINLOCK(ps_req_lock);
 static int ps_req_request(struct ane_device *ane, bool enable, bool no_ack)
 {
 	struct ane_dvfs *d = &ane->dvfs;
+	u64 bit = ane_dvfs_req_bit(d->ps_req_id);
 	unsigned long flags;
 	u64 req, ack;
 	int ret;
 
 	if (d->set_request) {
-		ret = d->set_request(d->report_np, PS_ANE_SYS_ID, enable, no_ack);
+		ret = d->set_request(d->report_np, d->ps_req_id, enable, no_ack);
 		if (ret != -ENODEV)
 			return ret;
 	}
 	spin_lock_irqsave(&ps_req_lock, flags);
 	req = ptd_read(ane, PTD_REG_PS_REQ);
-	ptd_write(ane, PTD_REG_PS_REQ, enable ? ane_dvfs_req_up(req) : ane_dvfs_req_down(req));
+	ptd_write(ane, PTD_REG_PS_REQ, enable ? ane_dvfs_req_up(req, d->ps_req_id) : ane_dvfs_req_down(req, d->ps_req_id));
 	spin_unlock_irqrestore(&ps_req_lock, flags);
 	if (no_ack)
 		return 0;
-	return read_poll_timeout(ptd_read, ack, !!(ack & PS_ANE_SYS) == enable, 200, 50000, false, ane, PTD_REG_PS_ACK);
+	return read_poll_timeout(ptd_read, ack, !!(ack & bit) == enable, 200, 50000, false, ane, PTD_REG_PS_ACK);
 }
 
 /* The release half, in the macOS order. Safe to call from any point of the up sequence. */
@@ -154,7 +159,7 @@ static void ane_dvfs_release(struct ane_device *ane, bool level_set, bool psreq_
 	if (level_set) {
 		dvfs_cmd(ane, d->level, 0);
 		dvfs_step();
-		ptd_write(ane, PTD_REG_ANE_LEVEL, PTD_LEVEL_WORD);
+		ptd_write(ane, d->level_reg, PTD_LEVEL_WORD);
 		dvfs_step();
 	}
 	if (psreq_set) {
@@ -194,11 +199,11 @@ void ane_dvfs_up(struct ane_device *ane)
 		return;
 	}
 	req = ptd_read(ane, PTD_REG_PS_REQ);
-	if (!ane_dvfs_req_may_up(req)) {
+	if (!ane_dvfs_req_may_up(req, d->ps_req_id)) {
 		d->state = "ps-req-already-set";
 		return;
 	}
-	lvl = ptd_read(ane, PTD_REG_ANE_LEVEL);
+	lvl = ptd_read(ane, d->level_reg);
 	if (lvl != 0 && (lvl < PTD_LEVEL_WORD || lvl > (PTD_LEVEL_WORD | 5))) {
 		d->state = "level-word-unexpected";
 		return;
@@ -208,9 +213,9 @@ void ane_dvfs_up(struct ane_device *ane)
 	dvfs_step();
 	dvfs_cmd(ane, 0, 0);
 	dvfs_step();
-	/* Re-read right before the read-modify-write: bit 10 must still be clear; every other bit is another client's and is kept as read. */
+	/* Re-read right before the read-modify-write: this die's bit must still be clear; every other bit is another client's and is kept as read. */
 	req = ptd_read(ane, PTD_REG_PS_REQ);
-	if (!ane_dvfs_req_may_up(req)) {
+	if (!ane_dvfs_req_may_up(req, d->ps_req_id)) {
 		d->state = "ps-req-changed";
 		ane_dvfs_release(ane, false, false);
 		return;
@@ -222,14 +227,14 @@ void ane_dvfs_up(struct ane_device *ane)
 		ane_dvfs_release(ane, false, true);
 		return;
 	}
-	if (!ane_dvfs_req_is_up(ptd_read(ane, PTD_REG_PS_REQ))) {
+	if (!ane_dvfs_req_is_up(ptd_read(ane, PTD_REG_PS_REQ), d->ps_req_id)) {
 		d->state = "ps-req-readback-unexpected";
 		ane_dvfs_release(ane, false, true);
 		return;
 	}
 	dvfs_cmd(ane, 0, level);
 	dvfs_step();
-	ptd_write(ane, PTD_REG_ANE_LEVEL, PTD_LEVEL_WORD | level);
+	ptd_write(ane, d->level_reg, PTD_LEVEL_WORD | level);
 
 	d->level = level;
 	d->active = true;
@@ -269,14 +274,61 @@ static void __iomem *ane_dvfs_map(struct ane_device *ane, const char *name, reso
 	return of_iomap(np, idx);
 }
 
+/*
+ * On T6002 (M1 Ultra), Die 1 ANE (ANE2, engine PA 0x2285c04000 under /soc@2200000000) has its own
+ * pmgr DVFS block at 0x2285868000 (+0x20_0000_0000 from Die 0) and shares the single PMP PTD window
+ * on Die 0 (0x28e3c0000, node compatible "apple,t6000-pmp-v2-report"): /soc@2200000000 ranges add
+ * +0x20_0000_0000 to child reg entries, so Die 1 cannot name Die 0's PTD window in its own reg.
+ * Die 1 owns PS-REQ bit 43 (0x2b, soc-device[43] = ANE2) and PTD level register 0x120 (0x108 + 24).
+ */
+static bool ane_dvfs_is_t6002_die1(struct ane_device *ane)
+{
+	struct device_node *np = ane->dev->of_node;
+	struct resource res;
+	int idx;
+
+	if (!of_machine_is_compatible("apple,t6002"))
+		return false;
+	idx = of_property_match_string(np, "reg-names", "engine");
+	if (idx < 0 || of_address_to_resource(np, idx, &res))
+		return false;
+	return res.start == T6002_DIE1_ENGINE_BASE;
+}
+
+static void __iomem *ane_dvfs_map_shared_ptd(void)
+{
+	struct device_node *rep_np;
+	struct resource res;
+	void __iomem *ptd = NULL;
+
+	rep_np = of_find_compatible_node(NULL, NULL, "apple,t6000-pmp-v2-report");
+	if (!rep_np)
+		return NULL;
+	if (of_device_is_available(rep_np) &&
+	    !of_address_to_resource(rep_np, 0, &res) &&
+	    resource_size(&res) == ANE_PTD_WINDOW_SIZE)
+		ptd = of_iomap(rep_np, 0);
+	of_node_put(rep_np);
+	return ptd;
+}
+
 int ane_dvfs_init(struct ane_device *ane)
 {
 	struct ane_dvfs *d = &ane->dvfs;
+	bool is_die1 = ane_dvfs_is_t6002_die1(ane);
 	int err;
 
 	d->state = "not-configured";
+	d->ps_req_id = is_die1 ? PS_ANE_SYS_DIE1_ID : PS_ANE_SYS_ID;
+	d->level_reg = is_die1 ? PTD_REG_ANE_DIE1_LEVEL : PTD_REG_ANE_LEVEL;
 	d->dvfs = ane_dvfs_map(ane, "dvfs", ANE_DVFS_WINDOW_SIZE);
 	d->ptd = ane_dvfs_map(ane, "ptd", ANE_PTD_WINDOW_SIZE);
+	if (is_die1) {
+		if (!d->dvfs)
+			d->dvfs = ioremap_np(T6002_DIE1_DVFS_BASE, ANE_DVFS_WINDOW_SIZE);
+		if (!d->ptd)
+			d->ptd = ane_dvfs_map_shared_ptd();
+	}
 	if (!d->dvfs || !d->ptd) {
 		if (d->dvfs)
 			iounmap(d->dvfs);
