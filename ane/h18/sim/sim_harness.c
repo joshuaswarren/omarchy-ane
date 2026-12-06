@@ -72,7 +72,7 @@ u64 sim_gate_pa[2];			/* stage=reads seams: the pmgr gate-state pages */
 u32 sim_gate_val[2];
 bool sim_ps_on;				/* the four ANE ps registers read fully on when set */
 int sim_iomap_fail_at;
-int sim_accel_allocs, sim_accel_regs, sim_accel_unregs;
+int sim_accel_allocs, sim_accel_regs, sim_accel_unregs, sim_drm_puts;
 struct sim_iocall sim_iocalls[SIM_NIOCALLS];
 int sim_n_iocalls, sim_io_fail, sim_n_dom_live;
 struct sim_iomap sim_iomaps[SIM_NIOMAPS];
@@ -1033,8 +1033,10 @@ static void reset_all(void)
 	sim_res_dir_entry.live = false;
 	sim_ps_on = false;
 	sim_iomap_fail_at = 0;
-	sim_accel_allocs = sim_accel_regs = sim_accel_unregs = 0;
+	sim_accel_allocs = sim_accel_regs = sim_accel_unregs = sim_drm_puts = 0;
 	sim_accel_dev.registered = false;
+	sim_accel_dev.unplugged = false;
+	sim_accel_dev.refs = 0;
 	allow_reads = false;
 	confirm_power = false;
 	pmgr_gate_pa = 0;
@@ -4309,6 +4311,8 @@ static void pos_accel(void)
 		ane_h18_remove(&pdev);
 		chk(sim_accel_unregs == 1 && !sim_accel_dev.registered && res_live_dma() == 0,
 		    "ACCEL1g remove unregisters the accel node with zero DMA leak");
+		chk(sim_drm_puts == 1 && sim_accel_dev.refs == 0,
+		    "ACCEL1i remove drops the device reference exactly once (drm_dev_unplug owns the put)");
 		w0 = writes();
 		ret = drv->ioctls[4].func(&sim_accel_dev, &oreq, &af);
 		drv->postclose(&sim_accel_dev, &af);

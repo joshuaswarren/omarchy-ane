@@ -5292,13 +5292,14 @@ static int ane_h18_accel_register(struct ane_h18 *ane)
 /* the node is unplugged so an open fd's ioctls and postclose stop reaching the
  * resident state before the platform device can go away; unplug already runs
  * the client/sysfs unregister, so calling drm_dev_unregister too double-frees
- * the sysrq client (rmmod NULL deref in drm_client_sysrq_unregister) */
+ * the sysrq client (rmmod NULL deref in drm_client_sysrq_unregister), and it
+ * already drops the caller's device reference, so a drm_dev_put after it
+ * double-frees the drm_device (rmmod list_del corruption in drm_dev_release) */
 static void ane_h18_accel_unregister(struct ane_h18 *ane)
 {
 	if (ane->accel_dev) {
 		ane_h18_stats_detach(ane);
 		drm_dev_unplug(ane->accel_dev);
-		drm_dev_put(ane->accel_dev);
 		ane->accel_dev = NULL;
 	}
 }

@@ -903,6 +903,7 @@ struct inode { void *i_private; };
 struct file { void *private_data; loff_t f_pos; };
 struct file_operations {
 	struct module *owner;
+	unsigned int fop_flags;
 	int (*open)(struct inode *, struct file *);
 	int (*release)(struct inode *, struct file *);
 	ssize_t (*read)(struct file *, char *, size_t, loff_t *);
@@ -989,18 +990,19 @@ struct drm_device {
 	struct device *dev;
 	bool registered;
 	bool unplugged;
+	int refs;	/* drm_dev_alloc grants one reference; puts below zero mean a double-free */
 };
 
 #define DRM_IOCTL_NR(n)	_IOC_NR(n)
 #define DRM_IOCTL_DEF_DRV(ioctl, _func, _flags) [DRM_IOCTL_NR(DRM_IOCTL_##ioctl) - DRM_COMMAND_BASE] = { .func = _func, .flags = _flags }
 
-extern int sim_accel_allocs, sim_accel_regs, sim_accel_unregs;
+extern int sim_accel_allocs, sim_accel_regs, sim_accel_unregs, sim_drm_puts;
 static struct drm_device sim_accel_dev;
 static inline struct drm_device *drm_dev_alloc(const struct drm_driver *driver, struct device *parent)
 {
 	(void)parent;
 	sim_accel_allocs++;
-	sim_accel_dev = (struct drm_device){ .driver = driver, .dev = parent };
+	sim_accel_dev = (struct drm_device){ .driver = driver, .dev = parent, .refs = 1 };
 	return &sim_accel_dev;
 }
 static inline int drm_dev_register(struct drm_device *d, unsigned long flags)
@@ -1019,21 +1021,30 @@ static inline void drm_dev_unregister(struct drm_device *d)
 		sim_accel_unregs++;
 	}
 }
-static inline void drm_dev_put(struct drm_device *d) { (void)d; }
+static inline void drm_dev_put(struct drm_device *d)
+{
+	if (d) {
+		++sim_drm_puts;
+		--d->refs;
+	}
+}
 static inline bool drm_dev_enter(struct drm_device *d, int *idx)
 {
 	*idx = 0;
 	return d && !d->unplugged;
 }
 static inline void drm_dev_exit(int idx) { (void)idx; }
-/* drm_dev_unplug() unregisters the device and marks it unplugged: drivers
- * must not call drm_dev_unregister() afterwards (the real unregister is not
- * idempotent - double calls trip the sysrq client NULL deref) */
+/* drm_dev_unplug() unregisters the device, marks it unplugged and drops the
+ * caller's reference: drivers must not call drm_dev_unregister() afterwards
+ * (the real unregister is not idempotent - double calls trip the sysrq client
+ * NULL deref) and must not call drm_dev_put() either (the second put runs
+ * drm_dev_release twice - rmmod list_del corruption) */
 static inline void drm_dev_unplug(struct drm_device *d)
 {
 	if (d) {
 		drm_dev_unregister(d);
 		d->unplugged = true;
+		drm_dev_put(d);
 	}
 }
 static inline int accel_open(struct inode *inode, struct file *file) { (void)inode; (void)file; return 0; }
