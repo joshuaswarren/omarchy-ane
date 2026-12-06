@@ -220,6 +220,7 @@ def match_buffers(refs, inputs, outputs, sections, subtype=H18_SUBTYPE):
         ios.append({"id": entry["index"], "dir": kind, "size": size,
                     "addr": address, "name": ref_name,
                     "logical": entry.get("logicalBytes") or size,
+                    "dense": entry.get("logicalBytes") is not None,
                     "dtype": entry.get("dtype")})
     return ios
 
@@ -312,6 +313,12 @@ def build(hwx, manifest, input_data=None, h18g=False):
         # and the overflow scribbled host memory (m6 c8086935 oops).
         dtype_bytes = {"float16": 2, "float32": 4, "int8": 1, "uint8": 1}
         for entry in ios:
+            if not entry["dense"]:
+                # No logicalBytes in the manifest: the emit already
+                # counts the 64-byte stride in allocationBytes
+                # (elementwise H18G emits, e.g. relu-c512's 512 -> 32
+                # KiB). Expanding again would 32x the surface.
+                continue
             width = dtype_bytes.get(entry["dtype"] or "float16")
             if width is None:
                 raise ValueError("buffer %d dtype %r has no known element "
