@@ -29,16 +29,25 @@ def run(eng, fw, secs, out, label=""):
     out[label or f"ane{eng}"] = {"calls": calls, "wall": round(wall,3), "calls_per_s": round(calls/wall,1),
                                "mean_ns": round(tot_ns/calls), "digests": sorted(digs)}
 
+def safe_run(eng, fw, secs, out, errors):
+    try:
+        run(eng, fw, secs, out)
+    except Exception as e:
+        errors.append(f"ane{eng}: {e!r}")
+
 if __name__ == "__main__":
     mode = sys.argv[1]; fw = sys.argv[2] if len(sys.argv)>2 else "w82-q0.anep"
     secs = float(sys.argv[3]) if len(sys.argv)>3 else 5.0
-    out = {}
-    if mode == "single0": run(0, fw, secs, out)
-    elif mode == "single1": run(1, fw, secs, out)
+    out = {}; errors = []
+    if mode == "single0": safe_run(0, fw, secs, out, errors)
+    elif mode == "single1": safe_run(1, fw, secs, out, errors)
     elif mode == "dual":
         t0 = time.time()
-        ts = [threading.Thread(target=run, args=(0, fw, secs, out)),
-              threading.Thread(target=run, args=(1, fw, secs, out))]
+        ts = [threading.Thread(target=safe_run, args=(0, fw, secs, out, errors)),
+              threading.Thread(target=safe_run, args=(1, fw, secs, out, errors))]
         [t.start() for t in ts]; [t.join() for t in ts]
         out["wall_total"] = round(time.time()-t0,3)
     print(out)
+    for e in errors: print("worker error:", e, file=sys.stderr)
+    if errors or any(isinstance(v, dict) and "err" in v for v in out.values()):
+        sys.exit(1)
