@@ -415,6 +415,63 @@ def test_h18g_pack_retargets_subtarget_words(tmp_path):
     assert bytes(untouched) == text, "the pass changed bytes beyond the two sites"
 
 
+def test_h18g_pack_retargets_multitask_store_word(tmp_path):
+    """Multi-task H18 streams carry 0x80049240 at the second write site.
+
+    The 64-row matvec's 7-task stream (m6 boot 16ce3766): unpatched the
+    call returns success but the engine writes nothing; retargeted to
+    0x80049241 the stream executes and stores real output. Single-task
+    streams (1 task) carry a second 0x80021241 there instead and are
+    covered by test_h18g_pack_retargets_subtarget_words.
+    """
+    word = struct.pack("<I", 0x80049240)
+    want = struct.pack("<I", 0x80049241)
+    near = struct.pack("<I", 0x80049280)     # same family, other low bits
+    keep = struct.pack("<I", 0x80041041)     # 0x8004 record that stays
+    text = bytearray(bytes([0x00]) * 0x200)
+    text[0x10:0x14] = word                    # the multi-task store site
+    text[44:48] = struct.pack("<I", 7)        # stream word 11: task count > 1
+    text[0x40:0x44] = near
+    text[0x80:0x84] = keep
+    text[0xc0:0xc4] = want                    # already-retargeted site
+    hwx, manifest, _, _, _ = _build_synthetic_h18g_hwx(subtype=11, text_bytes=bytes(text))
+    hwx_path = tmp_path / "h18g.hwx"
+    man_path = tmp_path / "manifest.json"
+    out_path = tmp_path / "prog.bin"
+    hwx_path.write_bytes(hwx)
+    man_path.write_text(json.dumps(manifest))
+    build_res = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path),
+         "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert build_res.returncode == 0, build_res.stdout + build_res.stderr
+    blob = out_path.read_bytes()
+    secs, ios = parse_anep(blob)
+    by_id = {sid: (size, off) for sid, size, off in secs}
+    stream = blob[by_id[3][1]:by_id[3][1] + by_id[3][0]]
+    assert stream[0x10:0x14] == want, "the multi-task store word was not retargeted"
+    assert stream.count(word) == 0, "an H18 multi-task store word survived"
+    assert stream.count(want) == 2
+    assert stream[0x40:0x44] == near, "the near-miss word was rewritten"
+    assert stream[0x80:0x84] == keep, "the unrelated 0x8004 record was rewritten"
+    # The same word in a single-task stream stays: clip/elu run it as-is.
+    text[44:48] = struct.pack("<I", 1)
+    hwx, manifest, _, _, _ = _build_synthetic_h18g_hwx(subtype=11, text_bytes=bytes(text))
+    hwx_path.write_bytes(hwx)
+    build_res = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path),
+         "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert build_res.returncode == 0, build_res.stdout + build_res.stderr
+    blob = out_path.read_bytes()
+    secs, ios = parse_anep(blob)
+    by_id = {sid: (size, off) for sid, size, off in secs}
+    stream = blob[by_id[3][1]:by_id[3][1] + by_id[3][0]]
+    assert stream[0x10:0x14] == word, "a single-task 0x24900 record was rewritten"
+
+
 def test_h18_pack_keeps_subtarget_words(tmp_path):
     """H18 (subtype 10) packs pass the task stream through untouched: the gate."""
     word = struct.pack("<I", 0x80021241)

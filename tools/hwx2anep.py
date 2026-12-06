@@ -55,6 +55,18 @@ SUBTYPE_NAMES = {H17_SUBTYPE: "H17", H18_SUBTYPE: "H18", H18G_SUBTYPE: "H18G"}
 # state-3 on it. The task stream must carry 0x80021242 on H18G boards.
 H18_SUBTARGET_WORD = 0x80021241
 H18G_SUBTARGET_WORD = 0x80021242
+# Multi-task store record (m6 boot 16ce3766 receipt): emits whose task
+# stream header declares more than one task (stream word 11 = 7 on the
+# 64-row matvec) carry a different second write site - 0x80049240 instead
+# of the second 0x80021241. On H18G that record needs the same +1
+# retarget (one register slot); without it the call returns success but
+# the engine writes nothing, with it the stream executes and stores real
+# output. The identical word in a single-task stream (clip/elu elementwise
+# at word 47, the matvec fixture at word 144) is a different record that
+# H18G already runs as-is, so the retarget applies to multi-task streams
+# only.
+H18_MT_STORE_WORD = 0x80049240
+H18G_MT_STORE_WORD = 0x80049241
 ANEP_MAGIC = 0x50454E41      # 'ANEP', ane/h18/ane_h18.h:127
 ANEP_VERSION = 1
 ANEP_MAX_SECS = 9
@@ -270,8 +282,15 @@ def build(hwx, manifest, input_data=None, h18g=False):
     retargeted = 0
     if h18g or subtype == H18G_SUBTYPE:
         patched = 0
+        multitask = len(sec3) >= 48 and \
+            struct.unpack_from("<I", sec3, 44)[0] > 1
         for off in range(0, len(sec3) - 3, 4):
             word, = struct.unpack_from("<I", sec3, off)
+            if multitask and word == H18_MT_STORE_WORD:
+                struct.pack_into("<I", sec3, off, H18G_MT_STORE_WORD)
+                patched += 1
+                retargeted += 1
+                continue
             if word & 0xffff0000 != 0x80020000:
                 continue
             reg = (word & 0xffff) * 4
