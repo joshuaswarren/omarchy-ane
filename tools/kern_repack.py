@@ -62,7 +62,7 @@ def repack(kern, weights, positions):
     for c, ps in positions.items():
         if c < 0 or c >= nc:
             raise ValueError("map column %d outside weight width 0..%d"
-                             % (c, nc))
+                             % (c, nc - 1))
         for j, p in enumerate(ps):
             off = p * 2
             if off < 0 or off + 4 > n_bytes:
