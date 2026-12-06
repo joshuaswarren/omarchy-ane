@@ -283,21 +283,11 @@ def build(hwx, manifest, input_data=None, h18g=False):
             print("hwx2anep: --h18g: no H18 PE-write records "
                   "(0x4904/0x4910) in the task stream, left as is",
                   file=sys.stderr)
-    if h18g or subtype == H18G_SUBTYPE:
-        # Residual sweep (mv18 receipts, 2026-12-06): the H18 compiler can
-        # leave the subtarget word outside the 0x4904/0x4910 register filter;
-        # the mv18 sites trapped state-3 on exactly this word. Flip any
-        # survivor at a non-word-aligned site too.
-        h18_word = struct.pack("<I", H18_SUBTARGET_WORD)
-        h18g_word = struct.pack("<I", H18G_SUBTARGET_WORD)
-        pos = 0
-        while True:
-            pos = sec3.find(h18_word, pos)
-            if pos < 0:
-                break
-            sec3[pos:pos + 4] = h18g_word
-            retargeted += 1
-            pos += 1
+    # retargeted counts every site this pass flipped (0x80021241 ->
+    # 0x80021242, the H18 -> H18G subtarget index); both mv18 trap sites
+    # (0x24430, 0x24588) are word-aligned 0x4904-class reg writes, so the
+    # aligned pass covers them. An unaligned byte scan could only hit
+    # coincidental data bytes, so there is deliberately no residual sweep.
     sec3 = bytes(sec3)
 
     inputs = sorted(manifest["inputs"], key=lambda i: i["index"])
@@ -504,7 +494,7 @@ def main():
                         h18g=args.h18g)
     if args.print_plan:
         print("text IOVA      0x%x" % plan["text_addr"])
-        print("subtarget      %d retargeted word(s)"
+        print("subtarget      %d retargeted 0x80021241 word(s)"
               % plan["retargeted_words"])
         print("const IOVA     0x%x (copy at +0x%x in the text region)"
               % (plan["const_addr"], plan["const_copy_offset"]))
