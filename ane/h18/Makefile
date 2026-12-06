@@ -251,7 +251,10 @@ sim-mutation-hsownedprogrefuse:
 
 # the fixed aliases free without unmapping
 sim-mutation-hsnoaliasunmap:
-	$(call mutant,hsnoaliasunmap,s/size_t un = ane->domain ? iommu_unmap(ane->domain$(COMMA) b->iova$(COMMA) b->size) : b->size;/size_t un = b->size;/,size_t un = b->size;,pos)
+	$(call mutant,hsnoaliasunmap,s/un = ane->domain ? iommu_unmap(ane->domain$(COMMA) b->iova$(COMMA) b->size) : b->size;/un = b->size;/,un = b->size;,pos)
+
+sim-mutation-hsnodmawindrop:
+	$(call mutant,hsnodmawindrop,s/size_t un = iommu_unmap(dom$(COMMA) b->dma$(COMMA) b->size);/size_t un = b->size;/,size_t un = b->size;,pos)
 
 # a failed alias page map leaves the earlier pages of that buffer mapped
 sim-mutation-hsnoaliasrollback:
@@ -559,6 +562,7 @@ sim-all: sim-test sim-matvec-check sim-positive-reads sim-negative-reads sim-dt-
 	sim-mutation-hsnoiovaoverflow \
 	sim-mutation-hsownedprogrefuse \
 	sim-mutation-hsnoaliasunmap \
+	sim-mutation-hsnodmawindrop \
 	sim-mutation-hsnoaliasrollback \
 	sim-mutation-hsbys7 \
 	sim-mutation-hsnoreqgate \

@@ -254,9 +254,12 @@ static inline void release_firmware(const struct firmware *fw)
 #endif
 typedef u64 dma_addr_t;
 #define DMA_BIT_MASK(n) ((1ULL << (n)) - 1)
-struct sim_dma { void *va; dma_addr_t iova; size_t size; int live; unsigned long free_seq; };
+struct sim_dma { void *va; dma_addr_t iova; size_t size; int live; int reach; unsigned long free_seq; };
 #define SIM_NDMA 256
 extern struct sim_dma sim_dma[SIM_NDMA];
+struct sim_iomap { u64 iova, pa, size; bool live; };
+extern struct sim_iomap sim_iomaps[];
+extern int sim_n_iomaps;
 extern unsigned long sim_op_seq, sim_last_dmafree_seq;
 extern int sim_n_dma, sim_dma_fail, sim_dma_mask_bits;
 static inline int dma_set_mask_and_coherent(struct device *d, u64 mask)
@@ -274,6 +277,7 @@ static inline void *dma_alloc_coherent(struct device *d, size_t size, dma_addr_t
 	sim_dma[sim_n_dma].iova = 0x3ff00000000ULL - 0x4000000ULL * (sim_n_dma + 1);
 	sim_dma[sim_n_dma].size = size;
 	sim_dma[sim_n_dma].live = 1;
+	sim_dma[sim_n_dma].reach = 1;
 	*iova = sim_dma[sim_n_dma].iova;
 	return sim_dma[sim_n_dma++].va;
 }
@@ -281,12 +285,17 @@ static inline void dma_free_coherent(struct device *d, size_t size, void *va, dm
 {
 	int k;
 
-	(void)d; (void)size;
+	(void)d;
 	for (k = 0; k < sim_n_dma; k++)
 		if (sim_dma[k].va == va && sim_dma[k].iova == iova) {
 			sim_dma[k].live = 0;
+			sim_dma[k].reach = 0;
 			sim_dma[k].free_seq = sim_last_dmafree_seq = ++sim_op_seq;
 		}
+	/* the dma api's own translation goes with the free: any recorded map inside the range dies with it */
+	for (k = 0; k < sim_n_iomaps; k++)
+		if (sim_iomaps[k].live && sim_iomaps[k].iova >= iova && sim_iomaps[k].iova < iova + size)
+			sim_iomaps[k].live = false;
 }
 #define DMA_MAPPING_ERROR (~(dma_addr_t)0)
 enum dma_data_direction { DMA_BIDIRECTIONAL = 0, DMA_TO_DEVICE = 1, DMA_FROM_DEVICE = 2 };
@@ -294,6 +303,8 @@ struct scatterlist { dma_addr_t dma_address; unsigned int dma_length; };
 struct sg_table { struct scatterlist *sgl; unsigned int nents; unsigned int orig_nents; void *sim_va; };
 static inline dma_addr_t sg_dma_address(const struct scatterlist *sg) { return sg->dma_address; }
 static inline unsigned int sg_dma_len(const struct scatterlist *sg) { return sg->dma_length; }
+#define for_each_sgtable_dma_sg(sgt, sg, i)	for ((i) = 0, (sg) = (sgt)->sgl; (i) < (sgt)->nents; (i)++, (sg)++)
+static inline dma_addr_t sg_phys(struct scatterlist *sg) { return sg->dma_address; }
 static inline struct sg_table *dma_alloc_noncontiguous(struct device *d, size_t size, enum dma_data_direction dir, int gfp, unsigned long attrs)
 {
 	struct sg_table *sgt;
@@ -1085,9 +1096,6 @@ static inline int iommu_attach_device(struct iommu_domain *dom, struct device *d
 	sim_iorec(SIM_IO_ATTACH, 0, 0, 0, 0);
 	return sim_io_fail == 2 ? -EBUSY : 0;
 }
-struct sim_iomap { u64 iova, pa, size; bool live; };
-extern struct sim_iomap sim_iomaps[SIM_NIOMAPS];
-extern int sim_n_iomaps;
 extern u64 sim_map_fail_iova;		/* fail iommu_map(-ENOMEM) when mapping exactly this iova */
 static inline int iommu_map(struct iommu_domain *dom, unsigned long iova, u64 pa, size_t size, int prot, int gfp)
 {
@@ -1127,6 +1135,10 @@ static inline size_t iommu_unmap(struct iommu_domain *dom, unsigned long iova, s
 	for (k = 0; k < sim_n_iomaps; k++)
 		if (sim_iomaps[k].live && sim_iomaps[k].iova >= iova && sim_iomaps[k].iova < iova + size)
 			sim_iomaps[k].live = false;
+	/* a dma-api window the driver drops with iommu_unmap stops answering lookups, same as the real domain */
+	for (k = 0; k < sim_n_dma; k++)
+		if (sim_dma[k].live && sim_dma[k].iova >= iova && sim_dma[k].iova + sim_dma[k].size <= iova + size)
+			sim_dma[k].reach = 0;
 	return size;
 }
 /* The fake translation: a lookup resolves inside a live dma_alloc_coherent range (identity), then through the ranges iommu_map recorded (aliases), so the
@@ -1138,7 +1150,7 @@ static inline u64 iommu_iova_to_phys(struct iommu_domain *dom, unsigned long iov
 
 	(void)dom;
 	for (k = 0; k < sim_n_dma; k++)
-		if (sim_dma[k].live && iova >= sim_dma[k].iova && iova < sim_dma[k].iova + sim_dma[k].size)
+		if (sim_dma[k].live && sim_dma[k].reach && iova >= sim_dma[k].iova && iova < sim_dma[k].iova + sim_dma[k].size)
 			return iova;
 	for (k = sim_n_iomaps - 1; k >= 0; k--)
 		if (sim_iomaps[k].live && iova >= sim_iomaps[k].iova && iova < sim_iomaps[k].iova + sim_iomaps[k].size)
