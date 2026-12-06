@@ -328,12 +328,20 @@ logic in the module code, not any M3 hardware behavior.
 
 ## Packaged install and boot-time load (the qualification-row recipe)
 
-`stage=boot` style rows need the module loaded at boot: a post-boot
-insmod cannot apply the init-time overlay, and the module takes its
-designed early exit when it is loaded after boot (observed on the
-T6030 R52 run, 2026-11-30). The deliberate opt-in gates stay: no
-`dkms.conf` entry, no `MODULE_DEVICE_TABLE`, no autoload. Install by
-hand on the target host:
+The stage-3 (`stage=boot`) refusals check consent, firmware
+preparation, the fact table, and the overlay parameters — they are
+not load-timing checks. In particular `stage=3` refuses with
+"stage 3 needs apply_overlay=1 boot_overlay=1" when those module
+parameters are absent (the T6030 R52 run on 2026-11-30 refused this
+way), and `ane_h15_init()` applies the selected overlay through
+`ane_h15_register()` whenever `apply_overlay=1` is passed, whether
+the module loads mid-boot or after the system is up: nothing in the
+code distinguishes module initialization from system boot. Loading
+the module from the kernel command line is therefore not a
+correctness gate; it is how the parameters and the module reach the
+host reliably for an unattended qualification run. The deliberate
+opt-in gates stay: no `dkms.conf` entry, no `MODULE_DEVICE_TABLE`,
+no autoload. Install by hand on the target host:
 
     make -C ane/h15 KERNELDIR=/lib/modules/$(uname -r)/build modules
     sudo cp ane/h15/ane_h15.ko /lib/modules/$(uname -r)/extra/
