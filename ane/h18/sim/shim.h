@@ -903,6 +903,7 @@ struct inode { void *i_private; };
 struct file { void *private_data; loff_t f_pos; };
 struct file_operations {
 	struct module *owner;
+	unsigned int fop_flags;
 	int (*open)(struct inode *, struct file *);
 	int (*release)(struct inode *, struct file *);
 	ssize_t (*read)(struct file *, char *, size_t, loff_t *);
@@ -1206,6 +1207,7 @@ static inline void sim_dwork_tick(void)
 }
 /* ktime: the virtual jiffies plus one microsecond per reading, so a spin loop ends and every stamp is different */
 extern u64 sim_ktime_calls;
+#define NSEC_PER_USEC 1000ULL
 #define NSEC_PER_MSEC 1000000ULL
 static inline u64 ktime_get_ns(void) { return sim_jiffies * NSEC_PER_MSEC + ++sim_ktime_calls * 1000; }
 typedef u64 ktime_t;

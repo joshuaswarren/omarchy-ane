@@ -2606,10 +2606,16 @@ call:
 		 * after the stamp, so the console cannot delay it. */
 		ane->call_t2h = t2h_cursor;
 		for (waited = 0; waited < hs_wait_ms && !ane->call_t1; waited = (unsigned int)((ktime_get_ns() - t0n) / NSEC_PER_MSEC)) {
+			u64 el = ktime_get_ns() - t0n;
+
 			ane_h18_chan_poll(ane, 1, &digest, &last_pend);
 			ane_h18_call_peek(ane);
-			cpu_relax();
-			cond_resched();
+			if (el < ANE_H18_CALL_SPIN_NS) {
+				cpu_relax();
+				cond_resched();
+			} else {
+				usleep_range(8, 20);
+			}
 		}
 		ane->call_t2h = NULL;
 		got += ane_h18_prog_t2h(ane, t2h_cursor, &fin);
@@ -4384,10 +4390,16 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 	ane->call_t2h = &ane->t2h_cursor;
 	for (waited = 0; waited < hs_wait_ms && !ane->call_t1;
 	     waited = (unsigned int)((ktime_get_ns() - t0n) / NSEC_PER_MSEC)) {
+		u64 el = ktime_get_ns() - t0n;
+
 		ane_h18_chan_poll(ane, 1, &digest, &last_pend);
 		ane_h18_call_peek(ane);
-		cpu_relax();
-		cond_resched();
+		if (el < ANE_H18_CALL_SPIN_NS) {
+			cpu_relax();
+			cond_resched();
+		} else {
+			usleep_range(8, 20);
+		}
 	}
 	ane->call_t2h = NULL;
 	ane_h18_prog_t2h(ane, &ane->t2h_cursor, &fin);
