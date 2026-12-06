@@ -5213,6 +5213,7 @@ static const struct drm_ioctl_desc ane_h18_accel_ioctls[] = {
 };
 
 static const struct file_operations ane_h18_accel_fops = {
+	.fop_flags = FOP_UNSIGNED_OFFSET,
 	.owner = THIS_MODULE,
 	.open = accel_open,
 	.release = drm_release,
