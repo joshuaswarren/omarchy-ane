@@ -4506,6 +4506,50 @@ static void pos_quiet_and_pmc_bypass(void)
 			sim_prog_mode = 0;
 		}
 
+		/* QC5: a call whose finish event never comes (mode 3 acks the call but posts nothing)
+		 * probes the engine with TERMINATE+DESTROY — an answering firmware means the program was
+		 * bad, not the channel: -EIO, the slot tears down like a free, and the session survives. */
+		{
+			char h2[32];
+
+			sim_prog_mode = 3;
+			chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO &&
+			    sim_prog_ops[sim_prog_n - 2] == 0x203 && sim_prog_ops[sim_prog_n - 1] == 0x201 &&
+			    sim_owner_module.refs == 0 &&
+			    log_count("engine stays live") == 1,
+			    "QC5a timed-out call runs the unload probe: -EIO, TERMINATE+DESTROY answered, no pin");
+			sim_prog_mode = 0;
+			chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -ENOENT,
+			    "QC5b the dead slot's handle is gone after the recovery unload");
+			res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h2, sizeof(h2)); h2[16] = '\0';
+			snprintf(cmd, sizeof(cmd), "call %s\n", h2);
+			chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="),
+			    "QC5c engine stays live: a new program retains and calls cleanly after the recovery");
+			snprintf(cmd, sizeof(cmd), "free %s\n", h2);
+			res_cmd(&f, cmd, rep, sizeof(rep));
+		}
+
+		/* QC6: a call timeout whose recovery unload is itself unanswered (terminate never
+		 * acked) is a real wedge: -EIO, slot HELD, module pinned, engine broken — the old
+		 * behaviour — and every later retain or call returns -ESHUTDOWN. */
+		{
+			char h3[32];
+
+			res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h3, sizeof(h3)); h3[16] = '\0';
+			snprintf(cmd, sizeof(cmd), "call %s\n", h3);
+			sim_prog_mode = 3;
+			sim_res_fail_op = 0x203;
+			sim_res_fail_ack = 0xffff;
+			chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs >= 1,
+			    "QC6a unanswered recovery terminate: -EIO, slot HELD, module pinned, engine broken");
+			sim_prog_mode = 0;
+			sim_res_fail_op = 0;
+			sim_res_fail_ack = 0;
+			chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -ESHUTDOWN &&
+			    res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", rep, sizeof(rep)) == -ESHUTDOWN,
+			    "QC6b broken engine refuses every later call and retain with -ESHUTDOWN");
+		}
+
 		res_close(&f);
 		ane_h18_remove(&pdev);
 	}

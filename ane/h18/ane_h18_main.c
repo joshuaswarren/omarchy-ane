@@ -422,6 +422,7 @@ struct ane_h18 {
 	unsigned int *call_t2h;	/* prog_out_words: the IO_T2H cursor of the running call, for the finish-event peek that logs nothing */
 	u64 call_t0, call_t1;
 	bool call_match_ids;		/* resident call: require finish event +0x10/+0x14 to match call_prog_id/call_proc_id */
+	bool call_bad_fin;		/* a finish event for a different proc arrived during this call: protocol confusion, not a hang */
 	u32 call_prog_id, call_proc_id;
 	u32 reuse_prog, reuse_proc;	/* hs_prog_reuse: the program and process ids kept between calls */	/* its ns stamps: the doorbell write, and the first poll iteration that saw the finish event */
 	unsigned int hs_mal_n, mal_cursor, mal_slots, mal_bit;
@@ -1698,8 +1699,9 @@ static struct ane_h18_ring_copy *ane_h18_call_ring(struct ane_h18 *ane)
 	return r;
 }
 
-/* True when the event is the finish of our procedure: cookie at +8, state 1 at +0x1c. */
-static bool ane_h18_ev_fin(const struct ane_h18 *ane, const u8 *ev)
+/* True when the event is the finish of our procedure: cookie at +8, state 1 at +0x1c. A finish that names
+ * another process is remembered in call_bad_fin so the resident caller can tell a hang from channel confusion. */
+static bool ane_h18_ev_fin(struct ane_h18 *ane, const u8 *ev)
 {
 	u64 cookie;
 	u32 prog, proc, state;
@@ -1710,8 +1712,10 @@ static bool ane_h18_ev_fin(const struct ane_h18 *ane, const u8 *ev)
 	memcpy(&state, ev + 0x1c, 4);
 	if (cookie != ANE_H18_PROG_COOKIE || state != 1)
 		return false;
-	if (ane->call_match_ids && (prog != ane->call_prog_id || proc != ane->call_proc_id))
+	if (ane->call_match_ids && (prog != ane->call_prog_id || proc != ane->call_proc_id)) {
+		ane->call_bad_fin = true;
 		return false;
+	}
 	return true;
 }
 
@@ -4128,6 +4132,31 @@ static bool ane_h18_res_free_slot_surfaces(struct ane_h18 *ane, struct ane_h18_r
 	return clean;
 }
 
+/* Ask the firmware to tear down a resident slot: TERMINATE_PROCESS then DESTROY_PROGRAM, with the settle
+ * window after each answered step. *t_ret and *d_ret get the mailbox result of each command — 0 answered,
+ * -EREMOTEIO answered with a refusal, anything else unanswered — and *d_ret stays 0 when the terminate was
+ * not answered and the destroy is not sent. */
+static void ane_h18_res_unload(struct ane_h18 *ane, struct ane_h18_res_slot *slot, int *t_ret, int *d_ret)
+{
+	u8 cmd[ANE_H18_PROG_BLOCK], *blk;
+
+	*d_ret = 0;
+	memset(cmd, 0, ANE_H18_PROG_BLOCK);
+	memcpy(cmd + 8, &slot->prog_id, 4);
+	memcpy(cmd + 0xc, &slot->proc_id, 4);
+	*t_ret = ane_h18_cmd_body(ane, &ane->io_ring, ANE_H18_CSNE_TERMINATE_PROCESS, 0x10,
+				  false, 0, cmd + 8, 8, &blk);
+	if (*t_ret)
+		return;
+	ane_h18_prog_settle(ane, hs_settle_ms, &ane->t2h_cursor);
+	memset(cmd, 0, ANE_H18_PROG_BLOCK);
+	memcpy(cmd + 8, &slot->prog_id, 4);
+	*d_ret = ane_h18_cmd_body(ane, &ane->io_ring, ANE_H18_CSNE_DESTROY_PROGRAM, 0x0c,
+				  false, 0, cmd + 8, 4, &blk);
+	if (!*d_ret)
+		ane_h18_prog_settle(ane, hs_settle_ms, &ane->t2h_cursor);
+}
+
 static bool ane_h18_res_valid_name(const char *s)
 {
 	size_t n = 0;
@@ -4393,6 +4422,7 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 	ane_h18_pmc_work_begin(ane);
 	ane->call_t2h = &ane->t2h_cursor;
 	ane->call_t0 = ane->call_t1 = 0;
+	ane->call_bad_fin = false;
 	ane->call_prog_id = slot->prog_id;
 	ane->call_proc_id = slot->proc_id;
 	ane->call_match_ids = true;
@@ -4430,13 +4460,45 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 	ane_h18_prog_t2h(ane, &ane->t2h_cursor, &fin);
 	ane->call_match_ids = false;
 	if (!fin) {
+		struct ane_h18_iova_range leaked[ANE_H18_SLOT_MAX_RANGES];
+		unsigned int nleaked = 0;
+		int t_ret, d_ret;
+
 		dev_err(ane->dev, "ane_h18 resident call timed out (prog=%#x proc=%#x waited=%ums)\n",
 			slot->prog_id, slot->proc_id, waited);
 		ane_h18_chan_snapshot(ane, "resident call timeout", false);
 		ane_h18_pmc_work_end(ane, true);
-		ane_h18_res_mark_held(slot, NULL, 0);
-		ane_h18_pin_module(ane);
-		ane->live_broken = true;
+		if (ane->call_bad_fin) {
+			/* A finish event for another process arrived: the channel cannot be trusted, so the
+			 * engine is broken until the next boot — no recovery is sent on it. */
+			ane_h18_res_mark_held(slot, NULL, 0);
+			ane_h18_pin_module(ane);
+			ane->live_broken = true;
+			return -EIO;
+		}
+		/* A hung program and a dead channel look the same to the wait loop. Probe the engine with the
+		 * unload a free would run: a firmware that answers it is alive and only this program was bad,
+		 * so the slot tears down and the resident session survives for its other programs. A command
+		 * it does not answer is a real wedge and keeps the old behaviour. */
+		ane_h18_res_unload(ane, slot, &t_ret, &d_ret);
+		if (t_ret || d_ret) {
+			bool unanswered = (t_ret && t_ret != -EREMOTEIO) || (d_ret && d_ret != -EREMOTEIO);
+
+			ane_h18_res_mark_held(slot, NULL, 0);
+			ane_h18_pin_module(ane);
+			if (unanswered)
+				ane->live_broken = true;
+			dev_err(ane->dev, "ane_h18 resident call recovery failed (term=%d destroy=%d): slot HELD%s\n",
+				t_ret, d_ret, unanswered ? ", engine broken until reboot" : ", engine stays live");
+			return -EIO;
+		}
+		if (!ane_h18_res_free_slot_surfaces(ane, slot, leaked, &nleaked)) {
+			ane_h18_res_mark_held(slot, leaked, nleaked);
+			dev_err(ane->dev, "ane_h18 resident call timed out: program unloaded, surfaces retained\n");
+			return -EIO;
+		}
+		ane_h18_res_mark_free(slot);
+		dev_err(ane->dev, "ane_h18 resident call timed out: program unloaded, engine stays live\n");
 		return -EIO;
 	}
 	ane_h18_pmc_work_end(ane, false);
@@ -4501,7 +4563,6 @@ static int ane_h18_res_free_one(struct ane_h18 *ane, u64 handle)
 {
 	struct ane_h18_iova_range leaked[ANE_H18_SLOT_MAX_RANGES];
 	struct ane_h18_res_slot *slot;
-	u8 cmd[ANE_H18_PROG_BLOCK], *blk;
 	unsigned int nleaked = 0;
 	int err = 0, t_ret, d_ret = 0;
 	bool unload_err, timed_out;
@@ -4517,20 +4578,7 @@ static int ane_h18_res_free_one(struct ane_h18 *ane, u64 handle)
 		return -ESHUTDOWN;
 	}
 
-	memset(cmd, 0, ANE_H18_PROG_BLOCK);
-	memcpy(cmd + 8, &slot->prog_id, 4);
-	memcpy(cmd + 0xc, &slot->proc_id, 4);
-	t_ret = ane_h18_cmd_body(ane, &ane->io_ring, ANE_H18_CSNE_TERMINATE_PROCESS, 0x10,
-				 false, 0, cmd + 8, 8, &blk);
-	if (!t_ret) {
-		ane_h18_prog_settle(ane, hs_settle_ms, &ane->t2h_cursor);
-		memset(cmd, 0, ANE_H18_PROG_BLOCK);
-		memcpy(cmd + 8, &slot->prog_id, 4);
-		d_ret = ane_h18_cmd_body(ane, &ane->io_ring, ANE_H18_CSNE_DESTROY_PROGRAM, 0x0c,
-					 false, 0, cmd + 8, 4, &blk);
-		if (!d_ret)
-			ane_h18_prog_settle(ane, hs_settle_ms, &ane->t2h_cursor);
-	}
+	ane_h18_res_unload(ane, slot, &t_ret, &d_ret);
 	unload_err = t_ret || d_ret;
 	timed_out = (t_ret && t_ret != -EREMOTEIO) || (d_ret && d_ret != -EREMOTEIO);
 	if (unload_err) {
