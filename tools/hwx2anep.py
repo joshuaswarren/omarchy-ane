@@ -50,6 +50,11 @@ H18_SUBTYPE = 10
 H18G_SUBTYPE = 11
 SUPPORTED_SUBTYPES = (H17_SUBTYPE, H18_SUBTYPE, H18G_SUBTYPE)
 SUBTYPE_NAMES = {H17_SUBTYPE: "H17", H18_SUBTYPE: "H18", H18G_SUBTYPE: "H18G"}
+# PE scatter subtarget word (ane/h18/ane_h18_main.c state-3 trap receipts,
+# 2026-12-06): the H18 compiler emits 0x80021241; M6 (H18G) silicon traps
+# state-3 on it. The task stream must carry 0x80021242 on H18G boards.
+H18_SUBTARGET_WORD = 0x80021241
+H18G_SUBTARGET_WORD = 0x80021242
 ANEP_MAGIC = 0x50454E41      # 'ANEP', ane/h18/ane_h18.h:127
 ANEP_VERSION = 1
 ANEP_MAX_SECS = 9
@@ -256,7 +261,8 @@ def build(hwx, manifest, input_data=None, h18g=False):
         sec2 += hwx[kern["offset"]:kern["offset"] + kern["size"]]
     # Section 3: the task stream.
     sec3 = bytearray(hwx[text["offset"]:text["offset"] + text["size"]])
-    if h18g:
+    retargeted = 0
+    if h18g or subtype == H18G_SUBTYPE:
         patched = 0
         for off in range(0, len(sec3) - 3, 4):
             word, = struct.unpack_from("<I", sec3, off)
@@ -266,15 +272,24 @@ def build(hwx, manifest, input_data=None, h18g=False):
             if reg == 0x4904:
                 struct.pack_into("<I", sec3, off, word + 1)
                 patched += 1
+                retargeted += 1
             elif reg == 0x4910:
                 struct.pack_into("<I", sec3, off, word + 1)
                 patched += 1
+                retargeted += 1
         if not patched:
             # mul/add-shaped streams carry no scatter write at all and run
             # unpatched; only warn, do not fail the conversion.
             print("hwx2anep: --h18g: no H18 PE-write records "
                   "(0x4904/0x4910) in the task stream, left as is",
                   file=sys.stderr)
+    # retargeted counts every H18 reg-write site this pass flipped to its
+    # H18G word (0x80021241 -> 0x80021242 at 0x4904-class records;
+    # 0x80021244 -> 0x80021245 at 0x4910-class records). Both mv18 trap
+    # sites (0x24430, 0x24588) are 0x4904-class, so the aligned pass covers
+    # them. An unaligned byte scan could only hit coincidental data bytes,
+    # so there is deliberately no residual sweep.
+    sec3 = bytes(sec3)
 
     inputs = sorted(manifest["inputs"], key=lambda i: i["index"])
     outputs = sorted(manifest["outputs"], key=lambda o: o["index"])
@@ -444,6 +459,7 @@ def build(hwx, manifest, input_data=None, h18g=False):
         r += 0x20
     return bytes(out), {
         "subtype": subtype,
+        "retargeted_words": retargeted,
         "sections": [{"id": sid, "size": len(blob)}
                      for sid, blob in payload],
         "buffers": ios,
@@ -479,6 +495,8 @@ def main():
                         h18g=args.h18g)
     if args.print_plan:
         print("text IOVA      0x%x" % plan["text_addr"])
+        print("subtarget      %d retargeted H18 reg-write word(s)"
+              % plan["retargeted_words"])
         print("const IOVA     0x%x (copy at +0x%x in the text region)"
               % (plan["const_addr"], plan["const_copy_offset"]))
         print("const copy     %d bytes" % CONST_BYTES)
