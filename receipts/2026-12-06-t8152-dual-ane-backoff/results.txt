@@ -1,0 +1,5 @@
+single0 5s:  {'ane0': {'calls': 14179, 'wall': 5.0, 'calls_per_s': 2835.8, 'mean_ns': 342038, 'digests': ['b93a0c83ce3b6325']}}
+single1 5s:  {'ane1': {'calls': 14193, 'wall': 5.0, 'calls_per_s': 2838.4, 'mean_ns': 342898, 'digests': ['b93a0c83ce3b6325']}}
+dual 5s:     {'ane1': {'calls': 16586, 'wall': 5.0, 'calls_per_s': 3317.1, 'mean_ns': 289673, 'digests': ['b93a0c83ce3b6325']}, 'ane0': {'calls': 16586, 'wall': 5.0, 'calls_per_s': 3317.1, 'mean_ns': 293120, 'digests': ['b93a0c83ce3b6325']}, 'wall_total': 5.03}
+dual 10s:    {'ane0': {'calls': 32816, 'wall': 10.0, 'calls_per_s': 3281.6, 'mean_ns': 297154, 'digests': ['b93a0c83ce3b6325']}, 'ane1': {'calls': 32816, 'wall': 10.0, 'calls_per_s': 3281.5, 'mean_ns': 295622, 'digests': ['b93a0c83ce3b6325']}, 'wall_total': 10.029}
+IRQ 71: 0 before, 0 after; dmesg: 0 WARNING/Oops; pmc floor armed x2 (one per engine, modprobe only).
