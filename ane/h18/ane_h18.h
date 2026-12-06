@@ -137,7 +137,7 @@ static inline enum ane_h18_mal_kind ane_h18_mal_classify(u64 hdr, u64 size, u64 
  * firmware's whole run, and with both engines resident the two pollers starve the submitting
  * threads. This many ns of tight polling keep the stamp accurate for fast calls; past it the
  * loop backs off into short sleeps so the core can run userspace between polls */
-#define ANE_H18_CALL_SPIN_NS	(64ULL * NSEC_PER_USEC)
+#define ANE_H18_CALL_SPIN_NS	(512ULL * NSEC_PER_USEC)
 #define ANE_H18_CSNE_PREMAP_BUFFER	0x20d	/* 0x3490 bytes, type 2 for the inference request pool: the shipped system sends it at init, before any call */
 #define ANE_H18_PREMAP_LEN	0x3490
 #define ANE_H18_PREMAP_POOL	0x3898	/* one inference request, rounded to a page for the surface */
