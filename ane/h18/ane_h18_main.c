@@ -290,6 +290,18 @@ static bool pmc_bypass;
 module_param(pmc_bypass, bool, 0644);
 MODULE_PARM_DESC(pmc_bypass, "Runtime A/B switch: bypass T8152 PMC floor raising and drop any held floor when true. Default off.");
 
+static unsigned int call_spin_us = ANE_H18_CALL_SPIN_NS / NSEC_PER_USEC;
+module_param(call_spin_us, uint, 0644);
+MODULE_PARM_DESC(call_spin_us, "finish-event wait: tight cpu_relax poll for this many microseconds after the doorbell before backing off into sleeps (the #667 backoff). 0 to 2000, larger values trade core time for lower detection latency. Default 64.");
+
+static unsigned int call_sleep_lo_us = 8;
+module_param(call_sleep_lo_us, uint, 0644);
+MODULE_PARM_DESC(call_sleep_lo_us, "finish-event wait: usleep_range low bound per iteration after the spin phase (1 to 1000). Default 8.");
+
+static unsigned int call_sleep_hi_us = 20;
+module_param(call_sleep_hi_us, uint, 0644);
+MODULE_PARM_DESC(call_sleep_hi_us, "finish-event wait: usleep_range high bound per iteration after the spin phase (clamped up to call_sleep_lo_us when written lower). Default 20.");
+
 enum { ANE_H18_STAGE_DT, ANE_H18_STAGE_PSD, ANE_H18_STAGE_POWER, ANE_H18_STAGE_BOOT, ANE_H18_STAGE_READS };
 
 static bool allow_reads;
@@ -2616,11 +2628,11 @@ call:
 			ane_h18_call_peek(ane);
 			if (ane->call_t1)
 				break;	/* the stamp landed: leave before the backoff sleep adds post-completion latency */
-			if (el < ANE_H18_CALL_SPIN_NS) {
+			if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
 				cpu_relax();
 				cond_resched();
 			} else {
-				usleep_range(8, 20);
+				usleep_range(call_sleep_lo_us, max(call_sleep_lo_us, call_sleep_hi_us));
 			}
 		}
 		ane->call_t2h = NULL;
