@@ -423,6 +423,7 @@ struct ane_h18 {
 	u64 call_t0, call_t1;
 	bool call_match_ids;		/* resident call: require finish event +0x10/+0x14 to match call_prog_id/call_proc_id */
 	bool call_bad_fin;		/* a finish event for a different proc arrived during this call: protocol confusion, not a hang */
+	unsigned int call_fin_n;	/* resident calln: matched finish events drained so far in this batch */
 	u32 call_prog_id, call_proc_id;
 	u32 reuse_prog, reuse_proc;	/* hs_prog_reuse: the program and process ids kept between calls */	/* its ns stamps: the doorbell write, and the first poll iteration that saw the finish event */
 	unsigned int hs_mal_n, mal_cursor, mal_slots, mal_bit;
@@ -2215,8 +2216,11 @@ static unsigned int ane_h18_prog_t2h(struct ane_h18 *ane, unsigned int *cursor, 
 		if (ev) {
 			if (!(quiet_calls && ane->live))
 				ane_h18_prog_dump(ane, "event", ev, len < 0x40 ? len : 0x40);
-			if (ane_h18_ev_fin(ane, ev))
+			if (ane_h18_ev_fin(ane, ev)) {
 				*finished = true;
+				if (ane->call_match_ids)
+					ane->call_fin_n++;
+			}
 		} else {
 			dev_warn(ane->dev, "ane_h18 prog: the event address %#llx is not in a buffer the firmware was given, slot given back unread\n", hdr);
 		}
@@ -4366,14 +4370,18 @@ struct ane_h18_res_io_req {
 	size_t out_len[ANE_H18_RES_MAX_USER_IO];
 };
 
+/* The most PROCEDURE_CALLs one calln verb may have in flight on one process at once. */
+#define ANE_H18_RES_CALLN_MAX	16
+
 static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *slot,
-				 const struct ane_h18_res_io_req *io, u64 *ns_out, u64 *digest_out)
+				 const struct ane_h18_res_io_req *io, unsigned int want,
+				 u64 *ns_out, u64 *digest_out, unsigned int *done_out)
 {
 	const struct ane_h18_pdesc *p = &slot->pd;
 	u8 *cmd = ane->res_cmd, *blk;
-	unsigned int i, j, waited;
+	unsigned int i, j, k, waited, submitted = 0;
 	bool fin = false;
-	u64 digest = 0, out_hash = 0, t0n;
+	u64 digest = 0, out_hash = 0, t0n, t1n;
 	u32 last_pend = 0;
 	int ret;
 
@@ -4420,16 +4428,26 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 	}
 	wmb();
 	ane_h18_pmc_work_begin(ane);
-	ane->call_t2h = &ane->t2h_cursor;
 	ane->call_t0 = ane->call_t1 = 0;
 	ane->call_bad_fin = false;
+	ane->call_fin_n = 0;
 	ane->call_prog_id = slot->prog_id;
 	ane->call_proc_id = slot->proc_id;
 	ane->call_match_ids = true;
-	ret = ane_h18_cmd_body(ane, &ane->io_ring, ANE_H18_CSNE_PROCEDURE_CALL, 0x60 + p->nio * 0x30,
-			       false, 0, cmd + 8, 0x60 + p->nio * 0x30 - 8, &blk);
-	ane->call_t2h = NULL;
-	if (ret) {
+	t0n = ktime_get_ns();
+	/* calln: the same PROCEDURE_CALL element submitted back to back, `want` times. Each cmd_body returns when
+	 * the firmware answers the command ack; a firmware that refuses to queue a second call answers the extra
+	 * submit with a refusal, which is a partial batch, not an error, while at least one call is in flight. */
+	for (k = 0; k < want; k++) {
+		ane->call_t2h = &ane->t2h_cursor;
+		ret = ane_h18_cmd_body(ane, &ane->io_ring, ANE_H18_CSNE_PROCEDURE_CALL, 0x60 + p->nio * 0x30,
+				       false, 0, cmd + 8, 0x60 + p->nio * 0x30 - 8, &blk);
+		ane->call_t2h = NULL;
+		if (ret)
+			break;
+		submitted++;
+	}
+	if (ret && !(ret == -EREMOTEIO && submitted)) {
 		ane->call_match_ids = false;
 		ane_h18_pmc_work_end(ane, ret != -EREMOTEIO);
 		if (ret == -EREMOTEIO)
@@ -4439,16 +4457,21 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 		ane->live_broken = true;
 		return -EIO;
 	}
-	t0n = ktime_get_ns();
 	ane->call_t2h = &ane->t2h_cursor;
-	for (waited = 0; waited < hs_wait_ms && !ane->call_t1;
+	for (waited = 0; waited < hs_wait_ms * submitted && ane->call_fin_n < submitted;
 	     waited = (unsigned int)((ktime_get_ns() - t0n) / NSEC_PER_MSEC)) {
 		u64 el = ktime_get_ns() - t0n;
 
 		ane_h18_chan_poll(ane, 1, &digest, &last_pend);
 		ane_h18_call_peek(ane);
-		if (ane->call_t1)
-			break;	/* the stamp landed: leave before the backoff sleep adds post-completion latency */
+		if (submitted == 1) {
+			if (ane->call_t1)
+				break;	/* the stamp landed: leave before the backoff sleep adds post-completion latency */
+		} else {
+			ane_h18_prog_t2h(ane, &ane->t2h_cursor, &fin);
+			if (ane->call_fin_n >= submitted)
+				break;
+		}
 		if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
 			cpu_relax();
 			cond_resched();
@@ -4458,6 +4481,8 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 	}
 	ane->call_t2h = NULL;
 	ane_h18_prog_t2h(ane, &ane->t2h_cursor, &fin);
+	t1n = ktime_get_ns();	/* batch end: the drain that counts the last finish, before output sync and hashing */
+	fin = ane->call_fin_n >= submitted;
 	ane->call_match_ids = false;
 	if (!fin) {
 		struct ane_h18_iova_range leaked[ANE_H18_SLOT_MAX_RANGES];
@@ -4539,10 +4564,14 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 			}
 		}
 	}
-	*ns_out = ane->call_t1 ? ane->call_t1 - ane->call_t0 : 0;
+	/* want > 1: the stamp pair marks one submit, so report submit-to-last-drain wall, taken
+	 * before the output sync and hashing below so it compares with a plain call's stamp */
+	*ns_out = want == 1 ? (ane->call_t1 ? ane->call_t1 - ane->call_t0 : 0) : t1n - t0n;
 	*digest_out = out_hash;
+	if (done_out)
+		*done_out = min(ane->call_fin_n, submitted);
 	ane->stats_busy_ns += *ns_out;
-	ane->stats_jobs++;
+	ane->stats_jobs += submitted;
 	return 0;
 }
 
@@ -4556,7 +4585,21 @@ static int ane_h18_res_call_one(struct ane_h18 *ane, u64 handle, u64 *ns_out, u6
 	slot = ane_h18_res_lookup(&ane->res_tab, handle, &err);
 	if (!slot)
 		return err;
-	return ane_h18_res_call_exec(ane, slot, NULL, ns_out, digest_out);
+	return ane_h18_res_call_exec(ane, slot, NULL, 1, ns_out, digest_out, NULL);
+}
+
+static int ane_h18_res_call_many(struct ane_h18 *ane, u64 handle, unsigned int want,
+				 u64 *ns_out, u64 *digest_out, unsigned int *done_out)
+{
+	struct ane_h18_res_slot *slot;
+	int err = 0;
+
+	if (!ane->live || ane->live_broken)
+		return -ESHUTDOWN;
+	slot = ane_h18_res_lookup(&ane->res_tab, handle, &err);
+	if (!slot)
+		return err;
+	return ane_h18_res_call_exec(ane, slot, NULL, want, ns_out, digest_out, done_out);
 }
 
 static int ane_h18_res_free_one(struct ane_h18 *ane, u64 handle)
@@ -4842,6 +4885,21 @@ static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, siz
 								      (unsigned long long)ns,
 								      (unsigned long long)digest);
 		}
+	} else if (!strcmp(tok[0], "calln")) {
+		u64 handle = 0, ns = 0, digest = 0, cnt = 0;
+		unsigned int done = 0;
+
+		if (ntok != 3 || ane_h18_parse_hex_u64(tok[1], &handle) ||
+		    ane_h18_parse_hex_u64(tok[2], &cnt) || !cnt || cnt > ANE_H18_RES_CALLN_MAX) {
+			ret = -EINVAL;
+		} else {
+			ret = ane_h18_res_call_many(ane, handle, (unsigned int)cnt, &ns, &digest, &done);
+			if (!ret)
+				ane->res_reply_len = (size_t)snprintf(ane->res_reply, sizeof(ane->res_reply),
+								      "ns=%llu digest=%016llx n=%u\n",
+								      (unsigned long long)ns,
+								      (unsigned long long)digest, done);
+		}
 	} else if (!strcmp(tok[0], "free")) {
 		u64 handle = 0;
 
@@ -4992,7 +5050,7 @@ static int ane_h18_res_call_kreq(struct ane_h18 *ane, struct ane_h18_res_call_mu
 		io.out_len[j] = mreq->outputs[j].len;
 	}
 
-	ret = ane_h18_res_call_exec(ane, slot, &io, &ns, &digest);
+	ret = ane_h18_res_call_exec(ane, slot, &io, 1, &ns, &digest, NULL);
 
 out_unlock:
 	mutex_unlock(&ane->res_lock);
