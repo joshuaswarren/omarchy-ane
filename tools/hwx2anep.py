@@ -55,6 +55,18 @@ SUBTYPE_NAMES = {H17_SUBTYPE: "H17", H18_SUBTYPE: "H18", H18G_SUBTYPE: "H18G"}
 # state-3 on it. The task stream must carry 0x80021242 on H18G boards.
 H18_SUBTARGET_WORD = 0x80021241
 H18G_SUBTARGET_WORD = 0x80021242
+# Multi-task store record (m6 boot 16ce3766 receipt): emits whose task
+# stream header declares more than one task (stream word 11 = 7 on the
+# 64-row matvec) carry a different second write site - 0x80049240 instead
+# of the second 0x80021241. On H18G that record needs the same +1
+# retarget (one register slot); without it the call returns success but
+# the engine writes nothing, with it the stream executes and stores real
+# output. The identical word in a single-task stream (clip/elu elementwise
+# at word 47, the matvec fixture at word 144) is a different record that
+# H18G already runs as-is, so the retarget applies to multi-task streams
+# only.
+H18_MT_STORE_WORD = 0x80049240
+H18G_MT_STORE_WORD = 0x80049241
 ANEP_MAGIC = 0x50454E41      # 'ANEP', ane/h18/ane_h18.h:127
 ANEP_VERSION = 1
 ANEP_MAX_SECS = 9
@@ -270,8 +282,15 @@ def build(hwx, manifest, input_data=None, h18g=False):
     retargeted = 0
     if h18g or subtype == H18G_SUBTYPE:
         patched = 0
+        multitask = len(sec3) >= 48 and \
+            struct.unpack_from("<I", sec3, 44)[0] > 1
         for off in range(0, len(sec3) - 3, 4):
             word, = struct.unpack_from("<I", sec3, off)
+            if multitask and word == H18_MT_STORE_WORD:
+                struct.pack_into("<I", sec3, off, H18G_MT_STORE_WORD)
+                patched += 1
+                retargeted += 1
+                continue
             if word & 0xffff0000 != 0x80020000:
                 continue
             reg = (word & 0xffff) * 4
@@ -319,11 +338,27 @@ def build(hwx, manifest, input_data=None, h18g=False):
                 # (elementwise H18G emits, e.g. relu-c512's 512 -> 32
                 # KiB). Expanding again would 32x the surface.
                 continue
-            width = dtype_bytes.get(entry["dtype"] or "float16")
+            if not entry["dtype"]:
+                # The element width sizes the surface; guessing fp16
+                # would silently halve an int8 buffer.
+                raise ValueError("buffer %d is dense-declared but names "
+                                 "no dtype" % entry["id"])
+            width = dtype_bytes.get(entry["dtype"])
             if width is None:
                 raise ValueError("buffer %d dtype %r has no known element "
                                  "width" % (entry["id"], entry["dtype"]))
             entry["size"] = (entry["logical"] // width) * 64
+        # The loader maps buffers consecutively from prog_iova_bufs, each
+        # after the previous buffer's aligned ANEP size
+        # (ane/h18/ane_h18_main.c ane_h18_io_at) - an expansion shifts
+        # every later buffer off its compiled HWX address. Recompute the
+        # ladder so the plan reports the positions the driver will map;
+        # compiled_addr keeps the address the stream was built against.
+        at = ios[0]["addr"] if ios else 0
+        for entry in ios:
+            entry["compiled_addr"] = entry["addr"]
+            entry["addr"] = at
+            at += (entry["size"] + 0x3FFF) & ~0x3FFF
 
     # The firmware's program parser walks the LOAD_PROGRAM section table and
     # asserts pbuf->size != 0 on a record the task stream expects but that was
@@ -535,10 +570,27 @@ def main():
                   % (plan["kern_addr"], plan["kern_slot"]))
         else:
             print("kern           absent (no weights)")
+        ladder_end = 0
         for entry in plan["buffers"]:
-            print("buffer id=%d dir=%d size=%d addr=0x%x name=%s"
+            compiled = entry.get("compiled_addr")
+            moved = (" (compiled at 0x%x)" % compiled
+                     if compiled is not None and compiled != entry["addr"]
+                     else "")
+            ladder_end = entry["addr"] + ((entry["size"] + 0x3FFF) & ~0x3FFF)
+            print("buffer id=%d dir=%d size=%d addr=0x%x%s name=%s"
                   % (entry["id"], entry["dir"], entry["size"], entry["addr"],
-                     entry["name"]))
+                     moved, entry["name"]))
+        sections_in_ladder = [
+            addr for addr in (plan["text_addr"], plan["const_addr"],
+                              plan["kern_addr"])
+            if addr is not None and plan["buffers"]
+            and plan["buffers"][0]["addr"] <= addr < ladder_end]
+        if sections_in_ladder:
+            print("io ladder ends 0x%x: the compiled section IOVA(s) %s sit "
+                  "inside the buffer range - map text/kern at or above the "
+                  "ladder end" % (ladder_end,
+                                  ", ".join("0x%x" % a
+                                            for a in sections_in_ladder)))
         return 0
     with open(args.output, "wb") as handle:
         handle.write(blob)
