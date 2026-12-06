@@ -50,6 +50,11 @@ H18_SUBTYPE = 10
 H18G_SUBTYPE = 11
 SUPPORTED_SUBTYPES = (H17_SUBTYPE, H18_SUBTYPE, H18G_SUBTYPE)
 SUBTYPE_NAMES = {H17_SUBTYPE: "H17", H18_SUBTYPE: "H18", H18G_SUBTYPE: "H18G"}
+# PE scatter subtarget word (ane/h18/ane_h18_main.c state-3 trap receipts,
+# 2026-12-06): the H18 compiler emits 0x80021241; M6 (H18G) silicon traps
+# state-3 on it. The task stream must carry 0x80021242 on H18G boards.
+H18_SUBTARGET_WORD = 0x80021241
+H18G_SUBTARGET_WORD = 0x80021242
 ANEP_MAGIC = 0x50454E41      # 'ANEP', ane/h18/ane_h18.h:127
 ANEP_VERSION = 1
 ANEP_MAX_SECS = 9
@@ -256,7 +261,8 @@ def build(hwx, manifest, input_data=None, h18g=False):
         sec2 += hwx[kern["offset"]:kern["offset"] + kern["size"]]
     # Section 3: the task stream.
     sec3 = bytearray(hwx[text["offset"]:text["offset"] + text["size"]])
-    if h18g:
+    retargeted = 0
+    if h18g or subtype == H18G_SUBTYPE:
         patched = 0
         for off in range(0, len(sec3) - 3, 4):
             word, = struct.unpack_from("<I", sec3, off)
@@ -275,6 +281,22 @@ def build(hwx, manifest, input_data=None, h18g=False):
             print("hwx2anep: --h18g: no H18 PE-write records "
                   "(0x4904/0x4910) in the task stream, left as is",
                   file=sys.stderr)
+    if h18g or subtype == H18G_SUBTYPE:
+        # Residual sweep (mv18 receipts, 2026-12-06): the H18 compiler can
+        # leave the subtarget word outside the 0x4904/0x4910 register filter;
+        # the mv18 sites trapped state-3 on exactly this word. Flip any
+        # survivor at a non-word-aligned site too.
+        h18_word = struct.pack("<I", H18_SUBTARGET_WORD)
+        h18g_word = struct.pack("<I", H18G_SUBTARGET_WORD)
+        pos = 0
+        while True:
+            pos = sec3.find(h18_word, pos)
+            if pos < 0:
+                break
+            sec3[pos:pos + 4] = h18g_word
+            retargeted += 1
+            pos += 1
+    sec3 = bytes(sec3)
 
     inputs = sorted(manifest["inputs"], key=lambda i: i["index"])
     outputs = sorted(manifest["outputs"], key=lambda o: o["index"])

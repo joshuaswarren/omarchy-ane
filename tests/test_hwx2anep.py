@@ -226,9 +226,11 @@ def test_a_missing_buffer_is_refused(tmp_path):
 
 
 def _build_synthetic_h18g_hwx(subtype=11, kern_seg="__KERN_0",
-                              kern_sec="__kern_0", two_inputs=False):
+                              kern_sec="__kern_0", two_inputs=False,
+                              text_bytes=None):
     """Build a minimal H18G HWX with __TEXT/__text, __TEXT/__const, weights, and two IO surfaces."""
-    text_bytes = bytes([0x42]) * 0x200
+    if text_bytes is None:
+        text_bytes = bytes([0x42]) * 0x200
     const_bytes = bytes([0x11]) * CONST_BYTES
     kern_bytes = bytes((i & 0xff) for i in range(0x4000))
 
@@ -364,6 +366,71 @@ def test_h18g_subtype_and_kern_0_section(tmp_path):
     assert blob[by_id[2][1] + CONST_BYTES:by_id[2][1] + by_id[2][0]] == kern_bytes
     assert blob[by_id[3][1]:by_id[3][1] + by_id[3][0]] == text_bytes
     assert [(b[0], b[1], b[2]) for b in ios] == [(5, 0, 0x4000), (4, 1, 0x4000)]
+
+
+def test_h18g_pack_retargets_subtarget_words(tmp_path):
+    """H18G packs retarget the H18 PE scatter word 0x80021241 -> 0x80021242.
+
+    The mv18 trap (2026-12-06 receipts): the H18 compiler emits the H18
+    subtarget index (0x41) in the PE scatter word; M6/H18G silicon traps
+    state-3 on it at every site. The pack pass must flip every site for
+    H18G boards and leave everything else byte-identical.
+    """
+    word = struct.pack("<I", 0x80021241)
+    want = struct.pack("<I", 0x80021242)
+    near = struct.pack("<I", 0x80021281)     # lookalike family, must survive
+    text = bytearray(bytes([0x00]) * 0x200)
+    text[0x10:0x14] = word                    # site 1
+    text[0x40:0x44] = want                    # already-retargeted site
+    text[0x80:0x84] = near                    # near-miss: low byte 0x81
+    text[0xc0] = 0x41                          # stray byte, not a word
+    hwx, manifest, _, _, _ = _build_synthetic_h18g_hwx(subtype=11, text_bytes=bytes(text))
+    hwx_path = tmp_path / "h18g.hwx"
+    man_path = tmp_path / "manifest.json"
+    out_path = tmp_path / "prog.bin"
+    hwx_path.write_bytes(hwx)
+    man_path.write_text(json.dumps(manifest))
+    build_res = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path), "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert build_res.returncode == 0, build_res.stdout + build_res.stderr
+    blob = out_path.read_bytes()
+    secs, ios = parse_anep(blob)
+    by_id = {sid: (size, off) for sid, size, off in secs}
+    stream = blob[by_id[3][1]:by_id[3][1] + by_id[3][0]]
+    assert stream.count(want) == 2, "expected the two 0x80021242 sites"
+    assert stream.count(word) == 0, "an H18 subtarget word survived in an H18G pack"
+    assert stream[0x10:0x14] == want and stream[0x40:0x44] == want
+    assert stream[0x80:0x84] == near, "the near-miss word was rewritten"
+    assert stream[0xc0] == 0x41, "a stray byte was rewritten"
+    untouched = bytearray(stream)
+    untouched[0x10:0x14] = word
+    assert bytes(untouched) == text, "the pass changed bytes beyond the two sites"
+
+
+def test_h18_pack_keeps_subtarget_words(tmp_path):
+    """H18 (subtype 10) packs pass the task stream through untouched: the gate."""
+    word = struct.pack("<I", 0x80021241)
+    text = bytearray(bytes([0x00]) * 0x100)
+    text[0x10:0x14] = word
+    text[0x40:0x44] = word
+    hwx, manifest, _, _, _ = _build_synthetic_h18g_hwx(subtype=10, text_bytes=bytes(text))
+    hwx_path = tmp_path / "h18.hwx"
+    man_path = tmp_path / "manifest.json"
+    out_path = tmp_path / "prog.bin"
+    hwx_path.write_bytes(hwx)
+    man_path.write_text(json.dumps(manifest))
+    build_res = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path), "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert build_res.returncode == 0, build_res.stdout + build_res.stderr
+    blob = out_path.read_bytes()
+    secs, ios = parse_anep(blob)
+    by_id = {sid: (size, off) for sid, size, off in secs}
+    stream = blob[by_id[3][1]:by_id[3][1] + by_id[3][0]]
+    assert stream == bytes(text), "an H18 pack's task stream was modified"
 
 
 def test_unsupported_subtype_is_refused(tmp_path):
