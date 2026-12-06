@@ -4506,6 +4506,27 @@ static void pos_quiet_and_pmc_bypass(void)
 			sim_prog_mode = 0;
 		}
 
+		/* QC7: calln submits `want` PROCEDURE_CALLs on one process back to back and waits for
+		 * every finish event: the reply carries n=<submitted>, the wire shows one 0x204 per
+		 * asked call, and the program stays resident for a later plain call. */
+		{
+			unsigned int ops_before = sim_prog_n;
+			char cmd7[64];
+
+			snprintf(cmd7, sizeof(cmd7), "calln %s 3\n", h);
+			chk(res_cmd(&f, cmd7, rep, sizeof(rep)) > 0 && strstr(rep, "n=3") &&
+			    sim_prog_n - ops_before == 3 && sim_prog_ops[ops_before] == 0x204 &&
+			    sim_prog_ops[ops_before + 1] == 0x204 && sim_prog_ops[ops_before + 2] == 0x204,
+			    "QC7a calln 3 submits three PROCEDURE_CALLs on one process and reports n=3");
+			snprintf(cmd7, sizeof(cmd7), "calln %s 0\n", h);
+			chk(res_cmd(&f, cmd7, rep, sizeof(rep)) == -EINVAL, "QC7b calln 0 is rejected");
+			snprintf(cmd7, sizeof(cmd7), "calln %s 17\n", h);
+			chk(res_cmd(&f, cmd7, rep, sizeof(rep)) == -EINVAL, "QC7c a batch over the cap is rejected");
+			snprintf(cmd, sizeof(cmd), "call %s\n", h);
+			chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="),
+			    "QC7d the same program still answers a plain call after a batch");
+		}
+
 		/* QC5: a call whose finish event never comes (mode 3 acks the call but posts nothing)
 		 * probes the engine with TERMINATE+DESTROY — an answering firmware means the program was
 		 * bad, not the channel: -EIO, the slot tears down like a free, and the session survives. */
