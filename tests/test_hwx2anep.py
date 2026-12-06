@@ -395,7 +395,7 @@ def test_h18g_pack_retargets_subtarget_words(tmp_path):
          "--hwx", str(hwx_path), "--manifest", str(man_path), "--print-plan"],
         capture_output=True, text=True)
     assert plan_res.returncode == 0, plan_res.stdout + plan_res.stderr
-    assert "subtarget      1 retargeted 0x80021241 word(s)" in plan_res.stdout, plan_res.stdout
+    assert "subtarget      1 retargeted H18 reg-write word(s)" in plan_res.stdout, plan_res.stdout
     build_res = subprocess.run(
         [sys.executable, str(CONVERTER),
          "--hwx", str(hwx_path), "--manifest", str(man_path), "-o", str(out_path)],

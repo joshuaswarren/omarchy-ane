@@ -283,11 +283,12 @@ def build(hwx, manifest, input_data=None, h18g=False):
             print("hwx2anep: --h18g: no H18 PE-write records "
                   "(0x4904/0x4910) in the task stream, left as is",
                   file=sys.stderr)
-    # retargeted counts every site this pass flipped (0x80021241 ->
-    # 0x80021242, the H18 -> H18G subtarget index); both mv18 trap sites
-    # (0x24430, 0x24588) are word-aligned 0x4904-class reg writes, so the
-    # aligned pass covers them. An unaligned byte scan could only hit
-    # coincidental data bytes, so there is deliberately no residual sweep.
+    # retargeted counts every H18 reg-write site this pass flipped to its
+    # H18G word (0x80021241 -> 0x80021242 at 0x4904-class records;
+    # 0x80021244 -> 0x80021245 at 0x4910-class records). Both mv18 trap
+    # sites (0x24430, 0x24588) are 0x4904-class, so the aligned pass covers
+    # them. An unaligned byte scan could only hit coincidental data bytes,
+    # so there is deliberately no residual sweep.
     sec3 = bytes(sec3)
 
     inputs = sorted(manifest["inputs"], key=lambda i: i["index"])
@@ -494,7 +495,7 @@ def main():
                         h18g=args.h18g)
     if args.print_plan:
         print("text IOVA      0x%x" % plan["text_addr"])
-        print("subtarget      %d retargeted 0x80021241 word(s)"
+        print("subtarget      %d retargeted H18 reg-write word(s)"
               % plan["retargeted_words"])
         print("const IOVA     0x%x (copy at +0x%x in the text region)"
               % (plan["const_addr"], plan["const_copy_offset"]))
