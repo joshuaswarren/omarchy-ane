@@ -35,10 +35,11 @@ def load_map(path):
         if len(ps) != 32:
             raise ValueError("column %d has %d positions, need 32"
                              % (c, len(ps)))
-        bad = [p for p in ps if p % 2]
+        bad = [p for p in ps if p % 2 or p < 0]
         if bad:
-            raise ValueError("column %d has odd fp16 positions %s "
-                             "(reads are fp32-aligned)" % (c, bad[:4]))
+            raise ValueError("column %d has odd or negative fp16 positions"
+                             " %s (reads are fp32-aligned, non-negative)"
+                             % (c, bad[:4]))
     return pos
 
 
@@ -55,19 +56,30 @@ def repack(kern, weights, positions):
         raise ValueError("weights must be [32, C] (j-major); got %d rows"
                          % nj)
     n_bytes = len(kern)
-    written = 0
+    writes = {}
     for c, ps in positions.items():
         if c >= nc:
             raise ValueError("map column %d exceeds weight width %d"
                              % (c, nc))
         for j, p in enumerate(ps):
             off = p * 2
-            if off + 4 > n_bytes:
-                raise ValueError("column %d read %d at fp16 %d is past the"
-                                 " blob (%d bytes)" % (c, j, p, n_bytes))
-            struct.pack_into("<f", kern, off, float(weights[j, c]))
-            written += 1
-    return kern, written
+            if off < 0 or off + 4 > n_bytes:
+                raise ValueError("column %d read %d at fp16 %d is outside"
+                                 " the blob (%d bytes)"
+                                 % (c, j, p, n_bytes))
+            val = float(weights[j, c])
+            if off in writes:
+                c0, j0, v0 = writes[off]
+                if v0 != val:
+                    raise ValueError(
+                        "columns %d(j=%d) and %d(j=%d) read the same fp16"
+                        " %d with different weights (%r vs %r)"
+                        % (c0, j0, c, j, p, v0, val))
+                continue
+            writes[off] = (c, j, val)
+    for off, (_, _, val) in writes.items():
+        struct.pack_into("<f", kern, off, val)
+    return kern, len(writes)
 
 
 def simulate_read(kern, positions, c):

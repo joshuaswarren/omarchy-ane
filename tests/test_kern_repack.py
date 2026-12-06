@@ -47,6 +47,7 @@ def test_load_map_validates(tmp_path):
     for bad, frag in [
         ({"columns": {"0": [2 * i for i in range(16)]}}, "need 32"),
         ({"columns": {"0": [1] + [2 * i for i in range(31)]}}, "odd"),
+        ({"columns": {"0": [-2] + [2 * i for i in range(31)]}}, "negative"),
     ]:
         p.write_text(json.dumps(bad))
         with pytest.raises(ValueError, match=frag):
@@ -57,11 +58,30 @@ def test_repack_bounds():
     w = np.zeros((32, 2), dtype=np.float32)
     with pytest.raises(ValueError, match="width"):
         kern_repack.repack(blob(), w, {5: [0] * 32})
-    with pytest.raises(ValueError, match="past the"):
+    with pytest.raises(ValueError, match="outside"):
         kern_repack.repack(blob(64), np.zeros((32, 1)),
                            {0: [0] * 31 + [2000]})
+    with pytest.raises(ValueError, match="outside"):
+        # negative offsets must not wrap to the blob tail
+        kern_repack.repack(blob(64), np.zeros((32, 1)),
+                           {0: [0] * 31 + [-2]})
     with pytest.raises(ValueError, match="rows"):
         kern_repack.repack(blob(), np.zeros((16, 1)), {0: [0] * 32})
+
+
+def test_repack_duplicate_position():
+    w = np.zeros((32, 2), dtype=np.float32)
+    # same slot, different weight: conflicting writes must error, not
+    # silently overwrite
+    pos = {0: [100 + 2 * j for j in range(32)],
+           1: [100 + 2 * j for j in range(32)]}
+    w[0, 1] = 1.0
+    with pytest.raises(ValueError, match="same fp16"):
+        kern_repack.repack(blob(), w, pos)
+    # same slot, same weight: shared read windows alias legitimately
+    w2 = np.zeros((32, 2), dtype=np.float32)
+    kern, n = kern_repack.repack(blob(), w2, pos)
+    assert n == 32
 
 
 def test_cli(tmp_path):
