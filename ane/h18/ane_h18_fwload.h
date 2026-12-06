@@ -81,11 +81,23 @@ static const struct ane_h18_fw *ane_h18_fw_pin_for(const struct ane_h18_soc *s)
 	return NULL;
 }
 
+/* The configured param for this engine's index: engine 1 prefers fw_path1
+ * (the module param set is shared by every ane* node, so per-engine paths
+ * are per-index params); without it the engine falls back to fw_path. */
+static const char *ane_h18_fw_param_for(const struct ane_h18_soc *s)
+{
+	if (s && s->engine_idx == 1 && fw_path1 && fw_path1[0])
+		return fw_path1;
+	return fw_path;
+}
+
 static const char *ane_h18_fw_resolve_path(const struct ane_h18_soc *s)
 {
-	if (fw_path && !strcmp(fw_path, "auto"))
+	const char *p = ane_h18_fw_param_for(s);
+
+	if (p && !strcmp(p, "auto"))
 		return s ? s->default_fw_path : NULL;
-	return fw_path;
+	return p;
 }
 
 /* Stage the pinned payload into Linux-owned coherent memory. Exact size and the exact
@@ -103,6 +115,9 @@ static int ane_h18_prepare_owned_firmware(struct ane_h18 *ane)
 		return -ENODEV;
 	if (!path || !path[0])
 		return -EINVAL;
+	if (ane->soc && ane->soc->engine_idx == 1 && (!fw_path1 || !fw_path1[0]) &&
+	    fw_path && strcmp(fw_path, "auto"))
+		dev_warn(ane->dev, "ane_h18 owned_fw: fw_path1 unset, engine index 1 stages fw_path \"%s\" (pass fw_path1 so ane1 gets its own payload)\n", fw_path);
 	if (ane->owned_fw_img.va)
 		return -EBUSY;
 	ret = request_firmware(&fw, path, ane->dev);

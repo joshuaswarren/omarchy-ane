@@ -105,7 +105,7 @@ module_param(keep_alive, bool, 0444);
 MODULE_PARM_DESC(keep_alive, "stage=boot with hs_start=1, rtkit_stop=1 or 2 and hs_prog=0 (with owned_fw=0 or owned_fw=1): keep RTKit and CSNE channels live after probe and expose a root-only debugfs resident session for N resident programs, plus a /dev/accel/accelN node when CONFIG_DRM_ACCEL; shut down cleanly on rmmod. Default off.");
 static bool wake_sleeping;
 module_param(wake_sleeping, bool, 0444);
-MODULE_PARM_DESC(wake_sleeping, "stage=boot: a core left in the post-shutdown state (CPU_STATUS bit 2, after an RTKit shutdown) is woken with RTKit IOP power ON after RUN instead of being refused. Default off.");
+MODULE_PARM_DESC(wake_sleeping, "stage=boot: a core left in the post-shutdown state (CPU_STATUS bit 2, after an RTKit shutdown) is woken with RTKit IOP power ON after RUN instead of being refused, when alias_mbox=1 and rtkit_start=1 give the wake a path; without them the refusal stands either way. Default off.");
 MODULE_PARM_DESC(keep_on, "Stage=power: leave the slots running after the reads. Default off: request state 6 again.");
 
 static bool read_mbox;
@@ -227,6 +227,10 @@ MODULE_PARM_DESC(owned_fw, "Stage=boot with map_fw=1: stage the exact pinned pay
 static char *fw_path;
 module_param(fw_path, charp, 0444);
 MODULE_PARM_DESC(fw_path, "owned_fw=1: firmware-loader file name without a path holding the exact pinned payload (1572864 bytes, sha256-pinned in ane_h18_fw_pins.h), or \"auto\" to select each engine's default path under apple/. Required for owned_fw=1; there is no fallback to the iBoot DRAM segments.");
+
+static char *fw_path1;
+module_param(fw_path1, charp, 0444);
+MODULE_PARM_DESC(fw_path1, "owned_fw=1 on a dual-ANE board: engine index 1's firmware-loader file name, same rules as fw_path (which covers engine 0). When unset, engine 1 falls back to fw_path; if that names ANE0's payload the pinned digest refuses it, so dual-ANE configs pass both.");
 
 static unsigned int engine_mask = 3;
 module_param(engine_mask, uint, 0444);
@@ -3340,6 +3344,7 @@ static int ane_h18_stage_boot(struct ane_h18 *ane)
 	u32 st = 0, ctrl = 0, rv_lo = 0, rv_hi = 0, last = 0xffffffffu, po;
 	unsigned int i, c, waited = 0, msgs = 0, running_seen = 0, sent = 0;
 	bool stopped = false;
+	const char *path;
 	int ret = 0, hs_ret = 0;
 
 	if (!confirm_power || !confirm_boot) {
@@ -3355,17 +3360,21 @@ static int ane_h18_stage_boot(struct ane_h18 *ane)
 			ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 has no pinned firmware record for this engine");
 			return -EINVAL;
 		}
-		if (!fw_path || !fw_path[0]) {
-			ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 needs fw_path, a firmware-loader file name without a path, holding the exact pinned payload");
+		/* The configured param for this engine's index, not the resolved
+		 * path: "auto" resolves under apple/ which carries a '/' the
+		 * loader name check is meant to refuse. */
+		path = ane_h18_fw_param_for(s);
+		if (!path || !path[0]) {
+			ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 needs fw_path (or fw_path1 for engine index 1), a firmware-loader file name without a path, holding the exact pinned payload");
 			return -EINVAL;
 		}
-		if (strcmp(fw_path, "auto") == 0) {
+		if (strcmp(path, "auto") == 0) {
 			if (!s->default_fw_path || !s->default_fw_path[0]) {
-				ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 fw_path=auto has no default firmware path for this engine");
+				ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 fw_path/fw_path1=auto has no default firmware path for this engine");
 				return -EINVAL;
 			}
-		} else if (strchr(fw_path, '/') || strstr(fw_path, "..")) {
-			ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 needs fw_path, a firmware-loader file name without a path, holding the exact pinned payload");
+		} else if (strchr(path, '/') || strstr(path, "..")) {
+			ane_h18_result(ane, "boot", "REFUSED", "owned_fw=1 needs fw_path/fw_path1, a firmware-loader file name without a path, holding the exact pinned payload");
 			return -EINVAL;
 		}
 	} else if (map_fw && (!s->fw_seg[0].pa || !s->fw_seg[1].pa)) {
@@ -3468,8 +3477,8 @@ static int ane_h18_stage_boot(struct ane_h18 *ane)
 		ane_h18_result(ane, "boot", "FAIL", "read-refused");
 		return ret;
 	}
-	/* bit 2 is set once the core has run since power-on (the M6 read 0xe after a run, 0xa fresh from iBoot): neither RUN nor an RTKit wake restarted that core in one OS boot */
-	if ((st & ANE_H18_ST_RUNNING) || !(st & ANE_H18_ST_STOPPED) || ((st & ANE_H18_ST_SHUTDOWN) && !wake_sleeping) || (ctrl & ANE_H18_CPU_RUN) || (((u64)rv_hi << 32) | rv_lo) != s->rvbar_expect) {
+	/* bit 2 is set once the core has run since power-on (the M6 read 0xe after a run, 0xa fresh from iBoot): that post-shutdown core is re-probed when the boot config can send the IOP power-ON wake (wake_sleeping=1 and alias_mbox=1 and rtkit_start=1), and refused otherwise */
+	if ((st & ANE_H18_ST_RUNNING) || !(st & ANE_H18_ST_STOPPED) || ((st & ANE_H18_ST_SHUTDOWN) && !(wake_sleeping && alias_mbox && rtkit_start)) || (ctrl & ANE_H18_CPU_RUN) || (((u64)rv_hi << 32) | rv_lo) != s->rvbar_expect) {
 		dev_err(ane->dev, "ane_h18 preflight: cpu_status=%#x cpu_control=%#x iorvbar=%#llx (want stopped, RUN clear, iorvbar %#llx)\n", st, ctrl,
 			((u64)rv_hi << 32) | rv_lo, s->rvbar_expect);
 		ane_h18_psd_off(ane);
