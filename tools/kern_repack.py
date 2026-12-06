@@ -21,6 +21,7 @@ CLI:
   kern_repack.py BLOB.kern W.npy MAP.json -o OUT.kern
   W.npy: float32 [32, C] dense weights, W[j,c] for j=0..31, column c.
 """
+import argparse
 import json
 import struct
 import sys
@@ -28,7 +29,8 @@ import sys
 
 def load_map(path):
     """Return positions[c] -> list of 32 fp16 indices."""
-    d = json.load(open(path))
+    with open(path) as fh:
+        d = json.load(fh)
     cols = d["columns"]
     pos = {int(c): [int(p) for p in ps] for c, ps in cols.items()}
     for c, ps in pos.items():
@@ -58,8 +60,8 @@ def repack(kern, weights, positions):
     n_bytes = len(kern)
     writes = {}
     for c, ps in positions.items():
-        if c >= nc:
-            raise ValueError("map column %d exceeds weight width %d"
+        if c < 0 or c >= nc:
+            raise ValueError("map column %d outside weight width 0..%d"
                              % (c, nc))
         for j, p in enumerate(ps):
             off = p * 2
@@ -67,7 +69,7 @@ def repack(kern, weights, positions):
                 raise ValueError("column %d read %d at fp16 %d is outside"
                                  " the blob (%d bytes)"
                                  % (c, j, p, n_bytes))
-            val = float(weights[j, c])
+            val = weights[j, c]
             if off in writes:
                 c0, j0, v0 = writes[off]
                 if v0 != val:
@@ -96,23 +98,23 @@ def stride2_map(base_fn, ncols):
 
 
 def main(argv):
-    args = argv[1:]
-    if "-o" in args:
-        i = args.index("-o")
-        out = args[i + 1]
-        del args[i:i + 2]
-    else:
-        out = None
-    if len(args) != 3 or out is None:
-        sys.exit("usage: kern_repack.py BLOB.kern W.npy MAP.json -o OUT.kern")
+    ap = argparse.ArgumentParser(
+        description="Patch a kern blob IN PLACE at the decoded read positions")
+    ap.add_argument("blob", help="input kern blob (modified and written out)")
+    ap.add_argument("weights", help="float32 [32, C] dense weights, .npy")
+    ap.add_argument("map", help="positions JSON (see docstring)")
+    ap.add_argument("-o", "--output", required=True, help="output kern path")
+    args = ap.parse_args(argv[1:])
     import numpy as np
-    blob = bytearray(open(args[0], 'rb').read())
-    w = np.load(args[1])
-    pos = load_map(args[2])
+    with open(args.blob, "rb") as fh:
+        blob = bytearray(fh.read())
+    w = np.load(args.weights, allow_pickle=False)
+    pos = load_map(args.map)
     kern, n = repack(blob, w, pos)
-    open(out, 'wb').write(kern)
+    with open(args.output, "wb") as fh:
+        fh.write(kern)
     print("wrote %s (%d weight words across %d columns)"
-          % (out, n, len(pos)))
+          % (args.output, n, len(pos)))
 
 
 if __name__ == '__main__':
