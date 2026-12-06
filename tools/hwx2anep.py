@@ -197,7 +197,11 @@ def match_buffers(refs, inputs, outputs, sections, subtype=H18_SUBTYPE):
             raise ValueError("buffer reference %r at 0x%x has no __FVMLIB "
                              "surface" % (ref_name, address))
         expected = {size}
-        if subtype == H17_SUBTYPE and entry.get("logicalBytes") is not None:
+        if entry.get("logicalBytes") is not None:
+            # H17 writes compact logicalBytes surfaces; the H18 matvec
+            # encoder does the same ([1,256] declares 16 KiB-floored
+            # allocationBytes while its __FVMLIB carries the 512-byte
+            # logical surface).
             expected.add(entry["logicalBytes"])
         if surface not in expected:
             raise ValueError("buffer reference %r at 0x%x covers %d bytes, "
@@ -215,7 +219,9 @@ def match_buffers(refs, inputs, outputs, sections, subtype=H18_SUBTYPE):
                                  "aligned" % (ref_name, address))
         ios.append({"id": entry["index"], "dir": kind, "size": size,
                     "addr": address, "name": ref_name,
-                    "logical": entry.get("logicalBytes") or size})
+                    "logical": entry.get("logicalBytes") or size,
+                    "dense": entry.get("logicalBytes") is not None,
+                    "dtype": entry.get("dtype")})
     return ios
 
 
@@ -294,6 +300,30 @@ def build(hwx, manifest, input_data=None, h18g=False):
     inputs = sorted(manifest["inputs"], key=lambda i: i["index"])
     outputs = sorted(manifest["outputs"], key=lambda o: o["index"])
     ios = match_buffers(refs, inputs, outputs, sections, subtype)
+
+    if h18g or subtype == H18G_SUBTYPE:
+        # The H18G engine performs buffer io tile-strided: one element per
+        # 64-byte sector, so a surface must declare 64 bytes per element -
+        # every proven pack's io record is elements * 64 (mv18p 256 -> 16
+        # KiB, relu-c512 512 -> 32 KiB). Elementwise emits already declare
+        # that stride in allocationBytes, but the H18 matvec encoder writes
+        # dense allocationBytes (elements * dtype bytes). A dense-declared
+        # surface lets the engine's tile io run far past the window - the
+        # w82 big-shape packs declared 128 KiB where the footprint is 4 MiB
+        # and the overflow scribbled host memory (m6 c8086935 oops).
+        dtype_bytes = {"float16": 2, "float32": 4, "int8": 1, "uint8": 1}
+        for entry in ios:
+            if not entry["dense"]:
+                # No logicalBytes in the manifest: the emit already
+                # counts the 64-byte stride in allocationBytes
+                # (elementwise H18G emits, e.g. relu-c512's 512 -> 32
+                # KiB). Expanding again would 32x the surface.
+                continue
+            width = dtype_bytes.get(entry["dtype"] or "float16")
+            if width is None:
+                raise ValueError("buffer %d dtype %r has no known element "
+                                 "width" % (entry["id"], entry["dtype"]))
+            entry["size"] = (entry["logical"] // width) * 64
 
     # The firmware's program parser walks the LOAD_PROGRAM section table and
     # asserts pbuf->size != 0 on a record the task stream expects but that was

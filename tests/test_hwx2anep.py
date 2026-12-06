@@ -454,6 +454,50 @@ def test_unsupported_subtype_is_refused(tmp_path):
     assert "not H17/H18/H18G" in result.stderr, result.stderr
 
 
+def test_h18g_dense_manifest_io_is_tile_strided(tmp_path):
+    """A manifest that carries logicalBytes is the dense-declared case the
+    w82 big-shape packs hit (m6 c8086935): the H18 matvec encoder writes
+    allocationBytes == logicalBytes == elements * dtype bytes while the
+    H18G engine ios one element per 64-byte sector. The pack must declare
+    elements * 64 - for fp16, logical//2*64. A manifest without
+    logicalBytes already counts the stride and must not be re-expanded."""
+    hwx, manifest, _, _, _ = _build_synthetic_h18g_hwx()
+    for entry in manifest["inputs"] + manifest["outputs"]:
+        # Dense-declared like the m64 emit: 8192 fp16 elements.
+        entry["logicalBytes"] = entry["allocationBytes"]  # 0x4000
+        entry["dtype"] = "float16"
+    hwx_path = tmp_path / "h18g.hwx"
+    man_path = tmp_path / "manifest.json"
+    out_path = tmp_path / "prog.bin"
+    hwx_path.write_bytes(hwx)
+    man_path.write_text(json.dumps(manifest))
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path),
+         "--h18g", "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    _, ios = parse_anep(out_path.read_bytes())
+    assert [(b[0], b[1], b[2]) for b in ios] == [(5, 0, 0x80000),
+                                               (4, 1, 0x80000)]
+
+    # The floored case: [1,256] fp16 declares 16 KiB-floored
+    # allocationBytes with a 512-byte logical surface - the pack keeps
+    # the elements * 64 size (mv18p's 16 KiB), not a re-expansion.
+    for entry in manifest["inputs"] + manifest["outputs"]:
+        entry["logicalBytes"] = 0x200
+    man_path.write_text(json.dumps(manifest))
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path),
+         "--h18g", "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    _, ios = parse_anep(out_path.read_bytes())
+    assert [(b[0], b[1], b[2]) for b in ios] == [(5, 0, 0x4000),
+                                               (4, 1, 0x4000)]
+
+
 def test_h18g_pack_recipe(tmp_path):
     """--h18g: PE-write retarget, sec4 binds the task's H18 io ports
     (6=load, 7=store), embedded input is written one fp16 per 64-byte
