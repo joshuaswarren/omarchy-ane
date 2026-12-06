@@ -272,9 +272,11 @@ def build(hwx, manifest, input_data=None, h18g=False):
             if reg == 0x4904:
                 struct.pack_into("<I", sec3, off, word + 1)
                 patched += 1
+                retargeted += 1
             elif reg == 0x4910:
                 struct.pack_into("<I", sec3, off, word + 1)
                 patched += 1
+                retargeted += 1
         if not patched:
             # mul/add-shaped streams carry no scatter write at all and run
             # unpatched; only warn, do not fail the conversion.
@@ -466,6 +468,7 @@ def build(hwx, manifest, input_data=None, h18g=False):
         r += 0x20
     return bytes(out), {
         "subtype": subtype,
+        "retargeted_words": retargeted,
         "sections": [{"id": sid, "size": len(blob)}
                      for sid, blob in payload],
         "buffers": ios,
@@ -501,6 +504,8 @@ def main():
                         h18g=args.h18g)
     if args.print_plan:
         print("text IOVA      0x%x" % plan["text_addr"])
+        print("subtarget      %d retargeted word(s)"
+              % plan["retargeted_words"])
         print("const IOVA     0x%x (copy at +0x%x in the text region)"
               % (plan["const_addr"], plan["const_copy_offset"]))
         print("const copy     %d bytes" % CONST_BYTES)
