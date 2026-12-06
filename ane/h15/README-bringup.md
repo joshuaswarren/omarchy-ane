@@ -326,6 +326,32 @@ the module fails the induced fault correctly:
 A sim is not silicon: a green sim proves control flow and gate
 logic in the module code, not any M3 hardware behavior.
 
+## Packaged install and boot-time load (the qualification-row recipe)
+
+`stage=boot` style rows need the module loaded at boot: a post-boot
+insmod cannot apply the init-time overlay, and the module takes its
+designed early exit when it is loaded after boot (observed on the
+T6030 R52 run, 2026-11-30). The deliberate opt-in gates stay: no
+`dkms.conf` entry, no `MODULE_DEVICE_TABLE`, no autoload. Install by
+hand on the target host:
+
+    make -C ane/h15 KERNELDIR=/lib/modules/$(uname -r)/build modules
+    sudo cp ane/h15/ane_h15.ko /lib/modules/$(uname -r)/extra/
+    sudo depmod -a
+
+Load at boot with the kernel command line (or an initramfs include
+of the module plus the same parameters):
+
+    modules-load=ane_h15 ane_h15.optin=t6030 ane_h15.stage=1
+
+Parameters ride the command line as `ane_h15.<param>=<value>` the
+same way they ride insmod. The firmware pin must be under
+`/lib/firmware` before boot (see "Host-owned firmware staging");
+a `fw_path` passed at boot must point inside the early filesystem.
+The running kernel must carry the SoC's ANE DT row and the overlay
+(the "Device tree" section above; the lab aurora kernel carries the
+M3 nodes from aurora patch 0001, stock distro kernels carry none).
+
 ## Device tree (one overlay per SoC)
 
 `ane/h15/t8122-ane-experimental.dts`,
