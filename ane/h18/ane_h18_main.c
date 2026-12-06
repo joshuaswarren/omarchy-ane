@@ -2610,6 +2610,8 @@ call:
 
 			ane_h18_chan_poll(ane, 1, &digest, &last_pend);
 			ane_h18_call_peek(ane);
+			if (ane->call_t1)
+				break;	/* the stamp landed: leave before the backoff sleep adds post-completion latency */
 			if (el < ANE_H18_CALL_SPIN_NS) {
 				cpu_relax();
 				cond_resched();
@@ -4394,6 +4396,8 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 
 		ane_h18_chan_poll(ane, 1, &digest, &last_pend);
 		ane_h18_call_peek(ane);
+		if (ane->call_t1)
+			break;	/* the stamp landed: leave before the backoff sleep adds post-completion latency */
 		if (el < ANE_H18_CALL_SPIN_NS) {
 			cpu_relax();
 			cond_resched();
