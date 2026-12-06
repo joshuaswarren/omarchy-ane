@@ -1213,8 +1213,9 @@ static inline u64 ktime_get_ns(void) { return sim_jiffies * NSEC_PER_MSEC + ++si
 typedef u64 ktime_t;
 static inline ktime_t ktime_get(void) { return ktime_get_ns(); }
 static inline u64 ktime_to_ms(ktime_t t) { return t / NSEC_PER_MSEC; }
-/* min: plain operands here, no kernel macro machinery */
+/* min/max: plain operands here, no kernel macro machinery */
 #define min(a, b) ((a) < (b) ? (a) : (b))
+#define max(a, b) ((a) > (b) ? (a) : (b))
 static inline void msleep(unsigned int ms) { sim_jiffies += ms ? ms : 1; sim_credits_now = 1; sim_dwork_tick(); sim_usleep_hook(); }
 #define cpu_relax() ((void)0)
 #define cond_resched() sim_usleep_hook()	/* a yield lets the fake firmware deferred work run: the delayed IO_T2H publication */
