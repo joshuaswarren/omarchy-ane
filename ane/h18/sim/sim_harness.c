@@ -107,6 +107,7 @@ u32 sim_prog_ids[64];
 u64 sim_load_sec2_iova, sim_load_sec2_size;
 u8 sim_load_sec2_b1;
 int sim_pub_wait, sim_premapped;
+unsigned long sim_pub_deadline;	/* mode 14: IO_T2H publication gated on a jiffies deadline */
 u64 sim_ktime_calls;
 u64 sim_map_fail_iova;
 
@@ -550,6 +551,10 @@ static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 				sim_pub_wait = 5;
 				continue;
 			}
+			if (sim_prog_mode == 14) {	/* publication sits four jiffies out: only the backoff's usleep_range advances jiffies, the pure spin never reaches it */
+				sim_pub_deadline = sim_jiffies + 4;
+				continue;
+			}
 			ring[sl * 8] = sim_dma[sim_ipc_i - 1].iova + 0x1000 + sl * 0x40;
 			sim_t2h_posted++;
 		}
@@ -683,17 +688,27 @@ void sim_hs_react(void)
 }
 
 
+static void sim_t2h_publish_pair(void)
+{
+	u64 *ring = (u64 *)((u8 *)sim_dma[sim_ipc_i].va + 0xb000);
+	int base = sim_t2h_posted, q;
+
+	for (q = 0; q < 2; q++) {
+		int sl = (base + q) % 0x40;	/* the same slots the immediate path would have posted at */
+
+		ring[sl * 8] = sim_dma[sim_ipc_i - 1].iova + 0x1000 + sl * 0x40;
+		sim_t2h_posted++;
+	}
+}
+
 /* A firmware console that prints on every poll (chan_req 4): the terminal ring changes at each sleep once the table exists. */
 void sim_usleep_hook(void)
 {
-	if (sim_pub_wait && !--sim_pub_wait && sim_n_dma > 1) {	/* publish the two IO_T2H events of a call in mode 5 */
-		u64 *ring = (u64 *)((u8 *)sim_dma[sim_ipc_i].va + 0xb000);
-		int q;
-
-		for (q = 0; q < 2; q++) {
-			ring[q * 8] = sim_dma[0].iova + 0x1000 + q * 0x40;
-			sim_t2h_posted++;
-		}
+	if (sim_pub_wait && !--sim_pub_wait && sim_n_dma > 1)	/* publish the two IO_T2H events of a call in mode 5 */
+		sim_t2h_publish_pair();
+	if (sim_pub_deadline && sim_jiffies >= sim_pub_deadline && sim_n_dma > 1) {	/* mode 14: only a sleep advances jiffies */
+		sim_pub_deadline = 0;
+		sim_t2h_publish_pair();
 	}
 	if (sim_chan_req == 4 && sim_n_dma > 1 && sim_scr_model && sim_scr[3] == 0 && sim_hs_table) {
 		u32 *t = (u32 *)((u8 *)sim_dma[sim_ipc_i].va + 0x800);
@@ -956,6 +971,7 @@ static void reset_all(void)
 	hs_prog_reuse = false;
 	premap_second = 0;
 	sim_premapped = sim_pub_wait = sim_prog_mode = sim_prog_n = sim_prog_loaded = sim_prog_created = sim_t2h_back = sim_out_written = sim_t2h_posted = 0;
+	sim_pub_deadline = 0;
 	memset(sim_prog_ops, 0, sizeof(sim_prog_ops));
 	memset(sim_prog_ids, 0, sizeof(sim_prog_ids));
 	memset(sim_fw_progs, 0, sizeof(sim_fw_progs));
@@ -4477,6 +4493,18 @@ static void pos_quiet_and_pmc_bypass(void)
 		    sim_pmc_call_floor == 0x37u &&
 		    sim_pmc_call_rail_en[0] == BIT(1) && sim_pmc_call_rail_en[1] == BIT(1),
 		    "QC3b clearing pmc_bypass resumes DCS=7/SOC=3 floor raising on subsequent calls");
+
+		/* QC4: a finish event published only after jiffies advance is caught by the
+		 * backoff's usleep_range phase: the pure spin (cond_resched) never advances
+		 * jiffies, so the call completing proves the sleep path ran. */
+		{
+			unsigned long j0 = sim_jiffies;
+
+			sim_prog_mode = 14;
+			chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest=") && sim_jiffies > j0,
+			    "QC4 delayed finish: backoff yields to usleep_range and still catches the event");
+			sim_prog_mode = 0;
+		}
 
 		res_close(&f);
 		ane_h18_remove(&pdev);
