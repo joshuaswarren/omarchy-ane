@@ -4419,11 +4419,11 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 		ane_h18_call_peek(ane);
 		if (ane->call_t1)
 			break;	/* the stamp landed: leave before the backoff sleep adds post-completion latency */
-		if (el < ANE_H18_CALL_SPIN_NS) {
+		if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
 			cpu_relax();
 			cond_resched();
 		} else {
-			usleep_range(8, 20);
+			usleep_range(call_sleep_lo_us, max(call_sleep_lo_us, call_sleep_hi_us));
 		}
 	}
 	ane->call_t2h = NULL;
