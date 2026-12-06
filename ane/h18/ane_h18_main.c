@@ -292,15 +292,15 @@ MODULE_PARM_DESC(pmc_bypass, "Runtime A/B switch: bypass T8152 PMC floor raising
 
 static unsigned int call_spin_us = ANE_H18_CALL_SPIN_NS / NSEC_PER_USEC;
 module_param(call_spin_us, uint, 0644);
-MODULE_PARM_DESC(call_spin_us, "finish-event wait: tight cpu_relax poll for this many microseconds after the doorbell before backing off into sleeps (the #667 backoff). 0 to 2000, larger values trade core time for lower detection latency. Default 64.");
+MODULE_PARM_DESC(call_spin_us, "finish-event wait: tight cpu_relax poll for this many microseconds after the doorbell before backing off into sleeps (the #667 backoff). 0 to 2000, larger values trade core time for lower detection latency. Default 512.");
 
-static unsigned int call_sleep_lo_us = 8;
+static unsigned int call_sleep_lo_us = 4;
 module_param(call_sleep_lo_us, uint, 0644);
-MODULE_PARM_DESC(call_sleep_lo_us, "finish-event wait: usleep_range low bound per iteration after the spin phase (1 to 1000). Default 8.");
+MODULE_PARM_DESC(call_sleep_lo_us, "finish-event wait: usleep_range low bound per iteration after the spin phase (1 to 1000). Default 4.");
 
-static unsigned int call_sleep_hi_us = 20;
+static unsigned int call_sleep_hi_us = 8;
 module_param(call_sleep_hi_us, uint, 0644);
-MODULE_PARM_DESC(call_sleep_hi_us, "finish-event wait: usleep_range high bound per iteration after the spin phase (clamped up to call_sleep_lo_us when written lower). Default 20.");
+MODULE_PARM_DESC(call_sleep_hi_us, "finish-event wait: usleep_range high bound per iteration after the spin phase (clamped up to call_sleep_lo_us when written lower). Default 8.");
 
 enum { ANE_H18_STAGE_DT, ANE_H18_STAGE_PSD, ANE_H18_STAGE_POWER, ANE_H18_STAGE_BOOT, ANE_H18_STAGE_READS };
 
