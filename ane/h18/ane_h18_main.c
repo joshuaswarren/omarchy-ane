@@ -1429,7 +1429,30 @@ static bool ane_h18_hs_buf_free(struct ane_h18 *ane, struct ane_h18_hs_buf *b)
 	if (!b->va)
 		return true;
 	if (b->fixed) {
-		size_t un = ane->domain ? iommu_unmap(ane->domain, b->iova, b->size) : b->size;
+		size_t un;
+
+		/* The fixed alias dropped the DMA API translation; the dma free path expects to unmap the window it
+		 * created, so rebuild it while the alias still answers the pa lookups. */
+		if (ane->domain) {
+			if (b->sgt) {
+				struct scatterlist *sg;
+				unsigned int k;
+
+				for_each_sgtable_dma_sg(b->sgt, sg, k)
+					if (sg_dma_len(sg) && !iommu_iova_to_phys(ane->domain, sg_dma_address(sg)))
+						iommu_map(ane->domain, sg_dma_address(sg), sg_phys(sg), sg_dma_len(sg), IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
+			} else {
+				size_t off;
+
+				for (off = 0; off < b->size; off += SZ_16K) {
+					u64 pa = iommu_iova_to_phys(ane->domain, b->iova + off);
+
+					if (pa && !iommu_iova_to_phys(ane->domain, b->dma + off))
+						iommu_map(ane->domain, b->dma + off, pa, SZ_16K, IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
+				}
+			}
+		}
+		un = ane->domain ? iommu_unmap(ane->domain, b->iova, b->size) : b->size;
 
 		b->fixed = false;
 		if (un != b->size) {
@@ -1615,6 +1638,23 @@ static int ane_h18_hs_alloc_at(struct ane_h18 *ane, struct ane_h18_hs_buf *b, si
 	}
 	b->iova = at;
 	b->fixed = true;
+	/* The alias alone reaches the surface: drop the DMA API translation so the only device-reachable window is
+	 * the declared fixed range. A stream or descriptor that stores out of bounds then faults in the unmapped gap
+	 * instead of landing in the dma-iova region on host memory that does not belong to this program. The window
+	 * is rebuilt before the dma free, which expects the translation it created. */
+	if (b->sgt) {
+		struct scatterlist *sg;
+		unsigned int k;
+
+		for_each_sgtable_dma_sg(b->sgt, sg, k)
+			if (sg_dma_len(sg))
+				iommu_unmap(dom, sg_dma_address(sg), sg_dma_len(sg));
+	} else {
+		size_t un = iommu_unmap(dom, b->dma, b->size);
+
+		if (un != b->size)
+			dev_warn(ane->dev, "ane_h18 dma api iova %#llx for %s unmapped %#zx of %#zx bytes\n", (u64)b->dma, name, un, b->size);
+	}
 	dev_info(ane->dev, "ane_h18 hs surface %s aliased at fixed iova=%#llx (dma api iova %#llx)\n", name, at, (u64)b->dma);
 	return 0;
 }

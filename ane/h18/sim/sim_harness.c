@@ -1888,7 +1888,7 @@ static void pos_boot(void)
 		int pass, k, w3 = -1, db = -1, nsc3, nh2t, ok;
 		u8 *ipc;
 
-		for (pass = 0; pass < 62; pass++) {
+		for (pass = 0; pass < 63; pass++) {
 			kboot_setup();
 			alias_mbox = true;
 			rtkit_hello = true;
@@ -1990,6 +1990,14 @@ static void pos_boot(void)
 			}
 			if (pass == 60) { prog_iova_kern = 0; prog_kern_slot = true; }
 			if (pass == 61) { hs_prog = false; prog_iova_kern = 0x30010000; prog_kern_slot = true; }
+			if (pass == 62) {
+				make_blob_kern_weights();
+				prog_iova_bufs = 0x30000000;
+				prog_iova_text = 0x3000c000;
+				prog_text_const = 0x280;
+				prog_iova_kern = 0x30020000;
+				prog_kern_slot = true;
+			}
 			ret = probe_now();
 			ipc = sim_n_dma > 1 ? sim_dma[1].va : NULL;
 			nsc3 = 0;
@@ -2232,6 +2240,25 @@ static void pos_boot(void)
 				if (pass == 61)
 					chk(ret == -EINVAL && result("boot", "REFUSED", "prog_kern_slot=1 needs hs_prog=1 and prog_iova_kern") && writes() == 0 && sim_fw_requests == 0 && sim_n_dma == 0,
 					    "KS4 prog_kern_slot=1 without hs_prog=1 is refused before any write, file load or allocation");
+				if (pass == 62) {
+					int drops = 0, rebuilt = 0, kk, jj;
+
+					for (kk = 0; kk < sim_n_iocalls; kk++) {
+						if (sim_iocalls[kk].code != SIM_IO_UNMAP && sim_iocalls[kk].code != SIM_IO_MAP)
+							continue;
+						for (jj = 0; jj < sim_n_dma; jj++)
+							if (sim_iocalls[kk].iova == sim_dma[jj].iova)
+								break;
+						if (jj == sim_n_dma)
+							continue;
+						if (sim_iocalls[kk].code == SIM_IO_UNMAP)
+							drops++;
+						else
+							rebuilt++;
+					}
+					chk(ret == 0 && ok && drops >= 4 && rebuilt >= drops && live == 0,
+					    "PG64 prog_iova_*: every fixed alias drops the dma api translation so only the declared window is reachable, rebuilds it before the dma free, nothing stays mapped");
+				}
 				if (pass == 55)
 					chk(ret == -EBUSY && result("boot", "FAIL", "core-not-stopped") && sim_owner_module.refs == 1 &&
 					    log_count("reboot required") >= 1 && sim_rpm_puts == 0 && sim_n_iounmap == 0,
