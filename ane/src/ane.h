@@ -154,6 +154,8 @@ struct ane_device {
 		bool active;
 		unsigned int level;
 		unsigned int ack_timeouts;
+		unsigned int ps_req_id;
+		u32 level_reg;
 		const char *state;
 		/* The locked writer of the PS-REQ word, when pmp-report exports apple_pmp_report_set_request (symbol_get at init); NULL otherwise. */
 		const struct device_node *report_np;

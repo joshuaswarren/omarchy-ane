@@ -61,13 +61,17 @@ void *fake_iomap(struct device_node *np, int idx);
 #define of_property_match_string fake_match
 #define of_address_to_resource fake_addr
 #define of_iomap fake_iomap
-extern int export_mode, puts_n, node_puts;
+extern int export_mode, puts_n, node_puts, is_t6002, rep_avail;
 void *fake_symbol_get(void);
 #define symbol_get(x) ((int (*)(const struct device_node *, unsigned int, bool, bool))fake_symbol_get())
 #define symbol_put(x) (puts_n++)
 struct device_node *fake_find_compat(void);
 #define of_find_compatible_node(a, b, c) fake_find_compat()
 #define of_node_put(n) (node_puts++)
+#define of_machine_is_compatible(s) (is_t6002 && !strcmp((s), "apple,t6002"))
+#define of_device_is_available(n) (rep_avail != 0)
+void *fake_ioremap_np(u64 pa, resource_size_t sz);
+#define ioremap_np fake_ioremap_np
 #define EINVAL 22
 #define ENODEV 19
 #define read_poll_timeout(op, val, cond, sleep_us, timeout_us, sleep_before_read, args...) \
@@ -100,7 +104,7 @@ with open(T + "/ane.h", "w") as f:
 #include "inc/common.h"
 struct ane_device {
 	struct device *dev;
-	struct ane_dvfs { void __iomem *dvfs; void __iomem *ptd; bool active; unsigned int level; unsigned int ack_timeouts; const char *state; const struct device_node *report_np; int (*set_request)(const struct device_node *, unsigned int, bool, bool); } dvfs;
+	struct ane_dvfs { void __iomem *dvfs; void __iomem *ptd; bool active; unsigned int level; unsigned int ack_timeouts; unsigned int ps_req_id; u32 level_reg; const char *state; const struct device_node *report_np; int (*set_request)(const struct device_node *, unsigned int, bool, bool); } dvfs;
 };
 int ane_dvfs_init(struct ane_device *ane);
 void ane_dvfs_exit(struct ane_device *ane);
@@ -114,7 +118,8 @@ TEST = r"""
 int log_n;
 char log_buf[8192];
 int files, create_err, maps;
-int export_mode, puts_n, node_puts;
+int export_mode, puts_n, node_puts, is_t6002, rep_avail = 1;
+static int die1_node;
 static int export_arm, export_ret, export_calls;
 int fake_set_request(const struct device_node *np, unsigned int id, bool enable, bool no_ack);
 static int perturb_cmd, perturb_psreq;
@@ -125,6 +130,7 @@ static int no_regs;
 static struct device dev0;
 static struct device_node np0;
 #define DVFS_BASE 0x285868000ULL
+#define DIE1_DVFS_BASE 0x2285868000ULL
 #define PTD_BASE 0x28e3c0000ULL
 
 static u64 get(u64 pa) { int i; for (i = 0; i < mem_n; i++) if (mem_pa[i] == pa) return mem_val[i]; return 0; }
@@ -178,14 +184,46 @@ void fake_writeq(u64 v, void *p)
 	if (pa == PTD_BASE + 0x10000 + 0xf8 * 8 && perturb_psreq && (v & 0x400))
 		put(PTD_BASE + 0xf8 * 16, v & ~0x400ULL);	/* readback has lost our bit */
 }
-int fake_match(struct device_node *np, const char *prop, const char *name) { if (no_regs) return -22; return !strcmp(name, "dvfs") ? 1 : 2; }
+int fake_match(struct device_node *np, const char *prop, const char *name)
+{
+	if (!strcmp(name, "engine"))
+		return 0;
+	if (no_regs)
+		return -22;
+	return !strcmp(name, "dvfs") ? 1 : 2;
+}
 int fake_addr(struct device_node *np, int idx, struct resource *res)
 {
-	if (idx == 1) { res->start = DVFS_BASE; res->end = DVFS_BASE + 0x3fff; }
-	else { res->start = PTD_BASE; res->end = PTD_BASE + 0x1ffff; }
+	if (np == &np0) {
+		res->start = PTD_BASE;
+		res->end = PTD_BASE + 0x1ffff;
+		return 0;
+	}
+	if (idx == 0) {
+		res->start = die1_node ? T6002_DIE1_ENGINE_BASE : 0x285c04000ULL;
+		res->end = res->start + 0x23fff;
+	} else if (idx == 1) {
+		res->start = DVFS_BASE;
+		res->end = DVFS_BASE + 0x3fff;
+	} else {
+		res->start = PTD_BASE;
+		res->end = PTD_BASE + 0x1ffff;
+	}
 	return 0;
 }
-void *fake_iomap(struct device_node *np, int idx) { maps++; return (void *)(uintptr_t)(idx == 1 ? DVFS_BASE : PTD_BASE); }
+void *fake_iomap(struct device_node *np, int idx)
+{
+	maps++;
+	if (np == &np0)
+		return (void *)(uintptr_t)PTD_BASE;
+	return (void *)(uintptr_t)(idx == 1 ? DVFS_BASE : PTD_BASE);
+}
+void *fake_ioremap_np(u64 pa, resource_size_t sz)
+{
+	(void)sz;
+	maps++;
+	return (void *)(uintptr_t)pa;
+}
 
 int fake_set_request(const struct device_node *np, unsigned int id, bool enable, bool no_ack)
 {
@@ -211,6 +249,7 @@ static void fresh(void)
 {
 	dvfs_level = 1;	/* the older cases below are the level 1 sequence; level 5 (the default) has its own cases at the end */
 	mem_n = 0; log_n = 0; log_buf[0] = 0; ack_mode = 1; no_regs = 0; perturb_cmd = perturb_psreq = 0; files = maps = create_err = 0;
+	is_t6002 = 0; die1_node = 0; rep_avail = 1;
 	memset(&ane, 0, sizeof(ane));
 	export_mode = export_arm; export_arm = 0; export_calls = puts_n = node_puts = 0;
 	ane.dev = &dev0;
@@ -420,7 +459,9 @@ int main(void)
 		psreq_shared = 0x60003000ULL;
 		memset(&a0, 0, sizeof(a0)); memset(&a1, 0, sizeof(a1));
 		a0.dvfs.ptd = (void *)(uintptr_t)PTD_BASE;
+		a0.dvfs.ps_req_id = PS_ANE_SYS_ID;
 		a1.dvfs.ptd = (void *)(uintptr_t)PTD_BASE;
+		a1.dvfs.ps_req_id = PS_ANE_SYS_DIE1_ID;
 		stop_foreign = 0;
 		pthread_create(&tf, 0, foreign_client, 0);
 		pthread_create(&ta, 0, ane_client, &a0);
@@ -436,6 +477,52 @@ int main(void)
 #endif
 	}
 	threaded_ps = 0;
+	/* 11: T6002 (M1 Ultra) Die 1 (ANE2): maps Die 1 DVFS (0x2285868000) and shared Die 0 PTD (0x28e3c0000), uses PS-REQ bit 43 and PTD reg 0x120, preserves Die 0 bit 10 and AGX bit 9 */
+	fresh();
+	memset(&ane, 0, sizeof(ane)); ane.dev = &dev0; files = maps = node_puts = 0;
+	is_t6002 = 1; die1_node = 1; no_regs = 1; rep_avail = 1; dvfs_level = 5;
+	put(PTD_BASE + 1 * 16, 1);
+	put(PTD_BASE + 0xf8 * 16, 0x60003600ULL);	/* AGX bit 9 + Die 0 bit 10 already set */
+	put(PTD_BASE + 0x100 * 16, 0x60003600ULL);
+	EXPECT(ane_dvfs_init(&ane) == 0 && ane.dvfs.dvfs == (void *)(uintptr_t)DIE1_DVFS_BASE && ane.dvfs.ptd == (void *)(uintptr_t)PTD_BASE, "T6002 Die 1: maps Die 1 DVFS and shared Die 0 PTD");
+	EXPECT(ane.dvfs.ps_req_id == 43 && ane.dvfs.level_reg == 0x120 && maps == 2 && node_puts == 1, "T6002 Die 1: ps_req_id=43, level_reg=0x120, report node released");
+	ane_dvfs_up(&ane);
+	EXPECT(ane.dvfs.active && !strcmp(ane.dvfs.state, "level-5"), "T6002 Die 1: reaches level-5 with Die 0 and AGX active");
+	EXPECT(!strcmp(log_buf,
+		"W32 228586a000 00000001\n"
+		"W32 2285868a00 80000000\n"
+		"W64 28e3d07c0 0000080060003600\n"
+		"W32 2285868a00 80000005\n"
+		"W64 28e3d0900 2000000000000005\n"), "T6002 Die 1: exact up sequence on Die 1 DVFS, PS-REQ bit 43, and PTD reg 0x120");
+	log_n = 0; log_buf[0] = 0;
+	ane_dvfs_down(&ane);
+	EXPECT(!ane.dvfs.active && !strcmp(ane.dvfs.state, "level-0"), "T6002 Die 1: down returns to level-0");
+	EXPECT(!strcmp(log_buf,
+		"W32 2285868a00 80000050\n"
+		"W64 28e3d0900 2000000000000000\n"
+		"W64 28e3d07c0 0000000060003600\n"
+		"W32 2285868a00 80000000\n"
+		"W32 228586a000 00000000\n"), "T6002 Die 1: down clears bit 43 only and preserves Die 0 bit 10 + AGX bit 9");
+	ane_dvfs_exit(&ane);
+	EXPECT(files == 0 && maps == 0, "T6002 Die 1: exit unmaps both windows");
+	/* 11b: T6002 Die 1 export path passes bit 43 */
+	fresh();
+	memset(&ane, 0, sizeof(ane)); ane.dev = &dev0; files = maps = node_puts = puts_n = export_calls = 0;
+	is_t6002 = 1; die1_node = 1; no_regs = 1; rep_avail = 1; export_mode = 1; dvfs_level = 5;
+	put(PTD_BASE + 1 * 16, 1);
+	put(PTD_BASE + 0xf8 * 16, 0x60003600ULL);
+	put(PTD_BASE + 0x100 * 16, 0x60003600ULL);
+	ane_dvfs_init(&ane);
+	ane_dvfs_up(&ane);
+	EXPECT(ane.dvfs.active && export_calls == 1 && strstr(log_buf, "EXPORT 43 1 0\n") != NULL, "T6002 Die 1 export: asks for bit 43");
+	ane_dvfs_down(&ane);
+	EXPECT(!ane.dvfs.active && export_calls == 2 && strstr(log_buf, "EXPORT 43 0 1\n") != NULL, "T6002 Die 1 export: withdraws bit 43");
+	ane_dvfs_exit(&ane);
+	/* 11c: T6002 Die 1 with pmp_report disabled stays not-configured and releases dvfs mapping */
+	fresh();
+	memset(&ane, 0, sizeof(ane)); ane.dev = &dev0; files = maps = node_puts = 0;
+	is_t6002 = 1; die1_node = 1; no_regs = 1; rep_avail = 0;
+	EXPECT(ane_dvfs_init(&ane) == 0 && !ane.dvfs.dvfs && !ane.dvfs.ptd && maps == 0 && !strcmp(ane.dvfs.state, "not-configured"), "T6002 Die 1: unavailable pmp_report leaves not-configured with no leaked map");
 	printf(fails ? "RESULT: %d FAILURES\n" : "RESULT: all checks passed\n", fails);
 	return fails != 0;
 }
