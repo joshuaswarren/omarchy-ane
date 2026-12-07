@@ -4378,23 +4378,35 @@ err_unwind_surfaces:
 	return ret == -EREMOTEIO ? -EIO : ret;
 }
 
+/*
+ * Called without res_lock. It takes the lock for the checks, drops it while
+ * request_firmware() allocates and reads the file (it can block until the
+ * firmware fallback times out), and retakes it for the load: retain_buf()
+ * rechecks the engine and the free slot, which may have changed meanwhile.
+ * Error codes and their order are unchanged.
+ */
 static int ane_h18_res_retain_one(struct ane_h18 *ane, const char *fw_name,
 				  const struct ane_h18_res_opts *opts, u64 *handle_out)
 {
 	const struct firmware *blob = NULL;
 	unsigned int idx = 0;
-	int ret;
+	int ret = 0;
 
+	mutex_lock(&ane->res_lock);
 	if (!ane->live || ane->live_broken)
-		return -ESHUTDOWN;
-	if (!ane_h18_res_valid_name(fw_name))
-		return -EINVAL;
-	if (!ane_h18_res_alloc_slot(&ane->res_tab, &idx))
-		return -ENOSPC;
-	ret = request_firmware(&blob, fw_name, ane->dev);
+		ret = -ESHUTDOWN;
+	else if (!ane_h18_res_valid_name(fw_name))
+		ret = -EINVAL;
+	else if (!ane_h18_res_alloc_slot(&ane->res_tab, &idx))
+		ret = -ENOSPC;
+	mutex_unlock(&ane->res_lock);
 	if (ret)
+		return ret;
+	if (request_firmware(&blob, fw_name, ane->dev))
 		return -ENOENT;
+	mutex_lock(&ane->res_lock);
 	ret = ane_h18_res_retain_buf(ane, fw_name, blob->data, blob->size, opts, handle_out);
+	mutex_unlock(&ane->res_lock);
 	release_firmware(blob);
 	return ret;
 }
@@ -4846,14 +4858,16 @@ static int ane_h18_res_release(struct inode *inode, struct file *file)
 static ssize_t ane_h18_res_read(struct file *file, char __user *ubuf, size_t count, loff_t *ppos)
 {
 	struct ane_h18 *ane = file ? file->private_data : NULL;
-	ssize_t n;
+	char reply[sizeof(ane->res_reply)];
+	size_t len;
 
 	if (!ane)
 		return -ENODEV;
 	mutex_lock(&ane->res_lock);
-	n = simple_read_from_buffer(ubuf, count, ppos, ane->res_reply, ane->res_reply_len);
+	len = min(ane->res_reply_len, sizeof(reply));
+	memcpy(reply, ane->res_reply, len);
 	mutex_unlock(&ane->res_lock);
-	return n;
+	return simple_read_from_buffer(ubuf, count, ppos, reply, len);
 }
 
 static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, size_t count, loff_t *ppos)
@@ -4889,13 +4903,9 @@ static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, siz
 	if (!ntok)
 		return -EINVAL;
 
-	mutex_lock(&ane->res_lock);
-	ane->res_reply_len = 0;
-	ane->res_reply[0] = '\0';
-	*ppos = 0;
 	if (!strcmp(tok[0], "retain")) {
 		struct ane_h18_res_opts opts;
-		u64 tc = 0, ks = 0, handle = 0;
+		u64 tc = 0, handle = 0;
 
 		if (ntok != 7 || ane_h18_parse_hex_u64(tok[2], &opts.iova_bufs) ||
 		    ane_h18_parse_hex_u64(tok[3], &opts.iova_text) ||
@@ -4904,15 +4914,26 @@ static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, siz
 		    (strcmp(tok[6], "0") && strcmp(tok[6], "1"))) {
 			ret = -EINVAL;
 		} else {
-			ks = tok[6][0] == '1';
 			opts.text_const = (u32)tc;
-			opts.kern_slot = ks != 0;
+			opts.kern_slot = tok[6][0] == '1';
 			ret = ane_h18_res_retain_one(ane, tok[1], &opts, &handle);
-			if (!ret)
-				ane->res_reply_len = (size_t)snprintf(ane->res_reply, sizeof(ane->res_reply),
-								      "%016llx\n", (unsigned long long)handle);
 		}
-	} else if (!strcmp(tok[0], "call")) {
+		mutex_lock(&ane->res_lock);
+		ane->res_reply_len = 0;
+		ane->res_reply[0] = '\0';
+		*ppos = 0;
+		if (!ret)
+			ane->res_reply_len = (size_t)snprintf(ane->res_reply, sizeof(ane->res_reply),
+							      "%016llx\n", (unsigned long long)handle);
+		mutex_unlock(&ane->res_lock);
+		return ret ? ret : (ssize_t)count;
+	}
+
+	mutex_lock(&ane->res_lock);
+	ane->res_reply_len = 0;
+	ane->res_reply[0] = '\0';
+	*ppos = 0;
+	if (!strcmp(tok[0], "call")) {
 		u64 handle = 0, ns = 0, digest = 0;
 
 		if (ntok != 2 || ane_h18_parse_hex_u64(tok[1], &handle)) {
@@ -5281,9 +5302,7 @@ static int ane_h18_accel_retain(struct drm_device *drm, void *data,
 	opts.kern_slot = req->kern_slot != 0;
 	memcpy(name, req->name, sizeof(name));
 	name[sizeof(name) - 1] = '\0';
-	mutex_lock(&ane->res_lock);
 	ret = ane_h18_res_retain_one(ane, name, &opts, &handle);
-	mutex_unlock(&ane->res_lock);
 	if (ret)
 		goto out;
 	req->handle = handle;
