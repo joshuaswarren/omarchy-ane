@@ -7,6 +7,7 @@ registry are credited for the foundation their commits provide.
 
 - [@3j27](https://github.com/3j27)
 - [@chriskearney](https://github.com/chriskearney)
+- [@e-fu](https://github.com/e-fu)
 - [@eiln](https://github.com/eiln)
 - [@invaliddayta](https://github.com/invaliddayta)
 - [@leifliddy](https://github.com/leifliddy)
