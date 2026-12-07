@@ -5,11 +5,24 @@ import ctypes as ct
 import errno
 import hashlib
 import os
+import shlex
 import struct
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+
+def _libdrm_cflags():
+    try:
+        out = subprocess.check_output(["pkg-config", "--cflags", "libdrm"],
+                                      text=True, stderr=subprocess.DEVNULL)
+        flags = shlex.split(out)
+        if flags:
+            return flags
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return ["-I/usr/include/libdrm"]
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGES = {
@@ -122,7 +135,7 @@ class H15FirmwareTest(unittest.TestCase):
             "-Werror",
             "-I" + str(ROOT / "libane"),
             "-I" + str(ROOT / "ane/src/uapi/drm"),
-            "-I/usr/include/libdrm",
+            *_libdrm_cflags(),
             *map(str, sorted((ROOT / "libane").glob("ane*.c"))),
             str(wrapper),
             "-Wl,--wrap=calloc,--wrap=malloc",

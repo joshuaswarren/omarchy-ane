@@ -39,7 +39,10 @@ def main():
         assert budget["label"] == "m1max-16inch"
         assert "host" not in budget
         assert os.uname().nodename not in text
+        if "tool" in budget["selfcheck"]:
+            assert not Path(budget["selfcheck"]["tool"]).is_absolute(), budget["selfcheck"]
         ladder = budget["bo_ladder"]
+        assert not Path(ladder["command"][0]).is_absolute(), ladder["command"]
         assert ladder["command"][-2:] == ["--sizes", "4095,4096"], ladder["command"]
         assert ladder["returncode"] == 0
         assert "r0 4096 MiB (iova class 4096 MiB) fail (No space left on device)" in ladder["stdout"]

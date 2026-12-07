@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Compile the enabled and opt-in device tree overlays in packaging/dt/overlays:
 # SOURCE PREFIX-NAME.dts becomes
 #   DESTDIR/OVERLAY_DIR/PREFIX/omarchy-NAME.dtbo

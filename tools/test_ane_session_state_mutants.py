@@ -8,11 +8,24 @@ Each mutant is ane-session.c with one textual change. The mutated copy is built 
 headers in a temp dir and run from tools/ (the fixtures are relative to it). The control is the unmutated source: it must
 pass. Every mutant must fail the test (nonzero exit or a FAIL line); a mutant that passes is a test that cannot see that
 fault and this script exits 1."""
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+
+def _libdrm_cflags():
+    try:
+        out = subprocess.check_output(["pkg-config", "--cflags", "libdrm"],
+                                      text=True, stderr=subprocess.DEVNULL)
+        flags = shlex.split(out)
+        if flags:
+            return flags
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return ["-I/usr/include/libdrm"]
 
 TOOLS = Path(__file__).resolve().parent
 SRC = (TOOLS / "ane-session.c").read_text()
@@ -61,12 +74,14 @@ MUTANTS = {
 
 def build_and_run(src, work):
     (work / "ane-session.c").write_text(src)
-    for name in ("test_ane_session_state.c", "ane-run.c", "ane_f16_add.h", "ane_check_band.h", "ane_timing.h"):
+    for name in ("test_ane_session_state.c", "ane-run.c", "ane_chain_plan.c", "ane_chain_plan.h",
+                 "ane_f16_add.h", "ane_check_band.h", "ane_timing.h", "ane_cpu_floor.h"):
         shutil.copy(TOOLS / name, work / name)
     exe = work / "t"
     cc = subprocess.run(
-        ["gcc", "-O1", "-std=gnu99", "-w", f"-I{LIBANE}", f"-I{UAPI}", "-I/usr/include/libdrm",
+        ["gcc", "-O1", "-std=gnu99", "-w", f"-I{LIBANE}", f"-I{UAPI}", *_libdrm_cflags(),
          "-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap", "-o", str(exe), str(work / "test_ane_session_state.c"),
+         str(work / "ane_chain_plan.c"),
          str(LIBANE / "ane.c"), str(LIBANE / "ane_m2.c"), str(LIBANE / "ane_v3.c"), str(LIBANE / "ane_sha256.c"), "-lm"],
         capture_output=True, text=True, cwd=TOOLS)
     if cc.returncode:

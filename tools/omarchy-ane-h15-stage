@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # tools/omarchy-ane-h15-stage <soc> <stage> [--optin OPT] [--confirm-boot]
 #                                  [--fw-path PATH] [--hello-wait-ms MS]
 #                                  [--ps-wait-ms MS] [--dry-run] [--root-check]

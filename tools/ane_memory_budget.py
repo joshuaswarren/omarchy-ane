@@ -169,7 +169,8 @@ def bo_ladder(probe: str, sizes: str, driver: str | None) -> dict:
     env = dict(os.environ, ANE_BO_PROBE_SYSFS=f"/sys/module/{driver or 'none'}/parameters")
     before = mem_available_kb()
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env)
-    return {"command": cmd, "sysfs": env["ANE_BO_PROBE_SYSFS"], "mem_available_kb_before": before,
+    recorded_cmd = [Path(probe).name, "--sizes", sizes]
+    return {"command": recorded_cmd, "sysfs": env["ANE_BO_PROBE_SYSFS"], "mem_available_kb_before": before,
             "returncode": r.returncode, "stdout": r.stdout.splitlines(), "stderr": r.stderr.splitlines()}
 
 
@@ -178,7 +179,8 @@ def selfcheck() -> dict:
     for tool in (here / "tools/ane-selfcheck", here / "ane/tools/ane-selfcheck"):
         if tool.exists():
             r = subprocess.run([str(tool)], capture_output=True, text=True, timeout=120)
-            return {"tool": str(tool), "returncode": r.returncode, "tail": (r.stdout + r.stderr)[-400:]}
+            return {"tool": str(tool.relative_to(here)), "returncode": r.returncode,
+                    "tail": (r.stdout + r.stderr)[-400:]}
     return {"ran": False, "reason": "ane-selfcheck not built on this host"}
 
 
