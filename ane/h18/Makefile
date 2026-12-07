@@ -528,7 +528,7 @@ sim-mutation-resionodir:
 
 # CALL_IO / CALL_MULTI_IO copies output back to userspace even after a failed firmware call
 sim-mutation-resiocopyonerr:
-	$(call mutant,resiocopyonerr,/^out_unlock:/$(COMMA)/^}/ s/^\tif (!ret) {/\tif (!ret || out_bufs[0] \/* NEG: copy on err *\/) {/,NEG: copy on err,pos)
+	$(call mutant,resiocopyonerr,/&io$(COMMA) 1$(COMMA) &ns$(COMMA) &digest/$(COMMA)/^out_free:/ s/^\tif (!ret) {/\tif (!ret || out_bufs[0] \/* NEG: copy on err *\/) {/,NEG: copy on err,pos)
 
 # CALL_IO / CALL_MULTI_IO allows overwriting an embedded-input control surface (nonzero doff or dsize)
 sim-mutation-resioembed:

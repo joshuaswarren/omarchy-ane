@@ -4997,35 +4997,33 @@ static int ane_h18_res_check_multi(const struct ane_h18_res_call_multi_io *mreq)
 }
 
 /*
- * The resident call on a kernel copy of the request: inputs[].ptr and
- * outputs[].ptr stay userspace payload pointers. On success latency_ns,
- * digest and the zeroed reserved/pad words land back in *mreq.
+ * Resolve mreq's surface ids to the slot's io indices, with res_lock held. It
+ * runs twice per call: once to bound the user payloads before they are
+ * copied, and again after res_lock is retaken, because the slot may have been
+ * released or replaced while the lock was dropped.
  */
-static int ane_h18_res_call_kreq(struct ane_h18 *ane, struct ane_h18_res_call_multi_io *mreq)
+static struct ane_h18_res_slot *ane_h18_res_resolve(struct ane_h18 *ane,
+						    const struct ane_h18_res_call_multi_io *mreq,
+						    struct ane_h18_res_io_req *io, int *ret)
 {
 	struct ane_h18_res_slot *slot;
 	const struct ane_h18_pdesc *p;
-	struct ane_h18_res_io_req io;
-	void *in_bufs[ANE_H18_RES_MAX_USER_IO] = { NULL };
-	void *out_bufs[ANE_H18_RES_MAX_USER_IO] = { NULL };
 	unsigned int i, j, k;
-	u64 ns = 0, digest = 0;
-	int err = 0, ret;
+	int err = 0;
 
-	memset(&io, 0, sizeof(io));
-	mutex_lock(&ane->res_lock);
 	if (!ane->live || ane->live_broken) {
-		ret = -ESHUTDOWN;
-		goto out_unlock;
+		*ret = -ESHUTDOWN;
+		return NULL;
 	}
 	slot = ane_h18_res_lookup(&ane->res_tab, mreq->handle, &err);
 	if (!slot) {
-		ret = err;
-		goto out_unlock;
+		*ret = err;
+		return NULL;
 	}
 	p = &slot->pd;
-	io.in_count = mreq->in_count;
-	io.out_count = mreq->out_count;
+	*ret = -EINVAL;
+	io->in_count = mreq->in_count;
+	io->out_count = mreq->out_count;
 
 	for (j = 0; j < mreq->in_count; j++) {
 		int found = -1;
@@ -5036,16 +5034,12 @@ static int ane_h18_res_call_kreq(struct ane_h18 *ane, struct ane_h18_res_call_mu
 				break;
 			}
 		if (found < 0 || p->io[found].doff || p->io[found].dsize ||
-		    mreq->inputs[j].len > p->io[found].size) {
-			ret = -EINVAL;
-			goto out_unlock;
-		}
+		    mreq->inputs[j].len > p->io[found].size)
+			return NULL;
 		for (k = 0; k < j; k++)
-			if (io.in_idx[k] == (unsigned int)found) {
-				ret = -EINVAL;
-				goto out_unlock;
-			}
-		io.in_idx[j] = (unsigned int)found;
+			if (io->in_idx[k] == (unsigned int)found)
+				return NULL;
+		io->in_idx[j] = (unsigned int)found;
 	}
 	for (j = 0; j < mreq->out_count; j++) {
 		int found = -1;
@@ -5055,27 +5049,52 @@ static int ane_h18_res_call_kreq(struct ane_h18 *ane, struct ane_h18_res_call_mu
 				found = (int)i;
 				break;
 			}
-		if (found < 0 || mreq->outputs[j].len > p->io[found].size) {
-			ret = -EINVAL;
-			goto out_unlock;
-		}
+		if (found < 0 || mreq->outputs[j].len > p->io[found].size)
+			return NULL;
 		for (k = 0; k < j; k++)
-			if (io.out_idx[k] == (unsigned int)found) {
-				ret = -EINVAL;
-				goto out_unlock;
-			}
-		io.out_idx[j] = (unsigned int)found;
+			if (io->out_idx[k] == (unsigned int)found)
+				return NULL;
+		io->out_idx[j] = (unsigned int)found;
 	}
+	*ret = 0;
+	return slot;
+}
+
+/*
+ * The resident call on a kernel copy of the request: inputs[].ptr and
+ * outputs[].ptr stay userspace payload pointers. On success latency_ns,
+ * digest and the zeroed reserved/pad words land back in *mreq.
+ *
+ * res_lock is never held across an allocation or a user copy. A task that
+ * dies holding it (a fault in kvmalloc or copy_from_user) leaves it locked
+ * forever: its own release() and every later caller then block on it.
+ */
+static int ane_h18_res_call_kreq(struct ane_h18 *ane, struct ane_h18_res_call_multi_io *mreq)
+{
+	struct ane_h18_res_slot *slot;
+	struct ane_h18_res_io_req io;
+	void *in_bufs[ANE_H18_RES_MAX_USER_IO] = { NULL };
+	void *out_bufs[ANE_H18_RES_MAX_USER_IO] = { NULL };
+	unsigned int j;
+	u64 ns = 0, digest = 0;
+	int ret;
+
+	memset(&io, 0, sizeof(io));
+	mutex_lock(&ane->res_lock);
+	ane_h18_res_resolve(ane, mreq, &io, &ret);
+	mutex_unlock(&ane->res_lock);
+	if (ret)
+		return ret;
 
 	for (j = 0; j < mreq->in_count; j++) {
 		in_bufs[j] = kvmalloc(mreq->inputs[j].len, GFP_KERNEL);
 		if (!in_bufs[j]) {
 			ret = -ENOMEM;
-			goto out_unlock;
+			goto out_free;
 		}
 		if (copy_from_user(in_bufs[j], u64_to_user_ptr(mreq->inputs[j].ptr), mreq->inputs[j].len)) {
 			ret = -EFAULT;
-			goto out_unlock;
+			goto out_free;
 		}
 		io.in_buf[j] = in_bufs[j];
 		io.in_len[j] = mreq->inputs[j].len;
@@ -5084,16 +5103,18 @@ static int ane_h18_res_call_kreq(struct ane_h18 *ane, struct ane_h18_res_call_mu
 		out_bufs[j] = kvmalloc(mreq->outputs[j].len, GFP_KERNEL);
 		if (!out_bufs[j]) {
 			ret = -ENOMEM;
-			goto out_unlock;
+			goto out_free;
 		}
 		io.out_buf[j] = out_bufs[j];
 		io.out_len[j] = mreq->outputs[j].len;
 	}
 
-	ret = ane_h18_res_call_exec(ane, slot, &io, 1, &ns, &digest, NULL);
-
-out_unlock:
+	mutex_lock(&ane->res_lock);
+	slot = ane_h18_res_resolve(ane, mreq, &io, &ret);
+	if (slot)
+		ret = ane_h18_res_call_exec(ane, slot, &io, 1, &ns, &digest, NULL);
 	mutex_unlock(&ane->res_lock);
+
 	if (!ret) {
 		for (j = 0; j < mreq->out_count; j++) {
 			if (copy_to_user(u64_to_user_ptr(mreq->outputs[j].ptr), out_bufs[j], mreq->outputs[j].len)) {
@@ -5108,6 +5129,7 @@ out_unlock:
 			mreq->pad = 0;
 		}
 	}
+out_free:
 	for (j = 0; j < ANE_H18_RES_MAX_USER_IO; j++) {
 		kvfree(out_bufs[j]);
 		kvfree(in_bufs[j]);

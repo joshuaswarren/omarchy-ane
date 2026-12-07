@@ -808,9 +808,12 @@ static inline int devm_pm_domain_attach_list(struct device *dev,
 
 /* ---- the reads and resident controls: mutex, user-copy helpers, debugfs ---- */
 struct mutex { pthread_mutex_t value; };
+/* mutexes this thread holds now: an allocation or user copy made while one is held is counted */
+extern __thread int sim_mutex_depth;
+extern int sim_io_under_lock;
 static inline void mutex_init(struct mutex *m) { pthread_mutex_init(&m->value, NULL); }
-static inline void mutex_lock(struct mutex *m) { pthread_mutex_lock(&m->value); }
-static inline void mutex_unlock(struct mutex *m) { pthread_mutex_unlock(&m->value); }
+static inline void mutex_lock(struct mutex *m) { pthread_mutex_lock(&m->value); sim_mutex_depth++; }
+static inline void mutex_unlock(struct mutex *m) { sim_mutex_depth--; pthread_mutex_unlock(&m->value); }
 /* the kernel's DEFINE_MUTEX does not add a storage class; callers write `static DEFINE_MUTEX(...)` */
 #define DEFINE_MUTEX(n) struct mutex n = { .value = PTHREAD_MUTEX_INITIALIZER }
 static inline char *strim(char *s)
@@ -862,6 +865,8 @@ extern int sim_kvmalloc_fail_at, sim_kvmalloc_calls, sim_kv_live;
 static inline unsigned long copy_from_user(void *to, const void __user *from, unsigned long n)
 {
 	sim_cfu_calls++;
+	if (sim_mutex_depth)
+		sim_io_under_lock++;
 	if (!from)
 		return n;
 	if (sim_cfu_fail_at && sim_cfu_calls == sim_cfu_fail_at) {
@@ -896,6 +901,8 @@ static inline void *kvmalloc(size_t size, int gfp)
 
 	(void)gfp;
 	sim_kvmalloc_calls++;
+	if (sim_mutex_depth)
+		sim_io_under_lock++;
 	if (sim_kvmalloc_fail_at && sim_kvmalloc_calls == sim_kvmalloc_fail_at)
 		return NULL;
 	p = malloc(size);
