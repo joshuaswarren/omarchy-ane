@@ -11,7 +11,7 @@ Two phases:
                         the weight baked as the fp16 blob at BLOBFILE offset 64
                         (mil-hwxc reads a 24-byte 0xDEADBEEF subheader there;
                         payload offset is absolute)
-    --exec DIR  X.npy   on the ANE host (jw16, libane via ANE_LIBANE or
+    --exec DIR  X.npy   on the ANE host (m1max-host, libane via ANE_LIBANE or
                         ./ane_direct.py's own lookup): run DIR/out/*.anec in
                         manifest dispatch order over strided fp16 surfaces,
                         then compare product vs the fp64 golden X @ W^T with
@@ -24,7 +24,7 @@ Typical flow:
     host$ vq3_ane_verify.py --emit case w_deq.npy
     macOS$ mil-hwxc --mil case/matvec.mil --model-root case/model \
              --target H13 --output case/out
-    jw16$  vq3_ane_verify.py --exec case x.npy
+    m1max-host$  vq3_ane_verify.py --exec case x.npy
 """
 from __future__ import annotations
 
@@ -83,15 +83,11 @@ def read_surface(raw, n: int) -> np.ndarray:
 
 
 def run_case(case: Path, x: np.ndarray, libane: Path | None):
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    q4 = Path.home() / "qwen4-ane"
-    if (q4 / "ane_direct.py").exists():
-        sys.path.insert(0, str(q4))
-    import ane_direct  # noqa: E402
-
     import os
     if libane:
         os.environ["ANE_LIBANE"] = str(libane)
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "qwen4"))
+    import ane_direct  # noqa: E402
     manifest = json.loads((case / "out/manifest.json").read_text())
     outs: dict[str, np.ndarray] = {}
     final = None
