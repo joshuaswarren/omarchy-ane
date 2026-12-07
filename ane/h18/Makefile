@@ -534,6 +534,16 @@ sim-mutation-resiocopyonerr:
 sim-mutation-resioembed:
 	$(call mutant,resioembed,s/p->io\[found\].doff || p->io\[found\].dsize/0 \/* NEG: embedded input allowed *\//,NEG: embedded input allowed,pos)
 
+# retain holds res_lock across request_firmware (it allocates and can block until the fallback timeout)
+sim-mutation-resfwlock:
+	$(call mutant,resfwlock,s/if (request_firmware(\&blob$(COMMA) fw_name$(COMMA) ane->dev))/if (mutex_lock(\&ane->res_lock)$(COMMA) ret = request_firmware(\&blob$(COMMA) fw_name$(COMMA) ane->dev)$(COMMA) mutex_unlock(\&ane->res_lock)$(COMMA) ret) \/* NEG: fw under lock *\//,NEG: fw under lock,pos)
+
+# the debugfs reply is copied to userspace with res_lock held
+sim-mutation-resreadlock:
+	$(call mutant,resreadlock,s/return simple_read_from_buffer(ubuf$(COMMA) count$(COMMA) ppos$(COMMA) reply$(COMMA) len);/mutex_lock(\&ane->res_lock); len = simple_read_from_buffer(ubuf$(COMMA) count$(COMMA) ppos$(COMMA) reply$(COMMA) len); mutex_unlock(\&ane->res_lock); return len; \/* NEG: read under lock *\//,NEG: read under lock,pos)
+
+.PHONY: sim-mutation-resfwlock sim-mutation-resreadlock
+
 # T8152 PMC floor is never raised before ANE work
 sim-mutation-pmcnoraise:
 	$(call mutant,pmcnoraise,s/ane_h18_pmc_raise_locked(ane->dev);/(void)ane; \/* NEG: pmc raise skipped *\//,NEG: pmc raise skipped,pos)
@@ -623,6 +633,8 @@ sim-all: sim-test sim-matvec-check sim-positive-reads sim-negative-reads sim-dt-
 	sim-mutation-resionodir \
 	sim-mutation-resiocopyonerr \
 	sim-mutation-resioembed \
+	sim-mutation-resfwlock \
+	sim-mutation-resreadlock \
 	sim-mutation-pmcnoraise \
 	sim-mutation-pmcnodrop \
 	sim-mutation-pmcnogate \

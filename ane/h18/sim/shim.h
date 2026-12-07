@@ -210,6 +210,8 @@ extern const u8 *sim_fw_data;
 extern size_t sim_fw_size;
 extern int sim_fw_err, sim_fw_released, sim_fw_requests;
 extern int (*sim_fw_hook)(const char *name, const u8 **data, size_t *size);
+extern __thread int sim_mutex_depth;
+extern int sim_io_under_lock;
 static inline int request_firmware(const struct firmware **fw, const char *name, struct device *dev)
 {
 	struct firmware *f;
@@ -218,6 +220,8 @@ static inline int request_firmware(const struct firmware **fw, const char *name,
 
 	(void)dev;
 	sim_fw_requests++;
+	if (sim_mutex_depth)
+		sim_io_under_lock++;
 	if (sim_fw_hook) {
 		int rc = sim_fw_hook(name, &d, &sz);
 
@@ -831,11 +835,14 @@ static inline char *strim(char *s)
 		*end-- = '\0';
 	return s;
 }
+/* the kernel's simple_{read_from,write_to}_buffer are copy_to_user / copy_from_user: count them under a mutex too */
 static inline ssize_t simple_write_to_buffer(void *to, size_t avail, loff_t *ppos,
 					     const char *from, size_t count)
 {
 	size_t cp = count < avail ? count : avail;
 
+	if (sim_mutex_depth)
+		sim_io_under_lock++;
 	if (!cp)
 		return -EINVAL;
 	memcpy(to, from, cp);
@@ -849,6 +856,8 @@ static inline ssize_t simple_read_from_buffer(void *to, size_t count, loff_t *pp
 
 	if (*ppos < 0)
 		return -EINVAL;
+	if (sim_mutex_depth)
+		sim_io_under_lock++;
 	if ((size_t)*ppos >= available || !count)
 		return 0;
 	rem = available - (size_t)*ppos;
@@ -882,6 +891,8 @@ static inline unsigned long copy_from_user(void *to, const void __user *from, un
 static inline unsigned long copy_to_user(void __user *to, const void *from, unsigned long n)
 {
 	sim_ctu_calls++;
+	if (sim_mutex_depth)
+		sim_io_under_lock++;
 	if (!to)
 		return n;
 	if (sim_ctu_fail_at && sim_ctu_calls == sim_ctu_fail_at) {

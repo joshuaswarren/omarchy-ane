@@ -3111,6 +3111,18 @@ static int sim_res_fw_hook(const char *name, const u8 **data, size_t *size)
 	return 0;
 }
 
+/* records whether res_lock was held while the firmware was fetched, and breaks the engine meanwhile */
+static int sim_hook_mutex_depth = -1;
+static struct ane_h18 *sim_hook_break;
+
+static int sim_res_fw_hook_break(const char *name, const u8 **data, size_t *size)
+{
+	sim_hook_mutex_depth = sim_mutex_depth;
+	if (sim_hook_break)
+		sim_hook_break->live_broken = true;
+	return sim_res_fw_hook(name, data, size);
+}
+
 static void res_boot_live(void)
 {
 	static const u32 scr[] = { 8, 0xc440, 0x100, 0xf00000, 0, 0x100090, 0, ANE_H18_HS_READY };
@@ -3214,8 +3226,11 @@ static void pos_residency(void)
 		o1 = res_open(&f1);
 		o2 = res_open(&f2);
 		chk(o1 == 0 && o2 == -EBUSY, "RP1b exclusive per-open session: first open succeeds, second concurrent open returns -EBUSY");
+		sim_io_under_lock = 0;
 		ret = (int)res_cmd(&f1, "retain sim.bin 0 0 0 0 0\n", hA, sizeof(hA));
 		chk(ret == 17 && hA[16] == '\n', "RP1c retain A returns 16-hex handle + newline");
+		chk(ret == 17 && sim_io_under_lock == 0 && sim_mutex_depth == 0,
+		    "RP1c0 debugfs retain fetches its firmware and returns its reply with res_lock released");
 		hA[16] = '\0';
 		ret = (int)res_cmd(&f1, "retain sim.bin 0 0 0 0 0\n", hB, sizeof(hB));
 		chk(ret == 17 && hB[16] == '\n' && strcmp(hA, hB) != 0, "RP1d retain B returns distinct 16-hex handle");
@@ -4042,6 +4057,31 @@ static void pos_residency(void)
 		chk(res_live_dma() == 0 && sim_kv_live == 0,
 		    "RP12d noncontiguous SG + multi-IO free/rmmod leaves zero DMA and bounce leaks");
 	}
+
+	/* RP13: a retain drops res_lock around request_firmware, then rechecks the engine under it: one that broke
+	 * while the firmware was fetched gets -ESHUTDOWN, no LOAD_PROGRAM goes out, and the blob is released. */
+	{
+		struct file f;
+		char rep[96];
+		ssize_t r;
+		int ops0, rel0;
+
+		res_boot_live();
+		probe_now();
+		res_open(&f);
+		sim_hook_break = platform_get_drvdata(&pdev);
+		sim_hook_mutex_depth = -1;
+		sim_fw_hook = sim_res_fw_hook_break;
+		ops0 = sim_prog_n;
+		rel0 = sim_fw_released;
+		r = res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", rep, sizeof(rep));
+		sim_fw_hook = sim_res_fw_hook;
+		sim_hook_break = NULL;
+		chk(sim_hook_mutex_depth == 0 && r == -ESHUTDOWN && sim_prog_n == ops0 && sim_fw_released == rel0 + 1,
+		    "RP13 retain fetches firmware with res_lock released; an engine broken meanwhile gets -ESHUTDOWN, no LOAD_PROGRAM, blob released");
+		res_close(&f);
+		ane_h18_remove(&pdev);
+	}
 }
 
 static void pos_pmc(void)
@@ -4347,9 +4387,12 @@ static void pos_accel(void)
 		memset(&rreq, 0, sizeof(rreq));
 		rreq.version = ANE_H18_RES_ABI_VERSION;
 		snprintf(rreq.name, sizeof(rreq.name), "sim.bin");
+		sim_io_under_lock = 0;
 		ret = drv->ioctls[2].func(&sim_accel_dev, &rreq, &af);
 		chk(ret == 0 && rreq.handle,
 		    "ACCEL1d RETAIN ioctl loads the program and returns a handle");
+		chk(ret == 0 && sim_io_under_lock == 0 && sim_mutex_depth == 0,
+		    "ACCEL1d0 RETAIN ioctl fetches its firmware with res_lock released");
 		memset(&oreq, 0, sizeof(oreq));
 		oreq.version = ANE_H18_RES_ABI_VERSION;
 		oreq.handle = rreq.handle;
