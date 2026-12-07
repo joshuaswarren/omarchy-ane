@@ -4846,14 +4846,17 @@ static int ane_h18_res_release(struct inode *inode, struct file *file)
 static ssize_t ane_h18_res_read(struct file *file, char __user *ubuf, size_t count, loff_t *ppos)
 {
 	struct ane_h18 *ane = file ? file->private_data : NULL;
-	ssize_t n;
+	char reply[sizeof(ane->res_reply)];
+	size_t len;
 
 	if (!ane)
 		return -ENODEV;
+	/* A user copy can fault or block on the page; res_lock is never held across it. */
 	mutex_lock(&ane->res_lock);
-	n = simple_read_from_buffer(ubuf, count, ppos, ane->res_reply, ane->res_reply_len);
+	len = ane->res_reply_len < sizeof(reply) ? ane->res_reply_len : sizeof(reply);
+	memcpy(reply, ane->res_reply, len);
 	mutex_unlock(&ane->res_lock);
-	return n;
+	return simple_read_from_buffer(ubuf, count, ppos, reply, len);
 }
 
 static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, size_t count, loff_t *ppos)

@@ -847,6 +847,8 @@ static inline ssize_t simple_read_from_buffer(void *to, size_t count, loff_t *pp
 {
 	size_t rem, cp;
 
+	if (sim_mutex_depth)
+		sim_io_under_lock++;
 	if (*ppos < 0)
 		return -EINVAL;
 	if ((size_t)*ppos >= available || !count)
@@ -882,6 +884,8 @@ static inline unsigned long copy_from_user(void *to, const void __user *from, un
 static inline unsigned long copy_to_user(void __user *to, const void *from, unsigned long n)
 {
 	sim_ctu_calls++;
+	if (sim_mutex_depth)
+		sim_io_under_lock++;
 	if (!to)
 		return n;
 	if (sim_ctu_fail_at && sim_ctu_calls == sim_ctu_fail_at) {

@@ -3220,6 +3220,17 @@ static void pos_residency(void)
 		ret = (int)res_cmd(&f1, "retain sim.bin 0 0 0 0 0\n", hB, sizeof(hB));
 		chk(ret == 17 && hB[16] == '\n' && strcmp(hA, hB) != 0, "RP1d retain B returns distinct 16-hex handle");
 		hB[16] = '\0';
+		{
+			/* A copy that faults or blocks on a user page must not hold res_lock (see RP12b0). */
+			char again[32];
+			loff_t pos = 0;
+			ssize_t r;
+
+			sim_io_under_lock = 0;
+			r = sim_res_entry.ops->read(&f1, again, sizeof(again) - 1, &pos);
+			chk(r == 17 && !memcmp(again, hB, 16) && sim_io_under_lock == 0 && sim_mutex_depth == 0,
+			    "RP1d0 resident reply read copies to the user buffer with res_lock released");
+		}
 		snprintf(cmd, sizeof(cmd), "call %s\n", hA);
 		ret = (int)res_cmd(&f1, cmd, r1, sizeof(r1));
 		sscanf(r1, "ns=%llu digest=%llx", (unsigned long long *)&ns1, (unsigned long long *)&d1);
