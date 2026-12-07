@@ -138,6 +138,8 @@ int sim_ctu_fail_at, sim_ctu_calls;
 int sim_capable = 1;	/* capable(CAP_SYS_ADMIN) answer: 0 models an unprivileged render-group caller */
 unsigned long sim_cfu_partial, sim_ctu_partial;
 int sim_kvmalloc_fail_at, sim_kvmalloc_calls, sim_kv_live;
+__thread int sim_mutex_depth;
+int sim_io_under_lock;
 static int sim_res_io_echo;				/* nonzero: firmware echoes 512B id5^0x5a into id4 + checks zero pre-state */
 static u8 sim_res_io_last_in[0x4000];
 static size_t sim_res_io_last_in_sz;
@@ -4000,8 +4002,15 @@ static void pos_residency(void)
 			mreq.outputs[0].surface_id = 4; mreq.outputs[0].len = sizeof(out0); mreq.outputs[0].ptr = (uintptr_t)out0;
 			mreq.outputs[1].surface_id = 7; mreq.outputs[1].len = sizeof(out1); mreq.outputs[1].ptr = (uintptr_t)out1;
 			sim_res_io_echo = 2;
+			sim_io_under_lock = 0;
 			r_ok = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_MULTI_IO, (unsigned long)(uintptr_t)&mreq);
 			sim_res_io_echo = 0;
+			/*
+			 * A fault in kvmalloc or copy_from_user kills the caller. If res_lock is
+			 * held then, its release() and every later caller block on it forever.
+			 */
+			chk(r_ok == 0 && sim_io_under_lock == 0 && sim_mutex_depth == 0,
+			    "RP12b0 CALL_MULTI_IO allocates and copies user payloads with res_lock released");
 			chk(r_ok == 0 && ((u8 *)sl->pg_io[0].va)[0] == 0x77 &&
 			    ((u8 *)sl->pg_io[1].va)[0] == 0x00 &&
 			    ((u8 *)sl->pg_io[2].va)[0] == 0x11 && ((u8 *)sl->pg_io[2].va)[128] == 0x00 &&
