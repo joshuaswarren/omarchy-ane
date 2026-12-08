@@ -181,9 +181,10 @@ struct drm_ane_prog_lookup {
  * task's terminal completion is already visible, which on this driver is
  * guaranteed before SUBMIT_SYNC returns, ABI 1 completion contract). A
  * non-negative in_fence_fd is waited on before the task runs. Together with
- * the standard DRM_IOCTL_PRIME_HANDLE_TO_FD / PRIME_FD_TO_HANDLE on the node's
- * GEM objects this is the "ABI v1 GEM PRIME dma-buf sharing and fenced
- * submission" surface (aurora-lily src/ane.rs supports_v1_dmabuf_sync).
+ * the standard DRM_IOCTL_PRIME_HANDLE_TO_FD on the node's GEM objects this
+ * is the "ABI v1 GEM PRIME dma-buf sharing and fenced submission" surface
+ * (aurora-lily src/ane.rs supports_v1_dmabuf_sync; export only - import is
+ * not implemented in this driver).
  */
 #define ANE_SUBMIT_SYNC_OUT_FENCE	(1u << 0)
 

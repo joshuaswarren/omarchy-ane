@@ -729,10 +729,12 @@ put:
  * driver-internal state for a later sync_file poll to wait on. */
 static int ane_install_signaled_sync_fd(void)
 {
+	struct dma_fence *fence = dma_fence_get_stub();
 	struct sync_file *sync;
 	int fd;
 
-	sync = sync_file_create(dma_fence_get_stub());
+	sync = sync_file_create(fence);
+	dma_fence_put(fence);
 	if (!sync)
 		return -ENOMEM;
 
