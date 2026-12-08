@@ -160,6 +160,16 @@ p = run(["propose", "--verdict-file", PROMOTE, "--dry-run"], work,
 assert p.returncode == 1 and "refused" in p.stderr, (p.returncode, p.stderr)
 print("promote_from_verdict test: production refuses synthetic verdicts")
 
+# --to opt-in round-trips the docstring enumeration: edit_dt_docstring must
+# find its "(the untested ... nodes: ...; the" shape in the shipped
+# omarchy-ane-dt docstring, or every REVERT verdict's --apply fails (Codex on
+# #688 caught a hand-edited enumeration breaking exactly this).
+p = subprocess.run([sys.executable, "tools/promote_chip.py", "--chip", "t8112",
+                    "--to", "opt-in", "--check"], cwd=repo, capture_output=True, text=True)
+assert p.returncode == 0 and "would flip t8112 to opt-in" in p.stdout + p.stderr, \
+    (p.returncode, p.stderr)
+print("promote_from_verdict test: --to opt-in --check round-trips the dt docstring")
+
 # a real propose opens one PR; a second run updates it, never duplicates it.
 # It stages only the tracked files the flip wrote: untracked build output left
 # by earlier steps of the same runner never lands in the PR (v0.4.3 shipped a
