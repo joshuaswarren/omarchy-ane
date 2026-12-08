@@ -54,9 +54,10 @@ MUTANTS = {
         "	st->buf = calloc(1, (size_t)st->tile_bytes);",
         "	{ static uint8_t *shared; if (!shared) shared = calloc(1, (size_t)st->tile_bytes); st->buf = shared; }"),
     "output_matched_by_input_index": ("if (p->st[i].out_idx == idx) {", "if (p->st[i].in_idx == idx) {"),
-    "payload_still_expects_state": ("	in_wire = p->in_total;\n	out_wire = p->out_total;\n	for (k2 = 0; k2 < p->nst; k2++) {\n		in_wire -= p->st[k2].tile_bytes;\n		out_wire -= p->st[k2].tile_bytes;\n	}",
-                                    "	in_wire = p->in_total;\n	out_wire = p->out_total;"),
-    "reply_still_carries_state": ("		out_wire -= p->st[k2].tile_bytes;\n", ""),
+    "payload_still_expects_state": ("		w -= p->st[i].tile_bytes;",
+                                    "		w -= 0;"),
+    "reply_still_carries_state": ("		w -= p->st[i].tile_bytes;",
+                                  "		w -= dir ? 0 : p->st[i].tile_bytes;"),
     "no_tile_check": ("pr->ports[ki].tile_bytes != pr->ports[ko].tile_bytes", "0"),
     "no_run_range_check": ("run_bytes > pr->ports[ki].tile_bytes - offs[i]", "0"),
     "no_double_registration_check": ("state_by_in(p, (uint32_t)in_idx) ||\n\t\t\t   state_by_out(p, (uint32_t)out_idx)", "0"),
@@ -68,7 +69,7 @@ MUTANTS = {
     "bad_field_flag_ignored": ("if (!fields_ok || in_idx > UINT32_MAX || out_idx > UINT32_MAX) {", "if (in_idx > UINT32_MAX || out_idx > UINT32_MAX) {"),
     "run_count_garbage_accepted": ("if (!d || extra || parse_u64(d, &nr)) {", "if (!d || extra) {"),
     "extra_token_accepted": ("if (!d || extra || parse_u64(d, &nr)) {", "if (!d || parse_u64(d, &nr)) {"),
-    "state_sent_from_wrong_buffer": ("ane_m2_send(k->nn, rs->buf, rs->in_idx);", "ane_m2_send(k->nn, buf, rs->in_idx);"),
+    "state_sent_from_wrong_buffer": ("ane_m2_send(k->nn, rs->buf, rs->in_idx);", "ane_m2_send(k->nn, in, rs->in_idx);"),
 }
 
 
