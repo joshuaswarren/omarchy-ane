@@ -41,6 +41,9 @@ ane-selfcheck: ane-selfcheck.c ane_f16_add.h $(LIB) ../libane/ane.h \
 test_check_band: test_check_band.c ane_check_band.h
 	$(CC) $(CFLAGS) -o $@ test_check_band.c -lm
 
+test_submit_sync: test_submit_sync.c ../ane/src/uapi/drm/ane_accel.h
+	$(CC) $(CFLAGS) -I.. -o $@ test_submit_sync.c
+
 # Mean and raw per-call output of ane-run --time-raw, host only (no device).
 test_ane_timing: test_ane_timing.c ane_timing.h
 	$(CC) $(CFLAGS) -o $@ test_ane_timing.c -lm

@@ -19,6 +19,13 @@
 #include <drm/drm_drv.h>
 #include <drm/drm_gem.h>
 #include <drm/drm_ioctl.h>
+#include <drm/drm_prime.h>
+
+#include <linux/dma-buf.h>
+#include <linux/dma-fence.h>
+#include <linux/dma-mapping.h>
+#include <linux/scatterlist.h>
+#include <linux/sync_file.h>
 
 #include "ane.h"
 #include "ane_tm.h"
@@ -463,9 +470,12 @@ static void ane_gem_free_object(struct drm_gem_object *gem)
 	kfree(bo);
 }
 
+static struct dma_buf *ane_gem_export(struct drm_gem_object *gem, int flags);
+
 static const struct drm_gem_object_funcs ane_gem_object_funcs = {
 	.free = ane_gem_free_object,
 	.vm_ops = &drm_gem_ane_vm_ops,
+	.export = ane_gem_export,
 };
 
 static int ane_bo_init(struct drm_device *drm, void *data,
@@ -701,10 +711,206 @@ put:
 	return err;
 }
 
+/*
+ * ABI 1 minor 1: fenced submission (DRM_IOCTL_ANE_SUBMIT_SYNC) and GEM
+ * PRIME dma-buf export, the "ABI v1 GEM PRIME dma-buf sharing and fenced
+ * submission" surface aurora-lily probes (src/ane.rs
+ * supports_v1_dmabuf_sync: abi_version == 1 && drm_minor >= 1). The
+ * driver completes every task before SUBMIT/SUBMIT_SYNC return (ABI 1
+ * terminal-completion contract), so the fence is installed already
+ * signaled: the fd protocol lets a compositor-style client integrate
+ * the ANE dependency into a GPU queue without inventing a wait path.
+ */
+
+static DEFINE_SPINLOCK(ane_fence_lock);
+
+static const char *ane_fence_get_driver_name(struct dma_fence *fence)
+{
+	return "ane";
+}
+
+static const char *ane_fence_get_timeline_name(struct dma_fence *fence)
+{
+	return "submit";
+}
+
+static const struct dma_fence_ops ane_fence_ops = {
+	.get_driver_name = ane_fence_get_driver_name,
+	.get_timeline_name = ane_fence_get_timeline_name,
+};
+
+/* Create a signaled fence and hand its sync_file out as a fresh fd.
+ * The fence is signaled before install: ABI 1 completion precedes the
+ * ioctl return, so POLLIN on the fd is immediately true and a later
+ * sync_file poll never waits on driver-internal state. */
+static int ane_install_signaled_sync_fd(void)
+{
+	struct dma_fence *fence;
+	struct sync_file *sync;
+	int fd, err;
+
+	fence = kzalloc(sizeof(*fence), GFP_KERNEL);
+	if (!fence)
+		return -ENOMEM;
+
+	dma_fence_init(fence, &ane_fence_ops, &ane_fence_lock, 0, 0);
+	dma_fence_signal(fence);
+
+	sync = sync_file_create(fence);
+	dma_fence_put(fence);
+	if (!sync)
+		return -ENOMEM;
+
+	fd = get_unused_fd_flags(0);
+	if (fd < 0) {
+		fput(sync->file);
+		return fd;
+	}
+	fd_install(fd, sync->file);
+	return fd;
+}
+
+/* dma-buf export of a page-backed ane BO. The pages are the BO's own
+ * backing (bo->pages, held for the object's lifetime), so attachments
+ * pin nothing: the exporter builds the caller's sgt on map and frees it
+ * on unmap, and the object reference is dropped when the dma-buf dies. */
+
+static int ane_dmabuf_attach(struct dma_buf *dma_buf,
+			     struct dma_buf_attachment *attach)
+{
+	return 0;
+}
+
+static void ane_dmabuf_detach(struct dma_buf *dma_buf,
+			      struct dma_buf_attachment *attach)
+{
+}
+
+static struct sg_table *ane_dmabuf_map_dma_buf(struct dma_buf_attachment *attach,
+					       enum dma_data_direction dir)
+{
+	struct drm_gem_object *gem = attach->dmabuf->priv;
+	struct ane_bo *bo = to_bo(gem);
+	struct sg_table *sgt;
+	size_t size = (size_t)bo->npages << PAGE_SHIFT;
+	int err;
+
+	sgt = kzalloc(sizeof(*sgt), GFP_KERNEL);
+	if (!sgt)
+		return ERR_PTR(-ENOMEM);
+
+	err = sg_alloc_table_from_pages(sgt, bo->pages, bo->npages, 0, size,
+					GFP_KERNEL);
+	if (err) {
+		kfree(sgt);
+		return ERR_PTR(err);
+	}
+
+	if (dma_map_sgtable(attach->dev, sgt, dir, 0)) {
+		sg_free_table(sgt);
+		kfree(sgt);
+		return ERR_PTR(-ENOMEM);
+	}
+	return sgt;
+}
+
+static void ane_dmabuf_unmap_dma_buf(struct dma_buf_attachment *attach,
+				     struct sg_table *sgt,
+				     enum dma_data_direction dir)
+{
+	dma_unmap_sgtable(attach->dev, sgt, dir, 0);
+	sg_free_table(sgt);
+	kfree(sgt);
+}
+
+static void ane_dmabuf_release(struct dma_buf *dma_buf)
+{
+	struct drm_gem_object *gem = dma_buf->priv;
+
+	drm_gem_object_put(gem);
+}
+
+static int ane_dmabuf_begin_cpu_access(struct dma_buf *dma_buf,
+				       enum dma_data_direction dir)
+{
+	return 0;
+}
+
+static int ane_dmabuf_end_cpu_access(struct dma_buf *dma_buf,
+				     enum dma_data_direction dir)
+{
+	return 0;
+}
+
+static const struct dma_buf_ops ane_dmabuf_ops = {
+	.attach = ane_dmabuf_attach,
+	.detach = ane_dmabuf_detach,
+	.map_dma_buf = ane_dmabuf_map_dma_buf,
+	.unmap_dma_buf = ane_dmabuf_unmap_dma_buf,
+	.release = ane_dmabuf_release,
+	.begin_cpu_access = ane_dmabuf_begin_cpu_access,
+	.end_cpu_access = ane_dmabuf_end_cpu_access,
+};
+
+static struct dma_buf *ane_gem_export(struct drm_gem_object *gem, int flags)
+{
+	struct ane_bo *bo = to_bo(gem);
+	DEFINE_DMA_BUF_EXPORT_INFO(exp_info);
+
+	if (!bo->pages || !bo->npages)
+		return ERR_PTR(-EINVAL);
+
+	exp_info.priv = gem;
+	exp_info.ops = &ane_dmabuf_ops;
+	exp_info.size = (size_t)bo->npages << PAGE_SHIFT;
+	exp_info.flags = flags;
+	exp_info.resv = gem->resv;
+
+	drm_gem_object_get(gem);
+	return dma_buf_export(&exp_info);
+}
+
+static int ane_submit_sync(struct drm_device *drm, void *data,
+			   struct drm_file *file)
+{
+	struct drm_ane_submit_sync *args = data;
+	struct drm_ane_submit submit = args->submit;
+	struct dma_fence *in = NULL;
+	int fd, err;
+
+	if (args->flags & ~ANE_SUBMIT_SYNC_OUT_FENCE || args->pad)
+		return -EINVAL;
+	args->out_fence_fd = -1;
+
+	/* The in-fence is an ABI-1 dependency the caller already holds:
+	 * this driver's completion model is synchronous, so the only
+	 * correct interpretation is "wait before the task runs". */
+	if (args->in_fence_fd >= 0) {
+		in = sync_file_get_fence(args->in_fence_fd);
+		if (!in)
+			return -EINVAL;
+		dma_fence_wait(in, false);
+		dma_fence_put(in);
+	}
+
+	err = ane_submit(drm, &submit, file);
+	if (err)
+		return err;
+
+	if (args->flags & ANE_SUBMIT_SYNC_OUT_FENCE) {
+		fd = ane_install_signaled_sync_fd();
+		if (fd < 0)
+			return fd;
+		args->out_fence_fd = fd;
+	}
+	return 0;
+}
+
 static const struct drm_ioctl_desc ane_drm_ioctls[] = {
 	DRM_IOCTL_DEF_DRV(ANE_BO_INIT, ane_bo_init, 0),
 	DRM_IOCTL_DEF_DRV(ANE_BO_FREE, ane_bo_free, 0),
 	DRM_IOCTL_DEF_DRV(ANE_SUBMIT, ane_submit, 0),
+	DRM_IOCTL_DEF_DRV(ANE_SUBMIT_SYNC, ane_submit_sync, 0),
 };
 
 static ssize_t wedged_show(struct device *dev, struct device_attribute *attr,
@@ -1015,7 +1221,10 @@ static const struct drm_driver ane_drm_driver = {
 	.ioctls = ane_drm_ioctls,
 	.num_ioctls = ARRAY_SIZE(ane_drm_ioctls),
 	.fops = &ane_drm_fops,
+	.prime_handle_to_fd = drm_gem_prime_handle_to_fd,
 	.major = ANE_ABI_MAJOR,
+	/* minor 1: SUBMIT_SYNC + GEM PRIME dma-buf export (ABI 1 minor 1). */
+	.minor = 1,
 	.name = "ane",
 	.desc = "Apple Neural Engine driver",
 };
@@ -1205,7 +1414,7 @@ static const struct ane_soc ane_soc_t8103 = {
 	/* M1 (m1-test-host). SET block mapped read-only for the recovery ACTUAL
 	 * log and the powered-on guard. Execution proven in the fleet. The
 	 * tm/tq file retains queue state through the partition cycle after
-	 * all (jw16 DART-fault receipts 2026-11-23: "tm not idle after
+	 * all (DART-fault receipts 2026-11-23: "tm not idle after
 	 * reset" and dead-task fetches re-firing on re-power), so recovery
 	 * must drain it exactly like T600x. */
 	.ps_base = 0x23b70c000ULL,
@@ -1459,7 +1668,7 @@ static void ane_platform_remove(struct platform_device *pdev)
 
 	/* Quiesce before any DART teardown: a firmware stream still
 	 * fetching a retained or timed-out task must not outlive the BO
-	 * IOVAs it translates (jw16 fault receipt 2026-11-23: dead tasks
+	 * IOVAs it translates (fault receipt 2026-11-23: dead tasks
 	 * kept DMA-ing stale descriptors after unload, "NO PTE FOR IOVA"
 	 * on the ANE DARTs). Runs for the wedged bail-out too, so forced
 	 * removal at least leaves a stopped engine. */
@@ -1584,3 +1793,5 @@ MODULE_AUTHOR("Eileen Yoon <eyn@gmx.com>");
 MODULE_DESCRIPTION("Apple Neural Engine driver");
 MODULE_VERSION(ANE_MODULE_VERSION);
 MODULE_LICENSE("Dual MIT/GPL");
+/* dma-buf export (dma_buf_export, GEM PRIME) lives in the DMA_BUF namespace. */
+MODULE_IMPORT_NS("DMA_BUF");

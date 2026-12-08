@@ -175,6 +175,8 @@ int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
  * touches. The caller owns the handle; destroy frees it. */
 int ane_bo_create(struct ane_nn *nn, uint64_t size, uint32_t *handle);
 void ane_bo_destroy(struct ane_nn *nn, uint32_t handle);
+int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
+		  int *out_fence_fd);
 int ane_exec_batch(struct ane_nn *nn, uint32_t batch);
 int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,
 		  uint32_t state_src_idx, uint32_t state_dst_idx);

@@ -174,6 +174,33 @@ struct drm_ane_prog_lookup {
 	__u32 prog_id_out;
 };
 
+/*
+ * ABI 1 minor 1 (fenced submission): the driver reports DRM_IOCTL_VERSION
+ * minor 1 and accepts DRM_ANE_SUBMIT_SYNC. Flags bit 0 (ANE_SUBMIT_SYNC_OUT_FENCE)
+ * asks for an output sync_file fd; the fd is readable/pollable (POLLIN = the
+ * task's terminal completion is already visible, which on this driver is
+ * guaranteed before SUBMIT_SYNC returns, ABI 1 completion contract). A
+ * non-negative in_fence_fd is waited on before the task runs. Together with
+ * the standard DRM_IOCTL_PRIME_HANDLE_TO_FD / PRIME_FD_TO_HANDLE on the node's
+ * GEM objects this is the "ABI v1 GEM PRIME dma-buf sharing and fenced
+ * submission" surface (aurora-lily src/ane.rs supports_v1_dmabuf_sync).
+ */
+#define ANE_SUBMIT_SYNC_OUT_FENCE	(1u << 0)
+
+#define DRM_ANE_SUBMIT_SYNC	0x0b
+
+struct drm_ane_submit_sync {
+	struct drm_ane_submit submit;
+	__u32 flags;
+	__s32 in_fence_fd;
+	__s32 out_fence_fd;
+	__u32 pad;
+};
+
+#define DRM_IOCTL_ANE_SUBMIT_SYNC \
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_SUBMIT_SYNC, \
+		 struct drm_ane_submit_sync)
+
 #define DRM_IOCTL_ANE_BO_INIT \
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_BO_INIT, struct drm_ane_bo_init)
 #define DRM_IOCTL_ANE_BO_FREE \
