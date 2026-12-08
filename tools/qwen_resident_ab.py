@@ -133,7 +133,7 @@ def kernel_exch_lines(since_mark):
     for line in out.splitlines():
         if "EXCH" in line and "failed" in line:
             hits.append(line)
-    return hits[len(hits) - since_mark:] if since_mark else hits
+    return hits[since_mark:]
 
 
 def main(argv=None):

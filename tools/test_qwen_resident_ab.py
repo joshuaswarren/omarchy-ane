@@ -165,6 +165,32 @@ def check_failed_arm():
     return failures
 
 
+def check_kernel_exch_lines():
+    """kernel_exch_lines(since_mark) must return only lines after since_mark."""
+    import types
+    orig_run = q.subprocess.run
+    failures = []
+    try:
+        log = [
+            "[10.0] ane: EXCH op=0x204 failed -110",
+            "[20.0] ane: normal message",
+            "[30.0] ane: EXCH op=0x204 failed -110",
+        ]
+        q.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout="\n".join(log) + "\n")
+        baseline = len(q.kernel_exch_lines(0))
+        if baseline != 2:
+            failures.append(f"baseline count {baseline} != 2")
+        if q.kernel_exch_lines(baseline) != []:
+            failures.append(f"pre-existing lines reported as new: {q.kernel_exch_lines(baseline)}")
+        log.append("[40.0] ane: EXCH op=0x205 failed -110")
+        new_lines = q.kernel_exch_lines(baseline)
+        if new_lines != ["[40.0] ane: EXCH op=0x205 failed -110"]:
+            failures.append(f"wrong new lines: {new_lines}")
+    finally:
+        q.subprocess.run = orig_run
+    return failures
+
+
 def main():
     fails = []
 
@@ -237,7 +263,8 @@ def main():
         check("dry-run resident first", plan.index("--resident") < plan.index("per-call")
               if "--resident" in plan else False)
 
-    for name, fn in (("agreeing-arms", check_pass), ("flipped-logit", check_logit_flip),
+    for name, fn in (("kernel-exch-lines-slice", check_kernel_exch_lines),
+                     ("agreeing-arms", check_pass), ("flipped-logit", check_logit_flip),
                      ("arm-order", check_order),
                      ("stale-sections-refused", check_stale_sections_refused),
                      ("failed-arm-reported", check_failed_arm)):

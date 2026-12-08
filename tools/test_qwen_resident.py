@@ -442,14 +442,17 @@ def check_guards():
         if proc.returncode == 0:
             failures.append(f"{name}: exit 0")
 
-    scenario("max-progs", ["--max-progs", "0", "--lock", str(work / "l0")],
+    # Pin a non-existent device index so offline guard checks never open a
+    # live /dev/accel/accel0 on an ANE host.
+    missing_dev = ["--dev", "999"]
+    scenario("max-progs", [*missing_dev, "--max-progs", "0", "--lock", str(work / "l0")],
              f"LOAD p0 {anec} {ports}\nQUIT\n",
              "max-progs 0 reached", True)
-    scenario("bo-cap", ["--bo-cap-mb", "64", "--lock", str(work / "l1")],
+    scenario("bo-cap", [*missing_dev, "--bo-cap-mb", "64", "--lock", str(work / "l1")],
              f"LOAD p0 {anec} {big}\nQUIT\n",
              "exceeds cap 67108864", True)
     scenario("guards-off-control",
-             ["--bo-cap-mb", "4096", "--lock", str(work / "l2")],
+             [*missing_dev, "--bo-cap-mb", "4096", "--lock", str(work / "l2")],
              f"LOAD p0 {anec} {big}\nQUIT\n", "device-open-failed", False)
     return failures
 

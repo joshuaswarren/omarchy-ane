@@ -27,7 +27,7 @@ def _libdrm_cflags():
 
 TOOLS = Path(__file__).resolve().parent
 REPO = TOOLS.parent
-FILES = ("qwen_prog_run.py", "qwen_m2_decode.py", "qwen_m2_conform.py", "pcore_mask.py", "test_qwen_resident_states.py")
+FILES = ("ane_run_lock.py", "qwen_prog_run.py", "qwen_m2_decode.py", "qwen_m2_conform.py", "pcore_mask.py", "test_qwen_resident_states.py")
 
 M = {
     "qwen_prog_run.py": {
