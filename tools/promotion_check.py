@@ -75,7 +75,7 @@ MIN_SMOKE_CALLS = 20
 ANE_LINE = re.compile(r"\b[0-9a-f]+\.ane\b|\bane(_t6021)?:"
                       r"|apple-dart (2858[0-2]0000|26b8[0-2]0000|22858[0-2]0000)\.iommu"
                       r"|apple-mailbox (285408000|26b408000|2285408000)\.mailbox")
-FAULT = re.compile(r"fault|error|fail(?:ed|ure)?|timed? ?out|abort|oops|warn|bug|call trace|stall|hung",
+FAULT = re.compile(r"fault|error|fail(?:ed|ure)?|timed? ?out|abort|oops|warn|bug|call trace|\bstall|hung",
                    re.IGNORECASE)
 
 # The kernel's taint notice for an unsigned out-of-tree module (every dkms build on a kernel
@@ -167,7 +167,7 @@ def judged(row):
     if not oa or not installed(oa) or driver_source(oa) == NONE:
         return False
     module = (oa.get("module") or {}).get("name")
-    return bool(unclean(oa)) or module != DRIVER.get(s) or smoke_attempted(oa.get("smoke") or {})
+    return bool(unclean(oa)) or wrong_driver(module, s) or smoke_attempted(oa.get("smoke") or {})
 
 
 def default_on():
@@ -203,12 +203,20 @@ def unclean(oa):
     return out
 
 
+def wrong_driver(module, s):
+    """The collector's module pick names a different chip driver. Helper modules picked
+    instead (ane_fw_pages, ane_h16_* — collect_deep.py caps the inspected /sys/module/ane*
+    list at four, so the bound driver can drop out of it) are not evidence of a wrong
+    driver; the ready check's loaded-and-bound lines are the driver proof there."""
+    return module in set(DRIVER.values()) and module != DRIVER.get(s)
+
+
 def failures(row):
     """Reasons a judged row fails; empty list = the row passes."""
     s, oa = soc(row), block(row)
     out = unclean(oa)
     module = (oa.get("module") or {}).get("name")
-    if module != DRIVER.get(s):
+    if wrong_driver(module, s):
         out.append(f"module {module}, want {DRIVER.get(s)}")
     smoke = oa.get("smoke") or {}
     hashes = smoke.get("sha256") or []

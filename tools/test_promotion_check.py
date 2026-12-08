@@ -10,10 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import promotion_check as pc  # noqa: E402
 
 
-# The opt-in H14 specimen: derived from the on set, so a promotion flip
-# (tools/promote_chip.py) keeps this suite green.
-OPT = min((s for s, d in pc.DRIVER.items() if d == 'ane_t6021' and (s, 0) not in pc.ON), default=None)
-assert OPT, 'the scenarios below need an opt-in H14 chip'
+# The specimen: an ane_t6021 chip. Since the T8112 promotion every DRIVER chip is on by
+# default, so the opt-in scenarios run the specimen as it stood before its flip —
+# pc.ON is restored before the on-set scenario below. t8112 keeps 'ane' as a real
+# other-driver name for the module check.
+OPT = 't8112'
+ON = pc.ON
+pc.ON = pc.ON - {(OPT, 0)}
 
 
 def row(n, soc=OPT, at=None):
@@ -112,6 +115,7 @@ assert pc.verdict([legacy]) == {}
 # clean judged row clears the regression. The on set is the overlays table's
 # enabled rows (derived, so a promotion flip keeps this suite green); the
 # scenario below runs against whatever default-on chip is on the tree.
+pc.ON = ON
 rows = [l.split() for l in (Path(__file__).resolve().parents[1] /
         'packaging/dt/overlays').read_text().splitlines() if l and l[0] != '#']
 assert pc.ON == ({(p, 0) for p, src, state in rows
@@ -119,6 +123,7 @@ assert pc.ON == ({(p, 0) for p, src, state in rows
                  | {(p, 1) for p, src, state in rows
                     if src == f'{p}-ane-die1.dts' and state == 'enabled'}), pc.ON
 assert pc.ON, 'the scenario below needs a default-on chip'
+pc.ON = pc.ON - {(OPT, 0)}  # the specimen stays opt-in for the JSON-verdict scenarios below
 spec = 't6021' if ('t6021', 0) in pc.ON else sorted(pc.ON)[0][0]
 on = [row(i, soc=spec, at=f'2026-10-0{4 - i}T00:00:00.000Z') for i in (1, 2, 3)]
 v = pc.verdict(on)[(spec, 0)]
