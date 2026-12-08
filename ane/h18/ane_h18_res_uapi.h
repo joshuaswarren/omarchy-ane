@@ -2,7 +2,14 @@
 #ifndef _ANE_H18_RES_UAPI_H
 #define _ANE_H18_RES_UAPI_H
 
+#ifdef __KERNEL__
 #include <drm/drm.h>
+#else
+/* Userspace libdrm headers are flat: <drm.h> carries DRM_IOWR and
+ * DRM_COMMAND_BASE. The <drm/drm.h> path only exists in the kernel tree
+ * and on hosts whose libdrm ships a drm/ subdirectory. */
+#include <drm.h>
+#endif
 #include <linux/ioctl.h>
 #include <linux/types.h>
 
