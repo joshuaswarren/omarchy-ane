@@ -160,23 +160,29 @@ p = run(["propose", "--verdict-file", PROMOTE, "--dry-run"], work,
 assert p.returncode == 1 and "refused" in p.stderr, (p.returncode, p.stderr)
 print("promote_from_verdict test: production refuses synthetic verdicts")
 
+# --to opt-in round-trips the docstring enumeration: edit_dt_docstring must
+# find its "(the untested ... nodes: ...; the" shape in the shipped
+# omarchy-ane-dt docstring, or every REVERT verdict's --apply fails (Codex on
+# #688 caught a hand-edited enumeration breaking exactly this).
+p = subprocess.run([sys.executable, "tools/promote_chip.py", "--chip", "t8112",
+                    "--to", "opt-in", "--check"], cwd=repo, capture_output=True, text=True)
+assert p.returncode == 0 and "would flip t8112 to opt-in" in p.stdout + p.stderr, \
+    (p.returncode, p.stderr)
+print("promote_from_verdict test: --to opt-in --check round-trips the dt docstring")
+
 # a real propose opens one PR; a second run updates it, never duplicates it.
 # It stages only the tracked files the flip wrote: untracked build output left
 # by earlier steps of the same runner never lands in the PR (v0.4.3 shipped a
 # committed __pycache__ blob because propose ran `git add -A`).
 work = make_work()
-# Since t6002's promotion, t8112 is the only opt-in chip of this tree, so
-# promoting it would empty the check's UNTESTED arm and promote_chip refuses;
-# the fixture demotes one enabled chip first (in production, the hand step the
-# refusal asks for).
-_ane = {p: st for p, src, st in (l.split() for l in (repo / "packaging/dt/overlays").read_text().splitlines()
-                                 if l and l[0] != "#") if src == f"{p}-ane.dts"}
-_demote = sorted(c for c, st in _ane.items() if st == "enabled")[0]
-subprocess.run([sys.executable, "tools/promote_chip.py", "--chip", _demote, "--to", "opt-in", "--apply"],
+# Since the T8112 promotion no chip is opt-in, so the verdict's PROMOTE has no
+# work; the fixture demotes t8112 back to opt-in first (the same hand step, and
+# it restores exactly the state the verdict targets).
+subprocess.run([sys.executable, "tools/promote_chip.py", "--chip", "t8112", "--to", "opt-in", "--apply"],
                cwd=work, check=True, capture_output=True)
 subprocess.run(["git", "-C", str(work), "-c", "user.name=Joshua Warren",
                 "-c", "user.email=816217+joshuaswarren@users.noreply.github.com",
-                "commit", "-qam", f"demote {_demote} to opt-in"], check=True)
+                "commit", "-qam", "demote t8112 to opt-in"], check=True)
 subprocess.run(["git", "-C", str(work), "push", "-q", "origin", "main"], check=True)
 (work / "tools/__pycache__").mkdir(exist_ok=True)
 (work / "tools/__pycache__/aurora_dt.cpython-312.pyc").write_bytes(b"\x00stub")
@@ -235,13 +241,13 @@ assert p.returncode == 1 and "judged row deadbeef1234 passed=true driver_source=
 print("promote_from_verdict test: gate refuses a changed verdict")
 
 # The real shape: PR #113's block (t6020 PROMOTE, targets overlay and aurora-dt,
-# 42 rows, 1 judged: 3c9389040f51 in-tree pass), on an opt-in chip of this tree
-# so a promotion flip keeps the suite green. gate accepts what still backs the
-# PROMOTE: new unjudged rows, new judged passing rows, rows of another chip.
-# It refuses a changed verdict or target, a new judged failing row, and a
-# judged row that changed or went away.
-OPT_CHIP = sorted(p for p, src, st in (l.split() for l in (repo / "packaging/dt/overlays").read_text().splitlines()
-                                       if l and l[0] != "#") if src == f"{p}-ane.dts" and st == "opt-in")[0]
+# 42 rows, 1 judged: 3c9389040f51 in-tree pass), on the chip the work copy
+# demoted above — since the T8112 promotion no tree chip is opt-in, so the
+# fixture's own demote supplies the opt-in specimen. gate accepts what still
+# backs the PROMOTE: new unjudged rows, new judged passing rows, rows of
+# another chip. It refuses a changed verdict or target, a new judged failing
+# row, and a judged row that changed or went away.
+OPT_CHIP = "t8112"
 PR113 = {**json.loads((repo / "tools/fixtures/promote_from_verdict/pr113-block.json").read_text()), "chip": OPT_CHIP}
 JUDGED = "3c9389040f51"
 

@@ -75,7 +75,7 @@ MIN_SMOKE_CALLS = 20
 ANE_LINE = re.compile(r"\b[0-9a-f]+\.ane\b|\bane(_t6021)?:"
                       r"|apple-dart (2858[0-2]0000|26b8[0-2]0000|22858[0-2]0000)\.iommu"
                       r"|apple-mailbox (285408000|26b408000|2285408000)\.mailbox")
-FAULT = re.compile(r"fault|error|fail(?:ed|ure)?|timed? ?out|abort|oops|warn|bug|call trace|stall|hung",
+FAULT = re.compile(r"fault|error|fail(?:ed|ure)?|timed? ?out|abort|oops|warn|bug|call trace|\bstall|hung",
                    re.IGNORECASE)
 
 # The kernel's taint notice for an unsigned out-of-tree module (every dkms build on a kernel
@@ -167,7 +167,8 @@ def judged(row):
     if not oa or not installed(oa) or driver_source(oa) == NONE:
         return False
     module = (oa.get("module") or {}).get("name")
-    return bool(unclean(oa)) or module != DRIVER.get(s) or smoke_attempted(oa.get("smoke") or {})
+    return (bool(unclean(oa)) or bool(driver_evidence(module, oa, s))
+            or smoke_attempted(oa.get("smoke") or {}))
 
 
 def default_on():
@@ -203,13 +204,42 @@ def unclean(oa):
     return out
 
 
+# The ready check's "<driver> is bound to <engine base>.ane" lines carry the bound-driver
+# proof when the module pick does not.
+BOUND_DRIVER = re.compile(r"([a-z0-9_]+) is bound to [0-9a-f]+\.ane\b")
+
+
+def driver_evidence(module, oa, s):
+    """Why the row's bound-driver evidence fails, or None.
+
+    The collector's module pick can name a helper module instead of the chip's
+    driver (ane_fw_pages, ane_h16_* — collect_deep.py caps the inspected
+    /sys/module/ane* list at four, so the bound driver can drop out of it) or
+    nothing. Those picks are not evidence either way; then the ready check's
+    bound lines carry the driver proof, and the chip's own driver must appear
+    bound to the ANE."""
+    want = DRIVER.get(s)
+    if module == want:
+        return None
+    if module in set(DRIVER.values()):
+        return f"module {module}, want {want}"
+    bound = {d for line in (oa.get("check") or {}).get("lines") or []
+             for d in BOUND_DRIVER.findall(line)}
+    if want in bound:
+        return None
+    if bound:
+        return f"bound driver {sorted(bound)[0]}, want {want}"
+    return f"module {module or 'unpicked'}, want {want} bound"
+
+
 def failures(row):
     """Reasons a judged row fails; empty list = the row passes."""
     s, oa = soc(row), block(row)
     out = unclean(oa)
     module = (oa.get("module") or {}).get("name")
-    if module != DRIVER.get(s):
-        out.append(f"module {module}, want {DRIVER.get(s)}")
+    reason = driver_evidence(module, oa, s)
+    if reason:
+        out.append(reason)
     smoke = oa.get("smoke") or {}
     hashes = smoke.get("sha256") or []
     golden = GOLDEN.get(s)

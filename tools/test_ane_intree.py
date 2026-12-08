@@ -36,7 +36,9 @@ rows = [l.split() for l in (repo / 'packaging/dt/overlays').read_text().splitlin
 STATE = {p: state for p, src, state in rows if src == f'{p}-ane.dts'}
 OPT = sorted(p for p, s in STATE.items() if s == 'opt-in')
 ON = sorted(p for p, s in STATE.items() if s == 'enabled')
-assert OPT and ON, STATE
+# OPT may be empty: since the T8112 promotion every DRIVER chip is enabled. The 4a loop
+# below covers whichever chips are opt-in when the table next has one.
+assert ON, STATE
 
 
 def mod_of(soc):

@@ -140,24 +140,7 @@ line="  $DRIVER_SOURCE=$src${file:+ ($mod: $file)}"
 echo "$line"
 
 case $soc in
-  t8103|t6001|t6021|t6000|t6002|t6020|t6022|"") ;;
-  t8112)
-    steps=()
-    if [[ $dtbs == kernel* ]]; then
-      echo "UNTESTED SoC: $soc. $mod has not run on it. ${dtbs#kernel: }."
-      [[ $mod == ane_t6021 ]] && steps+=("sudo omarchy-ane-firmware-fetch")
-      steps+=("boot a kernel whose own device tree enables the $soc ANE node")
-    else
-      echo "UNTESTED SoC: $soc. $mod has not run on it. Its overlay applies only when ane-$soc is a line of /etc/omarchy-mac-boot/dtb-overlays.opt-in."
-      steps+=("echo ane-$soc | sudo tee -a /etc/omarchy-mac-boot/dtb-overlays.opt-in")
-      [[ $mod == ane_t6021 ]] && steps+=("sudo omarchy-ane-firmware-fetch")
-      steps+=("sudo omarchy-ane-dt apply" "sudo update-m1n1" "sudo reboot")
-    fi
-    echo "  To bring the chip up:"
-    for i in "${!steps[@]}"; do printf '    %d. %s\n' "$((i + 1))" "${steps[$i]}"; done
-    echo "  Then, from an omarchy-mlx checkout, when the machine is idle (load1 < 0.5 and PSI cpu avg10 0.00; no fixed uptime), submit a row:"
-    echo "    python3 scripts/collect_deep.py --ane-smoke --submit"
-    echo "  One passing judged row promotes the chip. tools/promotion_check.py prints the verdict." ;;
+  t8103|t6001|t6021|t6000|t6002|t6020|t6022|t8112|"") ;;
   *)
     if grep -qx "data-only (no driver): $soc" <<<"$dtstatus"; then
       echo "DATA-ONLY SoC: $soc (no driver yet)"

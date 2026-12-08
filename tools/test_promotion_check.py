@@ -10,10 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import promotion_check as pc  # noqa: E402
 
 
-# The opt-in H14 specimen: derived from the on set, so a promotion flip
-# (tools/promote_chip.py) keeps this suite green.
-OPT = min((s for s, d in pc.DRIVER.items() if d == 'ane_t6021' and (s, 0) not in pc.ON), default=None)
-assert OPT, 'the scenarios below need an opt-in H14 chip'
+# The specimen: an ane_t6021 chip. Since the T8112 promotion every DRIVER chip is on by
+# default, so the opt-in scenarios run the specimen as it stood before its flip —
+# pc.ON is restored before the on-set scenario below. t8112 keeps 'ane' as a real
+# other-driver name for the module check.
+OPT = 't8112'
+ON = pc.ON
+pc.ON = pc.ON - {(OPT, 0)}
 
 
 def row(n, soc=OPT, at=None):
@@ -55,6 +58,25 @@ def broken(change):
 assert broken(lambda o: o['check'].update(exit=1, status='FAILED'))
 assert broken(lambda o: o['module'].update(name='ane'))
 assert broken(lambda o: o['smoke'].update(sha256=[pc.GOLDEN[OPT]] * 19))
+
+# A helper-module pick (collect_deep.py caps the inspected /sys/module/ane* list at
+# four) is not evidence either way; the ready check's bound line is the driver
+# proof then. The row passes only when the chip's own driver is the one bound.
+helper = copy.deepcopy(good)
+helper_oa = oa(helper)
+helper_oa['module']['name'] = 'ane_fw_pages'
+helper_oa['check']['lines'] = ['omarchy-ane-check: kernel 7.1.13',
+                               '  ok    ane_t6021 is bound to 26a000000.ane']
+assert pc.failures(helper) == []
+helper_oa['check']['lines'] = ['omarchy-ane-check: kernel 7.1.13',
+                               '  ok    ane_t6021 is loaded (version ae18911)']
+assert pc.failures(helper), 'a helper pick with no bound line is not a driver proof'
+helper_oa['check']['lines'] = ['  ok    ane is bound to 26a000000.ane']
+assert pc.failures(helper), 'a different driver bound to the ANE fails'
+# The expected driver bound among others still proves it.
+helper_oa['check']['lines'] = ['  ok    ane_t6021 is bound to 26a000000.ane',
+                               '  ok    ane_fw_pages is loaded']
+assert pc.failures(helper) == []
 assert broken(lambda o: o['smoke'].update(sha256=[pc.GOLDEN[OPT]] * 21))
 assert broken(lambda o: o['smoke']['sha256'].__setitem__(7, '0' * 64))
 assert broken(lambda o: o['smoke'].update(errors=1))
@@ -112,6 +134,7 @@ assert pc.verdict([legacy]) == {}
 # clean judged row clears the regression. The on set is the overlays table's
 # enabled rows (derived, so a promotion flip keeps this suite green); the
 # scenario below runs against whatever default-on chip is on the tree.
+pc.ON = ON
 rows = [l.split() for l in (Path(__file__).resolve().parents[1] /
         'packaging/dt/overlays').read_text().splitlines() if l and l[0] != '#']
 assert pc.ON == ({(p, 0) for p, src, state in rows
@@ -119,6 +142,7 @@ assert pc.ON == ({(p, 0) for p, src, state in rows
                  | {(p, 1) for p, src, state in rows
                     if src == f'{p}-ane-die1.dts' and state == 'enabled'}), pc.ON
 assert pc.ON, 'the scenario below needs a default-on chip'
+pc.ON = pc.ON - {(OPT, 0)}  # the specimen stays opt-in for the JSON-verdict scenarios below
 spec = 't6021' if ('t6021', 0) in pc.ON else sorted(pc.ON)[0][0]
 on = [row(i, soc=spec, at=f'2026-10-0{4 - i}T00:00:00.000Z') for i in (1, 2, 3)]
 v = pc.verdict(on)[(spec, 0)]

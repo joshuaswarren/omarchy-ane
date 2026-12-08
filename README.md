@@ -28,11 +28,10 @@ Part of the Omarchy on Apple Silicon ecosystem:
 
 ## Support at a glance
 
-- Enabled by default: M1, M1 Pro, M1 Max, M1 Ultra (die 0 and die 1), M2 Pro, M2 Max
-  and M2 Ultra (die 0). Each has run a bit-exact fp16 smoke test on hardware.
-  This still requires an applicable overlay or a kernel device tree that
-  already carries the node, plus the firmware fetch on the M2 family.
-- Base M2 is opt-in; the first volunteer run did not qualify ANE execution.
+- Enabled by default: M1, M1 Pro, M1 Max, M1 Ultra (die 0 and die 1), M2, M2 Pro,
+  M2 Max and M2 Ultra (die 0). Each has run a bit-exact fp16 smoke test on
+  hardware. This still requires an applicable overlay or a kernel device tree
+  that already carries the node, plus the firmware fetch on the M2 family.
 - This repo does not package a driver for M3 or later. The table distinguishes
   opt-in bring-up from tests on a separate experimental kernel. A device-tree
   probe or a smoke pass does not establish model support.
@@ -44,7 +43,7 @@ Part of the Omarchy on Apple Silicon ecosystem:
 | M1 Pro | T6000 | H13 | `apple,t6000-ane` | `ane` | on by default | none | Passing fp16 smoke row `6eb94f49985b`; driver 0.4.3. | [Promotion receipt](https://github.com/joshuaswarren/omarchy-ane/commit/0477f725208fed1d3d4ff8949951f0fc96d6385e) |
 | M1 Max | T6001 | H13 | `apple,t6000-ane` | `ane` | on by default | none | 20/20 fp16 add calls bit-exact; 9,000 bit-exact Parakeet encoder calls in a 30-minute soak. | [0.5.11 hardware smoke](https://github.com/joshuaswarren/omarchy-ane/pull/388), [soak](receipts/2026-10-30-ane-level5-soak/README.md) |
 | M1 Ultra | T6002 | H13 | `apple,t6000-ane` | `ane` | on by default | none | row 0846cbcc5337; dkms; community pass (mijuny, #304) on driver 0.5.13: 220/220 + 20/20 smoke bit-exact, 171,023-call stress, one boot; die 1 also passes bit-exact add tests (0.5.13 module + the die-1 overlay fixes shipped in 0.5.14) | [Die 0 community receipt](receipts/2026-11-22-t6002-die0-community/README.md), [die-1 pass, #460](https://github.com/joshuaswarren/omarchy-ane/pull/460) |
-| M2 | T8112 | H14 | `apple,t8112-ane` | `ane_t6021` | opt-in, not yet qualified | `ane-t8112` + note | First volunteer run exposed a power-gate failure path; no passing smoke yet. | [0.5.6 record](CHANGELOG.md#056-2026-10-29) |
+| M2 | T8112 | H14 | `apple,t8112-ane` | `ane_t6021` | on by default | none | community row 8daf7f3eae06 by rjianwei: intree, linux-aurora 7.3.0, check ready, 20/20 bit-exact | [20/20 qualification report](https://github.com/joshuaswarren/omarchy-ane/issues/304#issuecomment-7515857472) |
 | M2 Pro | T6020 | H14 | `apple,t6020-ane` | `ane_t6021` | on by default | none | row 3c9389040f51,02ba4b462a7d; dkms,intree; driver 0.5.9 | [20/20 bit-exact add calls, #333](https://github.com/joshuaswarren/omarchy-ane/pull/333) |
 | M2 Max | T6021 | H14 | `apple,t6021-ane` | `ane_t6021` | on by default | none | 20/20 fp16 add calls bit-exact; eight operations and a 1024 × 1024 matvec passed. | [0.5.11 hardware smoke](https://github.com/joshuaswarren/omarchy-ane/pull/388) |
 | M2 Ultra | T6022 | H14 | `apple,t6022-ane` | `ane_t6021` | on by default | none | row 316ea37e17f0; dkms; die 0 only on driver 0.5.6; kernel 7.1.13 with the ANE DART power-domain change (#278) | [20/20 bit-exact add calls, #278](https://github.com/joshuaswarren/omarchy-ane/pull/278); die 1 not yet qualified |
@@ -68,9 +67,8 @@ overlays are not installed by the package; see the
 [H15](ane/h15/README-bringup.md#device-tree-one-overlay-per-soc) and
 [H16](ane/h16/README-bringup.md) bring-up guides before using their keys.
 
-The T8112 note: after adding the key, run
-`sudo omarchy-ane-firmware-fetch` before `omarchy-ane-dt apply`. The M2 Pro
-and M2 Max fetch firmware automatically at install.
+The M2 Pro, M2 Max, M2 Ultra and base M2 (T8112) fetch firmware automatically
+at install.
 
 On the base M2 (T8112) the driver stops at a closed power gate and says so in
 the log (`PWGATE closed (word 0x30000000 ...)`). The module parameter
@@ -79,8 +77,10 @@ exactly 0x30000000, then wait up to 100 ms for the gate to open. Any other
 word refuses without a write. The default is off. It is the same write the
 macOS kext does, in a different order: the kext opens the gate before it writes
 the power-state words, and Linux gets here after the power domain is already on.
-The guarded path has not yet passed an ANE smoke test on base M2 silicon.
-A hang or reset is possible. A reboot undoes it.
+The chip has passed a full ANE qualification run on base M2 silicon
+([issue #304](https://github.com/joshuaswarren/omarchy-ane/issues/304)); where
+a machine's log still reports the closed word, this parameter is the documented
+write. A hang or reset is possible. A reboot undoes it.
 
 For a packaged overlay, append the key as one line to
 `/etc/omarchy-mac-boot/dtb-overlays.opt-in`, then:
