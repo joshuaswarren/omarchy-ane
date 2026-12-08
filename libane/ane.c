@@ -915,6 +915,8 @@ int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
 	const struct anec *anec = to_anec(nn);
 	struct drm_ane_submit_sync args;
 
+	int ret;
+
 	if (nn->m2 || nn->v3)
 		return -ENOTSUP; /* ABI 1 nodes only: this is the v1 surface */
 
@@ -930,7 +932,7 @@ int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
 	args.flags = flags;
 	args.in_fence_fd = in_fence_fd;
 
-	int ret = ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT_SYNC, &args);
+	ret = ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT_SYNC, &args);
 	if (out_fence_fd)
 		*out_fence_fd = ret ? -1 : args.out_fence_fd;
 	return ret;
