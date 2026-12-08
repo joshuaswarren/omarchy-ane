@@ -10,7 +10,6 @@
 #include <linux/platform_device.h>
 #include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
-#include <linux/scatterlist.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/sysfs.h>
@@ -24,6 +23,7 @@
 #include <linux/dma-buf.h>
 #include <linux/dma-fence.h>
 #include <linux/dma-mapping.h>
+#include <linux/fcntl.h>
 #include <linux/scatterlist.h>
 #include <linux/sync_file.h>
 
@@ -722,46 +722,21 @@ put:
  * the ANE dependency into a GPU queue without inventing a wait path.
  */
 
-static DEFINE_SPINLOCK(ane_fence_lock);
-
-static const char *ane_fence_get_driver_name(struct dma_fence *fence)
-{
-	return "ane";
-}
-
-static const char *ane_fence_get_timeline_name(struct dma_fence *fence)
-{
-	return "submit";
-}
-
-static const struct dma_fence_ops ane_fence_ops = {
-	.get_driver_name = ane_fence_get_driver_name,
-	.get_timeline_name = ane_fence_get_timeline_name,
-};
-
-/* Create a signaled fence and hand its sync_file out as a fresh fd.
- * The fence is signaled before install: ABI 1 completion precedes the
- * ioctl return, so POLLIN on the fd is immediately true and a later
- * sync_file poll never waits on driver-internal state. */
+/* Hand the kernel's always-signaled stub fence out as a fresh fd.
+ * ABI 1 completion precedes the ioctl return, so every legitimate
+ * out-fence here is "already done": dma_fence_get_stub() is exactly
+ * that fence, with no allocation, no bogus context/seqno, and no
+ * driver-internal state for a later sync_file poll to wait on. */
 static int ane_install_signaled_sync_fd(void)
 {
-	struct dma_fence *fence;
 	struct sync_file *sync;
-	int fd, err;
+	int fd;
 
-	fence = kzalloc(sizeof(*fence), GFP_KERNEL);
-	if (!fence)
-		return -ENOMEM;
-
-	dma_fence_init(fence, &ane_fence_ops, &ane_fence_lock, 0, 0);
-	dma_fence_signal(fence);
-
-	sync = sync_file_create(fence);
-	dma_fence_put(fence);
+	sync = sync_file_create(dma_fence_get_stub());
 	if (!sync)
 		return -ENOMEM;
 
-	fd = get_unused_fd_flags(0);
+	fd = get_unused_fd_flags(O_CLOEXEC);
 	if (fd < 0) {
 		fput(sync->file);
 		return fd;
@@ -855,10 +830,17 @@ static const struct dma_buf_ops ane_dmabuf_ops = {
 static struct dma_buf *ane_gem_export(struct drm_gem_object *gem, int flags)
 {
 	struct ane_bo *bo = to_bo(gem);
+	struct dma_buf *dma_buf;
 	DEFINE_DMA_BUF_EXPORT_INFO(exp_info);
 
 	if (!bo->pages || !bo->npages)
 		return ERR_PTR(-EINVAL);
+	/* map_mode bit 1 clear = the CPU maps this BO write-combining; a
+	 * dma-buf importer that begins CPU access would read stale bytes
+	 * with no dma_sync in these no-op ops. Default map_mode=3 is
+	 * coherent and exports fine; WC users get a clear -EOPNOTSUPP. */
+	if (!(map_mode & 2))
+		return ERR_PTR(-EOPNOTSUPP);
 
 	exp_info.priv = gem;
 	exp_info.ops = &ane_dmabuf_ops;
@@ -867,7 +849,10 @@ static struct dma_buf *ane_gem_export(struct drm_gem_object *gem, int flags)
 	exp_info.resv = gem->resv;
 
 	drm_gem_object_get(gem);
-	return dma_buf_export(&exp_info);
+	dma_buf = dma_buf_export(&exp_info);
+	if (IS_ERR(dma_buf))
+		drm_gem_object_put(gem); /* export failed: release never runs */
+	return dma_buf;
 }
 
 static int ane_submit_sync(struct drm_device *drm, void *data,
@@ -875,7 +860,6 @@ static int ane_submit_sync(struct drm_device *drm, void *data,
 {
 	struct drm_ane_submit_sync *args = data;
 	struct drm_ane_submit submit = args->submit;
-	struct dma_fence *in = NULL;
 	int fd, err;
 
 	if (args->flags & ~ANE_SUBMIT_SYNC_OUT_FENCE || args->pad)
@@ -884,24 +868,32 @@ static int ane_submit_sync(struct drm_device *drm, void *data,
 
 	/* The in-fence is an ABI-1 dependency the caller already holds:
 	 * this driver's completion model is synchronous, so the only
-	 * correct interpretation is "wait before the task runs". */
+	 * correct interpretation is "wait before the task runs". Wait is
+	 * interruptible: a never-signaling fd must not park the caller
+	 * in unkillable D-state. */
 	if (args->in_fence_fd >= 0) {
-		in = sync_file_get_fence(args->in_fence_fd);
+		struct dma_fence *in = sync_file_get_fence(args->in_fence_fd);
+
 		if (!in)
 			return -EINVAL;
-		dma_fence_wait(in, false);
+		err = dma_fence_wait(in, true);
 		dma_fence_put(in);
+		if (err)
+			return err;
 	}
 
 	err = ane_submit(drm, &submit, file);
 	if (err)
 		return err;
 
+	/* Best-effort fence fd AFTER a successful submit: the task has
+	 * already run (ABI 1), so a failure to install the fd must not
+	 * report an error - a client would retry and double-submit.
+	 * out_fence_fd stays -1 and the completion contract still holds. */
 	if (args->flags & ANE_SUBMIT_SYNC_OUT_FENCE) {
 		fd = ane_install_signaled_sync_fd();
-		if (fd < 0)
-			return fd;
-		args->out_fence_fd = fd;
+		if (fd >= 0)
+			args->out_fence_fd = fd;
 	}
 	return 0;
 }
