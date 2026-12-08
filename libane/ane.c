@@ -909,6 +909,35 @@ static int ane_exec_with_state_swap(struct ane_nn *nn, int swap_state,
 	return ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT, &args);
 }
 
+int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
+		  int *out_fence_fd)
+{
+	const struct anec *anec = to_anec(nn);
+	struct drm_ane_submit_sync args;
+
+	int ret;
+
+	if (nn->m2 || nn->v3)
+		return -ENOTSUP; /* ABI 1 nodes only: this is the v1 surface */
+
+	memset(&args, 0, sizeof(args));
+	args.submit.tsk_size = anec->tsk_size;
+	args.submit.td_count = anec->td_count;
+	args.submit.td_size = anec->td_size;
+	for (int bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+		if (anec->tiles[bdx])
+			args.submit.handles[bdx] = nn->chans[bdx].handle;
+	}
+	args.submit.btsp_handle = nn->btsp_chan.handle;
+	args.flags = flags;
+	args.in_fence_fd = in_fence_fd;
+
+	ret = ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT_SYNC, &args);
+	if (out_fence_fd)
+		*out_fence_fd = ret ? -1 : args.out_fence_fd;
+	return ret;
+}
+
 int ane_exec(struct ane_nn *nn)
 {
 	uint64_t t = timing_start();
