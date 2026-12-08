@@ -353,6 +353,46 @@ def check_model_semantics():
     return []
 
 
+def check_bo_growth(root, anec, ports):
+    """Exercise the bo_total_bytes threshold with float --bo-growth-mb even on
+    hosts without ANE debugfs (where bo_total_bytes() returns None)."""
+    failures = []
+    orig_bo = proxy.bo_total_bytes
+    orig_exch = proxy.kernel_exch_lines
+    try:
+        proxy.kernel_exch_lines = lambda _since=0: []
+        base_argv = [
+            "--anec", str(anec), "--ports", str(ports), "--calls", "1",
+            "--steps", "1", "--idle", "0", "--bo-growth-mb", "0.5",
+            "--ane-run", str(root / "fake_ane_run.py"),
+            "--session-bin", str(root / "fake_ane_session.py"),
+            "--lock", str(root / "bo-test.lock"),
+        ]
+        # Under threshold (256 KiB <= 0.5 MiB): must pass cleanly.
+        samples = iter([10 << 20, (10 << 20) + (256 << 10),
+                        10 << 20, (10 << 20) + (256 << 10)])
+        proxy.bo_total_bytes = lambda: next(samples)
+        rc = proxy.main(base_argv + ["--out", str(root / "bo-ok")])
+        if rc != 0:
+            failures.append(f"bo_growth under-cap failed: rc {rc}")
+
+        # Over threshold (1 MiB > 0.5 MiB): must fail with growth message.
+        samples = iter([10 << 20, 11 << 20, 10 << 20, 10 << 20])
+        proxy.bo_total_bytes = lambda: next(samples)
+        over_out = root / "bo-over"
+        rc = proxy.main(base_argv + ["--out", str(over_out)])
+        if rc == 0:
+            failures.append("bo_growth over-cap still passed")
+        else:
+            summary = json.loads((over_out / "summary.json").read_text())
+            if not any("bo_total_bytes grew" in f for f in summary["failures"]):
+                failures.append(f"bo_growth over-cap missing reason: {summary['failures']}")
+    finally:
+        proxy.bo_total_bytes = orig_bo
+        proxy.kernel_exch_lines = orig_exch
+    return failures
+
+
 def main():
     failures = []
     with tempfile.TemporaryDirectory(prefix="qproxy-test-") as tmp:
@@ -360,7 +400,7 @@ def main():
         write_fakes(root)
         anec, ports = build_fixture(root)
         for check in (check_bit_identical, check_lock, check_fail_stop,
-                      check_dry):
+                      check_dry, check_bo_growth):
             bad = check(root, anec, ports)
             print(f"{check.__name__}: {'PASS' if not bad else 'FAIL'}")
             failures += bad

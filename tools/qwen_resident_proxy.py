@@ -231,7 +231,7 @@ def main(argv=None):
         np.save(work / "final.npy", final)
         before, after = bo_before, bo_after
         if before is not None and after is not None and \
-                after - before > args.bo_growth_mb << 20:
+                after - before > args.bo_growth_mb * (1 << 20):
             failures.append(f"{tag}: bo_total_bytes grew "
                             f"{(after - before) >> 20} MiB")
     if all("final_sha256" in r for r in results.values()):
