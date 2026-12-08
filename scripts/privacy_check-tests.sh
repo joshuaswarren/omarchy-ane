@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Independent tests for privacy_check.py + the REAL pre-push hook.
 # All sensitive strings are SYNTHETIC and built via concatenation at
 # runtime, so this file contains no literals the generic guard would

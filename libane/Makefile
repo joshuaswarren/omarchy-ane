@@ -1,11 +1,14 @@
 LIB_NAME = libane
 
+ifeq ($(origin CC),default)
 CC = gcc
+endif
 CFLAGS = -I. -Wall -Werror -Wextra \
 	-Wdeclaration-after-statement \
 	-O3 -fPIC -std=gnu99
 
-LIBS = -I/usr/include/libdrm -I../ane/src/uapi/drm
+LIBDRM_CFLAGS := $(shell pkg-config --cflags libdrm 2>/dev/null || echo -I/usr/include/libdrm)
+LIBS = $(LIBDRM_CFLAGS) -I../ane/src/uapi/drm
 
 BUILD_DIR = .
 SRC_DIR = .

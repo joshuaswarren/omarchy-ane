@@ -1,4 +1,6 @@
+ifeq ($(origin CC),default)
 CC = gcc
+endif
 LIBDRM_CFLAGS := $(shell pkg-config --cflags libdrm 2>/dev/null || echo -I/usr/include/libdrm)
 CFLAGS = -I../libane -I../ane/src/uapi/drm -Wall -Werror -Wextra \
 	-Wdeclaration-after-statement -O3 -std=gnu99
@@ -61,21 +63,21 @@ LIBANE_SRC = ../libane/ane.c ../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane
 test_libane_ioctl: test_libane_ioctl.c $(LIBANE_SRC) ../libane/ane.h \
 	../libane/ane_m2.h ../libane/ane_v3.h ../libane/ane_bind.h ../libane/ane_f16.h \
 	../ane/src/uapi/drm/ane_accel.h
-	$(CC) $(CFLAGS) -I/usr/include/libdrm -ftrivial-auto-var-init=pattern \
+	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -ftrivial-auto-var-init=pattern \
 		-Wl,--wrap=open,--wrap=close,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_libane_ioctl.c $(LIBANE_SRC) -lm
 
 # T6050 (M5 Max) and T8122 (base M3) enumeration through the ABI-3 path, host-only.
 test_libane_t6050: test_libane_t6050.c $(LIBANE_SRC) ../libane/ane.h \
 	../libane/ane_v3.h ../ane/src/uapi/drm/ane_accel.h
-	$(CC) $(CFLAGS) -I/usr/include/libdrm \
+	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) \
 		-Wl,--wrap=open,--wrap=ioctl \
 		-o $@ test_libane_t6050.c $(LIBANE_SRC) -lm
 
 # ABI-3 (in-tree H15/H16/H17) section builder, H16_LOAD, mmap in-place and copy-mode EXEC, host-only.
 test_libane_v3: test_libane_v3.c $(LIBANE_SRC) ../libane/ane.h \
 	../libane/ane_v3.h ../ane/src/uapi/drm/ane_accel.h
-	$(CC) $(CFLAGS) -I/usr/include/libdrm -ftrivial-auto-var-init=pattern \
+	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -ftrivial-auto-var-init=pattern \
 		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap,--wrap=munmap \
 		-o $@ test_libane_v3.c $(LIBANE_SRC) -lm
 
@@ -110,7 +112,7 @@ test_chain_plan: test_ane_chain_plan.c ane_chain_plan.c ane_chain_plan.h \
 
 
 ane-bo-probe: ane-bo-probe.c ../ane/src/uapi/drm/ane_accel.h
-	$(CC) $(CFLAGS) -I../ane/src/uapi/drm -I/usr/include/libdrm -o $@ ane-bo-probe.c
+	$(CC) $(CFLAGS) -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) -o $@ ane-bo-probe.c
 
 # Pool policy unit test: compiles the driver's ane_t6021_pool.h against
 # the stub kernel headers in ane_pool_shim/linux (ane_stats_shim pattern).
@@ -138,7 +140,7 @@ test_t6021_legtab: test_t6021_legtab.c ../ane/t6021/ane_t6021_legtab.h ane_pool_
 test_ane_session_cache: test_ane_session_cache.c ane-session.c ane-run.c ane_chain_plan.c ane_cpu_floor.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
-	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm -I/usr/include/libdrm \
+	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
 		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_ane_session_cache.c ane_chain_plan.c $(LIBANE_SRC) -lm
 
@@ -148,7 +150,7 @@ test_ane_session_cache: test_ane_session_cache.c ane-session.c ane-run.c ane_cha
 test_ane_session_state: test_ane_session_state.c ane-session.c ane-run.c ane_chain_plan.c ane_cpu_floor.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
-	$(CC) $(CFLAGS) -Wno-error=maybe-uninitialized -I../libane -I../ane/src/uapi/drm -I/usr/include/libdrm \
+	$(CC) $(CFLAGS) -Wno-error=maybe-uninitialized -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
 		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_ane_session_state.c ane_chain_plan.c $(LIBANE_SRC) -lm
 
@@ -158,7 +160,7 @@ test_ane_session_state: test_ane_session_state.c ane-session.c ane-run.c ane_cha
 test_ane_session_idx: test_ane_session_idx.c ane-session.c ane-run.c ane_chain_plan.c ane_cpu_floor.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
-	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm -I/usr/include/libdrm \
+	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
 		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_ane_session_idx.c ane_chain_plan.c $(LIBANE_SRC) -lm
 
@@ -168,7 +170,7 @@ test_ane_session_idx: test_ane_session_idx.c ane-session.c ane-run.c ane_chain_p
 test_ane_session_link: test_ane_session_link.c ane-session.c ane-run.c ane_cpu_floor.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
-	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm -I/usr/include/libdrm \
+	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
 		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_ane_session_link.c ane_chain_plan.c $(LIBANE_SRC) -lm
 
@@ -180,7 +182,7 @@ test_ane_session_plan: test_ane_session_plan.c ane-session.c ane-run.c ane_cpu_f
 	ane_chain_plan.c ane_chain_plan.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
-	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm -I/usr/include/libdrm \
+	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
 		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_ane_session_plan.c ane_chain_plan.c $(LIBANE_SRC) -lm
 
@@ -188,7 +190,7 @@ test_ane_session_plan: test_ane_session_plan.c ane-session.c ane-run.c ane_cpu_f
 test_ane_bo_probe: test_ane_bo_probe.c ane-bo-probe.c \
 	../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -DANE_BO_PROBE_TEST -I../ane/src/uapi/drm \
-		-I/usr/include/libdrm \
+		$(LIBDRM_CFLAGS) \
 		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_ane_bo_probe.c -lm
 
@@ -198,7 +200,7 @@ test_t6021_prog_lookup: test_t6021_prog_lookup.c ../libane/ane_sha256.c \
 	../libane/ane_sha256.h ../libane/ane_m2.h ../libane/ane_v3.h ../libane/ane.h \
 	../libane/ane_bind.h ../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm \
-		-I/usr/include/libdrm -o $@ \
+		$(LIBDRM_CFLAGS) -o $@ \
 		test_t6021_prog_lookup.c ../libane/ane_sha256.c \
 		../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane.c -lm
 
@@ -215,7 +217,7 @@ NOASLR := $(shell setarch $$(uname -m) -R true 2>/dev/null && echo setarch $$(un
 test_ane_session_cache_lsan: test_ane_session_cache.c ane-session.c ane-run.c ane_chain_plan.c ane_cpu_floor.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
-	$(CC) -I../libane -I../ane/src/uapi/drm -I/usr/include/libdrm -std=gnu99 -O1 -g \
+	$(CC) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) -std=gnu99 -O1 -g \
 		-fsanitize=address -fno-omit-frame-pointer \
 		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_ane_session_cache.c ane_chain_plan.c $(LIBANE_SRC) -lm

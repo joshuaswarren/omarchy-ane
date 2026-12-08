@@ -24,6 +24,7 @@ import copy
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -45,13 +46,26 @@ ANEC = REPO / "fixtures/h14-anec/add/program-0.anec"
 PORTS = REPO / "tests/fixtures/prog000-ports.json"
 
 
+def _libdrm_cflags():
+    try:
+        out = subprocess.check_output(["pkg-config", "--cflags", "libdrm"],
+                                      text=True, stderr=subprocess.DEVNULL)
+        flags = shlex.split(out)
+        if flags:
+            return flags
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return ["-I/usr/include/libdrm"]
+
+
 def build_serve(work):
     exe = Path(os.environ.get("ANE_SESSION_STATE_SERVE", work / "serve"))
     if exe.exists():
         return exe
     libane, uapi = REPO / "libane", REPO / "ane/src/uapi/drm"
-    subprocess.run(["gcc", "-O1", "-std=gnu99", "-w", f"-I{libane}", f"-I{uapi}", "-I/usr/include/libdrm",
+    subprocess.run(["gcc", "-O1", "-std=gnu99", "-w", f"-I{libane}", f"-I{uapi}", *_libdrm_cflags(),
                     "-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap", "-o", str(exe), str(REPO / "tools/test_ane_session_state.c"),
+                    str(REPO / "tools/ane_chain_plan.c"),
                     str(libane / "ane.c"), str(libane / "ane_m2.c"), str(libane / "ane_v3.c"), str(libane / "ane_sha256.c"), "-lm"],
                    check=True, cwd=REPO / "tools")
     return exe

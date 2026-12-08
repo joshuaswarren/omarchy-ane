@@ -8,11 +8,24 @@ Each mutant is ane-session.c with one textual change. The mutated copy is built 
 headers in a temp dir and run from tools/ (the fixtures are relative to it). The control is the unmutated source: it must
 pass. Every mutant must fail the test (nonzero exit or a FAIL line); a mutant that passes is a test that cannot see that
 fault and this script exits 1."""
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+
+def _libdrm_cflags():
+    try:
+        out = subprocess.check_output(["pkg-config", "--cflags", "libdrm"],
+                                      text=True, stderr=subprocess.DEVNULL)
+        flags = shlex.split(out)
+        if flags:
+            return flags
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return ["-I/usr/include/libdrm"]
 
 TOOLS = Path(__file__).resolve().parent
 SRC = (TOOLS / "ane-session.c").read_text()
@@ -41,9 +54,10 @@ MUTANTS = {
         "	st->buf = calloc(1, (size_t)st->tile_bytes);",
         "	{ static uint8_t *shared; if (!shared) shared = calloc(1, (size_t)st->tile_bytes); st->buf = shared; }"),
     "output_matched_by_input_index": ("if (p->st[i].out_idx == idx) {", "if (p->st[i].in_idx == idx) {"),
-    "payload_still_expects_state": ("	in_wire = p->in_total;\n	out_wire = p->out_total;\n	for (k2 = 0; k2 < p->nst; k2++) {\n		in_wire -= p->st[k2].tile_bytes;\n		out_wire -= p->st[k2].tile_bytes;\n	}",
-                                    "	in_wire = p->in_total;\n	out_wire = p->out_total;"),
-    "reply_still_carries_state": ("		out_wire -= p->st[k2].tile_bytes;\n", ""),
+    "payload_still_expects_state": ("		w -= p->st[i].tile_bytes;",
+                                    "		w -= 0;"),
+    "reply_still_carries_state": ("		w -= p->st[i].tile_bytes;",
+                                  "		w -= dir ? 0 : p->st[i].tile_bytes;"),
     "no_tile_check": ("pr->ports[ki].tile_bytes != pr->ports[ko].tile_bytes", "0"),
     "no_run_range_check": ("run_bytes > pr->ports[ki].tile_bytes - offs[i]", "0"),
     "no_double_registration_check": ("state_by_in(p, (uint32_t)in_idx) ||\n\t\t\t   state_by_out(p, (uint32_t)out_idx)", "0"),
@@ -55,18 +69,20 @@ MUTANTS = {
     "bad_field_flag_ignored": ("if (!fields_ok || in_idx > UINT32_MAX || out_idx > UINT32_MAX) {", "if (in_idx > UINT32_MAX || out_idx > UINT32_MAX) {"),
     "run_count_garbage_accepted": ("if (!d || extra || parse_u64(d, &nr)) {", "if (!d || extra) {"),
     "extra_token_accepted": ("if (!d || extra || parse_u64(d, &nr)) {", "if (!d || parse_u64(d, &nr)) {"),
-    "state_sent_from_wrong_buffer": ("ane_m2_send(k->nn, rs->buf, rs->in_idx);", "ane_m2_send(k->nn, buf, rs->in_idx);"),
+    "state_sent_from_wrong_buffer": ("ane_m2_send(k->nn, rs->buf, rs->in_idx);", "ane_m2_send(k->nn, in, rs->in_idx);"),
 }
 
 
 def build_and_run(src, work):
     (work / "ane-session.c").write_text(src)
-    for name in ("test_ane_session_state.c", "ane-run.c", "ane_f16_add.h", "ane_check_band.h", "ane_timing.h"):
+    for name in ("test_ane_session_state.c", "ane-run.c", "ane_chain_plan.c", "ane_chain_plan.h",
+                 "ane_f16_add.h", "ane_check_band.h", "ane_timing.h", "ane_cpu_floor.h"):
         shutil.copy(TOOLS / name, work / name)
     exe = work / "t"
     cc = subprocess.run(
-        ["gcc", "-O1", "-std=gnu99", "-w", f"-I{LIBANE}", f"-I{UAPI}", "-I/usr/include/libdrm",
+        ["gcc", "-O1", "-std=gnu99", "-w", f"-I{LIBANE}", f"-I{UAPI}", *_libdrm_cflags(),
          "-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap", "-o", str(exe), str(work / "test_ane_session_state.c"),
+         str(work / "ane_chain_plan.c"),
          str(LIBANE / "ane.c"), str(LIBANE / "ane_m2.c"), str(LIBANE / "ane_v3.c"), str(LIBANE / "ane_sha256.c"), "-lm"],
         capture_output=True, text=True, cwd=TOOLS)
     if cc.returncode:

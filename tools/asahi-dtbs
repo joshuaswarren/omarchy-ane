@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # asahi-dtbs OUT [URL REF]: the linux-asahi 7.1.13 board device trees, or with
 # URL and REF those of that kernel tree at that tag, branch or commit, for every PREFIX
 # in packaging/dt/overlays and every packaging/dt/PREFIX-ane-dataonly.dts, for

@@ -6,11 +6,24 @@
 qwen_m2_decode.py with one change, run with the real test and the real (unmutated) fake-device session. The control
 must pass; every mutant must fail (nonzero exit, a FAIL line, or a hang killed by the timeout)."""
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+
+def _libdrm_cflags():
+    try:
+        out = subprocess.check_output(["pkg-config", "--cflags", "libdrm"],
+                                      text=True, stderr=subprocess.DEVNULL)
+        flags = shlex.split(out)
+        if flags:
+            return flags
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return ["-I/usr/include/libdrm"]
 
 TOOLS = Path(__file__).resolve().parent
 REPO = TOOLS.parent
@@ -54,8 +67,9 @@ def main():
         root = Path(d)
         libane, uapi = REPO / "libane", REPO / "ane/src/uapi/drm"
         serve = root / "serve"
-        subprocess.run(["gcc", "-O1", "-std=gnu99", "-w", f"-I{libane}", f"-I{uapi}", "-I/usr/include/libdrm",
+        subprocess.run(["gcc", "-O1", "-std=gnu99", "-w", f"-I{libane}", f"-I{uapi}", *_libdrm_cflags(),
                         "-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap", "-o", str(serve), str(TOOLS / "test_ane_session_state.c"),
+                        str(TOOLS / "ane_chain_plan.c"),
                         str(libane / "ane.c"), str(libane / "ane_m2.c"), str(libane / "ane_v3.c"), str(libane / "ane_sha256.c"), "-lm"],
                        check=True, cwd=TOOLS)
         work = root / "control"
