@@ -1,4 +1,5 @@
 CC = gcc
+LIBDRM_CFLAGS := $(shell pkg-config --cflags libdrm 2>/dev/null || echo -I/usr/include/libdrm)
 CFLAGS = -I../libane -I../ane/src/uapi/drm -Wall -Werror -Wextra \
 	-Wdeclaration-after-statement -O3 -std=gnu99
 
@@ -79,7 +80,7 @@ test_libane_v3: test_libane_v3.c $(LIBANE_SRC) ../libane/ane.h \
 		-o $@ test_libane_v3.c $(LIBANE_SRC) -lm
 
 test_libane_h18_resident: test_libane_h18_resident.c ../libane/ane_h18_resident.c ../libane/ane_h18_resident.h ../ane/h18/ane_h18_res_uapi.h
-	$(CC) $(CFLAGS) -I/usr/include/libdrm -Wl,--wrap=open,--wrap=write,--wrap=read,--wrap=ioctl -o $@ $(filter %.c,$^)
+	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -Wl,--wrap=open,--wrap=write,--wrap=read,--wrap=ioctl -o $@ $(filter %.c,$^)
 
 # ane_stats host unit test: pure host compile of the shared header
 # (counters + ring + torn-read + union rule + stats=0 path) plus the
