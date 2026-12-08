@@ -23,7 +23,8 @@ over the host pipe once per round.
 
 ## Results
 
-`--chain` (one CHAIN command per span), 5 passes:
+`--chain` (one CHAIN command per block — 40 calls across the 4
+session spans), 5 passes:
 
 | pass | wall ms | device ms | ms/block (wall) |
 |---|---:|---:|---:|
@@ -40,11 +41,14 @@ over the host pipe once per round.
 - **~1.36 ms/block at 40 blocks** — scaling stays linear from the
   16-block run (21.69 ms, 1.356 ms/block). 1048 borrows wired
   (760 PLAN + 288 seam LINKs) across 4 session spans.
-- Wall-device gap ~2.5-5 ms over 4 spans ≈ ~0.8-1.3 ms per span
-  boundary host hop — the measured cost of the ANE->host seam that
-  a draft->verify handoff would pay.
-- Chain saves ~4.5-5.3 ms wall vs link over 40 blocks (~0.11 ms/block
-  of per-program dispatch overhead).
+- Wall-device gap ~1.6-4.5 ms is aggregate host-side overhead: 40
+  per-block `chain()` calls' Python/pipe cost plus the three
+  span-boundary tile carries. This run does not isolate the
+  boundary-hop share; a dedicated seam probe is needed to price the
+  ANE->host hop that a draft->verify handoff would pay.
+- Chain saves ~4.5-5.3 ms wall vs link over 40 blocks — the
+  per-call dispatch overhead of 800 per-program `call()` round-trips
+  vs 40 per-block `chain()` round-trips (~0.11 ms/block).
 - **Numerics: `oracle(40 blocks): maxdiff 0.00000`** — fp16 reaches
   its fixed point; output saved (`/tmp/w93-b40-out.f16`, 131072 B).
 
@@ -54,5 +58,7 @@ At ~1.36 ms/layer, a 40-layer shared-expert ANE offload costs
 ~53 ms/token device-bound — the ANE is a per-layer accelerator
 (1.8x over GPU on this dense MLP shape), not a standalone draft
 engine at this tile granularity. The Spec-Fabric ANE leg's ROI is
-offloading the shared expert inside a GPU decode, where the
-~0.8-1.3 ms/span host hop is the number to beat.
+offloading the shared expert inside a GPU decode. The per-block
+chain-call overhead (~40-110 us beyond device time) includes the
+boundary carries; isolating the draft->verify handoff cost needs a
+dedicated seam probe.
