@@ -28,11 +28,10 @@ Part of the Omarchy on Apple Silicon ecosystem:
 
 ## Support at a glance
 
-- Enabled by default: M1, M1 Pro, M1 Max, M1 Ultra (die 0 and die 1), M2 Pro, M2 Max
-  and M2 Ultra (die 0). Each has run a bit-exact fp16 smoke test on hardware.
-  This still requires an applicable overlay or a kernel device tree that
-  already carries the node, plus the firmware fetch on the M2 family.
-- Base M2 is opt-in; the first volunteer run did not qualify ANE execution.
+- Enabled by default: M1, M1 Pro, M1 Max, M1 Ultra (die 0 and die 1), M2, M2 Pro,
+  M2 Max and M2 Ultra (die 0). Each has run a bit-exact fp16 smoke test on
+  hardware. This still requires an applicable overlay or a kernel device tree
+  that already carries the node, plus the firmware fetch on the M2 family.
 - This repo does not package a driver for M3 or later. The table distinguishes
   opt-in bring-up from tests on a separate experimental kernel. A device-tree
   probe or a smoke pass does not establish model support.
@@ -78,8 +77,10 @@ exactly 0x30000000, then wait up to 100 ms for the gate to open. Any other
 word refuses without a write. The default is off. It is the same write the
 macOS kext does, in a different order: the kext opens the gate before it writes
 the power-state words, and Linux gets here after the power domain is already on.
-The guarded path has not yet passed an ANE smoke test on base M2 silicon.
-A hang or reset is possible. A reboot undoes it.
+The chip has passed a full ANE qualification run on base M2 silicon
+([issue #304](https://github.com/joshuaswarren/omarchy-ane/issues/304)); where
+a machine's log still reports the closed word, this parameter is the documented
+write. A hang or reset is possible. A reboot undoes it.
 
 For a packaged overlay, append the key as one line to
 `/etc/omarchy-mac-boot/dtb-overlays.opt-in`, then:
