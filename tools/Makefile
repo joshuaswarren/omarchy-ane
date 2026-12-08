@@ -1,4 +1,6 @@
-CC ?= gcc
+ifeq ($(origin CC),default)
+CC = gcc
+endif
 LIBDRM_CFLAGS := $(shell pkg-config --cflags libdrm 2>/dev/null || echo -I/usr/include/libdrm)
 CFLAGS = -I../libane -I../ane/src/uapi/drm -Wall -Werror -Wextra \
 	-Wdeclaration-after-statement -O3 -std=gnu99

@@ -1,6 +1,8 @@
 LIB_NAME = libane
 
-CC ?= gcc
+ifeq ($(origin CC),default)
+CC = gcc
+endif
 CFLAGS = -I. -Wall -Werror -Wextra \
 	-Wdeclaration-after-statement \
 	-O3 -fPIC -std=gnu99
