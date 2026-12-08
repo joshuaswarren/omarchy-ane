@@ -58,6 +58,25 @@ def broken(change):
 assert broken(lambda o: o['check'].update(exit=1, status='FAILED'))
 assert broken(lambda o: o['module'].update(name='ane'))
 assert broken(lambda o: o['smoke'].update(sha256=[pc.GOLDEN[OPT]] * 19))
+
+# A helper-module pick (collect_deep.py caps the inspected /sys/module/ane* list at
+# four) is not evidence either way; the ready check's bound line is the driver
+# proof then. The row passes only when the chip's own driver is the one bound.
+helper = copy.deepcopy(good)
+helper_oa = oa(helper)
+helper_oa['module']['name'] = 'ane_fw_pages'
+helper_oa['check']['lines'] = ['omarchy-ane-check: kernel 7.1.13',
+                               '  ok    ane_t6021 is bound to 26a000000.ane']
+assert pc.failures(helper) == []
+helper_oa['check']['lines'] = ['omarchy-ane-check: kernel 7.1.13',
+                               '  ok    ane_t6021 is loaded (version ae18911)']
+assert pc.failures(helper), 'a helper pick with no bound line is not a driver proof'
+helper_oa['check']['lines'] = ['  ok    ane is bound to 26a000000.ane']
+assert pc.failures(helper), 'a different driver bound to the ANE fails'
+# The expected driver bound among others still proves it.
+helper_oa['check']['lines'] = ['  ok    ane_t6021 is bound to 26a000000.ane',
+                               '  ok    ane_fw_pages is loaded']
+assert pc.failures(helper) == []
 assert broken(lambda o: o['smoke'].update(sha256=[pc.GOLDEN[OPT]] * 21))
 assert broken(lambda o: o['smoke']['sha256'].__setitem__(7, '0' * 64))
 assert broken(lambda o: o['smoke'].update(errors=1))

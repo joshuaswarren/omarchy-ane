@@ -167,7 +167,8 @@ def judged(row):
     if not oa or not installed(oa) or driver_source(oa) == NONE:
         return False
     module = (oa.get("module") or {}).get("name")
-    return bool(unclean(oa)) or wrong_driver(module, s) or smoke_attempted(oa.get("smoke") or {})
+    return (bool(unclean(oa)) or bool(driver_evidence(module, oa, s))
+            or smoke_attempted(oa.get("smoke") or {}))
 
 
 def default_on():
@@ -203,12 +204,32 @@ def unclean(oa):
     return out
 
 
-def wrong_driver(module, s):
-    """The collector's module pick names a different chip driver. Helper modules picked
-    instead (ane_fw_pages, ane_h16_* — collect_deep.py caps the inspected /sys/module/ane*
-    list at four, so the bound driver can drop out of it) are not evidence of a wrong
-    driver; the ready check's loaded-and-bound lines are the driver proof there."""
-    return module in set(DRIVER.values()) and module != DRIVER.get(s)
+# The ready check's "<driver> is bound to <engine base>.ane" lines carry the bound-driver
+# proof when the module pick does not.
+BOUND_DRIVER = re.compile(r"([a-z0-9_]+) is bound to [0-9a-f]+\.ane\b")
+
+
+def driver_evidence(module, oa, s):
+    """Why the row's bound-driver evidence fails, or None.
+
+    The collector's module pick can name a helper module instead of the chip's
+    driver (ane_fw_pages, ane_h16_* — collect_deep.py caps the inspected
+    /sys/module/ane* list at four, so the bound driver can drop out of it) or
+    nothing. Those picks are not evidence either way; then the ready check's
+    bound lines carry the driver proof, and the chip's own driver must appear
+    bound to the ANE."""
+    want = DRIVER.get(s)
+    if module == want:
+        return None
+    if module in set(DRIVER.values()):
+        return f"module {module}, want {want}"
+    bound = {d for line in (oa.get("check") or {}).get("lines") or []
+             for d in BOUND_DRIVER.findall(line)}
+    if want in bound:
+        return None
+    if bound:
+        return f"bound driver {sorted(bound)[0]}, want {want}"
+    return f"module {module or 'unpicked'}, want {want} bound"
 
 
 def failures(row):
@@ -216,8 +237,9 @@ def failures(row):
     s, oa = soc(row), block(row)
     out = unclean(oa)
     module = (oa.get("module") or {}).get("name")
-    if wrong_driver(module, s):
-        out.append(f"module {module}, want {DRIVER.get(s)}")
+    reason = driver_evidence(module, oa, s)
+    if reason:
+        out.append(reason)
     smoke = oa.get("smoke") or {}
     hashes = smoke.get("sha256") or []
     golden = GOLDEN.get(s)
