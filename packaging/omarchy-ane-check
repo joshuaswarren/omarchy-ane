@@ -103,7 +103,7 @@ if [[ -r $dt/compatible ]]; then
   done <"$dt/compatible"
 fi
 mod=ane
-[[ $soc == t602? || $soc == t8112 || $soc == t6040 || $soc == t6041 ]] && mod=ane_t6021
+[[ $soc == t602? || $soc == t8112 || $soc == t6040 || $soc == t6041 || $soc == t6050 ]] && mod=ane_t6021
 dtool=$(tool omarchy-ane-dt)
 dtstatus=""
 [[ -z $dtool ]] || dtstatus=$("$dtool" status ${root:+--root "$root"} 2>/dev/null)
@@ -140,7 +140,7 @@ line="  $DRIVER_SOURCE=$src${file:+ ($mod: $file)}"
 echo "$line"
 
 case $soc in
-  t8103|t6001|t6021|t6000|t6002|t6020|t6022|t8112|"") ;;
+  t8103|t6001|t6021|t6000|t6002|t6020|t6022|t8112|t6050|"") ;;
   *)
     if grep -qx "data-only (no driver): $soc" <<<"$dtstatus"; then
       echo "DATA-ONLY SoC: $soc (no driver yet)"
@@ -160,6 +160,10 @@ if [[ $mod == ane_t6021 ]]; then
     bad "cannot check the ANE firmware: omarchy-ane-firmware-fetch is missing"
   elif fw=$("$fwtool" --check ${root:+--root "$root"} 2>&1); then
     ok "ANE firmware: $fw"
+  elif [[ $fw == *"no pinned ANE firmware"* ]]; then
+    # a chip without a pin has nothing to verify; the driver-binding check
+    # below is what decides whether the firmware actually loaded
+    echo "  note  ${fw#omarchy-ane-firmware-fetch: }"
   else
     bad "${fw#omarchy-ane-firmware-fetch: }"
   fi

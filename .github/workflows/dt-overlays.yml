@@ -120,6 +120,7 @@ jobs:
           make check
           python3 tools/test_ane_dt.py
           python3 tools/test_ane_firmware_fetch.py
+          python3 tools/test_ane_check_t6050.py
           ANE_DTBS="$RUNNER_TEMP/asahi/dtbs" python3 tools/test_ane_m2.py
           python3 tools/test_t8112_kit.py
           ANE_DTBS="$RUNNER_TEMP/asahi/dtbs" python3 tools/test_ane_overlays.py
