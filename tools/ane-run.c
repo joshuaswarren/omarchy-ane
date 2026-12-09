@@ -2184,10 +2184,12 @@ int main(int argc, char **argv)
 				if (ane_exec_batch(nn, calls) < 0) {
 					fprintf(stderr, "ane_exec_batch(%u) failed\n", calls);
 					ret = 1;
+					break;
 				}
 			} else if (ane_exec(nn) < 0) {
 				fprintf(stderr, "ane_exec failed\n");
 				ret = 1;
+				break;
 			}
 			clock_gettime(CLOCK_MONOTONIC, &t1);
 			if (lat) {
@@ -2200,11 +2202,11 @@ int main(int argc, char **argv)
 				done++;
 			}
 		}
-		if (ns && ane_lat_write_raw(time_raw, ns, done) < 0) {
+		if (!ret && ns && ane_lat_write_raw(time_raw, ns, done) < 0) {
 			fprintf(stderr, "cannot write --time-raw %s\n", time_raw);
 			ret = 1;
 		}
-		if (lat && done) {
+		if (!ret && lat && done) {
 			double mean = ane_lat_mean(lat, done);
 
 			qsort(lat, done, sizeof(*lat), cmp_double);

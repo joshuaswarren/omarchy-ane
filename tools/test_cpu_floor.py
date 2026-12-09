@@ -573,8 +573,10 @@ def ane_run_error_exit(ok):
     t = Tree(floor=None)
     try:
         anec = TOOLS.parent / "fixtures/h14-anec/add/program-0.anec"
+        # Pass --dev 99 so the missing-device exit path is exercised even on
+        # hosts with a live /dev/accel/accel0 (never touching real hardware).
         p = subprocess.run(
-            [str(ANE_RUN), "--anec", str(anec)],
+            [str(ANE_RUN), "--dev", "99", "--anec", str(anec)],
             env=t.env(), capture_output=True, text=True, timeout=60)
         ok(p.returncode == 1, "ane-run fails on the missing device as before")
         ok("cpu floor" not in p.stderr,
