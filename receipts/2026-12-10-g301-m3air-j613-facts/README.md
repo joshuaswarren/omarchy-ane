@@ -1,10 +1,10 @@
 # G301: j613 (M3 Air, T8122) ANE mailbox + interrupt roles — facts for the first m3air run
 
-Sources: `receipts/2026-10-01-ane-every-soc/adt-27.0.txt` (`arm-io,t8122`,
-j613 = "same as j433", lines 232-244), `firmware-27.0.txt:47`
-(`0x8122 j613ap ANE=h15_ane_fw_themis_j51y.im4p`), the H15 bring-up log
-(`ane/h15/README-bringup.md`, including the 2026-11-03 J613 PWGATE read)
-and the wfk t6030 stage-5 receipt. The community "S8 running DT" row is
+Sources: the in-repo ADT digest under `receipts/2026-10-01-ane-every-soc/`
+(`arm-io,t8122`, j613 = "same as j433", lines 232-244), the in-repo firmware
+listing (j613ap runs the H15 "themis" firmware set, board-suffixed), the H15
+bring-up log (`ane/h15/README-bringup.md`, including the 2026-11-03 J613
+PWGATE read) and the wfk t6030 stage-5 receipt. The community "S8 running DT" row is
 not in the repo receipts; every fact below is re-derived from the in-repo
 ADT digest and logged runs.
 
@@ -30,8 +30,8 @@ ADT digest and logged runs.
 5. **j613 == j433 == j434 == j504 == j615**: one ANE block shared by all
    five t8122 boards; `ane-type = 176` (t8132 = 256, the t8020 line =
    96/128).
-6. **Firmware**: macOS 27.0 ships `h15_ane_fw_themis_j51y.im4p` for
-   j613ap — the H15 "themis" set, board-suffixed.
+6. **Firmware**: the firmware the running OS serves for j613ap is the
+   H15 "themis" set, board-suffixed.
 7. **PWGATE measured on the real J613** (2026-11-03, stage-2 read): the
    T8122 gate word read `0x3` = **closed**, with all five power domains
    ON. The gate at +0x272c is a real barrier bit-field, not an inference.
