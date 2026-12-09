@@ -32,12 +32,15 @@ COMMON = r'''
 #define ETIMEDOUT 110
 #define EIO 5
 typedef uint32_t u32;
+struct delayed_work { int dummy; };
 struct ane_device {
     int wedged, engine_lock;
     bool removed, tm_retention, recovering, quiesced, por_pending, scratch_retained;
     u32 tm_status_fresh;
     char *engine;
     void *dev;
+    unsigned int recover_tries;
+    struct delayed_work recover_work;
 };
 struct drm_device { struct ane_device *dev_private; };
 struct drm_file { int unused; };
@@ -54,6 +57,9 @@ static void ane_dvfs_down(struct ane_device *ane) { dvfs_downs++; }
 static int pins, cycle_rc, verify_rc, cycles, verifies, drains, enables;
 static int polls, reads, reclaims, violations, failures;
 static int pm_gets, pm_puts, pm_rc, ref_at_verify;
+static int schedules, work_cancels;
+static void ane_recover_schedule(struct ane_device *ane) { schedules++; }
+static bool cancel_delayed_work(struct delayed_work *w) { work_cancels++; return false; }
 static __attribute__((unused)) int pm_runtime_resume_and_get(void *d) { if (pm_rc) return pm_rc; pm_gets++; return 0; }
 static __attribute__((unused)) void pm_runtime_mark_last_busy(void *d) { }
 static __attribute__((unused)) void pm_runtime_put_autosuspend(void *d) { pm_puts++; }
@@ -95,6 +101,7 @@ static void fresh(void) {
     polls = reads = reclaims = violations = 0; poll_complete = false;
     status_value = TM_IS_IDLE;
     pm_gets = pm_puts = pm_rc = ref_at_verify = 0;
+    schedules = work_cancels = 0;
 }
 static void close_session(void) { ane_drm_postclose(&drm, NULL); }
 int main(void) {
@@ -139,10 +146,12 @@ int main(void) {
     EXPECT(cycles == 1 && polls == 1 && ane.wedged && pins == 1 && !violations, "retry before the full power-off neither re-cycles nor polls");
     ane.engine_lock = 1;
     EXPECT(ane_tm_recover(&ane) == -EAGAIN, "retry before the full power-off reports EAGAIN");
+    EXPECT(schedules == 3, "deferred recoveries queue the unattended retry");
     ane.engine_lock = 0;
     EXPECT(ane_runtime_suspend(NULL) == 0 && ane.por_pending && dvfs_downs == 1, "quiesced wedge may autosuspend, which arms the idle check");
     status_value = TM_IS_IDLE; close_session();
     EXPECT(!ane.wedged && !pins && reclaims == 1 && cycles == 1 && polls == 2 && verifies == 2 && !ane.quiesced && !ane.por_pending && !violations, "after the full power-off, the idle check alone releases wedge/pin/mappings once");
+    EXPECT(work_cancels == 1 && !ane.recover_tries, "a successful recovery cancels the retry work and resets its budget");
     EXPECT(ane_runtime_suspend(NULL) == 0 && !ane.por_pending, "healthy suspend arms nothing");
     fresh(); ane.tm_retention = false; status_value = 0; cycle_rc = -EIO; close_session();
     EXPECT(ane.wedged && !ane.quiesced && ane_runtime_suspend(NULL) == -EBUSY && !ane.por_pending && !dvfs_downs, "a wedge never gated by recovery still vetoes runtime suspend");

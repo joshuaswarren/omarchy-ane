@@ -16,10 +16,13 @@ prefix = r'''
 #include <stdio.h>
 typedef uint32_t u32;
 struct device { int unused; };
-struct ane_device { int engine_lock; bool scratch_retained, removed, tm_retention, por_pending, quiesced; int wedged; struct device *dev; char *engine; u32 tm_status_fresh; };
+struct delayed_work { int dummy; };
+struct ane_device { int engine_lock; bool scratch_retained, removed, tm_retention, por_pending, quiesced; int wedged; struct device *dev; char *engine; u32 tm_status_fresh; unsigned int recover_tries; struct delayed_work recover_work; };
 struct drm_device { void *dev_private; };
 struct drm_file { int unused; };
 static int cycles, module_puts, pm_gets, pm_puts;
+static void ane_recover_schedule(struct ane_device *a) { (void)a; }
+static bool cancel_delayed_work(struct delayed_work *w) { (void)w; return false; }
 #define THIS_MODULE 0
 #define ANE_TM_BASE 0
 #define TM_STATUS 0

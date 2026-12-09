@@ -108,6 +108,18 @@ struct ane_device {
 	bool por_pending;
 
 	/*
+	 * Unattended stage-2 recovery: ane_tm_recover only runs where a
+	 * client calls in, so a quiesced wedge with no callers would keep
+	 * its preserved mappings' IOVA and pages pinned for the module
+	 * lifetime. This work retries after the autosuspend window has had
+	 * room to power the engine fully off, and re-queues while that
+	 * power-off has not happened yet (por_pending still clear), bounded
+	 * by recover_tries so a suspend that never completes cannot spin it.
+	 */
+	struct delayed_work recover_work;
+	unsigned int recover_tries;
+
+	/*
 	 * TM_STATUS sampled right after the first tm_enable at probe: the
 	 * engine's fresh, idle-state signature. Recovery accepts a reset
 	 * whose post-cycle status matches it, since the register reset
