@@ -237,11 +237,23 @@ def match_buffers(refs, inputs, outputs, sections, subtype=H18_SUBTYPE):
     return ios
 
 
-def build(hwx, manifest, input_data=None, h18g=False):
+def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
     """Build the ANEP bytes from an HWX image and its compile manifest.
 
     input_data: raw bytes embedded into the input buffers' data regions
     (little-endian fp16 order); without it input buffers are zero filled.
+
+    iova_base: place the program's whole compiled VM at this fixed IOVA
+    (16 KiB aligned, below 0xe0000000 - the driver's
+    ANE_H18_FIXED_IOVA_LIMIT). The HWX emits one consecutive VM for the
+    io ladder, the task stream and the kern, and the resident session
+    refuses a retain whose fixed ranges overlap a live slot - so packs
+    that must stay resident together need disjoint windows. The ladder
+    is rebased at iova_base and every word in the task stream and the
+    const/kern section that equals a compiled address is shifted by the
+    same delta, matching the PE-write retarget's model: the plan then
+    reports the addresses the retain opts (iova_bufs / iova_text /
+    iova_kern) must carry.
 
     h18g: retarget the task stream's H18 PE-write records from 0x4904/0x4910
     to the H18G registers 0x4908/0x4914 (the mil-hwx-compiler H18G encoder
@@ -359,6 +371,51 @@ def build(hwx, manifest, input_data=None, h18g=False):
             entry["compiled_addr"] = entry["addr"]
             entry["addr"] = at
             at += (entry["size"] + 0x3FFF) & ~0x3FFF
+
+    if iova_base is not None:
+        # Re-anchor the whole fixed-IOVA window at iova_base so packs
+        # that must stay resident together carry disjoint ranges. The
+        # resident session maps buffers consecutively from
+        # opts.iova_bufs and refuses a retain whose ranges overlap a
+        # live slot, so the emitted plan below is what the caller
+        # passes back (ane/h18/ane_h18_progtab.h ane_h18_res_opts).
+        if iova_base & 0x3FFF or iova_base >= 0xE0000000:
+            raise ValueError("--iova-base must be 16 KiB aligned and "
+                             "below 0xe0000000")
+        if not ios:
+            raise ValueError("--iova-base needs a program with io buffers")
+        anchor = ios[0]["addr"]
+        rebased = 0
+        addr_map = {}
+        for entry in ios:
+            addr_map[entry.get("compiled_addr", entry["addr"])] = \
+                entry["addr"] + (iova_base - anchor)
+            entry["addr"] += iova_base - anchor
+        ladder_end = ios[-1]["addr"] + \
+            ((ios[-1]["size"] + 0x3FFF) & ~0x3FFF)
+        # Sections move above the rebased ladder end; the const copy
+        # keeps its offset inside the text window, and baked section
+        # references in the stream or the const/kern data are shifted
+        # to the addresses the plan reports.
+        text_addr = (ladder_end + 0x7FFF) & ~0x7FFF
+        # The driver maps the text region as ALIGN(stream, 0x8000)
+        # (ane_h18_main.c hs_alloc_at under iova_text), so kern goes
+        # above that whole span, not a fixed 32 KiB step.
+        text_span = (len(sec3) + 0x7FFF) & ~0x7FFF
+        kern_addr = text_addr + text_span if kern is not None else None
+        addr_map[text["addr"]] = text_addr
+        addr_map[const["addr"]] = text_addr + (const["addr"] - text["addr"])
+        if kern is not None:
+            addr_map[kern["addr"]] = kern_addr
+        s3b, s2b = bytearray(sec3), bytearray(sec2)
+        for blob in (s3b, s2b):
+            for off in range(0, len(blob) - 3, 4):
+                word, = struct.unpack_from("<I", blob, off)
+                moved = addr_map.get(word)
+                if moved is not None:
+                    struct.pack_into("<I", blob, off, moved)
+                    rebased += 1
+        sec3, sec2 = bytes(s3b), bytes(s2b)
 
     # The firmware's program parser walks the LOAD_PROGRAM section table and
     # asserts pbuf->size != 0 on a record the task stream expects but that was
@@ -525,13 +582,16 @@ def build(hwx, manifest, input_data=None, h18g=False):
     return bytes(out), {
         "subtype": subtype,
         "retargeted_words": retargeted,
+        "rebased_words": rebased if iova_base is not None else 0,
         "sections": [{"id": sid, "size": len(blob)}
                      for sid, blob in payload],
         "buffers": ios,
-        "text_addr": text["addr"],
-        "const_addr": const["addr"],
+        "text_addr": text_addr if iova_base is not None else text["addr"],
+        "const_addr": (text_addr + (const["addr"] - text["addr"])
+                       if iova_base is not None else const["addr"]),
         "const_copy_offset": const["addr"] - text["addr"],
-        "kern_addr": kern["addr"] if kern is not None else None,
+        "kern_addr": (kern_addr if iova_base is not None
+                      else (kern["addr"] if kern is not None else None)),
         "kern_slot": 1 if kern is not None else 0,
     }
 
@@ -549,6 +609,13 @@ def main():
     ap.add_argument("--input",
                     help="raw fp16 input data embedded into the input "
                          "buffers (the run's test vector)")
+    ap.add_argument("--iova-base", type=lambda s: int(s, 0), default=None,
+                    metavar="ADDR",
+                    help="rebase the program's whole fixed-IOVA window "
+                         "at ADDR (16 KiB aligned, below 0xe0000000) so "
+                         "packs retain side by side without slot "
+                         "overlap; the plan reports the iova_bufs / "
+                         "iova_text / iova_kern the retain opts carry")
     ap.add_argument("--print-plan", action="store_true",
                     help="print the loader's fixed-IOVA plan and write nothing")
     args = ap.parse_args()
@@ -557,11 +624,14 @@ def main():
     input_data = open(args.input, "rb").read() if args.input else None
     blob, plan = build(open(args.hwx, "rb").read(),
                         json.load(open(args.manifest)), input_data,
-                        h18g=args.h18g)
+                        h18g=args.h18g, iova_base=args.iova_base)
     if args.print_plan:
         print("text IOVA      0x%x" % plan["text_addr"])
         print("subtarget      %d retargeted H18 reg-write word(s)"
               % plan["retargeted_words"])
+        if args.iova_base is not None:
+            print("iova base      0x%x (%d baked address word(s) moved)"
+                  % (args.iova_base, plan["rebased_words"]))
         print("const IOVA     0x%x (copy at +0x%x in the text region)"
               % (plan["const_addr"], plan["const_copy_offset"]))
         print("const copy     %d bytes" % CONST_BYTES)
@@ -591,6 +661,11 @@ def main():
                   "ladder end" % (ladder_end,
                                   ", ".join("0x%x" % a
                                             for a in sections_in_ladder)))
+        if args.iova_base is not None:
+            print("retain opts    iova_bufs=0x%x iova_text=0x%x %s"
+                  % (plan["buffers"][0]["addr"], plan["text_addr"],
+                     ("iova_kern=0x%x kern_slot=1" % plan["kern_addr"])
+                     if plan["kern_addr"] is not None else ""))
         return 0
     with open(args.output, "wb") as handle:
         handle.write(blob)
