@@ -547,7 +547,8 @@ static inline void ane_device_close(struct ane_nn *nn)
 
 /* The chip table: chip dev_id -> the (DRM version major, GET_CAPS
  * chip_family) its node reports. T6050 is measured on the M5 Max (abi 3,
- * family 17, aurora GET_CAPS, 2026-11-22). */
+ * family 17, aurora GET_CAPS, 2026-11-22); T8142 (M5) shares ABI 3 and
+ * family 17 (ANE_CHIP_H17). */
 struct ane_dev_id_row {
 	uint32_t chip;
 	int abi_major;
@@ -557,6 +558,7 @@ struct ane_dev_id_row {
 static const struct ane_dev_id_row ane_dev_id_table[] = {
 	{ ANE_DEV_ID_T8122, ANE_ABI_V3_MAJOR, ANE_CHIP_H15 },
 	{ ANE_DEV_ID_T6050, ANE_ABI_V3_MAJOR, ANE_CHIP_H17 },
+	{ ANE_DEV_ID_T8142, ANE_ABI_V3_MAJOR, ANE_CHIP_H17 },
 };
 
 /* The aurora GET_CAPS argument and ioctl live in the uapi header

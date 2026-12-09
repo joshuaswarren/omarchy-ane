@@ -185,6 +185,24 @@ int main(void)
 	       "by_chip T6050 refuses family 15");
 	fake_chip_family = ANE_CHIP_H17;
 
+	/* 8. T8142 (M5) row matches ABI 3 family 17 and refuses other families */
+	info.fd = -1;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8142, &info), 0,
+	       "by_chip T8142 on V3 family 17");
+	if (info.chip_family != ANE_CHIP_H17 || info.abi_major != 3) {
+		printf("FAIL T8142 info fields: family %u abi %d\n",
+		       info.chip_family, info.abi_major);
+		failures++;
+	}
+	close(info.fd);
+	fake_chip_family = ANE_CHIP_H15;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8142, &info), -ENODEV,
+	       "by_chip T8142 refuses family 15");
+	fake_chip_family = 13;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8142, &info), -ENODEV,
+	       "by_chip T8142 refuses family 13");
+	fake_chip_family = ANE_CHIP_H17;
+
 	if (failures) {
 		printf("%d failure(s)\n", failures);
 		return 1;
