@@ -255,6 +255,7 @@ static int ane_iommu_map_pages(struct ane_device *ane, struct ane_bo *bo)
 {
 	int prot = IOMMU_READ | IOMMU_WRITE;
 	int err;
+	size_t size;
 
 	lockdep_assert_held(&ane->engine_lock);
 	if (bo->mm)
@@ -270,13 +271,14 @@ static int ane_iommu_map_pages(struct ane_device *ane, struct ane_bo *bo)
 	mutex_lock(&ane->iommu_lock);
 
 	/* reserve area from ANE address space */
+	size = ane_pages_to_bytes(bo->npages, ane->shift);
 	err = drm_mm_insert_node_generic(&ane->mm, bo->mm,
-					 ane_pages_to_bytes(bo->npages, ane->shift),
-					 1UL << ane->shift, 0, 0);
+					 size, 1UL << ane->shift, 0, 0);
 	if (err < 0) {
 		dev_err(ane->dev, "out of ANE space: %d\n", err);
 		goto unlock;
 	}
+	atomic64_add(size, &ane->space_held_bytes);
 
 	bo->iova = bo->mm->start;
 
@@ -325,6 +327,7 @@ static void ane_iommu_unmap_pages(struct ane_device *ane, struct ane_bo *bo)
 				(unsigned long long)iova, page);
 	}
 	drm_mm_remove_node(mm);
+	atomic64_sub(size, &ane->space_held_bytes);
 	bo->mm = NULL;
 	bo->iova = 0;
 	mutex_unlock(&ane->iommu_lock);
@@ -364,6 +367,10 @@ static void ane_preserve_bo(struct ane_device *ane, struct ane_bo *bo)
 	p->mm = bo->mm;
 	p->pages = bo->pages;
 	p->npages = bo->npages;
+	atomic64_sub(ane_pages_to_bytes(bo->npages, ane->shift),
+		     &ane->space_held_bytes);
+	atomic64_add(ane_pages_to_bytes(bo->npages, ane->shift),
+		     &ane->space_preserved_bytes);
 	list_add_tail(&p->list, &ane->preserved_list);
 	bo->mm = NULL;
 	bo->pages = NULL;
@@ -392,6 +399,8 @@ void ane_reclaim_preserved(struct ane_device *ane)
 					iova + ane_pages_to_bytes(i, ane->shift), unmapped);
 		}
 		drm_mm_remove_node(p->mm);
+		atomic64_sub(ane_pages_to_bytes(p->npages, ane->shift),
+			     &ane->space_preserved_bytes);
 		mutex_unlock(&ane->iommu_lock);
 
 		kfree(p->mm);
@@ -941,9 +950,44 @@ static ssize_t reset_store(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_WO(reset);
 
+/* ANE address-space accounting (bytes): the drm_mm range total, bytes
+ * held by live mappings, and bytes held by wedge-preserved nodes whose
+ * reclaim waits for a quiescing power cycle. Reads take no lock. */
+static ssize_t space_total_show(struct device *dev, struct device_attribute *attr,
+				char *buf)
+{
+	struct ane_device *ane = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%llu\n", ane->space_total_bytes);
+}
+static DEVICE_ATTR_RO(space_total);
+
+static ssize_t space_held_show(struct device *dev, struct device_attribute *attr,
+			       char *buf)
+{
+	struct ane_device *ane = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%lld\n",
+			  atomic64_read(&ane->space_held_bytes));
+}
+static DEVICE_ATTR_RO(space_held);
+
+static ssize_t space_preserved_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	struct ane_device *ane = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%lld\n",
+			  atomic64_read(&ane->space_preserved_bytes));
+}
+static DEVICE_ATTR_RO(space_preserved);
+
 static struct attribute *ane_dev_attrs[] = {
 	&dev_attr_wedged.attr,
 	&dev_attr_reset.attr,
+	&dev_attr_space_total.attr,
+	&dev_attr_space_held.attr,
+	&dev_attr_space_preserved.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(ane_dev);
@@ -1244,6 +1288,7 @@ static int ane_iommu_domain_init(struct ane_device *ane)
 		return -EINVAL;
 	ane->domain = domain;
 	ane->shift = PAGE_SHIFT;
+	ane->space_total_bytes = limit - min_iova;
 	drm_mm_init(&ane->mm, min_iova, limit - min_iova);
 
 	return 0;

@@ -69,6 +69,20 @@ struct ane_device {
 	 * nodes (see ane_reclaim_preserved). Registered under engine_lock.
 	 */
 	struct list_head preserved_list;
+
+	/*
+	 * ANE address-space accounting, mirroring the drm_mm range:
+	 * space_held_bytes tracks live mappings (inserted in
+	 * ane_iommu_map_pages, released in ane_iommu_unmap_pages);
+	 * space_preserved_bytes tracks wedge-preserved nodes
+	 * (ane_preserve_bo moves bytes between the two, ane_reclaim_preserved
+	 * releases them). Readers take no lock (sysfs), hence atomic64.
+	 * space_total_bytes is the drm_mm range size, fixed at init.
+	 */
+	atomic64_t space_held_bytes;
+	atomic64_t space_preserved_bytes;
+	u64 space_total_bytes;
+
 	bool removed;
 
 	/*
