@@ -177,6 +177,15 @@ int ane_bo_create(struct ane_nn *nn, uint64_t size, uint32_t *handle);
 void ane_bo_destroy(struct ane_nn *nn, uint32_t handle);
 int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
 		  int *out_fence_fd);
+/* Zero-copy access to the device-mapped DMA channel for one io index.
+ * dir 0 = input (src bind), 1 = output (dst bind). On success *out_ptr
+ * is the mapped surface and *out_bytes its size; write inputs through
+ * *out_ptr and read outputs from it without the __ane_send/__ane_read
+ * host copies. The pointer stays valid for the nn's lifetime. Returns
+ * 0, -EINVAL on a bad dir/index, or -EOPNOTSUPP on backends that do
+ * not expose mapped surfaces (m2). */
+int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
+		 uint64_t *out_bytes);
 int ane_exec_batch(struct ane_nn *nn, uint32_t batch);
 int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,
 		  uint32_t state_src_idx, uint32_t state_dst_idx);
