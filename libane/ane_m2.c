@@ -251,6 +251,7 @@ static int bar_ref_tag_extents(uint32_t addr, uint32_t slot,
 			       uint32_t slot_max_in_alloc_src,
 			       uint32_t slot_max_out_alloc_dst,
 			       int is_matmul,
+			       uint32_t srcA_rank,
 			       uint32_t scratch_bufid,
 			       const struct ane_m2_model *m, uint32_t *tag)
 {
@@ -322,21 +323,25 @@ static int bar_ref_tag_extents(uint32_t addr, uint32_t slot,
 			*tag = 2;
 			return 0;
 		}
-		/* Matmul identity carve-out: a matmul program with multiple
-		 * src slots (srcA_count >= 2 or srcB_count >= 2) uses the
-		 * H14 channel-intrinsic binding where slot s (>= 2) maps
-		 * to ch s -- the MIL operand slot matches the channel id.
-		 * The extents-fit rule cannot disambiguate single-ref slots
-		 * between inputs of differing alloc (it would fall back to
-		 * "max_in_alloc" and pick the larger channel for both, as
-		 * happens in a-kt and a-attn-p1 where slot 6 reads the
-		 * SMALLER x input). The MIL intrinsic is the only consistent
-		 * choice here; it reproduces the working c-pv override
-		 * (5->5, 6->6) and gives the correct identity for a-kt
-		 * (6->6) and a-attn-p1 (6->6). */
+		/* Multi-srcA binding (srcA_count >= 2): pure-input TD_SRC_A
+		 * slots map in ascending slot-rank order onto ch(5 + rank)
+		 * rather than by slot number directly. This preserves the
+		 * bmm islands' identity (srcA {5,6} -> rank 0,1 -> ch5,ch6
+		 * for c-pv, a-kt, and a-attn-p1, where extents-fit would
+		 * confuse inputs of differing alloc) and also binds H14
+		 * broadcast binary programs (srcA {4,6} -> rank 0,1 ->
+		 * ch5,ch6 instead of misrouting slot 4 to output ch4). A
+		 * srcA slot that also carries a TD_DST ref has srcA_rank ==
+		 * UINT32_MAX and falls through to extents-fit / scratch. */
 		if (is_matmul) {
-			*tag = (uint32_t)slot;
-			return 0;
+			if (addr == TD_SRC_A && srcA_rank != UINT32_MAX) {
+				*tag = 5u + srcA_rank;
+				return 0;
+			}
+			if (addr == TD_SRC_B) {
+				*tag = (uint32_t)slot;
+				return 0;
+			}
 		}
 		/* Elementwise (single-srcA and/or single-srcB): the slot's
 		 * reach = max_offset_src + chunk_extent (per-task uniform
@@ -477,17 +482,6 @@ static int refs_of_task(const uint8_t *tp, uint32_t words,
 			slot = (h >> 23) & 0x3fu;
 			addr = (h & 0x7fffu) * 4;
 			p0 = le32(tp + (idx + 1) * 4);
-			if (addr == TD_SRC_A) {
-					if (slot_rank_srcA[slot] == UINT32_MAX) {
-						return fail("srcA slot's rank was not "
-							    "precomputed");
-					}
-				} else if (addr == TD_SRC_B) {
-				/* srcB slots rank after srcA slots. */
-				(void)0;
-			} else {
-				(void)0;
-			}
 			if (!legacy && blend_mode &&
 			    (addr == TD_SRC_A || addr == TD_SRC_B) &&
 			    slot > 1 &&
@@ -530,7 +524,9 @@ static int refs_of_task(const uint8_t *tp, uint32_t words,
 						slot_chunk_src[slot],
 						slot_max_in_alloc_src,
 						slot_max_out_alloc_dst,
-						is_matmul, scratch_bufid, m, &tag);
+						is_matmul,
+						slot_rank_srcA[slot],
+						scratch_bufid, m, &tag);
 			} else {
 				err = bar_ref_tag_legacy(addr, slot, &tag);
 			}
@@ -652,10 +648,11 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 	uint32_t slot_off_src_b[0x40];
 	uint8_t slot_off_src_n[0x40];
 	uint8_t slot_has_dst[0x40];
+	uint8_t slot_seen_srcA[0x40];
+	uint8_t slot_seen_srcB[0x40];
 	uint32_t slot_max_in_alloc_src = 0;
 	uint32_t slot_max_out_alloc_dst = 0;
 	uint32_t slot_rank_srcA[0x40];
-	uint32_t slot_rank_srcB[0x40];
 	uint32_t slot_rank_blend[0x40];
 	uint32_t srcA_slots[0x40];
 	uint32_t srcB_slots[0x40];
@@ -664,8 +661,6 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 	uint32_t n_unique;
 	uint32_t t;
 	uint32_t i;
-	uint32_t tmp;
-	uint32_t j;
 	int is_matmul;
 	int blend_mode;
 	int scratch_used = 0;
@@ -684,8 +679,9 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 		slot_off_src_b[i] = 0;
 		slot_off_src_n[i] = 0;
 		slot_has_dst[i] = 0;
+		slot_seen_srcA[i] = 0;
+		slot_seen_srcB[i] = 0;
 		slot_rank_srcA[i] = UINT32_MAX;
-		slot_rank_srcB[i] = UINT32_MAX;
 		slot_rank_blend[i] = UINT32_MAX;
 	}
 	/* Compute the max in/out alloc once so the single-ref slot fallback
@@ -830,39 +826,7 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 						}
 						slot_off_src_b[slot] = p0;
 					}
-					if (slot_rank_srcA[slot] ==
-					    UINT32_MAX) {
-						if (slot > 1 &&
-						    !slot_has_dst[slot]) {
-							/* srcA slots > 1
-							 * rank among MIL
-							 * inputs; slot <= 1
-							 * is the kernel-base
-							 * convention (tag 2)
-							 * used by real-div-*
-							 * and rms, not a real
-							 * input surface. A
-							 * slot that also has
-							 * a TileDMA dst ref
-							 * is an output or
-							 * scratch surface,
-							 * never a pure input
-							 * (select-runtime
-							 * slot 3). */
-							if (srcA_count == 0x40) {
-								return fail("too "
-									    "many "
-									    "srcA "
-									    "slots");
-							}
-							srcA_slots[srcA_count++] =
-								slot;
-						}
-						/* Mark as seen so later
-						 * refs at the same slot
-						 * are deduped. */
-						slot_rank_srcA[slot] = 0;
-					}
+					slot_seen_srcA[slot] = 1;
 				} else if (addr == TD_SRC_B) {
 					if (p0 >
 					    slot_max_offset_src[slot]) {
@@ -899,49 +863,23 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 						}
 						slot_off_src_b[slot] = p0;
 					}
-					if (slot_rank_srcB[slot] ==
-					    UINT32_MAX) {
-						if (slot > 1 &&
-						    !slot_has_dst[slot]) {
-							if (srcB_count == 0x40) {
-								return fail("too many "
-								    "srcB "
-								    "slots");
-							}
-							srcB_slots[srcB_count++] =
-								slot;
-						}
-						slot_rank_srcB[slot] = 0;
-					}
+					slot_seen_srcB[slot] = 1;
 				}
 			}
 			idx += 1 + rec_count;
 		}
 	}
-	/* Sort srcA and srcB slot lists ascending; assign rank 0,1,... */
-	for (i = 1; i < srcA_count; i++) {
-		tmp = srcA_slots[i];
-		j = i;
-		while (j > 0 && srcA_slots[j - 1] > tmp) {
-			srcA_slots[j] = srcA_slots[j - 1];
-			j--;
+	/* Collect pure-input srcA and srcB slots (> 1, never written via
+	 * TileDMA dst in any task) in ascending slot order and assign
+	 * srcA ranks 0, 1, ... */
+	for (i = 2; i < 0x40; i++) {
+		if (slot_seen_srcA[i] && !slot_has_dst[i]) {
+			slot_rank_srcA[i] = srcA_count;
+			srcA_slots[srcA_count++] = i;
 		}
-		srcA_slots[j] = tmp;
-	}
-	for (i = 0; i < srcA_count; i++) {
-		slot_rank_srcA[srcA_slots[i]] = i;
-	}
-	for (i = 1; i < srcB_count; i++) {
-		tmp = srcB_slots[i];
-		j = i;
-		while (j > 0 && srcB_slots[j - 1] > tmp) {
-			srcB_slots[j] = srcB_slots[j - 1];
-			j--;
+		if (slot_seen_srcB[i] && !slot_has_dst[i]) {
+			srcB_slots[srcB_count++] = i;
 		}
-		srcB_slots[j] = tmp;
-	}
-	for (i = 0; i < srcB_count; i++) {
-		slot_rank_srcB[srcB_slots[i]] = i;
 	}
 	/* Blend-pipeline detection + input rank. The H14 select lowering
 	 * (proven structurally on island-b-select-runtime and
