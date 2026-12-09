@@ -288,6 +288,7 @@ static int ane_iommu_map_pages(struct ane_device *ane, struct ane_bo *bo)
 		err = ane_iommu_map_each(ane, bo, prot);
 	if (err < 0) {
 		drm_mm_remove_node(bo->mm);
+		atomic64_sub(size, &ane->space_held_bytes);
 		bo->iova = 0;
 	}
 
