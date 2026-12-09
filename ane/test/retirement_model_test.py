@@ -15,7 +15,9 @@ def function(text, signature):
 
 driver = (ROOT / 'ane/src/ane_drv.c').read_text()
 tm = (ROOT / 'ane/src/ane_tm.c').read_text()
-parts = [function(tm, 'int ane_tm_recover(')]
+parts = [function(tm, 'static void ane_recover_schedule_ms('),
+         function(tm, 'int ane_tm_recover('),
+         function(tm, 'void ane_recover_work_fn(')]
 if 'void ane_wedge_clear(' in tm:
     parts.append(function(tm, 'void ane_wedge_clear('))
 parts.append(function(driver, 'static void ane_drm_postclose('))
@@ -25,6 +27,7 @@ COMMON = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <stddef.h>
 #define THIS_MODULE 0
 #define ANE_TM_BASE 0x20000
 #define TM_STATUS 0x54
@@ -32,19 +35,27 @@ COMMON = r'''
 #define ETIMEDOUT 110
 #define EIO 5
 typedef uint32_t u32;
-struct delayed_work { int dummy; };
+struct work_struct { int dummy; };
+struct delayed_work { struct work_struct work; };
+#define ANE_RECOVER_RETRY_MS 2000
+#define ANE_RECOVER_MAX_TRIES 90
+#define container_of(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
+#define to_delayed_work(w) container_of(w, struct delayed_work, work)
+#define msecs_to_jiffies(m) ((unsigned long)(m))
+#define jiffies_to_msecs(j) (j)
+#define max_t(t, a, b) ((t)(a) > (t)(b) ? (t)(a) : (t)(b))
+struct device { int unused; struct { long autosuspend_delay; } power; };
 struct ane_device {
     int wedged, engine_lock;
     bool removed, tm_retention, recovering, quiesced, por_pending, scratch_retained;
     u32 tm_status_fresh;
     char *engine;
-    void *dev;
+    struct device *dev;
     unsigned int recover_tries;
     struct delayed_work recover_work;
 };
 struct drm_device { struct ane_device *dev_private; };
 struct drm_file { int unused; };
-struct device { int unused; };
 #define __maybe_unused
 #define READ_ONCE(x) (x)
 #define WRITE_ONCE(x, v) ((x) = (v))
@@ -58,10 +69,13 @@ static int pins, cycle_rc, verify_rc, cycles, verifies, drains, enables;
 static int polls, reads, reclaims, violations, failures;
 static int pm_gets, pm_puts, pm_rc, ref_at_verify;
 static int schedules, work_cancels;
+static int work_queues; static long last_delay_ms; static int busy_marks;
 static void ane_recover_schedule(struct ane_device *ane) { schedules++; }
 static bool cancel_delayed_work(struct delayed_work *w) { work_cancels++; return false; }
+static void *system_wq;
+static int queue_delayed_work(void *wq, struct delayed_work *w, unsigned long j) { work_queues++; last_delay_ms = jiffies_to_msecs(j); return 1; }
 static __attribute__((unused)) int pm_runtime_resume_and_get(void *d) { if (pm_rc) return pm_rc; pm_gets++; return 0; }
-static __attribute__((unused)) void pm_runtime_mark_last_busy(void *d) { }
+static __attribute__((unused)) void pm_runtime_mark_last_busy(void *d) { busy_marks++; }
 static __attribute__((unused)) void pm_runtime_put_autosuspend(void *d) { pm_puts++; }
 static bool poll_complete;
 static u32 status_value;
@@ -90,11 +104,14 @@ static void ane_reclaim_preserved(struct ane_device *ane) {
 '''
 TEST = r'''
 static char engine[0x30000];
+static struct device dev;
 static struct ane_device ane;
 static struct drm_device drm = { .dev_private = &ane };
 #define EXPECT(c, msg) do { if (!(c)) { printf("FAIL: %s\n", msg); failures++; } } while (0)
 static void fresh(void) {
-    memset(&ane, 0, sizeof(ane)); ane.engine = engine;
+    memset(&ane, 0, sizeof(ane)); ane.engine = engine; ane.dev = &dev;
+    memset(&dev, 0, sizeof(dev));
+    work_queues = 0; last_delay_ms = 0; busy_marks = 0;
     ane.wedged = 1; ane.tm_retention = true; ane.tm_status_fresh = 0x22222222;
     drvdata = &ane; dvfs_downs = 0;
     pins = 1; cycle_rc = verify_rc = cycles = verifies = drains = enables = 0;
@@ -162,6 +179,18 @@ int main(void) {
     EXPECT(!ane.wedged && !pins && reclaims == 1 && cycles == 1 && !violations, "the next full power-off can still recover");
     fresh(); ane.recovering = true;
     EXPECT(ane_runtime_suspend(NULL) == 0 && !ane.por_pending, "recovery's own forced suspend arms nothing");
+    /* Unattended retry while the full power-off is still pending must
+     * not hold the engine awake: a last_busy refresh every retry would
+     * starve por_pending forever whenever autosuspend_ms exceeds the
+     * retry interval (Codex/Kilo CRITICAL on the #699 worker). */
+    fresh(); ane.quiesced = true; dev.power.autosuspend_delay = 10000;
+    ane_recover_work_fn(&ane.recover_work.work);
+    EXPECT(pm_gets == 0 && busy_marks == 0 && work_queues == 1 && last_delay_ms == 12000,
+           "a retry before the full power-off re-queues past autosuspend_ms without a PM poke");
+    ane.por_pending = true;
+    ane_recover_work_fn(&ane.recover_work.work);
+    EXPECT(pm_gets == 1 && pm_puts == 1 && !ane.wedged && !pins && reclaims == 1 && !violations,
+           "the retry after the power-off runs real recovery");
     printf("RESULT: %d behavioral failures\n", failures);
     return failures != 0;
 }

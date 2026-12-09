@@ -713,23 +713,45 @@ int ane_tm_quiesce(struct ane_device *ane)
 #define ANE_RECOVER_RETRY_MS 2000
 #define ANE_RECOVER_MAX_TRIES 90
 
-static void ane_recover_schedule(struct ane_device *ane)
+static void ane_recover_schedule_ms(struct ane_device *ane, long ms)
 {
 	if (READ_ONCE(ane->removed) ||
 	    ane->recover_tries >= ANE_RECOVER_MAX_TRIES)
 		return;
 	if (queue_delayed_work(system_wq, &ane->recover_work,
-			       msecs_to_jiffies(ANE_RECOVER_RETRY_MS)))
+			       msecs_to_jiffies(ms)))
 		ane->recover_tries++;
+}
+
+static void ane_recover_schedule(struct ane_device *ane)
+{
+	ane_recover_schedule_ms(ane, ANE_RECOVER_RETRY_MS);
 }
 
 void ane_recover_work_fn(struct work_struct *work)
 {
 	struct ane_device *ane = container_of(to_delayed_work(work),
 					      struct ane_device, recover_work);
+	long delay;
 
 	if (READ_ONCE(ane->removed) || !atomic_read(&ane->wedged))
 		return;
+
+	/*
+	 * Still waiting on the full power-off: take no runtime-PM
+	 * reference and refresh no deadline — a mark_last_busy here would
+	 * push the autosuspend out past every retry and por_pending would
+	 * never set. Re-queue one retry past the live autosuspend window
+	 * so the suspend has room to land before the next attempt.
+	 */
+	if (READ_ONCE(ane->quiesced) && !READ_ONCE(ane->por_pending)) {
+		delay = READ_ONCE(ane->dev->power.autosuspend_delay);
+		ane_recover_schedule_ms(ane,
+			max_t(long, delay, ANE_RECOVER_RETRY_MS) +
+			ANE_RECOVER_RETRY_MS);
+		return;
+	}
+
 	if (pm_runtime_resume_and_get(ane->dev) < 0)
 		return;
 
