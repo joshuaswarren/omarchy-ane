@@ -41,6 +41,12 @@ ane-selfcheck: ane-selfcheck.c ane_f16_add.h $(LIB) ../libane/ane.h \
 test_check_band: test_check_band.c ane_check_band.h
 	$(CC) $(CFLAGS) -o $@ test_check_band.c -lm
 
+# Input magic validation (ane_input_magic.h): rejects ANEP containers and
+# flag mismatches before any device opens, host only (no device).
+test_input_magic: test_input_magic.c ane_input_magic.h
+	$(CC) $(CFLAGS) -o $@ test_input_magic.c
+	./test_input_magic
+
 # Bit-parity smoke for ane_chan_map (needs a live device to run).
 test_chan_map: test_chan_map.c $(LIB) ../libane/ane.h
 	$(CC) $(CFLAGS) -o $@ test_chan_map.c $(LIB) -lm
