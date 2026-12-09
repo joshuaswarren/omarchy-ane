@@ -144,14 +144,17 @@ static void dbuf_drop(struct ane_nn *nn, struct dbuf *b)
 
 static int chain_self_staged(struct ane_nn *nn, unsigned char *staging,
 			     unsigned char **aux, const uint64_t *src_n,
-			     uint64_t dst_n, uint32_t nsrc, uint32_t hops,
-			     uint64_t seed, uint64_t *digests,
-			     double *ms_edge, double *ms_rest)
+			     const uint64_t *dst_n, uint32_t nsrc,
+			     uint32_t ndst, uint32_t hops, uint64_t seed,
+			     uint64_t *digests, double *ms_edge,
+			     double *ms_rest)
 {
 	struct timespec t0, t1;
 	double edge = 0, rest = 0;
 
 	for (uint32_t r = 0; r < hops; r++) {
+		uint64_t h = 1469598103934665603ULL;
+
 		ms_now(&t0);
 		if (r) {
 			/* previous output becomes src[0] through the copy edge */
@@ -172,8 +175,11 @@ static int chain_self_staged(struct ane_nn *nn, unsigned char *staging,
 		ms_now(&t1);
 		rest += ms_since(&t0, &t1);
 		ms_now(&t0);
-		__ane_read(nn, staging, 0);
-		digests[r] = fnv1a(1469598103934665603ULL, staging, dst_n);
+		for (uint32_t j = 0; j < ndst; j++) {
+			__ane_read(nn, staging, j);
+			h = fnv1a(h, staging, dst_n[j]);
+		}
+		digests[r] = h;
 		ms_now(&t1);
 		edge += ms_since(&t0, &t1);
 	}
@@ -183,10 +189,11 @@ static int chain_self_staged(struct ane_nn *nn, unsigned char *staging,
 }
 
 static int chain_self_zc(struct ane_nn *nn, struct dbuf db[2],
-			 unsigned char **src_maps,
-			 const uint64_t *src_n, uint64_t dst_n, uint32_t nsrc,
-			 uint32_t hops, uint64_t seed, uint64_t *digests,
-			 double *ms_edge, double *ms_rest)
+			 unsigned char **src_maps, unsigned char **dst_maps,
+			 const uint64_t *src_n, const uint64_t *dst_n,
+			 uint32_t nsrc, uint32_t ndst, uint32_t hops,
+			 uint64_t seed, uint64_t *digests, double *ms_edge,
+			 double *ms_rest)
 {
 	struct timespec t0, t1;
 	double edge = 0, rest = 0;
@@ -220,7 +227,9 @@ static int chain_self_zc(struct ane_nn *nn, struct dbuf db[2],
 		rest += ms_since(&t0, &t1);
 		ms_now(&t0);
 		digests[r] = fnv1a(1469598103934665603ULL, db[r & 1].map,
-				   dst_n);
+				   dst_n[0]);
+		for (uint32_t j = 1; j < ndst; j++)
+			digests[r] = fnv1a(digests[r], dst_maps[j], dst_n[j]);
 		ms_now(&t1);
 		edge += ms_since(&t0, &t1);
 	}
@@ -520,11 +529,11 @@ int main(int argc, char **argv)
 			goto out;
 		}
 		fail_s = chain_self_staged(na, staging, aux_a, src_na,
-					   dst_na[0], nsrc_a, hops, seed,
+					   dst_na, nsrc_a, ndst_a, hops, seed,
 					   dig_s, &edge_s, &rest_s);
-		fail_z = chain_self_zc(na, db, sm_a, src_na, dst_na[0],
-				       nsrc_a, hops, seed, dig_z, &edge_z,
-				       &rest_z);
+		fail_z = chain_self_zc(na, db, sm_a, dm_a, src_na, dst_na,
+				       nsrc_a, ndst_a, hops, seed, dig_z,
+				       &edge_z, &rest_z);
 	} else {
 		fail_s = chain_pair_staged(na, nb, staging, aux_a, aux_b,
 					   src_na, src_nb, dst_nb, nsrc_a,
@@ -574,9 +583,9 @@ int main(int argc, char **argv)
 	}
 
 out:
-	for (uint32_t i = 0; i < nsrc_a; i++)
+	for (uint32_t i = 0; i < nsrc_a && i < MAX_CH; i++)
 		free(aux_a[i]);
-	for (uint32_t i = 0; i < nsrc_b && pair; i++)
+	for (uint32_t i = 0; i < nsrc_b && i < MAX_CH && pair; i++)
 		free(aux_b[i]);
 	free(staging);
 	free(dig_s);
