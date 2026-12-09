@@ -2427,11 +2427,17 @@ void ane_m2_close(struct ane_nn *nn)
 	 * (DRM_ANE_PROG_RELEASE, owner-voluntary); the "never unloaded
 	 * under a client" invariant holds because nothing of this nn
 	 * names the id after close. A refusal (held_out, HELD state) is
-	 * not fatal: the firmware slot is reclaimed at fd close. */
+	 * not fatal: the firmware slot is reclaimed at fd close.
+	 * Older ABI-2 kernels (including in-tree linux-aurora 7.3.0
+	 * ane_t6021) predate DRM_ANE_PROG_RELEASE and return -EINVAL
+	 * (from drm_ioctl() when nr >= num_ioctls) or -ENOTTY; stay
+	 * quiet on those since release.pad is 0 here and the slot is
+	 * reclaimed on fd close, while still logging real errors. */
 	release.prog_id = ctx->prog_id;
 	release.pad = 0;
 	release.held_out = 0;
-	if (ioctl(nn->fd, DRM_IOCTL_ANE_PROG_RELEASE, &release) < 0) {
+	if (ioctl(nn->fd, DRM_IOCTL_ANE_PROG_RELEASE, &release) < 0 &&
+	    errno != EINVAL && errno != ENOTTY) {
 		ane_m2_err("DRM_IOCTL_ANE_PROG_RELEASE failed: %s\n",
 			   strerror(errno));
 	}

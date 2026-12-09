@@ -101,6 +101,7 @@ static uint32_t next_prog_id;
  * bytes it reads from the BO maps with the same SHA-256 construction
  * libane uses (u64 id, u64 size, bytes, sections in order). */
 static int fake_lookup_enotty;	/* kernel without PROG_LOOKUP */
+static int fake_release_errno;	/* non-zero: PROG_RELEASE fails with errno */
 static int fake_quarantine;	/* quarantined firmware refuses */
 static int fake_quarantine_on_lookup;
 /* Models the race w7K called out: the device quarantines WHILE a
@@ -478,6 +479,10 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 			fake_prog_lookup(arg) :
 			refuse("PROG_LOOKUP on ABI 1", request);
 	case DRM_IOCTL_ANE_PROG_RELEASE:
+		if (fake_release_errno) {
+			errno = fake_release_errno;
+			return -1;
+		}
 		/* the fake firmware always accepts the owner-voluntary
 		 * drop: held_out = 0, nothing else to model */
 		((struct drm_ane_prog_release *)arg)->held_out = 0;
@@ -835,6 +840,7 @@ static void fake_reset(void)
 	fake_nprogs = 0;
 	n_init_sizes = 0;
 	fake_lookup_enotty = 0;
+	fake_release_errno = 0;
 	fake_quarantine = 0;
 	fail_next_prog_load = 0;
 }
@@ -1381,6 +1387,65 @@ static void run_exec_batch(const char *path)
 	       failures == before ? "ok" : "FAIL");
 }
 
+/* Older ABI-2 kernels (e.g. in-tree linux-aurora 7.3.0) predate
+ * DRM_ANE_PROG_RELEASE and return -EINVAL or -ENOTTY; ane_close must stay
+ * silent on those while still logging real errors such as -ENODEV. */
+static void run_prog_release_compat(const char *path)
+{
+	const int before = failures;
+	const int cases[3] = { EINVAL, ENOTTY, ENODEV };
+	const int expect_err[3] = { 0, 0, 1 };
+	int i;
+
+	for (i = 0; i < 3; i++) {
+		struct ane_nn *nn;
+		int pipefd[2];
+		int saved_err;
+		char buf[512];
+		ssize_t n;
+		int saw_err;
+
+		abi_major = ANE_ABI_M2_MAJOR;
+		fake_reset();
+		fake_release_errno = cases[i];
+		nn = ane_init(path);
+		if (!nn) {
+			printf("FAIL prog-release-compat(%d): init failed\n",
+			       cases[i]);
+			failures++;
+			continue;
+		}
+		if (pipe(pipefd) < 0) {
+			printf("FAIL prog-release-compat(%d): pipe failed\n",
+			       cases[i]);
+			failures++;
+			ane_free(nn);
+			continue;
+		}
+		fflush(stderr);
+		saved_err = dup(STDERR_FILENO);
+		dup2(pipefd[1], STDERR_FILENO);
+		close(pipefd[1]);
+		ane_free(nn);
+		fflush(stderr);
+		dup2(saved_err, STDERR_FILENO);
+		close(saved_err);
+		n = read(pipefd[0], buf, sizeof(buf) - 1);
+		close(pipefd[0]);
+		buf[n > 0 ? n : 0] = '\0';
+		saw_err = strstr(buf, "DRM_IOCTL_ANE_PROG_RELEASE failed") != NULL;
+		if (saw_err != expect_err[i]) {
+			printf("FAIL prog-release-compat(errno=%d): saw_err=%d "
+			       "want %d (stderr=%s)\n",
+			       cases[i], saw_err, expect_err[i], buf);
+			failures++;
+		}
+	}
+	fake_release_errno = 0;
+	printf("  [%s] ABI 2: PROG_RELEASE compat (silent EINVAL/ENOTTY, "
+	       "logs ENODEV)\n", failures == before ? "ok" : "FAIL");
+}
+
 int main(int argc, char **argv)
 {
 	const char *dir = argc > 1 ? argv[1] : "../fixtures/h14-anec";
@@ -1412,6 +1477,7 @@ int main(int argc, char **argv)
 	run_sec_order(path);
 	run_prog_lookup(path);
 	run_exec_batch(path);
+	run_prog_release_compat(path);
 	printf(failures ? "IOCTL-CHECK FAIL\n" : "IOCTL-CHECK PASS\n");
 	return failures != 0;
 }
