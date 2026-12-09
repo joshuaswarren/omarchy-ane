@@ -346,6 +346,33 @@ static void __iomem *ane_dvfs_map_shared_ptd(void)
 	return ptd;
 }
 
+/*
+ * T6001/t6000 trees carry the same two windows on the shared pmp-report
+ * node instead of the engine node: "report" is the PTD window
+ * (0x28e3c0000, 0x20000) and "ane-dvfs" the pmgr DVFS block
+ * (0x285868000, 0x4000). An engine node that names only "engine" leaves
+ * the ANE at its boot clock level; map the windows from the report node
+ * in that case so level control works with the deployed device tree.
+ */
+static void __iomem *ane_dvfs_map_report(const char *name, resource_size_t want)
+{
+	struct device_node *rep_np;
+	struct resource res;
+	void __iomem *map = NULL;
+	int idx;
+
+	rep_np = of_find_compatible_node(NULL, NULL, "apple,t6000-pmp-v2-report");
+	if (!rep_np)
+		return NULL;
+	idx = of_property_match_string(rep_np, "reg-names", name);
+	if (of_device_is_available(rep_np) && idx >= 0 &&
+	    !of_address_to_resource(rep_np, idx, &res) &&
+	    resource_size(&res) == want)
+		map = of_iomap(rep_np, idx);
+	of_node_put(rep_np);
+	return map;
+}
+
 int ane_dvfs_init(struct ane_device *ane)
 {
 	struct ane_dvfs *d = &ane->dvfs;
@@ -362,6 +389,13 @@ int ane_dvfs_init(struct ane_device *ane)
 			d->dvfs = ioremap_np(T6002_DIE1_DVFS_BASE, ANE_DVFS_WINDOW_SIZE);
 		if (!d->ptd)
 			d->ptd = ane_dvfs_map_shared_ptd();
+	} else {
+		if (!d->dvfs)
+			d->dvfs = ane_dvfs_map_report("ane-dvfs",
+						      ANE_DVFS_WINDOW_SIZE);
+		if (!d->ptd)
+			d->ptd = ane_dvfs_map_report("report",
+						     ANE_PTD_WINDOW_SIZE);
 	}
 	if (!d->dvfs || !d->ptd) {
 		if (d->dvfs)
