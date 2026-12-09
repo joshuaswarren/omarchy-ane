@@ -49,6 +49,10 @@ test_chan_map: test_chan_map.c $(LIB) ../libane/ane.h
 ane-stream: ane-stream.c $(LIB) ../libane/ane.h
 	$(CC) $(CFLAGS) -o $@ ane-stream.c $(LIB) -lm
 
+# Chained-exec edge A/B: staged read/send round-trip vs exec_map borrows.
+ane-chain: ane-chain.c $(LIB) ../libane/ane.h
+	$(CC) $(CFLAGS) -o $@ ane-chain.c $(LIB) -lm
+
 test_submit_sync: test_submit_sync.c ../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -I.. -o $@ test_submit_sync.c
 
