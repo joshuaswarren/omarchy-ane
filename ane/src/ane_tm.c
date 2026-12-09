@@ -698,6 +698,53 @@ int ane_tm_quiesce(struct ane_device *ane)
 	return err;
 }
 
+/*
+ * Unattended stage-2 recovery: the deferred path finishes only where a
+ * client calls ane_tm_recover (open, ioctl, close, reset), so a quiesced
+ * wedge with no callers keeps its preserved mappings' IOVA and pages
+ * pinned for the module lifetime — and, on the lineage before the
+ * wedge-preserve design, handed a still-latched engine back to the next
+ * ane_init as ENOSPC. This work retries once the autosuspend window has
+ * had room to power the engine fully off; if that power-off has not
+ * happened yet (por_pending still clear) the next ane_tm_recover returns
+ * -EAGAIN and this re-queues, bounded by ANE_RECOVER_MAX_TRIES so a
+ * suspend that never completes cannot spin it. Callers hold engine_lock.
+ */
+#define ANE_RECOVER_RETRY_MS 2000
+#define ANE_RECOVER_MAX_TRIES 90
+
+static void ane_recover_schedule(struct ane_device *ane)
+{
+	if (READ_ONCE(ane->removed) ||
+	    ane->recover_tries >= ANE_RECOVER_MAX_TRIES)
+		return;
+	if (queue_delayed_work(system_wq, &ane->recover_work,
+			       msecs_to_jiffies(ANE_RECOVER_RETRY_MS)))
+		ane->recover_tries++;
+}
+
+void ane_recover_work_fn(struct work_struct *work)
+{
+	struct ane_device *ane = container_of(to_delayed_work(work),
+					      struct ane_device, recover_work);
+
+	if (READ_ONCE(ane->removed) || !atomic_read(&ane->wedged))
+		return;
+	if (pm_runtime_resume_and_get(ane->dev) < 0)
+		return;
+
+	mutex_lock(&ane->engine_lock);
+	/* A work queued just before removal may outlive the first
+	 * cancel in ane_platform_remove; re-check under the lock the
+	 * remove path serializes against. */
+	if (!ane->removed && atomic_read(&ane->wedged))
+		ane_tm_recover(ane);
+	mutex_unlock(&ane->engine_lock);
+
+	pm_runtime_mark_last_busy(ane->dev);
+	pm_runtime_put_autosuspend(ane->dev);
+}
+
 int ane_tm_recover(struct ane_device *ane)
 {
 	u32 status;
@@ -728,8 +775,10 @@ int ane_tm_recover(struct ane_device *ane)
 	}
 	/* The cycle already ran and gated the engine once; repeating it
 	 * cannot reach ane_sys. Wait for the autosuspend power-off. */
-	if (ane->quiesced)
+	if (ane->quiesced) {
+		ane_recover_schedule(ane);
 		return -EAGAIN;
+	}
 
 	dev_err(ane->dev, "recovering: power-cycling engine partitions\n");
 
@@ -773,10 +822,13 @@ check:
 		dev_err(ane->dev,
 			"recovery: tm not idle after reset: %#x (fresh %#x); retrying after the next full power-off (autosuspend)\n",
 			status, ane->tm_status_fresh);
+		ane_recover_schedule(ane);
 		return err;
 	}
 
 	ane->quiesced = false;
+	ane->recover_tries = 0;
+	cancel_delayed_work(&ane->recover_work);
 	if (atomic_xchg(&ane->wedged, 0)) {
 		module_put(THIS_MODULE); /* drop the wedge pin */
 		/* The power cycle above quiesced every transaction, so the

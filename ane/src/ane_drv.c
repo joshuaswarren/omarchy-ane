@@ -1568,6 +1568,7 @@ static int ane_platform_probe(struct platform_device *pdev)
 	mutex_init(&ane->engine_lock);
 	INIT_LIST_HEAD(&ane->bo_list);
 	INIT_LIST_HEAD(&ane->preserved_list);
+	INIT_DELAYED_WORK(&ane->recover_work, ane_recover_work_fn);
 	err = ane_boost_init(ane);
 	if (err < 0)
 		goto detach_boost;
@@ -1649,6 +1650,12 @@ static void ane_platform_remove(struct platform_device *pdev)
 	 * DART TLBs, and no autosuspend may race the genpd detach. */
 	pm_runtime_get_sync(ane->dev);
 
+	/* The recovery retry takes engine_lock and pm references; it must
+	 * be gone before either is dismantled. A recover call that queued
+	 * work between this cancel and removed = true below is caught by
+	 * the work's own removed check. */
+	cancel_delayed_work_sync(&ane->recover_work);
+
 	mutex_lock(&ane->engine_lock);
 	ane->removed = true;
 	drm_dev_unplug(&ane->drm);
@@ -1692,6 +1699,10 @@ static void ane_platform_remove(struct platform_device *pdev)
 	pm_runtime_dont_use_autosuspend(ane->dev);
 	pm_runtime_put_noidle(ane->dev);
 	mutex_unlock(&ane->engine_lock);
+
+	/* removed is visible now; a work queued in the window above exits
+	 * on the check under engine_lock — this only waits for it. */
+	cancel_delayed_work_sync(&ane->recover_work);
 }
 
 static int __maybe_unused ane_runtime_suspend(struct device *dev)

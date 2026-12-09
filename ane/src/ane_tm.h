@@ -15,6 +15,7 @@ int ane_tm_enqueue(struct ane_device *ane, struct ane_request *req);
 int ane_tm_execute(struct ane_device *ane, struct ane_request *req,
 			   u64 *push_ns);
 int ane_tm_recover(struct ane_device *ane);
+void ane_recover_work_fn(struct work_struct *work);
 int ane_tm_quiesce(struct ane_device *ane);
 #define ANE_PS_ALL_ON		  ((1U << (4 * 6)) - 1)
 u32 ane_tm_ps_act(struct ane_device *ane);
