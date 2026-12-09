@@ -234,8 +234,19 @@ struct pipe_ctx {
 	const uint64_t *src_n, *dst_n;
 	uint64_t seed, requests;
 	double fill_ms, exec_ms, read_ms;
-	volatile int stop;
+	int stop; /* __atomic-accessed: written by the exec side, read by the
+			   * fill side; volatile is not inter-thread sync. */
 };
+
+static int pipe_stopped(const struct pipe_ctx *c)
+{
+	return __atomic_load_n(&c->stop, __ATOMIC_ACQUIRE);
+}
+
+static void pipe_stop(struct pipe_ctx *c)
+{
+	__atomic_store_n(&c->stop, 1, __ATOMIC_RELEASE);
+}
 
 static void *pipe_fill(void *arg)
 {
@@ -245,10 +256,10 @@ static void *pipe_fill(void *arg)
 	for (uint32_t r = 0; r < c->requests; r++) {
 		struct pipe_set *s = &c->sets[r & 1];
 		pthread_mutex_lock(&s->mu);
-		while (s->state != 0 && !c->stop)
+		while (s->state != 0 && !pipe_stopped(c))
 			pthread_cond_wait(&s->cv, &s->mu);
 		pthread_mutex_unlock(&s->mu);
-		if (c->stop)
+		if (pipe_stopped(c))
 			break;
 		ms_now(&t0);
 		for (uint32_t i = 0; i < c->nsrc; i++)
@@ -278,14 +289,14 @@ static int run_pipeline(struct pipe_ctx *c, uint64_t *digests,
 	for (uint32_t r = 0; r < c->requests; r++) {
 		struct pipe_set *s = &c->sets[r & 1];
 		pthread_mutex_lock(&s->mu);
-		while (s->state != 1 && !c->stop)
+		while (s->state != 1 && !pipe_stopped(c))
 			pthread_cond_wait(&s->cv, &s->mu);
 		pthread_mutex_unlock(&s->mu);
-		if (c->stop)
+		if (pipe_stopped(c))
 			break;
 		ms_now(&t0);
 		if (ane_exec_map(c->nn, s->borrows, s->nborrow) < 0) {
-			c->stop = 1;
+			pipe_stop(c);
 			for (int k = 0; k < 2; k++) {
 				pthread_mutex_lock(&c->sets[k].mu);
 				c->sets[k].state = 0;
