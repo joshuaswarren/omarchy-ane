@@ -398,7 +398,11 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         # references in the stream or the const/kern data are shifted
         # to the addresses the plan reports.
         text_addr = (ladder_end + 0x7FFF) & ~0x7FFF
-        kern_addr = text_addr + 0x8000 if kern is not None else None
+        # The driver maps the text region as ALIGN(stream, 0x8000)
+        # (ane_h18_main.c hs_alloc_at under iova_text), so kern goes
+        # above that whole span, not a fixed 32 KiB step.
+        text_span = (len(sec3) + 0x7FFF) & ~0x7FFF
+        kern_addr = text_addr + text_span if kern is not None else None
         addr_map[text["addr"]] = text_addr
         addr_map[const["addr"]] = text_addr + (const["addr"] - text["addr"])
         if kern is not None:
