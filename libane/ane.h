@@ -128,12 +128,13 @@ struct ane_nn *__ane_init_on(const char *path, int fd);
 /*
  * The T6021-family chip table: one row per chip dev_id this libane
  * enumerates, with the (DRM version major, GET_CAPS chip_family) the node
- * must report. T8122 is the base M3 (ABI 3, family 15); T6050 is the M5 Max
- * (ABI 3, family 17, measured 2026-11-22).
+ * must report. T8122 is the base M3 (ABI 3, family 15); T6050 (M5 Max,
+ * measured 2026-11-22) and T8142 (M5) are H17 (ABI 3, family 17).
  */
 #define ANE_DEV_ID_T6021 0x6021
 #define ANE_DEV_ID_T8122 0x8122
 #define ANE_DEV_ID_T6050 0x6050
+#define ANE_DEV_ID_T8142 0x8142
 
 struct ane_dev_info {
 	int abi_major;        /* DRM_IOCTL_VERSION major of the open node */
