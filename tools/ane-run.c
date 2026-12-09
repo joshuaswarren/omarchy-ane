@@ -2067,31 +2067,6 @@ int main(int argc, char **argv)
 		usage();
 		return 2;
 	}
-	{
-		uint8_t head[4];
-		char msg[ANE_INPUT_MAGIC_MSG_MAX];
-		int is_hwx = 0;
-		int i;
-		FILE *fp = fopen(anec, "rb");
-
-		if (!fp) {
-			fprintf(stderr, "failed to open %s\n", anec);
-			return 1;
-		}
-		for (i = 1; i < argc; i++)
-			if (!strcmp(argv[i], "--hwx"))
-				is_hwx = 1;
-		if (fread(head, 1, sizeof(head), fp) != sizeof(head)) {
-			fprintf(stderr, "short read on %s\n", anec);
-			fclose(fp);
-			return 1;
-		}
-		fclose(fp);
-		if (ane_input_reject(anec, head, is_hwx, msg, sizeof(msg))) {
-			fprintf(stderr, "%s\n", msg);
-			return 2;
-		}
-	}
 	if (ports_mode && expect_bind) {
 		fprintf(stderr, "--expect-bind applies to index mode, not --ports\n");
 		return 2;
@@ -2099,6 +2074,32 @@ int main(int argc, char **argv)
 	if (ports_mode && tile_shift) {
 		fprintf(stderr, "--tile-shift applies to index mode, not --ports\n");
 		return 2;
+	}
+	{
+		/* Reject mismatched containers before any parse; a file we
+		 * cannot open or read stays on the load path so the missing-
+		 * file diagnostics are unchanged. */
+		FILE *fp = fopen(anec, "rb");
+
+		if (fp) {
+			uint8_t head[4];
+			char msg[ANE_INPUT_MAGIC_MSG_MAX];
+			int is_hwx = 0;
+			int i;
+
+			for (i = 1; i < argc; i++)
+				if (!strcmp(argv[i], "--hwx"))
+					is_hwx = 1;
+			if (fread(head, 1, sizeof(head), fp) ==
+				    sizeof(head) &&
+			    ane_input_reject(anec, head, is_hwx, msg,
+					     sizeof(msg))) {
+				fprintf(stderr, "%s\n", msg);
+				fclose(fp);
+				return 2;
+			}
+			fclose(fp);
+		}
 	}
 	if (ports_mode && read_port_file(ports_path, &pr) < 0) {
 		free_port_read(&pr);
