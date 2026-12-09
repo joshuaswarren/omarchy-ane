@@ -5,10 +5,15 @@
  * Persistent-worker stream benchmark: one resident nn whose ane_chan_map
  * DMA surfaces stay mapped across the whole request stream, versus the
  * classic per-request copy path (__ane_send/__ane_read through an
- * intermediate buffer). Both arms run the identical seeded request
- * stream through the same resident program; per-request wall ms and a
- * per-request output digest come out of the same process, so the A/B
- * shares contention and the parity check is direct.
+ * intermediate buffer), versus a double-buffered pipeline: a second set
+ * of per-channel BOs (created with BO_INIT and host-mapped through the
+ * returned offset) borrowed into each submit through ane_exec_map, so a
+ * fill thread writes the next request's surfaces while the exec thread
+ * waits inside the synchronous ABI-1 submit of the current one. All
+ * arms run the identical seeded request stream through the same
+ * program; per-request wall ms and a per-request output digest come
+ * out of the same process, so the A/B shares contention and the parity
+ * check is direct.
  *
  * usage: ane-stream <model.anec> [requests] [seed]
  * exit 0 = parity held; 1 = any digest mismatch, exec failure, or
@@ -16,19 +21,35 @@
  */
 
 #define _GNU_SOURCE
+#include <asm/types.h>
+#include <sys/ioctl.h>
+#define DRM_IOCTL_BASE 'd'
+#define DRM_COMMAND_BASE 0x40
+#define DRM_IOWR(nr, type) _IOWR(DRM_IOCTL_BASE, nr, type)
+#include <ane_accel.h>
 #include <errno.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 
 #include "ane.h"
 
-static uint64_t fnv1a(const unsigned char *p, size_t n)
+#define MAX_CH 8
+
+static uint64_t fnv1a(uint64_t h, const unsigned char *p, size_t n)
 {
-	uint64_t h = 1469598103934665603ULL;
-	for (size_t i = 0; i < n; i++) {
+	const uint64_t *w = (const uint64_t *)p;
+	size_t nw = n / sizeof(uint64_t);
+
+	for (size_t i = 0; i < nw; i++) {
+		h ^= w[i];
+		h *= 1099511628211ULL;
+	}
+	for (size_t i = nw * sizeof(uint64_t); i < n; i++) {
 		h ^= p[i];
 		h *= 1099511628211ULL;
 	}
@@ -49,63 +70,295 @@ static double ms_since(const struct timespec *t0, const struct timespec *t1)
 static void fill_req(unsigned char *p, uint64_t n, uint32_t req, uint64_t seed)
 {
 	uint64_t s = seed * 6364136223846793005ULL + req;
-	for (uint64_t i = 0; i < n; i++) {
+	uint64_t *w = (uint64_t *)p;
+	uint64_t nw = n / sizeof(uint64_t);
+
+	for (uint64_t i = 0; i < nw; i++) {
+		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+		w[i] = s;
+	}
+	for (uint64_t i = nw * sizeof(uint64_t); i < n; i++) {
 		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
 		p[i] = (unsigned char)(s >> 33);
 	}
 }
 
+/* One digest over every dst surface, in order. */
+static uint64_t digest_dsts(unsigned char **maps, const uint64_t *n,
+			    uint32_t ndst)
+{
+	uint64_t h = 1469598103934665603ULL;
+	for (uint32_t j = 0; j < ndst; j++)
+		h = fnv1a(h, maps[j], n[j]);
+	return h;
+}
+
+struct phases {
+	double send, exec, read; /* ms/request */
+};
+
 /* Returns -1, or the request index of the first failed ane_exec. */
-static int run_classic(struct ane_nn *nn, unsigned char *staging,
-		       unsigned char *sink, uint64_t in_n, uint64_t out_n,
+static int run_classic(struct ane_nn *nn, unsigned char **staging,
+		       unsigned char *sink, const uint64_t *src_n,
+		       const uint64_t *dst_n, uint32_t nsrc, uint32_t ndst,
 		       uint32_t requests, uint64_t seed, uint64_t *digests,
-		       double *ms_req, double *ms_fill)
+		       double *ms_req, double *ms_fill, struct phases *ph)
 {
 	struct timespec t0, t1;
-	double total = 0, fill = 0;
+	double fill = 0, send = 0, exec = 0, rd = 0;
 
 	for (uint32_t r = 0; r < requests; r++) {
 		ms_now(&t0);
-		fill_req(staging, in_n, r, seed);
+		for (uint32_t i = 0; i < nsrc; i++)
+			fill_req(staging[i], src_n[i], r, seed + i);
 		ms_now(&t1);
 		fill += ms_since(&t0, &t1);
 		ms_now(&t0);
-		ane_send(nn, staging, 0);
+		for (uint32_t i = 0; i < nsrc; i++)
+			__ane_send(nn, staging[i], i);
+		ms_now(&t1);
+		send += ms_since(&t0, &t1);
+		ms_now(&t0);
 		if (ane_exec(nn) < 0)
 			return (int)r;
-		__ane_read(nn, sink, 0);
 		ms_now(&t1);
-		digests[r] = fnv1a(sink, out_n);
-		total += ms_since(&t0, &t1);
+		exec += ms_since(&t0, &t1);
+		ms_now(&t0);
+		{
+			uint64_t h = 1469598103934665603ULL;
+			for (uint32_t j = 0; j < ndst; j++) {
+				__ane_read(nn, sink, j);
+				h = fnv1a(h, sink, dst_n[j]);
+			}
+			digests[r] = h;
+		}
+		ms_now(&t1);
+		rd += ms_since(&t0, &t1);
 	}
-	*ms_req = total / requests;
+	*ms_req = (send + exec + rd) / requests;
 	*ms_fill = fill / requests;
+	ph->send = send / requests;
+	ph->exec = exec / requests;
+	ph->read = rd / requests;
 	return -1;
 }
 
-static int run_zero_copy(struct ane_nn *nn, unsigned char *in_map,
-			 unsigned char *out_map, uint64_t in_n,
-			 uint64_t out_n, uint32_t requests, uint64_t seed,
-			 uint64_t *digests, double *ms_req, double *ms_fill)
+static int run_zero_copy(struct ane_nn *nn, unsigned char **src_maps,
+			 unsigned char **dst_maps, const uint64_t *src_n,
+			 const uint64_t *dst_n, uint32_t nsrc, uint32_t ndst,
+			 uint32_t requests, uint64_t seed, uint64_t *digests,
+			 double *ms_req, double *ms_fill, struct phases *ph)
 {
 	struct timespec t0, t1;
-	double total = 0, fill = 0;
+	double fill = 0, exec = 0, rd = 0;
 
 	for (uint32_t r = 0; r < requests; r++) {
 		ms_now(&t0);
-		fill_req(in_map, in_n, r, seed);
+		for (uint32_t i = 0; i < nsrc; i++)
+			fill_req(src_maps[i], src_n[i], r, seed + i);
 		ms_now(&t1);
 		fill += ms_since(&t0, &t1);
 		ms_now(&t0);
 		if (ane_exec(nn) < 0)
 			return (int)r;
 		ms_now(&t1);
-		digests[r] = fnv1a(out_map, out_n);
-		total += ms_since(&t0, &t1);
+		exec += ms_since(&t0, &t1);
+		ms_now(&t0);
+		digests[r] = digest_dsts(dst_maps, dst_n, ndst);
+		ms_now(&t1);
+		rd += ms_since(&t0, &t1);
 	}
-	*ms_req = total / requests;
+	*ms_req = (exec + rd) / requests;
 	*ms_fill = fill / requests;
+	ph->send = 0;
+	ph->exec = exec / requests;
+	ph->read = rd / requests;
 	return -1;
+}
+
+/* A spare per-channel BO, host-mapped via the BO_INIT offset, borrowed
+ * into a submit through ane_exec_map. */
+struct extra_bo {
+	uint32_t handle;
+	unsigned char *map;
+};
+
+static int extra_bo_make(struct ane_nn *nn, uint64_t size, struct extra_bo *b)
+{
+	struct drm_ane_bo_init args = { .size = size };
+
+	if (ioctl(nn->fd, DRM_IOCTL_ANE_BO_INIT, &args) < 0)
+		return -1;
+	b->handle = args.handle;
+	b->map = mmap(0, size, PROT_READ | PROT_WRITE, MAP_SHARED, nn->fd,
+		      args.offset);
+	if (b->map == MAP_FAILED) {
+		struct drm_ane_bo_free fr = { .handle = b->handle };
+		ioctl(nn->fd, DRM_IOCTL_ANE_BO_FREE, &fr);
+		b->handle = 0;
+		b->map = NULL;
+		return -1;
+	}
+	return 0;
+}
+
+static void extra_bo_drop(struct ane_nn *nn, struct extra_bo *b,
+			  uint64_t size)
+{
+	if (b->map)
+		munmap(b->map, size);
+	if (b->handle) {
+		struct drm_ane_bo_free fr = { .handle = b->handle };
+		ioctl(nn->fd, DRM_IOCTL_ANE_BO_FREE, &fr);
+	}
+	b->map = NULL;
+	b->handle = 0;
+}
+
+/* One pipeline buffer set: every src/dst channel backed by an extra_bo
+ * and borrowed into the set's exec_map submit. state: 0 = free (fill
+ * may write), 1 = ready (exec+digest may run). */
+struct pipe_set {
+	struct extra_bo srcs[MAX_CH], dsts[MAX_CH];
+	struct ane_borrow borrows[2 * MAX_CH];
+	uint32_t nborrow;
+	int state;
+	pthread_mutex_t mu;
+	pthread_cond_t cv;
+};
+
+struct pipe_ctx {
+	struct ane_nn *nn;
+	struct pipe_set sets[2];
+	uint32_t nsrc, ndst;
+	const uint64_t *src_n, *dst_n;
+	uint64_t seed, requests;
+	double fill_ms, exec_ms, read_ms;
+	volatile int stop;
+};
+
+static void *pipe_fill(void *arg)
+{
+	struct pipe_ctx *c = arg;
+	struct timespec t0, t1;
+
+	for (uint32_t r = 0; r < c->requests; r++) {
+		struct pipe_set *s = &c->sets[r & 1];
+		pthread_mutex_lock(&s->mu);
+		while (s->state != 0 && !c->stop)
+			pthread_cond_wait(&s->cv, &s->mu);
+		pthread_mutex_unlock(&s->mu);
+		if (c->stop)
+			break;
+		ms_now(&t0);
+		for (uint32_t i = 0; i < c->nsrc; i++)
+			fill_req(s->srcs[i].map, c->src_n[i], r, c->seed + i);
+		ms_now(&t1);
+		c->fill_ms += ms_since(&t0, &t1);
+		pthread_mutex_lock(&s->mu);
+		s->state = 1;
+		pthread_cond_signal(&s->cv);
+		pthread_mutex_unlock(&s->mu);
+	}
+	return NULL;
+}
+
+/* -1 = clean, >=0 = request index of the failed exec, -2 = arm unavailable. */
+static int run_pipeline(struct pipe_ctx *c, uint64_t *digests,
+			double *ms_req, double *ms_fill)
+{
+	struct timespec t0, t1;
+	pthread_t th;
+	double wall0, wall1;
+
+	if (pthread_create(&th, NULL, pipe_fill, c) != 0)
+		return -2;
+	ms_now(&t0);
+	wall0 = t0.tv_sec * 1e3 + t0.tv_nsec / 1e6;
+	for (uint32_t r = 0; r < c->requests; r++) {
+		struct pipe_set *s = &c->sets[r & 1];
+		pthread_mutex_lock(&s->mu);
+		while (s->state != 1 && !c->stop)
+			pthread_cond_wait(&s->cv, &s->mu);
+		pthread_mutex_unlock(&s->mu);
+		if (c->stop)
+			break;
+		ms_now(&t0);
+		if (ane_exec_map(c->nn, s->borrows, s->nborrow) < 0) {
+			c->stop = 1;
+			for (int k = 0; k < 2; k++) {
+				pthread_mutex_lock(&c->sets[k].mu);
+				c->sets[k].state = 0;
+				pthread_cond_signal(&c->sets[k].cv);
+				pthread_mutex_unlock(&c->sets[k].mu);
+			}
+			pthread_join(th, NULL);
+			return (int)r;
+		}
+		ms_now(&t1);
+		c->exec_ms += ms_since(&t0, &t1);
+		ms_now(&t0);
+		{
+			unsigned char *dm[MAX_CH];
+			for (uint32_t j = 0; j < c->ndst; j++)
+				dm[j] = s->dsts[j].map;
+			digests[r] = digest_dsts(dm, c->dst_n, c->ndst);
+		}
+		ms_now(&t1);
+		c->read_ms += ms_since(&t0, &t1);
+		pthread_mutex_lock(&s->mu);
+		s->state = 0;
+		pthread_cond_signal(&s->cv);
+		pthread_mutex_unlock(&s->mu);
+	}
+	pthread_join(th, NULL);
+	ms_now(&t1);
+	wall1 = t1.tv_sec * 1e3 + t1.tv_nsec / 1e6;
+	*ms_req = (wall1 - wall0) / c->requests;
+	*ms_fill = c->fill_ms / c->requests;
+	return -1;
+}
+
+/* Allocate both pipeline buffer sets and build each set's borrow list.
+ * Returns 0 when every channel got a double buffer. */
+static int pipe_setup(struct ane_nn *nn, struct pipe_ctx *c)
+{
+	for (int s = 0; s < 2; s++) {
+		struct pipe_set *set = &c->sets[s];
+		pthread_mutex_init(&set->mu, NULL);
+		pthread_cond_init(&set->cv, NULL);
+		set->nborrow = 0;
+		for (uint32_t i = 0; i < c->nsrc; i++) {
+			if (extra_bo_make(nn, c->src_n[i], &set->srcs[i]))
+				return -1;
+			set->borrows[set->nborrow].dir = 0;
+			set->borrows[set->nborrow].pos = i;
+			set->borrows[set->nborrow].bo_handle =
+				set->srcs[i].handle;
+			set->nborrow++;
+		}
+		for (uint32_t j = 0; j < c->ndst; j++) {
+			if (extra_bo_make(nn, c->dst_n[j], &set->dsts[j]))
+				return -1;
+			set->borrows[set->nborrow].dir = 1;
+			set->borrows[set->nborrow].pos = j;
+			set->borrows[set->nborrow].bo_handle =
+				set->dsts[j].handle;
+			set->nborrow++;
+		}
+	}
+	return 0;
+}
+
+static void pipe_teardown(struct ane_nn *nn, struct pipe_ctx *c)
+{
+	for (int s = 0; s < 2; s++) {
+		struct pipe_set *set = &c->sets[s];
+		for (uint32_t i = 0; i < c->nsrc; i++)
+			extra_bo_drop(nn, &set->srcs[i], c->src_n[i]);
+		for (uint32_t j = 0; j < c->ndst; j++)
+			extra_bo_drop(nn, &set->dsts[j], c->dst_n[j]);
+	}
 }
 
 /* A stuck output surface digests identically on every request; parity on
@@ -120,18 +373,34 @@ static int digests_stuck(const uint64_t *digests, uint32_t requests)
 	return 1;
 }
 
+/* Map every src/dst channel of nn into maps[]/sizes[]; returns 0. */
+static int map_all(struct ane_nn *nn, unsigned char **src_maps,
+		   unsigned char **dst_maps, uint64_t *src_n, uint64_t *dst_n,
+		   uint32_t nsrc, uint32_t ndst)
+{
+	for (uint32_t i = 0; i < nsrc; i++)
+		if (ane_chan_map(nn, 0, i, (void **)&src_maps[i], &src_n[i]))
+			return -1;
+	for (uint32_t j = 0; j < ndst; j++)
+		if (ane_chan_map(nn, 1, j, (void **)&dst_maps[j], &dst_n[j]))
+			return -1;
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	struct ane_nn *nn;
-	void *in_map = NULL, *out_map = NULL;
-	uint64_t in_n = 0, out_n = 0;
-	uint32_t requests = 200;
-	uint64_t seed = 1;
-	unsigned char *staging = NULL, *sink = NULL;
-	uint64_t *dig_c = NULL, *dig_z = NULL;
-	double ms_c = 0, ms_z = 0, fill_c = 0, fill_z = 0;
-	uint32_t mismatch = 0;
-	int fail_c, fail_z;
+	unsigned char *src_maps[MAX_CH] = { 0 }, *dst_maps[MAX_CH] = { 0 };
+	uint64_t src_n[MAX_CH] = { 0 }, dst_n[MAX_CH] = { 0 };
+	uint32_t nsrc = 0, ndst = 0, requests = 200;
+	uint64_t seed = 1, max_dst = 0;
+	unsigned char *staging[MAX_CH] = { 0 }, *sink = NULL;
+	uint64_t *dig_c = NULL, *dig_z = NULL, *dig_p = NULL;
+	double ms_c = 0, ms_z = 0, ms_p = 0, fill_c = 0, fill_z = 0, fill_p = 0;
+	struct phases ph_c = { 0 }, ph_z = { 0 };
+	uint32_t mismatch_c = 0, mismatch_p = 0;
+	struct pipe_ctx pc;
+	int pipe_up = 0, fail_c = -2, fail_z = -2, fail_p = -2;
 	int ret = 0;
 
 	if (argc < 2) {
@@ -152,87 +421,157 @@ int main(int argc, char **argv)
 		fprintf(stderr, "ane_init failed for %s\n", argv[1]);
 		return 2;
 	}
-	if (ane_chan_map(nn, 0, 0, &in_map, &in_n) != 0 ||
-	    ane_chan_map(nn, 1, 0, &out_map, &out_n) != 0) {
+	nsrc = ane_src_count(nn);
+	ndst = ane_dst_count(nn);
+	if (!nsrc || !ndst || nsrc > MAX_CH || ndst > MAX_CH) {
+		fprintf(stderr, "channel count %u/%u out of range\n", nsrc, ndst);
+		ane_free(nn);
+		return 2;
+	}
+	if (map_all(nn, src_maps, dst_maps, src_n, dst_n, nsrc, ndst)) {
 		fprintf(stderr, "ane_chan_map failed\n");
 		ane_free(nn);
 		return 2;
 	}
+	for (uint32_t j = 0; j < ndst; j++)
+		if (dst_n[j] > max_dst)
+			max_dst = dst_n[j];
 
-	staging = malloc(in_n);
-	sink = malloc(out_n);
+	sink = malloc(max_dst);
 	dig_c = calloc(requests, sizeof(*dig_c));
 	dig_z = calloc(requests, sizeof(*dig_z));
-	if (!staging || !sink || !dig_c || !dig_z) {
+	dig_p = calloc(requests, sizeof(*dig_p));
+	if (!sink || !dig_c || !dig_z || !dig_p) {
 		fprintf(stderr, "oom\n");
 		ret = 2;
 		goto out;
 	}
+	for (uint32_t i = 0; i < nsrc; i++) {
+		staging[i] = malloc(src_n[i]);
+		if (!staging[i]) {
+			fprintf(stderr, "oom\n");
+			ret = 2;
+			goto out;
+		}
+	}
 
-	/* Warm the program once so both arms see the same state. */
-	memset(staging, 0xa5, in_n);
-	ane_send(nn, staging, 0);
+	printf("stream: %u requests, %u srcs, %u dsts, seed %llu\n", requests,
+	       nsrc, ndst, (unsigned long long)seed);
+	for (uint32_t i = 0; i < nsrc; i++)
+		printf("  src[%u] %llu B\n", i, (unsigned long long)src_n[i]);
+	for (uint32_t j = 0; j < ndst; j++)
+		printf("  dst[%u] %llu B\n", j, (unsigned long long)dst_n[j]);
+
+	/* Double-buffered foreign BOs for the pipeline arm. A fixture too
+	 * big for the remaining ANE space just skips the arm. */
+	memset(&pc, 0, sizeof(pc));
+	pc.nsrc = nsrc;
+	pc.ndst = ndst;
+	pc.src_n = src_n;
+	pc.dst_n = dst_n;
+	pc.seed = seed;
+	pc.requests = requests;
+	pc.nn = nn;
+	if (pipe_setup(nn, &pc) == 0) {
+		pipe_up = 1;
+	} else {
+		pipe_teardown(nn, &pc);
+		fprintf(stderr, "pipeline: spare BOs unavailable, arm skipped\n");
+	}
+
+	/* Warm the program once so every arm sees the same state. */
+	for (uint32_t i = 0; i < nsrc; i++) {
+		memset(staging[i], 0xa5, src_n[i]);
+		__ane_send(nn, staging[i], i);
+	}
 	if (ane_exec(nn) < 0) {
 		fprintf(stderr, "ane_exec failed in warmup\n");
 		ret = 1;
 		goto out;
 	}
 
-	fail_c = run_classic(nn, staging, sink, in_n, out_n, requests, seed,
-			     dig_c, &ms_c, &fill_c);
-	fail_z = run_zero_copy(nn, in_map, out_map, in_n, out_n, requests,
-			       seed, dig_z, &ms_z, &fill_z);
-	if (fail_c >= 0 || fail_z >= 0) {
+	fail_c = run_classic(nn, staging, sink, src_n, dst_n, nsrc, ndst,
+			     requests, seed, dig_c, &ms_c, &fill_c, &ph_c);
+	fail_z = run_zero_copy(nn, src_maps, dst_maps, src_n, dst_n, nsrc,
+			       ndst, requests, seed, dig_z, &ms_z, &fill_z,
+			       &ph_z);
+	if (pipe_up)
+		fail_p = run_pipeline(&pc, dig_p, &ms_p, &fill_p);
+	if (fail_c >= 0 || fail_z >= 0 || fail_p >= 0) {
 		if (fail_c >= 0)
 			fprintf(stderr, "classic: ane_exec failed at request %d\n",
 				fail_c);
 		if (fail_z >= 0)
 			fprintf(stderr, "zero-copy: ane_exec failed at request %d\n",
 				fail_z);
+		if (fail_p >= 0)
+			fprintf(stderr, "pipeline: ane_exec_map failed at request %d\n",
+				fail_p);
 		ret = 1;
 		goto out;
 	}
 
 	for (uint32_t r = 0; r < requests; r++) {
-		if (dig_c[r] != dig_z[r]) {
-			mismatch++;
-			if (mismatch <= 3)
-				printf("MISMATCH at request %u: classic %016llx zero %016llx\n",
-				       r, (unsigned long long)dig_c[r],
-				       (unsigned long long)dig_z[r]);
-		}
+		if (fail_c == -1 && fail_z == -1 && dig_c[r] != dig_z[r])
+			mismatch_c++;
+		if (fail_p == -1 && dig_z[r] != dig_p[r])
+			mismatch_p++;
 	}
+
+	if (fail_c == -1 && fail_z == -1)
+		printf("classic:   %.3f ms/request (send %.3f + exec %.3f + "
+		       "read %.3f)\n", ms_c, ph_c.send, ph_c.exec, ph_c.read);
+	if (fail_z == -1)
+		printf("zero-copy: %.3f ms/request (exec %.3f + digest %.3f)\n",
+		       ms_z, ph_z.exec, ph_z.read);
+	if (fail_p == -1)
+		printf("pipeline:  %.3f ms/request wall (exec %.3f + read %.3f, "
+		       "fill overlapped)\n", ms_p, pc.exec_ms / requests,
+		       pc.read_ms / requests);
+	else if (!pipe_up)
+		printf("pipeline:  unavailable\n");
+	printf("fill:      %.3f ms/request classic, %.3f zero-copy, %.3f "
+	       "pipeline (input generation, excluded above)\n", fill_c,
+	       fill_z, fill_p);
+	if (fail_c == -1 && fail_z == -1)
+		printf("delta: %.3f ms/request classic-vs-zc (%.1f%%)",
+		       ms_c - ms_z,
+		       ms_c > 0 ? (ms_c - ms_z) * 100.0 / ms_c : 0.0);
+	if (fail_p == -1)
+		printf("; pipeline-vs-zc %.3f (%.1f%%)", ms_z - ms_p,
+		       ms_z > 0 ? (ms_z - ms_p) * 100.0 / ms_z : 0.0);
+	printf("\n");
+	printf("parity: %u/%u zc, %u/%u pipeline digests equal\n",
+	       requests - mismatch_c, requests,
+	       fail_p == -1 ? requests - mismatch_p : 0,
+	       fail_p == -1 ? requests : 0);
+
 	if (digests_stuck(dig_c, requests) ||
-	    digests_stuck(dig_z, requests)) {
+	    digests_stuck(dig_z, requests) ||
+	    (fail_p == -1 && digests_stuck(dig_p, requests))) {
 		printf("STUCK: digests identical across %u distinct inputs "
-		       "(classic %s, zero-copy %s) — surface not updating\n",
+		       "(classic %s, zero-copy %s, pipeline %s) — surface not updating\n",
 		       requests,
 		       digests_stuck(dig_c, requests) ? "stuck" : "varies",
-		       digests_stuck(dig_z, requests) ? "stuck" : "varies");
+		       digests_stuck(dig_z, requests) ? "stuck" : "varies",
+		       fail_p == -1
+			   ? (digests_stuck(dig_p, requests) ? "stuck" : "varies")
+			   : "n/a");
 		ret = 1;
 		goto out;
 	}
 
-	printf("stream: %u requests, in %llu B, out %llu B, seed %llu\n",
-	       requests, (unsigned long long)in_n, (unsigned long long)out_n,
-	       (unsigned long long)seed);
-	printf("classic:   %.3f ms/request (staging copy + exec + read copy)\n",
-	       ms_c);
-	printf("zero-copy: %.3f ms/request (in-place fill + exec, digest from map)\n",
-	       ms_z);
-	printf("fill:      %.3f ms/request classic, %.3f zero-copy "
-	       "(input generation, excluded above)\n", fill_c, fill_z);
-	printf("delta: %.3f ms/request (%.1f%%)\n", ms_c - ms_z,
-	       ms_c > 0 ? (ms_c - ms_z) * 100.0 / ms_c : 0.0);
-	printf("parity: %u/%u digests equal\n", requests - mismatch, requests);
-
 out:
-	free(staging);
+	for (uint32_t i = 0; i < nsrc; i++)
+		free(staging[i]);
 	free(sink);
 	free(dig_c);
 	free(dig_z);
+	free(dig_p);
+	if (pipe_up)
+		pipe_teardown(nn, &pc);
 	ane_free(nn);
 	if (ret)
 		return ret;
-	return mismatch ? 1 : 0;
+	return (mismatch_c || mismatch_p) ? 1 : 0;
 }
