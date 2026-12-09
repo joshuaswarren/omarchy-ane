@@ -2527,6 +2527,33 @@ int ane_m2_read(struct ane_nn *nn, void *to, uint32_t idx)
 	return 0;
 }
 
+/* Zero-copy channel access, the m2 half of ane_chan_map: every io BO is
+ * mmap'd at open and the mapping lives for the nn's lifetime, so handing
+ * out the
+ * pointer skips the whole-surface memcpy ane_m2_send/read pay per call.
+ * *out_bytes is the declared surface size -- the BO's guard tail
+ * (ANE_M2_BO_GUARD) is never exposed. Scratch (dir 2) stays unreachable
+ * through the public dir 0/1 positions. */
+int ane_m2_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
+		    uint64_t *out_bytes)
+{
+	struct ane_m2_ctx *ctx = nn->m2;
+	struct ane_m2_io *io;
+	void *p;
+
+	if (!ctx || !out_ptr || !out_bytes || (dir != 0 && dir != 1) ||
+	    !(io = nth_io(ctx, dir, idx))) {
+		return -EINVAL;
+	}
+	p = ctx->io_bo[io - ctx->model.io].map;
+	if (!p) {
+		return -EINVAL;
+	}
+	*out_ptr = p;
+	*out_bytes = io->size;
+	return 0;
+}
+
 /* The BO handle bound to nn's port at direction `dir`, dir-position
  * `pos` -- the same positions send/read take. Handles are what EXEC
  * binds per call, so a handle taken here can be borrowed into another

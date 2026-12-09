@@ -1446,6 +1446,96 @@ static void run_prog_release_compat(const char *path)
 	       "logs ENODEV)\n", failures == before ? "ok" : "FAIL");
 }
 
+/* Zero-copy channel map on ABI 2: ane_chan_map must hand out the io
+ * BO's live mapping at the declared surface size (the guard tail stays
+ * hidden), with byte parity against the memcpy path both ways -- bytes
+ * ane_send places are visible through the map, bytes placed through the
+ * map are what ane_read returns. Out-of-range dir/idx refuse -EINVAL,
+ * and scratch (dir 2) stays unreachable through the public positions. */
+static void run_m2_chan_map(const char *path)
+{
+	const int before = failures;
+	struct ane_nn *nn;
+	void *in_p = NULL, *out_p = NULL, *bad_p = (void *)1;
+	uint64_t in_n = 0, out_n = 0, bad_n = 1;
+	uint8_t *golden = NULL, *echo = NULL;
+	uint32_t i;
+	int rc;
+
+	abi_major = ANE_ABI_M2_MAJOR;
+	mmap_countdown = 0;
+	nn = ane_init(path);
+	if (!nn) {
+		printf("FAIL m2-chan-map: init failed\n");
+		failures++;
+		return;
+	}
+	if (ane_chan_map(nn, 0, 0, &in_p, &in_n) ||
+	    ane_chan_map(nn, 0, 1, &bad_p, &bad_n) ||
+	    ane_chan_map(nn, 1, 0, &out_p, &out_n)) {
+		printf("FAIL m2-chan-map: a valid port refused the map\n");
+		failures++;
+	}
+	if (in_p && in_n != ane_src_size(nn, 0)) {
+		printf("FAIL m2-chan-map: input map %llu != src_size %llu\n",
+		       (unsigned long long)in_n,
+		       (unsigned long long)ane_src_size(nn, 0));
+		failures++;
+	}
+	if (out_p && out_n != ane_dst_size(nn, 0)) {
+		printf("FAIL m2-chan-map: output map %llu != dst_size %llu\n",
+		       (unsigned long long)out_n,
+		       (unsigned long long)ane_dst_size(nn, 0));
+		failures++;
+	}
+	/* The fixture binds two inputs and one output: the third input
+	 * position and the second output must refuse. */
+	rc = ane_chan_map(nn, 0, 2, &bad_p, &bad_n) ||
+	     ane_chan_map(nn, 1, 1, &bad_p, &bad_n) ||
+	     ane_chan_map(nn, 2, 0, &bad_p, &bad_n) ||
+	     ane_chan_map(nn, 0, 0, NULL, &bad_n) ||
+	     ane_chan_map(nn, 0, 0, &bad_p, NULL) ||
+	     ane_chan_map(NULL, 0, 0, &bad_p, &bad_n);
+	if (!rc) {
+		printf("FAIL m2-chan-map: bad dir/index/NULL accepted\n");
+		failures++;
+	}
+	golden = in_n ? malloc(in_n) : NULL;
+	echo = out_n ? malloc(out_n) : NULL;
+	if (!golden || !echo) {
+		printf("FAIL m2-chan-map: malloc\n");
+		failures++;
+	} else {
+		for (i = 0; i < in_n; i++) {
+			golden[i] = (uint8_t)(i * 31u + 7u);
+		}
+		/* Input direction: ane_send's copy lands in the map. */
+		ane_send(nn, golden, 0);
+		if (memcmp(in_p, golden, in_n)) {
+			printf("FAIL m2-chan-map: input map does not show "
+			       "ane_send bytes\n");
+			failures++;
+		}
+		/* Output direction: map bytes are ane_read's source. */
+		memset(out_p, 0xa5, out_n);
+		memset(echo, 0, out_n);
+		ane_read(nn, echo, 0);
+		for (i = 0; i < out_n; i++) {
+			if (echo[i] != 0xa5) {
+				printf("FAIL m2-chan-map: ane_read did "
+				       "not return map bytes\n");
+				failures++;
+				break;
+			}
+		}
+	}
+	free(golden);
+	free(echo);
+	ane_free(nn);
+	printf("  [%s] ABI 2: ane_chan_map zero-copy io surfaces\n",
+	       failures == before ? "ok" : "FAIL");
+}
+
 int main(int argc, char **argv)
 {
 	const char *dir = argc > 1 ? argv[1] : "../fixtures/h14-anec";
@@ -1478,6 +1568,7 @@ int main(int argc, char **argv)
 	run_prog_lookup(path);
 	run_exec_batch(path);
 	run_prog_release_compat(path);
+	run_m2_chan_map(path);
 	printf(failures ? "IOCTL-CHECK FAIL\n" : "IOCTL-CHECK PASS\n");
 	return failures != 0;
 }
