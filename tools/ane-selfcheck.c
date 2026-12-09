@@ -381,6 +381,20 @@ static int check_island_scratch(const char *dir, const char *op)
 		}
 	}
 	good &= has_scratch_ref;
+	/* Also pin the full ref table: bmm islands use srcA {5,6} -> ch5,ch6
+	 * (via ascending srcA rank 0,1) alongside dst 4->ch4 and scratch 3. */
+	if (model.call_ref_count[0] == 4) {
+		good &= model.call_refs[0][0].slot == 3 &&
+			model.call_refs[0][0].tag == 0x40;
+		good &= model.call_refs[0][1].slot == 4 &&
+			model.call_refs[0][1].tag == 4;
+		good &= model.call_refs[0][2].slot == 5 &&
+			model.call_refs[0][2].tag == 5;
+		good &= model.call_refs[0][3].slot == 6 &&
+			model.call_refs[0][3].tag == 6;
+	} else {
+		good = 0;
+	}
 	if (model.scratch_io_index < model.io_count &&
 	    model.scratch_io_index <
 		    sizeof(model.io) / sizeof(model.io[0])) {
@@ -724,6 +738,98 @@ static int check_ring_region_sizes(const char *dir, const char *op,
 	return good;
 }
 
+/* Multi-srcA non-identity slots (H14 broadcast binary ops use TD_SRC_A on
+ * slots {4, 6} and TD_DST on slot 5): ascending srcA rank must bind
+ * slot 4 -> ch5 (input 0) and slot 6 -> ch6 (input 1), never slot 4 -> ch4
+ * (the output channel). Mutate the `add` fixture's slot-6 TD_SRC_B record
+ * (0x1128) to TD_SRC_A (0x1110) so both inputs arrive through TD_SRC_A. */
+static int check_multi_srca_rank(const char *dir)
+{
+	const char *anec_path = fixture(dir, "add", "program-0.anec");
+	static const struct want_ref want[] = {
+		{ 4, 5 }, { 5, 4 }, { 6, 6 },
+	};
+	struct ane_m2_model model;
+	struct ane_m2_sections secs;
+	uint8_t *anec;
+	long size;
+	uint64_t tsk_size;
+	uint32_t words;
+	uint32_t idx;
+	int flipped = 0;
+	int err;
+	int good = 1;
+	unsigned i;
+
+	anec = read_all(anec_path, &size);
+	if (!anec || size < 0x1020) {
+		free(anec);
+		return 0;
+	}
+	memcpy(&tsk_size, anec + 0x10, sizeof(tsk_size));
+	if (0x1000 + tsk_size > (uint64_t)size || tsk_size < 0x40) {
+		free(anec);
+		return 0;
+	}
+	/* Skip leading 16-byte zero frame; walk records in task 0. */
+	{
+		uint8_t *tp = anec + 0x1000 + 16;
+		uint32_t w0;
+		uint32_t w7;
+
+		memcpy(&w0, tp, sizeof(w0));
+		memcpy(&w7, tp + 28, sizeof(w7));
+		words = (w0 >> 16) & 0x7ffu;
+		idx = ((w7 & 3u) == 3u) ? 9u : 8u;
+		while (idx < words) {
+			uint32_t h;
+			uint32_t rec_count;
+
+			memcpy(&h, tp + idx * 4, sizeof(h));
+			if (h & 0x80000000u) {
+				rec_count = 1u + (uint32_t)__builtin_popcount(
+						 (h >> 15) & 0xffffu);
+			} else {
+				rec_count = ((h >> 15) & 0x3fu) + 1u;
+			}
+			if (!(h & 0x80000000u) && (h & 0x20000000u) &&
+			    ((h >> 23) & 0x3fu) == 6u &&
+			    (h & 0x7fffu) * 4u == 0x1128u) {
+				h = (h & ~0x7fffu) | (0x1110u / 4u);
+				memcpy(tp + idx * 4, &h, sizeof(h));
+				flipped++;
+			}
+			idx += 1u + rec_count;
+		}
+	}
+	if (flipped != 1) {
+		printf("  [FAIL] multi-srcA broadcast rank: expected 1 slot-6 "
+		       "srcB record in add fixture, flipped %d\n", flipped);
+		free(anec);
+		return 0;
+	}
+	err = ane_m2_program_build(anec, (uint64_t)size, &model, &secs);
+	if (err != 0) {
+		printf("  [FAIL] multi-srcA broadcast rank: build failed "
+		       "(%d)\n", err);
+		free(anec);
+		return 0;
+	}
+	good &= model.calls == 1;
+	good &= model.scratch_io_index == UINT32_MAX;
+	good &= model.call_ref_count[0] == sizeof(want) / sizeof(want[0]);
+	for (i = 0; good && i < sizeof(want) / sizeof(want[0]); i++) {
+		good &= model.call_refs[0][i].slot == want[i].slot;
+		good &= model.call_refs[0][i].tag == want[i].tag;
+	}
+	ane_m2_sections_free(&secs);
+	free(anec);
+	printf("  [%s] multi-srcA broadcast rank: slots {4,6} -> ch {5,6} "
+	       "(%zu refs)\n", good ? "ok" : "FAIL",
+	       (unsigned long)model.call_ref_count[0]);
+	return good;
+}
+
 /* A build that fails after allocating a section must free it and leave
  * secs empty ("fills nothing", ane_m2.h): the task frame check runs after
  * the descriptor section exists, so a nonzero frame byte reaches it. */
@@ -814,6 +920,7 @@ int main(int argc, char **argv)
 	     && ok;
 	ok = check_f16_add() && ok;
 	ok = check_build_error_fills_nothing(dir) && ok;
+	ok = check_multi_srca_rank(dir) && ok;
 
 	printf("island scratch merge (single-record op section, slot retagged "
 	       "to scratch 0x40):\n");
