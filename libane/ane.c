@@ -1183,6 +1183,31 @@ void __ane_read(struct ane_nn *nn, void *to, const uint32_t idx)
 	       tile_size(nn, dst_bdx(nn, idx)));
 }
 
+int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
+		 uint64_t *out_bytes)
+{
+	if (!nn || !out_ptr || !out_bytes)
+		return -EINVAL;
+	if (nn->m2)
+		return -EOPNOTSUPP; /* m2 surfaces have no exposed map */
+	if (nn->v3)
+		return ane_v3_chan_map(nn, dir, idx, out_ptr, out_bytes);
+	if (dir != 0 && dir != 1)
+		return -EINVAL;
+	if (dir == 0) {
+		INDEX_CHECK(ane_src_count(nn), idx, -EINVAL);
+		*out_ptr = nn->chans[src_bdx(nn, idx)].map;
+		*out_bytes = tile_size(nn, src_bdx(nn, idx));
+	} else {
+		INDEX_CHECK(ane_dst_count(nn), idx, -EINVAL);
+		*out_ptr = nn->chans[dst_bdx(nn, idx)].map;
+		*out_bytes = tile_size(nn, dst_bdx(nn, idx));
+	}
+	if (!*out_ptr)
+		return -EINVAL;
+	return 0;
+}
+
 // clang-format off
 void ane_tile(void *data, void *tile, const uint64_t N, const uint64_t C,
 	      const uint64_t H, const uint64_t W, const uint64_t P,

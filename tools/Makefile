@@ -41,6 +41,10 @@ ane-selfcheck: ane-selfcheck.c ane_f16_add.h $(LIB) ../libane/ane.h \
 test_check_band: test_check_band.c ane_check_band.h
 	$(CC) $(CFLAGS) -o $@ test_check_band.c -lm
 
+# Bit-parity smoke for ane_chan_map (needs a live device to run).
+test_chan_map: test_chan_map.c $(LIB) ../libane/ane.h
+	$(CC) $(CFLAGS) -o $@ test_chan_map.c $(LIB) -lm
+
 test_submit_sync: test_submit_sync.c ../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -I.. -o $@ test_submit_sync.c
 

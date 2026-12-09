@@ -851,3 +851,31 @@ void ane_v3_read(struct ane_nn *nn, void *to, uint32_t idx)
 	src = ctx->in_place ? ctx->surface_map[s] : ctx->surface_buf[s];
 	memcpy(to, src, (size_t)ctx->surface_size[s]);
 }
+
+int ane_v3_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
+		    uint64_t *out_bytes)
+{
+	struct ane_v3_ctx *ctx = (struct ane_v3_ctx *)nn->v3;
+	uint32_t s;
+	void *p;
+
+	if (!ctx)
+		return -EINVAL;
+	if (dir == 0) {
+		if (idx >= ctx->src_count)
+			return -EINVAL;
+		s = ctx->src_surface[idx];
+	} else if (dir == 1) {
+		if (idx >= ctx->dst_count)
+			return -EINVAL;
+		s = ctx->dst_surface[idx];
+	} else {
+		return -EINVAL;
+	}
+	p = ctx->in_place ? ctx->surface_map[s] : ctx->surface_buf[s];
+	if (!p)
+		return -EINVAL;
+	*out_ptr = p;
+	*out_bytes = ctx->surface_size[s];
+	return 0;
+}

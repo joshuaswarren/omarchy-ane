@@ -51,5 +51,7 @@ uint64_t ane_v3_src_size(struct ane_nn *nn, uint32_t idx);
 uint64_t ane_v3_dst_size(struct ane_nn *nn, uint32_t idx);
 void ane_v3_send(struct ane_nn *nn, const void *from, uint32_t idx);
 void ane_v3_read(struct ane_nn *nn, void *to, uint32_t idx);
+int ane_v3_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
+		    uint64_t *out_bytes);
 
 #endif /* __ANE_V3_H__ */
