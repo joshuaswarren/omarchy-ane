@@ -35,6 +35,7 @@ extern int files, create_err;
 #define device_remove_file(d, a) (files--)
 #define dev_get_drvdata(d) ((void *)0)
 #define dev_dbg(d, ...) ((void)0)
+#define dev_warn(d, ...) ((void)0)
 #define sysfs_emit(b, ...) 0
 #define ssize_t long
 #define module_param(n, t, p)
@@ -82,17 +83,24 @@ void *fake_ioremap_np(u64 pa, resource_size_t sz);
  * the negative control (the torn-write detector must fire there). */
 #include <pthread.h>
 #include <sched.h>
+#include <unistd.h>
 typedef pthread_mutex_t spinlock_t;
+typedef pthread_mutex_t mutex_t;
 #define DEFINE_SPINLOCK(l) pthread_mutex_t l = PTHREAD_MUTEX_INITIALIZER
+#define DEFINE_MUTEX(l) pthread_mutex_t l = PTHREAD_MUTEX_INITIALIZER
 #ifdef UNLOCKED_SPIN
 #define spin_lock_irqsave(l, f) do { (void)(l); (void)(f); } while (0)
 #define spin_unlock_irqrestore(l, f) do { (void)(l); (void)(f); } while (0)
+#define mutex_lock(l) do { (void)(l); } while (0)
+#define mutex_unlock(l) do { (void)(l); } while (0)
 #else
 #define spin_lock_irqsave(l, f) do { (void)(f); pthread_mutex_lock(l); } while (0)
 #define spin_unlock_irqrestore(l, f) do { (void)(f); pthread_mutex_unlock(l); } while (0)
+#define mutex_lock(l) pthread_mutex_lock(l)
+#define mutex_unlock(l) pthread_mutex_unlock(l)
 #endif
 """
-for n in ("delay", "device", "io", "iopoll", "module", "moduleparam", "of", "of_address", "spinlock", "types"):
+for n in ("delay", "device", "io", "iopoll", "module", "moduleparam", "mutex", "of", "of_address", "spinlock", "types"):
     with open(T + "/inc/linux/%s.h" % n, "w") as f:
         f.write('#include "../common.h"\n')
 with open(T + "/inc/common.h", "w") as f:
@@ -141,10 +149,23 @@ struct device_node *fake_find_compat(void) { return export_mode == 2 ? NULL : &n
 u32 fake_readl(void *p) { return (u32)get((u64)(uintptr_t)p); }
 int threaded_ps, torn_writes, ps_stale_window;
 u64 psreq_shared;
+int async_ptd, async_clobbers;
+u64 async_update_word, async_report_word;
+int async_poll_ticks;
 u64 fake_readq(void *p)
 {
 	u64 pa = (u64)(uintptr_t)p;
 
+	if (async_ptd && (pa == PTD_BASE + 0xf8 * 16 || pa == PTD_BASE + 0x100 * 16)) {
+		if (pa == PTD_BASE + 0x100 * 16) {
+			/* Simulate PMP firmware asynchronously mirroring update -> report after a brief lag */
+			usleep(500);
+			__atomic_store_n(&async_report_word,
+					 __atomic_load_n(&async_update_word, __ATOMIC_SEQ_CST),
+					 __ATOMIC_SEQ_CST);
+		}
+		return __atomic_load_n(&async_report_word, __ATOMIC_SEQ_CST);
+	}
 	if (threaded_ps && pa == PTD_BASE + 0xf8 * 16) {
 		volatile int i;
 		u64 v = __atomic_load_n(&psreq_shared, __ATOMIC_SEQ_CST);
@@ -168,6 +189,14 @@ void fake_writeq(u64 v, void *p)
 {
 	u64 pa = (u64)(uintptr_t)p;
 
+	if (async_ptd && pa == PTD_BASE + 0x10000 + 0xf8 * 8) {
+		/* Write hits update space immediately, but report entity lags until PMP mirrors it */
+		u64 prev = __atomic_exchange_n(&async_update_word, v, __ATOMIC_SEQ_CST);
+		/* Both clients only ever set bits here; dropping an already-set bit means a stale read clobbered the other die */
+		if ((prev & ~v) != 0)
+			__atomic_add_fetch(&async_clobbers, 1, __ATOMIC_SEQ_CST);
+		return;
+	}
 	if (threaded_ps && pa == PTD_BASE + 0x10000 + 0xf8 * 8) {
 		u64 before = __atomic_load_n(&psreq_shared, __ATOMIC_SEQ_CST);
 		/* the foreign client only ever sets bit 9; a write that clears it restored a stale word */
@@ -179,8 +208,12 @@ void fake_writeq(u64 v, void *p)
 	log_n += sprintf(log_buf + log_n, "W64 %llx %016llx\n", pa, v);
 	/* update space reg*8 shows in the read entity reg*16; PS-ACK follows PS-REQ */
 	put(PTD_BASE + (pa - PTD_BASE - 0x10000) / 8 * 16, v);
-	if (pa == PTD_BASE + 0x10000 + 0xf8 * 8 && ack_mode)
-		put(PTD_BASE + 0x100 * 16, v);
+	if (pa == PTD_BASE + 0x10000 + 0xf8 * 8 && ack_mode) {
+		if (ack_mode == 1)
+			put(PTD_BASE + 0x100 * 16, v);
+		else if (ack_mode == 2)
+			ack_mode = 1;	/* swallow the first write edge; ACK on the next write */
+	}
 	if (pa == PTD_BASE + 0x10000 + 0xf8 * 8 && perturb_psreq && (v & 0x400))
 		put(PTD_BASE + 0xf8 * 16, v & ~0x400ULL);	/* readback has lost our bit */
 }
@@ -264,7 +297,6 @@ static void fresh(void)
 static int stop_foreign;
 static void *foreign_client(void *a)
 {
-	unsigned long f;
 	unsigned long i;
 
 	/* a torn write needs this client's first bit-9 store to land inside an RMW that read a word without bit 9; waiting on the stale-read window instead of racing thread start makes the negative control deterministic */
@@ -276,10 +308,20 @@ static void *foreign_client(void *a)
 	 * residual the driver's comment names (foreign clients are covered only
 	 * through pmp-report's locked writer). Runs until the ane threads end. */
 	while (!__atomic_load_n(&stop_foreign, __ATOMIC_SEQ_CST)) {
-		spin_lock_irqsave(&ps_req_lock, f);
+		mutex_lock(&ps_req_mutex);
 		__atomic_store_n(&psreq_shared, __atomic_load_n(&psreq_shared, __ATOMIC_SEQ_CST) | (1ULL << 9), __ATOMIC_SEQ_CST);
-		spin_unlock_irqrestore(&ps_req_lock, f);
+		mutex_unlock(&ps_req_mutex);
 	}
+	return 0;
+}
+
+static int async_ret[2];
+static void *async_up_client(void *a)
+{
+	struct ane_device *ane = (struct ane_device *)a;
+	int idx = (ane->dvfs.ps_req_id == PS_ANE_SYS_DIE1_ID) ? 1 : 0;
+
+	async_ret[idx] = ps_req_request(ane, true, false);
 	return 0;
 }
 
@@ -330,11 +372,14 @@ int main(void)
 	fresh(); put(PTD_BASE + 0xf8 * 16, 0x60003400ULL);
 	ane_dvfs_up(&ane);
 	EXPECT(log_n == 0 && !strcmp(ane.dvfs.state, "ps-req-already-set"), "PS-REQ bit set: nothing written");
-	/* 5: no PS-ACK: unwind in the macOS order, level 0 */
+	/* 5: no PS-ACK: 5 re-poke attempts across 50 ms budget, then unwind in the macOS order, level 0 */
 	fresh(); ack_mode = 0;
 	ane_dvfs_up(&ane);
-	snprintf(want, sizeof(want), "W32 28586a000 00000001\nW32 285868a00 80000000\nW64 28e3d07c0 0000000060003400\nW64 28e3d07c0 0000000060003000\nW32 285868a00 80000000\nW32 28586a000 00000000\n");
-	EXPECT(!strcmp(log_buf, want), "ACK timeout unwinds: psreq clear, cmd 0, DVFS_ON 0");
+	snprintf(want, sizeof(want),
+		"W32 28586a000 00000001\nW32 285868a00 80000000\n"
+		"W64 28e3d07c0 0000000060003400\nW64 28e3d07c0 0000000060003400\nW64 28e3d07c0 0000000060003400\nW64 28e3d07c0 0000000060003400\nW64 28e3d07c0 0000000060003400\n"
+		"W64 28e3d07c0 0000000060003000\nW32 285868a00 80000000\nW32 28586a000 00000000\n");
+	EXPECT(!strcmp(log_buf, want), "ACK timeout unwinds: 5 re-pokes then psreq clear, cmd 0, DVFS_ON 0");
 	EXPECT(!ane.dvfs.active && !strcmp(ane.dvfs.state, "ps-ack-timeout"), "state ps-ack-timeout");
 	/* 6: DT without the windows */
 	fresh(); memset(&ane, 0, sizeof(ane)); ane.dev = &dev0; no_regs = 1; ane_dvfs_init(&ane);
@@ -428,7 +473,7 @@ int main(void)
 	ane_dvfs_up(&ane);
 	EXPECT(!strcmp(log_buf, "W32 28586a000 00000001\nW32 285868a00 80000000\nEXPORT 10 1 0\nW64 28e3d07c0 0000000060003400\nW32 285868a00 80000001\nW64 28e3d0860 2000000000000001\n") && export_calls == 1 && ane.dvfs.active, "export present: up asks for bit 10 through the export, with the ack wait; no other PS-REQ write");
 	ane_dvfs_down(&ane);
-	EXPECT(strstr(log_buf, "EXPORT 10 0 1\n") != NULL && export_calls == 2 && !ane.dvfs.active, "export present: down withdraws bit 10 through the export, no ack wait");
+	EXPECT(strstr(log_buf, "EXPORT 10 0 0\n") != NULL && export_calls == 2 && !ane.dvfs.active, "export present: down withdraws bit 10 through the export, waiting for PS-ACK clear");
 	fresh(); export_arm = 1; fresh(); dvfs_level = 1; put(PTD_BASE + 0xf8 * 16, 0x60003200ULL);
 	ane_dvfs_up(&ane);
 	EXPECT(ane.dvfs.active && strstr(log_buf, "EXPORT 10 1 0\nW64 28e3d07c0 0000000060003600\n") != NULL, "export present and bit 9 set at resume: level reached, bit 9 kept");
@@ -437,7 +482,7 @@ int main(void)
 	/* 9b: the export times out (-ETIMEDOUT, bit 10 not acknowledged): unwind, level 0, two export calls (the set and the release) */
 	fresh(); export_arm = 1; fresh(); dvfs_level = 1; ack_mode = 0;
 	ane_dvfs_up(&ane);
-	EXPECT(!ane.dvfs.active && !strcmp(ane.dvfs.state, "ps-ack-timeout") && ane.dvfs.ack_timeouts == 1 && export_calls == 2 && strstr(log_buf, "EXPORT 10 0 1\n") != NULL, "export ack timeout: unwinds through the export, state ps-ack-timeout");
+	EXPECT(!ane.dvfs.active && !strcmp(ane.dvfs.state, "ps-ack-timeout") && ane.dvfs.ack_timeouts == 1 && export_calls == 2 && strstr(log_buf, "EXPORT 10 0 0\n") != NULL, "export ack timeout: unwinds through the export, state ps-ack-timeout");
 	/* 9c: the export exists but no report is bound (-ENODEV): the masked read-modify-write here does the job */
 	fresh(); export_arm = 1; fresh(); dvfs_level = 1; export_ret = -ENODEV;
 	ane_dvfs_up(&ane);
@@ -516,13 +561,65 @@ int main(void)
 	ane_dvfs_up(&ane);
 	EXPECT(ane.dvfs.active && export_calls == 1 && strstr(log_buf, "EXPORT 43 1 0\n") != NULL, "T6002 Die 1 export: asks for bit 43");
 	ane_dvfs_down(&ane);
-	EXPECT(!ane.dvfs.active && export_calls == 2 && strstr(log_buf, "EXPORT 43 0 1\n") != NULL, "T6002 Die 1 export: withdraws bit 43");
+	EXPECT(!ane.dvfs.active && export_calls == 2 && strstr(log_buf, "EXPORT 43 0 0\n") != NULL, "T6002 Die 1 export: withdraws bit 43 waiting for PS-ACK clear");
 	ane_dvfs_exit(&ane);
 	/* 11c: T6002 Die 1 with pmp_report disabled stays not-configured and releases dvfs mapping */
 	fresh();
 	memset(&ane, 0, sizeof(ane)); ane.dev = &dev0; files = maps = node_puts = 0;
 	is_t6002 = 1; die1_node = 1; no_regs = 1; rep_avail = 0;
 	EXPECT(ane_dvfs_init(&ane) == 0 && !ane.dvfs.dvfs && !ane.dvfs.ptd && maps == 0 && !strcmp(ane.dvfs.state, "not-configured"), "T6002 Die 1: unavailable pmp_report leaves not-configured with no leaked map");
+	/* 12: async PTD update-to-report lag across simultaneous Die 0 + Die 1 wakes */
+	{
+		struct ane_device a0, a1;
+		int iter, async_errs = 0;
+		u64 want_bits = (1ULL << PS_ANE_SYS_ID) | (1ULL << PS_ANE_SYS_DIE1_ID);
+
+		memset(&a0, 0, sizeof(a0)); memset(&a1, 0, sizeof(a1));
+		a0.dvfs.ptd = (void *)(uintptr_t)PTD_BASE;
+		a0.dvfs.ps_req_id = PS_ANE_SYS_ID;
+		a1.dvfs.ptd = (void *)(uintptr_t)PTD_BASE;
+		a1.dvfs.ps_req_id = PS_ANE_SYS_DIE1_ID;
+		async_ptd = 1;
+		async_clobbers = 0;
+		for (iter = 0; iter < 20; iter++) {
+			pthread_t t0, t1;
+			async_update_word = 0x60003000ULL;
+			async_report_word = 0x60003000ULL;
+			async_ret[0] = async_ret[1] = -1;
+			pthread_create(&t0, 0, async_up_client, &a0);
+			pthread_create(&t1, 0, async_up_client, &a1);
+			pthread_join(t0, 0);
+			pthread_join(t1, 0);
+			if (async_ret[0] != 0 || async_ret[1] != 0 ||
+			    (async_report_word & want_bits) != want_bits)
+				async_errs++;
+		}
+		async_ptd = 0;
+#ifdef UNLOCKED_SPIN
+		EXPECT(async_errs > 0 || async_clobbers > 0, "negative control: unlocked async PTD wake clobbers or loses a die's PS-REQ bit");
+#else
+		EXPECT(async_errs == 0 && async_clobbers == 0, "mutex across write + ACK prevents async PTD clobber between Die 0 and Die 1");
+#endif
+	}
+	/* 13: ack_timeouts resets on a successful up; 3 consecutive timeouts still disable */
+	fresh(); ack_mode = 0;
+	ane_dvfs_up(&ane); ane_dvfs_up(&ane);
+	EXPECT(ane.dvfs.ack_timeouts == 2 && !ane.dvfs.active, "2 timeouts counted");
+	ack_mode = 1;
+	ane_dvfs_up(&ane);
+	EXPECT(ane.dvfs.active && ane.dvfs.ack_timeouts == 0, "successful up resets ack_timeouts to 0");
+	ane_dvfs_down(&ane);
+	ack_mode = 0;
+	ane_dvfs_up(&ane); ane_dvfs_up(&ane);
+	EXPECT(ane.dvfs.ack_timeouts == 2 && !strcmp(ane.dvfs.state, "ps-ack-timeout"), "2 fresh timeouts after reset do not disable");
+	ane_dvfs_up(&ane);
+	ack_mode = 1;
+	ane_dvfs_up(&ane);
+	EXPECT(!ane.dvfs.active && !strcmp(ane.dvfs.state, "disabled-after-ps-ack-timeouts"), "3 consecutive timeouts still disable DVFS");
+	/* 14: swallowed PMP write edge: first PS-REQ write gets no ACK, second re-poke succeeds cleanly */
+	fresh(); ack_mode = 2; dvfs_level = 5;
+	ane_dvfs_up(&ane);
+	EXPECT(ane.dvfs.active && !strcmp(ane.dvfs.state, "level-5") && ane.dvfs.ack_timeouts == 0, "swallowed PTD write edge recovers on retry 1 and reaches level-5");
 	printf(fails ? "RESULT: %d FAILURES\n" : "RESULT: all checks passed\n", fails);
 	return fails != 0;
 }
