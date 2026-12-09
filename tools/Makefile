@@ -45,6 +45,10 @@ test_check_band: test_check_band.c ane_check_band.h
 test_chan_map: test_chan_map.c $(LIB) ../libane/ane.h
 	$(CC) $(CFLAGS) -o $@ test_chan_map.c $(LIB) -lm
 
+# Persistent-worker stream A/B: classic copy path vs resident mapped surfaces.
+ane-stream: ane-stream.c $(LIB) ../libane/ane.h
+	$(CC) $(CFLAGS) -o $@ ane-stream.c $(LIB) -lm
+
 test_submit_sync: test_submit_sync.c ../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -I.. -o $@ test_submit_sync.c
 
