@@ -44,3 +44,20 @@ Two independent Python worker processes pinned to `accel0` (Die 0) and `accel1` 
   - Total: **`31,552` ANE jobs, `0` mismatches** (bit-identical output hash `21894043771` on both dies).
   - Both `/sys/class/accel/accel0/device/perf_state` and `/sys/class/accel/accel1/device/perf_state` held `level-5` throughout the soak and returned cleanly to `level-0` after 6 s idle autosuspend.
   - Zero `dmesg` warnings, DART/RTKit faults, or PS-ACK timeouts across all module reloads and the soak.
+
+## 4. Concurrent Dual-Die Wake-Race, Suspend `PS-ACK` & Edge-Retry Fixes, 2026-12-09
+
+Sustained idle/wake testing on Mac Studio M1 Ultra (`apple,j375d`, `autosuspend_ms=200`, `agx_vote_idle_ms=50`) uncovered three PMP PTD interaction bugs on kernels without `apple_pmp_report_set_request` exported:
+
+1. **Stale `PS-REQ` readback race (`ps_req_lock`):** releasing the short spinlock immediately after `writeq()` to `PTD_UPDATE_OFF` allowed the second die to read a stale `PS-REQ` word and clobber the first die's bit back to `0` (`50 ms` `PS-ACK` timeout on cycle 1; permanent `disabled-after-ps-ack-timeouts` lock at `level-0` by cycle 7). Fixed by replacing `ps_req_lock` with `ps_req_mutex` held across the full `ptd_read -> ptd_write -> PS-ACK` transaction.
+2. **Missing `PS-ACK == 0` wait on suspend (`ane_dvfs_release`):** clearing `PS-REQ` with `no_ack = true` let `ane_runtime_suspend()` cut `ANE_SYS` power while PMP was still stepping ANE DVFS (`0x2000000000000002`), causing PMP to read `0xb0bed0ff` from `0x28590c000` and crash with an SError (`ESR=0xbe000000`). Fixed by passing `no_ack = false` in `ane_dvfs_release()` so Linux waits for PMP to drop `PS-ACK` to `0` before cutting `ANE_SYS` power.
+3. **Swallowed back-to-back `PTD_UPDATE_OFF` edge:** even under `ps_req_mutex` (with `PS-REQ` intact and unclobbered), back-to-back writes across Die 0, Die 1, and AGX occasionally had their update notification swallowed by PMP (`PS-REQ` bit set, `PS-ACK` bit `0` for the full 50 ms). Fixed by re-writing `PTD_UPDATE_OFF` every 10 ms within the same 50 ms budget (`5 x 10 ms`), logging `dev_warn()` on true timeout, and resetting `ack_timeouts = 0` on a successful level-up.
+
+Verified on Mac Studio M1 Ultra (`apple,j375d`, `autosuspend_ms=200`, `agx_vote_idle_ms=50`):
+
+| Test (`[256, 2048] x [4096, 2048]^T`, `.anec`) | Before (`ps_req_lock`, `no_ack=true`, single write) | After (`ps_req_mutex`, `PS-ACK==0` on down, `5x10 ms` retry) |
+| :--- | :--- | :--- |
+| Isolated `accel0` vs `accel1` at `level-5` | `0.695 ms` vs `0.694 ms` (`1.910 ms` when latched at `level-0`) | **`0.687 ms` (`6.25 TFLOP/s`) vs `0.687 ms` (`6.26 TFLOP/s`)** |
+| Solo `accel0` wake/sleep (30 cycles) | `0 / 30` anomalies | `0 / 30` anomalies |
+| Simultaneous `accel0` + `accel1` wake/sleep | **Failed on cycle 1** (`60.67 ms`), permanently disabled by cycle 7 | **`0 / 50` anomalies**, both dies `level-5` every cycle |
+| Simultaneous `accel0` + `accel1` + GPU (`agx_vote`) | PMP crashed (`FAR=0x28590c000`, `0xb0bed0ff`) without `PS-ACK==0` | **`0 / 50` anomalies**, `0` PMP crashes (`28/28` swallowed edges ACKed on retry 1), post-stress `membw` `687–706 GB/s` |

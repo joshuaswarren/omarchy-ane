@@ -49,9 +49,9 @@
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
-#include <linux/spinlock.h>
 
 #include "ane.h"
 #include "ane_dvfs_req.h"
@@ -121,34 +121,57 @@ static void dvfs_cmd(struct ane_device *ane, u32 prev, u32 new)
  * export is missing, or no report is bound yet: -ENODEV) the masked read-modify-write of bit 10 here, without that lock, and the acknowledge poll here.
  */
 /*
- * Serializes the fallback PS-REQ read-modify-write across every ANE
- * instance in this kernel: runtime PM serializes only per device, and a
- * die pair runs its dvfs paths concurrently. Other PMP clients of the
- * word are covered only through pmp-report's locked writer (the export
- * path); this lock cannot order against them and does not pretend to.
+ * Serializes the fallback PS-REQ transaction across every ANE instance in this
+ * kernel: runtime PM serializes only per device, and a die pair runs its dvfs
+ * paths concurrently. The PMP PTD update space (+0x10000 + reg*8) is mirrored
+ * into the read entity (+reg*16) and PS-ACK asynchronously by PMP firmware, so
+ * the mutex must stay held across the read, write, and acknowledge/readback
+ * wait — releasing a short spinlock right after writeq() lets the other die
+ * read a stale PS-REQ word and overwrite the first die's bit before PMP sees
+ * it, causing 50 ms PS-ACK timeouts and permanent DVFS disablement. Other PMP
+ * clients of the word are covered only through pmp-report's locked writer (the
+ * export path); this mutex cannot order against them and does not pretend to.
  */
-static DEFINE_SPINLOCK(ps_req_lock);
+static DEFINE_MUTEX(ps_req_mutex);
 
 static int ps_req_request(struct ane_device *ane, bool enable, bool no_ack)
 {
 	struct ane_dvfs *d = &ane->dvfs;
 	u64 bit = ane_dvfs_req_bit(d->ps_req_id);
-	unsigned long flags;
 	u64 req, ack;
-	int ret;
+	unsigned int attempt;
+	int ret = -ETIMEDOUT;
 
 	if (d->set_request) {
 		ret = d->set_request(d->report_np, d->ps_req_id, enable, no_ack);
 		if (ret != -ENODEV)
 			return ret;
 	}
-	spin_lock_irqsave(&ps_req_lock, flags);
-	req = ptd_read(ane, PTD_REG_PS_REQ);
-	ptd_write(ane, PTD_REG_PS_REQ, enable ? ane_dvfs_req_up(req, d->ps_req_id) : ane_dvfs_req_down(req, d->ps_req_id));
-	spin_unlock_irqrestore(&ps_req_lock, flags);
-	if (no_ack)
-		return 0;
-	return read_poll_timeout(ptd_read, ack, !!(ack & bit) == enable, 200, 50000, false, ane, PTD_REG_PS_ACK);
+	mutex_lock(&ps_req_mutex);
+	/*
+	 * Re-poke PTD_UPDATE_OFF every 10 ms (50 ms total budget) if PS-ACK has
+	 * not matched yet: under back-to-back updates across both dies or AGX,
+	 * PMP can swallow the dirty-bit edge of a single writeq() while leaving
+	 * the bit set in PS-REQ; rewriting the same word re-triggers PMP.
+	 */
+	for (attempt = 0; attempt < 5; attempt++) {
+		req = ptd_read(ane, PTD_REG_PS_REQ);
+		ptd_write(ane, PTD_REG_PS_REQ, enable ? ane_dvfs_req_up(req, d->ps_req_id) : ane_dvfs_req_down(req, d->ps_req_id));
+		if (no_ack) {
+			(void)read_poll_timeout(ptd_read, req, !!(req & bit) == enable, 200, 10000, false, ane, PTD_REG_PS_REQ);
+			ret = 0;
+			break;
+		}
+		ret = read_poll_timeout(ptd_read, ack, !!(ack & bit) == enable, 200, 10000, false, ane, PTD_REG_PS_ACK);
+		if (ret == 0) {
+			if (attempt > 0)
+				dev_dbg(ane->dev, "PS-REQ bit %u (%s) ACKed on retry %u\n",
+					d->ps_req_id, enable ? "up" : "down", attempt);
+			break;
+		}
+	}
+	mutex_unlock(&ps_req_mutex);
+	return ret;
 }
 
 /* The release half, in the macOS order. Safe to call from any point of the up sequence. */
@@ -163,7 +186,14 @@ static void ane_dvfs_release(struct ane_device *ane, bool level_set, bool psreq_
 		dvfs_step();
 	}
 	if (psreq_set) {
-		ps_req_request(ane, false, true);
+		/*
+		 * Wait for PMP to clear PS-ACK before returning to runtime suspend:
+		 * cutting ANE_SYS power while PMP is still stepping ANE DVFS causes
+		 * PMP to read 0xb0bed0ff from 0x28590c000 and crash with an SError.
+		 */
+		if (ps_req_request(ane, false, false))
+			dev_warn(ane->dev, "PS-ACK clear timeout for bit %u (PS-REQ=0x%016llx PS-ACK=0x%016llx)\n",
+				 d->ps_req_id, ptd_read(ane, PTD_REG_PS_REQ), ptd_read(ane, PTD_REG_PS_ACK));
 		dvfs_step();
 	}
 	dvfs_cmd(ane, 0, 0);
@@ -224,6 +254,9 @@ void ane_dvfs_up(struct ane_device *ane)
 	if (err) {
 		d->ack_timeouts++;
 		d->state = "ps-ack-timeout";
+		dev_warn(ane->dev, "PS-ACK timeout for bit %u (%u/%u, PS-REQ=0x%016llx PS-ACK=0x%016llx)\n",
+			 d->ps_req_id, d->ack_timeouts, ANE_DVFS_MAX_TIMEOUTS,
+			 ptd_read(ane, PTD_REG_PS_REQ), ptd_read(ane, PTD_REG_PS_ACK));
 		ane_dvfs_release(ane, false, true);
 		return;
 	}
@@ -236,6 +269,7 @@ void ane_dvfs_up(struct ane_device *ane)
 	dvfs_step();
 	ptd_write(ane, d->level_reg, PTD_LEVEL_WORD | level);
 
+	d->ack_timeouts = 0;
 	d->level = level;
 	d->active = true;
 	d->state = dvfs_level_state[level];
