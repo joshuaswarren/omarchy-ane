@@ -415,6 +415,78 @@ def test_h18g_pack_retargets_subtarget_words(tmp_path):
     assert bytes(untouched) == text, "the pass changed bytes beyond the two sites"
 
 
+def test_iova_base_rebases_the_whole_window(tmp_path):
+    """--iova-base anchors the program's fixed-IOVA window at a new base.
+
+    The resident session refuses a retain whose fixed ranges overlap a
+    live slot (ane_h18_res_check_overlap -> -EBUSY), so packs that must
+    stay resident together need disjoint windows. The ladder re-anchors
+    at the base, text/kern move above the rebased ladder end, and every
+    word equal to a compiled address in the stream or the const/kern
+    data shifts to the address the plan reports.
+    """
+    text = bytearray(bytes([0x00]) * 0x200)
+    text[0x10:0x14] = struct.pack("<I", 0x30004000)   # output0's compiled addr
+    text[0x40:0x44] = struct.pack("<I", 0x30008000)   # __text's compiled addr
+    text[0x80:0x84] = struct.pack("<I", 0x30010000)   # __kern_0's compiled addr
+    text[0xc0:0xc4] = struct.pack("<I", 0x30004004)   # near-miss, must survive
+    hwx, manifest, _, _, _ = _build_synthetic_h18g_hwx(
+        subtype=10, text_bytes=bytes(text))
+    hwx_path = tmp_path / "p.hwx"
+    man_path = tmp_path / "manifest.json"
+    hwx_path.write_bytes(hwx)
+    man_path.write_text(json.dumps(manifest))
+
+    plans = {}
+    for base in (0x40000000, 0x50000000):
+        plan_res = subprocess.run(
+            [sys.executable, str(CONVERTER),
+             "--hwx", str(hwx_path), "--manifest", str(man_path),
+             "--iova-base", hex(base), "--print-plan"],
+            capture_output=True, text=True)
+        assert plan_res.returncode == 0, plan_res.stdout + plan_res.stderr
+        plans[base] = plan_res.stdout
+
+    assert "iova base      0x40000000 (3 baked address word(s) moved)" \
+        in plans[0x40000000], plans[0x40000000]
+    assert "retain opts    iova_bufs=0x40000000 iova_text=0x40008000 " \
+        "iova_kern=0x40010000 kern_slot=1" in plans[0x40000000], \
+        plans[0x40000000]
+    assert "iova_bufs=0x50000000" in plans[0x50000000], plans[0x50000000]
+
+    # The emitted pack carries the retargeted stream.
+    out_path = tmp_path / "prog.bin"
+    build_res = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path),
+         "--iova-base", "0x40000000", "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert build_res.returncode == 0, build_res.stdout + build_res.stderr
+    blob = out_path.read_bytes()
+    secs, _ = parse_anep(blob)
+    by_id = {sid: (size, off) for sid, size, off in secs}
+    stream = blob[by_id[3][1]:by_id[3][1] + by_id[3][0]]
+    assert stream[0x10:0x14] == struct.pack("<I", 0x40004000)
+    assert stream[0x40:0x44] == struct.pack("<I", 0x40008000)
+    assert stream[0x80:0x84] == struct.pack("<I", 0x40010000)
+    assert stream[0xc0:0xc4] == struct.pack("<I", 0x30004004), \
+        "a non-address word was rewritten"
+
+    # Two bases give disjoint buffer ladders (what res_check_overlap wants).
+    def ranges(plan):
+        out = []
+        for line in plan.splitlines():
+            if line.startswith("buffer "):
+                addr = int(line.split("addr=")[1].split(" ")[0], 16)
+                size = int(line.split("size=")[1].split(" ")[0])
+                out.append((addr, (size + 0x3FFF) & ~0x3FFF))
+        return out
+    a, b = ranges(plans[0x40000000]), ranges(plans[0x50000000])
+    for sa, za in a:
+        for sb, zb in b:
+            assert sa + za <= sb or sb + zb <= sa, "windows overlap"
+
+
 def test_h18g_pack_retargets_multitask_store_word(tmp_path):
     """Multi-task H18 streams carry 0x80049240 at the second write site.
 
