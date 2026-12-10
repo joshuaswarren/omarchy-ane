@@ -22,6 +22,10 @@ printf '\000\102\000\000\000\000\000\000' > "$d/model.anec"
 
 out=$("$run" --hwx "$d/container.anep" --repeat 1 2>&1); check "anep under hwx refused" 2 $?
 case $out in *"ANEP program container"*) echo "PASS anep hwx message" ;; *) echo "FAIL anep hwx message: $out"; bad=1 ;; esac
+printf 'ANEP' > "$d/container4.anep"
+out=$("$run" --hwx "$d/container4.anep" --repeat 1 2>&1); check "four-byte anep refused" 2 $?
+case $out in *"ANEP program container"*) echo "PASS four-byte anep message" ;; *) echo "FAIL four-byte anep message: $out"; bad=1 ;; esac
+out=$("$run" --anec "$d/container4.anep" --repeat 1 2>&1); check "four-byte anep under anec refused" 2 $?
 out=$("$run" --anec "$d/container.anep" --repeat 1 2>&1); check "anep under anec refused" 2 $?
 out=$("$run" --hwx "$d/model.anec" --repeat 1 2>&1); check "anec under hwx refused" 2 $?
 case $out in *"--hwx takes a raw"*) echo "PASS anec hwx message" ;; *) echo "FAIL anec hwx message: $out"; bad=1 ;; esac

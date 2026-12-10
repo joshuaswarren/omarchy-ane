@@ -21,11 +21,14 @@
 #define ANE_INPUT_MAGIC_MSG_MAX 256
 
 static inline int ane_input_reject(const char *path, const uint8_t head[8],
-				   int is_hwx, char *msg, size_t msgsz)
+				   size_t got, int is_hwx, char *msg,
+				   size_t msgsz)
 {
 	uint64_t size = 0;
 	int i;
 
+	if (got < 4)
+		return 0;
 	if (!memcmp(head, "ANEP", 4)) {
 		snprintf(msg, msgsz,
 			 "%s is an ANEP program container: --anec/--hwx take "
@@ -38,9 +41,11 @@ static inline int ane_input_reject(const char *path, const uint8_t head[8],
 	/* struct anec (libane/ane.h) starts with a uint64_t size field;
 	 * the .anec sizes seen in practice are multiples of 0x10000 plus
 	 * 0x4200, so test the size modulo 0x10000 instead of raw bytes. */
+	if (!is_hwx || got < 8)
+		return 0;
 	for (i = 0; i < 8; i++)
 		size |= (uint64_t)head[i] << (8 * i);
-	if (is_hwx && size % 0x10000 == 0x4200) {
+	if (size % 0x10000 == 0x4200) {
 		snprintf(msg, msgsz,
 			 "%s is a compiled model .anec; --hwx takes a raw "
 			 "HWX program (ce fa ef be magic) - pass it to "

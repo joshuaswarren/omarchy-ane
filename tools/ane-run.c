@@ -2087,10 +2087,10 @@ int main(int argc, char **argv)
 		if (fp) {
 			uint8_t head[8];
 			char msg[ANE_INPUT_MAGIC_MSG_MAX];
+			size_t got;
 
-			if (fread(head, 1, sizeof(head), fp) ==
-				    sizeof(head) &&
-			    ane_input_reject(anec, head, is_hwx, msg,
+			got = fread(head, 1, sizeof(head), fp);
+			if (ane_input_reject(anec, head, got, is_hwx, msg,
 					     sizeof(msg))) {
 				fprintf(stderr, "%s\n", msg);
 				fclose(fp);
