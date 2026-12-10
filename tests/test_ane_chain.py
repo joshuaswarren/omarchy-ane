@@ -7,8 +7,10 @@ fd - no silicon: the ASCII retain/call/free protocol, the CALL_MULTI_IO
 request layout against ane_h18_res_uapi.h, output->input handoff across
 chain steps, and per-engine parallelism."""
 
+import ctypes
 import struct
 import sys
+import zlib
 from pathlib import Path
 
 import pytest
@@ -303,6 +305,278 @@ def test_embedded_input_surface_is_not_writable(tmp_path):
     )
     with pytest.raises(ChainError, match="plain input surface"):
         runner.run()
+
+
+def _distinct_pack(tmp_path, name, cls=0):
+    """One file per program name so fw_name (and thus the retain wire
+    line) is unique; `cls` selects the IOVA slot class via a distinct
+    bufs base (the fixture ladder steps 0x170000 per slot)."""
+    spec = {"file": str(_pack(tmp_path, "%s.anep" % name))}
+    if cls:
+        spec["bufs"] = hex(0x30000000 + cls * 0x170000)
+    return spec
+
+
+def test_lru_evicts_the_oldest_program_at_the_slot_cap(tmp_path):
+    """17 programs on one engine: the 17th retain frees program 0's
+    handle first - free precedes retain so the freed IOVA slot never
+    coexists with the incoming program."""
+    n = ane_chain.ANE_H18_RES_SLOTS
+    programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i)
+                for i in range(n + 1)}
+    steps = [{"program": "p%d" % i, "outputs": {}}
+             for i in range(n + 1)]
+    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner.run()
+    writes = next(iter(devs.values())).writes
+    retains = [w for w in writes if w.startswith(b"retain")]
+    frees = [w for w in writes if w.startswith(b"free")]
+    assert len(retains) == n + 1 and len(frees) == 1
+    # The free is issued after 16 retains and before the 17th.
+    assert writes.index(frees[0]) > writes.index(retains[n - 1])
+    assert writes.index(frees[0]) < writes.index(retains[n])
+    assert runner.stats[0]["retained"] == n + 1
+    assert runner.stats[0]["evicted"] == 1
+    assert runner.stats[0]["calls"] == n + 1
+
+
+def test_lru_hit_marks_the_program_most_recent(tmp_path):
+    """Re-calling the oldest program before the overflow keeps it
+    resident; the next-oldest is evicted instead."""
+    n = ane_chain.ANE_H18_RES_SLOTS
+    programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i)
+                for i in range(n + 1)}
+    steps = ([{"program": "p%d" % i, "outputs": {}} for i in range(n)]
+             + [{"program": "p0", "outputs": {}},
+                {"program": "p%d" % n, "outputs": {}}])
+    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner.run()
+    writes = next(iter(devs.values())).writes
+    retains = [w for w in writes if w.startswith(b"retain")]
+    frees = [w for w in writes if w.startswith(b"free")]
+    assert len(retains) == n + 1 and len(frees) == 1
+    # p0 was re-touched, so p1's handle is the one freed. Handle for
+    # p1 was the 2nd retain reply: FakeDev bumps its counter per retain.
+    assert frees[0] == b"free %016x\n" % (0x100000001 + 1)
+    assert runner.stats[0]["evicted"] == 1
+
+
+def test_slot_cap_is_per_engine(tmp_path):
+    """Two engines each hold a full slot table - 16 + 16 programs
+    resident with no eviction."""
+    n = ane_chain.ANE_H18_RES_SLOTS
+    programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i)
+                for i in range(2 * n)}
+    steps = [{"engine": i // n, "program": "p%d" % i, "outputs": {}}
+             for i in range(2 * n)]
+    runner, devs = _runner(tmp_path, steps,
+                           engines=["eng0", "eng1"], programs=programs)
+    runner.run()
+    for path, dev in devs.items():
+        assert not [w for w in dev.writes if w.startswith(b"free")]
+    assert runner.stats[0]["retained"] == n
+    assert runner.stats[1]["retained"] == n
+
+
+def test_unpinned_steps_shard_by_program_name(tmp_path):
+    """With no explicit "engine" and distinct IOVA classes, a step lands
+    on crc32(program) % len(engines) - stable across runs, so the
+    program stays resident on one engine."""
+    names = ["p%d" % i for i in range(8)]
+    split = {}
+    for name in names:
+        split.setdefault(zlib.crc32(name.encode()) % 2, []).append(name)
+    assert len(split) == 2  # sanity: the fixture names really shard
+    programs = {name: _distinct_pack(tmp_path, name, i + 1)
+                for i, name in enumerate(names)}
+    steps = [{"program": name, "outputs": {}} for name in names]
+    runner, devs = _runner(tmp_path, steps,
+                           engines=["eng0", "eng1"], programs=programs)
+    report = runner.run()
+    for entry in report:
+        assert entry["engine"] == \
+            zlib.crc32(entry["program"].encode()) % 2
+    assert set(devs) == {"eng0", "eng1"}
+
+
+def test_a_repeated_program_keeps_its_shard(tmp_path):
+    runner, devs = _runner(
+        tmp_path,
+        engines=["eng0", "eng1"],
+        steps=[{"program": "p", "outputs": {}},
+               {"program": "p", "outputs": {}},
+               {"program": "p", "outputs": {}}],
+    )
+    runner.run()
+    home = zlib.crc32(b"p") % 2
+    assert len(runner.slots[home]) == 1
+    assert runner.stats[home]["retained"] == 1
+    assert runner.stats[home]["calls"] == 3
+
+
+def test_explicit_engine_overrides_the_shard(tmp_path):
+    runner, devs = _runner(
+        tmp_path,
+        engines=["eng0", "eng1"],
+        steps=[{"engine": 0, "program": "p", "outputs": {}}],
+    )
+    runner.run()
+    home = zlib.crc32(b"p") % 2
+    assert 0 in runner.slots
+    assert home not in runner.slots or home == 0
+
+
+def test_same_class_siblings_never_share_an_engine(tmp_path):
+    """Two programs requesting the same IOVAs are assigned different
+    home engines even when their hashes agree - the shard nudge keeps
+    class siblings apart."""
+    base = [n for n in ("a", "b", "c", "d", "e", "f")
+            if zlib.crc32(n.encode()) % 2 == zlib.crc32(b"a") % 2]
+    names = base[:2]  # same crc parity, same class (no bufs override)
+    programs = {name: _distinct_pack(tmp_path, name)
+                for name in names}
+    steps = [{"program": name, "outputs": {}} for name in names]
+    runner, devs = _runner(tmp_path, steps,
+                           engines=["eng0", "eng1"], programs=programs)
+    report = runner.run()
+    assert {e["engine"] for e in report} == {0, 1}
+
+
+def test_same_class_on_one_engine_forces_eviction(tmp_path):
+    """Class siblings pinned to one engine: the incoming retain frees
+    the resident sibling first - the colliding retain is never issued."""
+    programs = {name: _distinct_pack(tmp_path, name)
+                for name in ("p", "q")}  # same default class
+    steps = [{"engine": 0, "program": "p", "outputs": {}},
+             {"engine": 0, "program": "q", "outputs": {}}]
+    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner.run()
+    writes = next(iter(devs.values())).writes
+    retains = [w for w in writes if w.startswith(b"retain")]
+    frees = [w for w in writes if w.startswith(b"free")]
+    assert len(retains) == 2 and len(frees) == 1
+    assert writes.index(frees[0]) < writes.index(retains[1])
+    assert runner.stats[0]["evicted"] == 1
+
+
+def test_resident_slots_override(tmp_path):
+    programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i + 1)
+                for i in range(3)}
+    steps = [{"program": "p%d" % i, "outputs": {}} for i in range(3)]
+    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner.spec["resident_slots"] = 2
+    runner.slot_cap = 2
+    runner.run()
+    dev = next(iter(devs.values()))
+    assert len([w for w in dev.writes if w.startswith(b"free")]) == 1
+    assert runner.stats[0]["evicted"] == 1
+
+
+def test_resident_slots_refuses_zero(tmp_path):
+    spec = {"engines": ["eng0"], "programs": {}, "steps": [],
+            "resident_slots": 0}
+    with pytest.raises(ChainError, match="resident_slots"):
+        ChainRunner(spec, lambda p: Resident(p, FakeDev()))
+
+
+class FakeAccelDev:
+    """A /dev/accel/accelN node: binary ioctls only (no ASCII); RETAIN_MEM
+    hands back the next handle, CALL_ONE reports a fixed latency/digest."""
+
+    def __init__(self):
+        self.ioctls = []
+        self.mem = {}
+        self.next_addr = 0x2000
+        self.handle = 0x200000000
+
+    def open(self, path, flags):
+        self.path = path
+        return 9
+
+    def close(self, fd):
+        pass
+
+    def write(self, fd, data):
+        raise AssertionError("accel nodes take binary ioctls, not ASCII")
+
+    def read(self, fd, size):
+        raise AssertionError("accel nodes take binary ioctls, not ASCII")
+
+    def pin(self, mem):
+        self.mem[id(mem)] = mem
+        import ctypes
+        return ctypes.addressof(ctypes.c_char.from_buffer(mem))
+
+    def ioctl(self, fd, req, buf):
+        self.ioctls.append((req, bytes(buf), fd))
+        if req == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM:
+            self.handle += 1
+            struct.pack_into("<Q", buf, 32, self.handle)
+        elif req == ane_chain.DRM_IOCTL_ACCEL_CALL_ONE:
+            struct.pack_into("<QQ", buf, 16, 777, 0xcafe)
+
+
+def test_accel_resident_retain_mem_request_layout(tmp_path):
+    """The 80-byte RETAIN_MEM request matches ane_h18_res_retain_mem_req:
+    iovas first, out-handle at 32, prog ptr/size at 48/56 - and the
+    embedded-IO section record is zeroed before submit."""
+    blob = bytearray(PACK.read_bytes())
+    marker_at = None
+    for off in range(0x100, min(0x400, len(blob) - 32), 8):
+        if struct.unpack_from("<Q", blob, off)[0] == 0x1000000001:
+            marker_at = off
+            break
+    dev = FakeAccelDev()
+    eng = ane_chain.AccelResident("/dev/accel/accel0", dev).open()
+    handle = eng.retain_mem(bytes(blob), 0x30000000, 0x30008000, 0x140,
+                            0x30060000, 1)
+    assert handle == dev.handle
+    req, buf, _fd = dev.ioctls[0]
+    assert req == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM
+    assert len(buf) == 80
+    ver, flags, bufs, text, kern, _h, tc, ks, ptr, size = \
+        struct.unpack_from("<IIQQQQIIQQ", buf, 0)
+    assert (ver, flags, bufs, text, kern, tc, ks) == \
+        (1, 0, 0x30000000, 0x30008000, 0x30060000, 0x140, 1)
+    assert size == len(blob)
+    if marker_at is not None:
+        pinned = dev.mem[next(k for k, m in dev.mem.items()
+                              if ctypes.addressof(
+                                  ctypes.c_char.from_buffer(m)) == ptr)]
+        assert struct.unpack_from("<QQ", pinned, marker_at - 16) == (0, 0)
+
+
+def test_accel_resident_call_one_and_free(tmp_path):
+    dev = FakeAccelDev()
+    eng = ane_chain.AccelResident("/dev/accel/accel0", dev).open()
+    latency, digest = eng.call(0x2a)
+    assert (latency, digest) == (777, 0xcafe)
+    eng.free(0x2a)
+    reqs = [r for r, _b, _f in dev.ioctls]
+    assert reqs == [ane_chain.DRM_IOCTL_ACCEL_CALL_ONE,
+                    ane_chain.DRM_IOCTL_ACCEL_FREE]
+
+
+def test_open_resident_picks_the_transport(tmp_path):
+    assert isinstance(ane_chain.open_resident("/dev/accel/accel1"),
+                      ane_chain.AccelResident)
+    assert isinstance(ane_chain.open_resident("/sys/kernel/debug/ane/resident"),
+                      Resident)
+
+
+def test_runner_uses_retain_mem_on_accel_engines(tmp_path):
+    """An accel engine retains straight from the pack bytes - no
+    /lib/firmware staging - and records residency stats."""
+    dev = FakeAccelDev()
+    spec = {
+        "engines": ["/dev/accel/accel0"],
+        "programs": {"p": {"file": str(_pack(tmp_path))}},
+        "steps": [{"program": "p", "outputs": {}}],
+    }
+    ChainRunner(spec, lambda p: ane_chain.AccelResident(p, dev)).run()
+    reqs = [r for r, _b, _f in dev.ioctls]
+    assert ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM in reqs
+    assert ane_chain.DRM_IOCTL_ACCEL_CALL_ONE in reqs
 
 
 if __name__ == "__main__":

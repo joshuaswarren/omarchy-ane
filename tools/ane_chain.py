@@ -2,25 +2,48 @@
 # SPDX-License-Identifier: MIT
 # Copyright 2026 Joshua Warren
 
-"""Multi-program H18 chain runner over the resident debugfs session.
+"""Multi-program H18 chain runner over resident ANE sessions.
 
-Runs a chain spec of ANEP programs on one or two resident engines
-(accel0/accel1 debugfs nodes): every program is retained once, then the
-steps issue CALL_MULTI_IO in order, with each step's output surface bytes
-handed to the next step's input surface (the resident ABI moves payloads
-through userspace; there is no surface alias). Steps on different engines
-overlap; a step waits for the steps that produced its inputs.
+Runs a chain spec of ANEP programs on one or two resident engines:
+every program is retained once and stays resident across its steps, and
+the steps issue CALL_MULTI_IO in order, with each step's output surface
+bytes handed to the next step's input surface (the resident ABI moves
+payloads through userspace; there is no surface alias). Steps on
+different engines overlap; a step waits for the steps that produced its
+inputs.
 
-A step with no "inputs" uses the ASCII "call" command instead: the
-program runs on its embedded ANEP buffers and returns the digest only -
-that is the standalone benchmark mode for packs built with --input.
-Steps that feed another step must list explicit output surfaces; the
-handoff needs the bytes back in userspace.
+Residency is bounded by hardware: an engine's IOVA window repeats every
+16 retained programs, so each engine holds at most ANE_H18_RES_SLOTS
+handles, and two programs that request the same (bufs, text, kern)
+IOVAs - one "slot class" - can never co-reside: a colliding retain is
+refused EINVAL and EINVAL'd stream binds wedge the domain. The runner
+keeps per-engine LRU slot tables; a retain evicts any resident of the
+incoming program's class first, then the least-recently-called program
+when the table is full (always free, then retain - a freed slot must not
+coexist with the incoming program's IOVA). "resident_slots" in the spec
+overrides the cap for targets with a different bound.
+
+A step's "engine" field pins it; a step without one runs on its
+program's shard slot: crc32(program_name) % len(engines), nudged to the
+next free engine when another program of the same slot class already
+lives there - each program gets a stable home engine and class siblings
+spread across engines, so MoE-style expert sets shard by default. When
+every engine already holds the class, the program falls back to its
+hash home and the forced class eviction above keeps the run correct.
+A single-engine spec is unchanged: everything lands on engine 0.
+
+A step with no "inputs" uses the embedded call (ASCII "call" on
+debugfs, CALL_ONE ioctl on an accel node) instead: the program runs on
+its embedded ANEP buffers and returns the digest only - that is the
+standalone benchmark mode for packs built with --input. Steps that feed
+another step must list explicit output surfaces; the handoff needs the
+bytes back in userspace.
 
 Spec (JSON):
 
     {
-      "engines": ["/sys/kernel/debug/ane/resident", ...],
+      "engines": ["/sys/kernel/debug/ane/resident", ...]
+                 or ["/dev/accel/accel0", "/dev/accel/accel1"],
       "programs": {"sq": {"file": "sq.anep", "bufs": "0x30000000",
                           "text": "0x30008000", "text_const": "0x140",
                           "kern": "0x30060000", "kern_slot": 1}, ...},
@@ -44,12 +67,41 @@ import os
 import struct
 import sys
 import threading
+import zlib
 from pathlib import Path
 
 ANE_H18_RES_ABI_VERSION = 1
 ANE_H18_IOC_CALL_IO = 0xC0504801
 ANE_H18_IOC_CALL_MULTI_IO = 0xC1304802
 ANE_H18_RES_MAX_USER_IO = 8
+
+# Measured bound: an engine's resident IOVA window repeats every 16
+# retained programs, so residency is capped at 16 slots per engine.
+ANE_H18_RES_SLOTS = 16
+
+# DRM driver-private ioctls on /dev/accel/accelN (ioctl base 'd',
+# DRM_COMMAND_BASE + n): the same retain/call/free/call_io protocol the
+# debugfs session speaks in ASCII. Per-engine sessions - the debugfs
+# resident node is globally exclusive, the accel nodes are not.
+def _drm_iowr(nr, size):
+    # Driver-private ioctls are numbered DRM_COMMAND_BASE(0x40) + nr.
+    return 0xC0000000 | (size << 16) | 0x64 << 8 | 0x40 | nr
+
+
+# struct ane_h18_res_* sizes per ane/h18/ane_h18_res_uapi.h.
+DRM_IOCTL_ACCEL_CALL_IO = _drm_iowr(0x00, 72)
+DRM_IOCTL_ACCEL_CALL_MULTI_IO = _drm_iowr(0x01, 304)
+DRM_IOCTL_ACCEL_RETAIN = _drm_iowr(0x02, 128)
+DRM_IOCTL_ACCEL_CALL_ONE = _drm_iowr(0x03, 40)
+DRM_IOCTL_ACCEL_FREE = _drm_iowr(0x04, 40)
+DRM_IOCTL_ACCEL_RETAIN_MEM = _drm_iowr(0x05, 80)
+
+ONE_REQ = "<IIQQQQ"
+RETAIN_REQ = "<IIQQQQII64sQQ"
+RETAIN_MEM_REQ = "<IIQQQQIIQQQQ"
+assert struct.calcsize(ONE_REQ) == 40
+assert struct.calcsize(RETAIN_REQ) == 128
+assert struct.calcsize(RETAIN_MEM_REQ) == 80
 
 ANEP_MAGIC = 0x50454E41
 CONST_BYTES = 0x4000
@@ -129,28 +181,120 @@ class Resident:
             raise ChainError("free: %r" % reply)
 
     def call_multi(self, handle, inputs, outputs):
-        """inputs [(surface_id, bytes)]; outputs [(surface_id, len)] ->
-        (latency_ns, digest, [bytes])."""
-        if not (1 <= len(inputs) <= ANE_H18_RES_MAX_USER_IO
-                and 1 <= len(outputs) <= ANE_H18_RES_MAX_USER_IO):
-            raise ChainError("call_multi needs 1..%d io surfaces each"
-                             % ANE_H18_RES_MAX_USER_IO)
-        in_mem = [bytearray(d) for _sid, d in inputs]
-        out_mem = [bytearray(n) for _sid, n in outputs]
-        fields = [ANE_H18_RES_ABI_VERSION, 0, handle,
-                  len(inputs), len(outputs)]
-        descs = []
-        for (sid, _d), mem in zip(inputs, in_mem):
-            descs += [sid, len(mem), self.dev.pin(mem)]
-        descs += [0] * (3 * (ANE_H18_RES_MAX_USER_IO - len(inputs)))
-        for (sid, _n), mem in zip(outputs, out_mem):
-            descs += [sid, len(mem), self.dev.pin(mem)]
-        descs += [0] * (3 * (ANE_H18_RES_MAX_USER_IO - len(outputs)))
-        fields += descs + [0, 0, 0, 0]
-        req = bytearray(struct.pack(MULTI_REQ, *fields))
-        self.dev.ioctl(self.fd, ANE_H18_IOC_CALL_MULTI_IO, req)
-        latency, digest = struct.unpack_from("<QQ", req, 280)
-        return latency, digest, [bytes(m) for m in out_mem]
+        return _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
+                              handle, inputs, outputs)
+
+
+class AccelResident:
+    """One resident session on a /dev/accel/accelN node - the same
+    retain/call/free/call_multi protocol as the debugfs session but over
+    binary DRM ioctls. Per-engine: accel0 and accel1 are independent
+    sessions, which is what makes dual-ANE sharding possible on hosts
+    where the debugfs resident node is globally exclusive."""
+
+    def __init__(self, path, dev=None):
+        self.path = path
+        self.dev = dev or OsDev()
+        self.fd = None
+
+    def open(self):
+        self.fd = self.dev.open(self.path, os.O_RDWR)
+        return self
+
+    def close(self):
+        if self.fd is not None:
+            self.dev.close(self.fd)
+            self.fd = None
+
+    def _one(self, nr, handle):
+        req = bytearray(struct.pack(ONE_REQ, ANE_H18_RES_ABI_VERSION, 0,
+                                    handle, 0, 0, 0))
+        self.dev.ioctl(self.fd, nr, req)
+        return req
+
+    def retain(self, name, bufs, text, text_const, kern, kern_slot):
+        """RETAIN by firmware basename - the pack must be staged under
+        /lib/firmware. Prefer retain_mem when the blob is at hand."""
+        if len(name.encode()) >= 64:
+            raise ChainError("retain name %r longer than 63 bytes" % name)
+        req = bytearray(struct.pack(RETAIN_REQ, ANE_H18_RES_ABI_VERSION, 0,
+                                    bufs, text, kern, 0, text_const,
+                                    kern_slot, name.encode(), 0, 0))
+        self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_RETAIN, req)
+        handle = struct.unpack_from("<Q", req, 32)[0]
+        if not handle:
+            raise ChainError("retain %s: zero handle" % name)
+        return handle
+
+    def retain_mem(self, blob, bufs, text, text_const, kern, kern_slot):
+        """RETAIN_MEM straight from the pack bytes - no /lib/firmware
+        staging, but the program's task descriptors choose engine DMA
+        addresses so the kernel wants CAP_SYS_ADMIN (-EPERM)."""
+        blob = bytearray(blob)
+        # Zero the section-record pair ahead of the embedded-IO marker:
+        # an unpatched record makes the stream malformed and EINVAL'd
+        # binds wedge the domain (toxic-bind rule in the fixture NOTES).
+        for off in range(0x100, min(0x400, len(blob) - 32), 8):
+            if struct.unpack_from("<Q", blob, off)[0] == 0x1000000001:
+                struct.pack_into("<QQ", blob, off - 16, 0, 0)
+                break
+        req = bytearray(struct.pack(RETAIN_MEM_REQ,
+                                    ANE_H18_RES_ABI_VERSION, 0,
+                                    bufs, text, kern, 0, text_const,
+                                    kern_slot, self.dev.pin(blob),
+                                    len(blob), 0, 0))
+        self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_RETAIN_MEM, req)
+        handle = struct.unpack_from("<Q", req, 32)[0]
+        if not handle:
+            raise ChainError("retain_mem: zero handle")
+        return handle
+
+    def call(self, handle):
+        req = self._one(DRM_IOCTL_ACCEL_CALL_ONE, handle)
+        _v, _f, _h, latency, digest, _r = struct.unpack(ONE_REQ, req)
+        return latency, digest
+
+    def free(self, handle):
+        self._one(DRM_IOCTL_ACCEL_FREE, handle)
+
+    def call_multi(self, handle, inputs, outputs):
+        return _call_multi_io(self.dev, self.fd,
+                              DRM_IOCTL_ACCEL_CALL_MULTI_IO,
+                              handle, inputs, outputs)
+
+
+def _call_multi_io(dev, fd, nr, handle, inputs, outputs):
+    """inputs [(surface_id, bytes)]; outputs [(surface_id, len)] ->
+    (latency_ns, digest, [bytes])."""
+    if not (1 <= len(inputs) <= ANE_H18_RES_MAX_USER_IO
+            and 1 <= len(outputs) <= ANE_H18_RES_MAX_USER_IO):
+        raise ChainError("call_multi needs 1..%d io surfaces each"
+                         % ANE_H18_RES_MAX_USER_IO)
+    in_mem = [bytearray(d) for _sid, d in inputs]
+    out_mem = [bytearray(n) for _sid, n in outputs]
+    fields = [ANE_H18_RES_ABI_VERSION, 0, handle,
+              len(inputs), len(outputs)]
+    descs = []
+    for (sid, _d), mem in zip(inputs, in_mem):
+        descs += [sid, len(mem), dev.pin(mem)]
+    descs += [0] * (3 * (ANE_H18_RES_MAX_USER_IO - len(inputs)))
+    for (sid, _n), mem in zip(outputs, out_mem):
+        descs += [sid, len(mem), dev.pin(mem)]
+    descs += [0] * (3 * (ANE_H18_RES_MAX_USER_IO - len(outputs)))
+    fields += descs + [0, 0, 0, 0]
+    req = bytearray(struct.pack(MULTI_REQ, *fields))
+    dev.ioctl(fd, nr, req)
+    latency, digest = struct.unpack_from("<QQ", req, 280)
+    return latency, digest, [bytes(m) for m in out_mem]
+
+
+def open_resident(path, dev=None):
+    """The engine session for a spec path: /dev/accel/accelN gets the
+    per-engine binary-ioctl session, anything else the debugfs ASCII
+    session."""
+    if path.startswith("/dev/accel/"):
+        return AccelResident(path, dev)
+    return Resident(path, dev)
 
 
 class OsDev:
@@ -231,17 +375,33 @@ def _check_surfaces(name, ios, inputs, outputs):
 
 
 class ChainRunner:
-    """Executes the spec. opener(path) -> Resident-like, injectable."""
+    """Executes the spec. opener(path) -> Resident-like, injectable.
+
+    Residency: each engine keeps at most `slot_cap` programs resident
+    (spec "resident_slots", default ANE_H18_RES_SLOTS - the measured
+    16-program IOVA window). slots[engine] is an insertion-ordered
+    name->handle table used as an LRU: a hit moves the program to the
+    most-recent end, and a retain past the cap frees the oldest handle
+    first - the freed slot must not coexist with the incoming program's
+    IOVA, so free precedes retain. Steps on one engine run on one
+    worker thread, so a slot table is only ever touched serially."""
 
     def __init__(self, spec, opener):
         self.spec = spec
         self.opener = opener
         self.engines = []
-        self.handles = {}
+        self.slots = {}
+        self.stats = {}
         self.surfaces = {}
         self.report = []
         self.programs = {}
         self.lock = threading.Lock()
+        self.slot_cap = int(spec.get("resident_slots", ANE_H18_RES_SLOTS))
+        if self.slot_cap < 1:
+            raise ChainError("resident_slots must be >= 1")
+        self._classes = {}
+        self._homes = {}
+        self._class_engines = {}
 
     def _engine(self, index):
         with self.lock:
@@ -252,18 +412,81 @@ class ChainRunner:
                     self.spec["engines"][index]).open()
             return self.engines[index]
 
-    def _retain(self, engine_idx, name):
-        key = (engine_idx, name)
+    def _stat(self, engine_idx, key):
         with self.lock:
-            if key in self.handles:
-                return self.handles[key]
+            self.stats.setdefault(engine_idx,
+                                  {"retained": 0, "evicted": 0,
+                                   "calls": 0})[key] += 1
+
+    def _layout_class(self, name):
+        """The IOVA class: programs that request the same (bufs, text,
+        kern) overlap on one engine - they share a residency slot class."""
+        cls = self._classes.get(name)
+        if cls is None:
+            prog = self.programs[name]
+            l = _resolve_layout(name, prog["spec"], prog["secs"],
+                                prog["ios"])
+            cls = (l["bufs"], l["text"], l["kern"])
+            self._classes[name] = cls
+        return cls
+
+    def _step_engine(self, step):
+        """A step's home engine: explicit "engine" wins, else the
+        program's shard slot - crc32(program) % len(engines), nudged
+        forward when a class sibling already lives there so same-IOVA
+        programs never share an engine. Stable per program."""
+        if "engine" in step:
+            return step["engine"]
+        n = len(self.spec["engines"])
+        if n <= 1:
+            return 0
+        name = step["program"]
+        home = self._homes.get(name)
+        if home is None:
+            base = zlib.crc32(name.encode()) % n
+            taken = self._class_engines.setdefault(
+                self._layout_class(name), [])
+            home = base
+            for i in range(n):
+                cand = (base + i) % n
+                if cand not in taken:
+                    taken.append(cand)
+                    home = cand
+                    break
+            self._homes[name] = home
+        return home
+
+    def _retain(self, engine_idx, name):
+        slots = self.slots.setdefault(engine_idx, {})
+        handle = slots.get(name)
+        if handle is not None:
+            slots[name] = slots.pop(name)  # LRU: now most-recent
+            return handle
         prog = self.programs[name]
+        engine = self._engine(engine_idx)
+        cls = self._layout_class(name)
+        # Same-class programs overlap on IOVA - evict the resident
+        # sibling before its colliding twin is retained.
+        victim = next((n2 for n2 in slots
+                       if self._layout_class(n2) == cls), None)
+        if victim is None and len(slots) >= self.slot_cap:
+            victim = next(iter(slots))
+        if victim is not None:
+            engine.free(slots.pop(victim))
+            self._stat(engine_idx, "evicted")
         layout = _resolve_layout(name, prog["spec"], prog["secs"],
                                  prog["ios"])
-        handle = self._engine(engine_idx).retain(
-            prog["fw_name"], **layout)
-        with self.lock:
-            self.handles[key] = handle
+        if hasattr(engine, "retain_mem"):
+            try:
+                handle = engine.retain_mem(prog["data"], **layout)
+            except PermissionError:
+                # RETAIN_MEM wants CAP_SYS_ADMIN; fall back to the
+                # firmware-name retain (pack staged under /lib/firmware).
+                handle = engine.retain(prog["fw_name"], **layout)
+        else:
+            handle = engine.retain(prog["fw_name"], **layout)
+        slots[name] = handle
+        self._stat(engine_idx, "retained")
         return handle
 
     def load_programs(self):
@@ -272,7 +495,7 @@ class ChainRunner:
             data = Path(file).read_bytes()
             secs, ios = parse_anep(data)
             self.programs[name] = {
-                "spec": spec, "secs": secs, "ios": ios,
+                "spec": spec, "secs": secs, "ios": ios, "data": data,
                 "fw_name": spec.get("fw_name", Path(file).name)}
 
     def load_data(self):
@@ -284,7 +507,7 @@ class ChainRunner:
 
     def _step(self, index, step):
         prog = self.programs[step["program"]]
-        engine_idx = step.get("engine", 0)
+        engine_idx = self._step_engine(step)
         handle = self._retain(engine_idx, step["program"])
         engine = self._engine(engine_idx)
         ins = [(int(sid), self.surfaces[src])
@@ -313,6 +536,7 @@ class ChainRunner:
         else:
             latency, digest = engine.call(handle)
             out_bytes = []
+        self._stat(engine_idx, "calls")
         for (_sid, _n, alias), data in zip(outs, out_bytes):
             self.surfaces[alias] = data
         entry = {"step": index, "engine": engine_idx,
@@ -361,7 +585,7 @@ class ChainRunner:
 
         by_engine = {}
         for i, step in enumerate(steps):
-            by_engine.setdefault(step.get("engine", 0), []).append(i)
+            by_engine.setdefault(self._step_engine(step), []).append(i)
         threads = [threading.Thread(target=work, args=(idxs,))
                    for idxs in by_engine.values()]
         for t in threads:
@@ -386,7 +610,7 @@ def main():
                     help="print the resolved plan; open nothing")
     args = ap.parse_args()
     spec = json.loads(Path(args.spec).read_text())
-    runner = ChainRunner(spec, Resident)
+    runner = ChainRunner(spec, open_resident)
     if args.dry_run:
         runner.load_programs()
         runner.load_data()
@@ -395,7 +619,7 @@ def main():
             layout = _resolve_layout(step["program"], prog["spec"],
                                      prog["secs"], prog["ios"])
             print("step %d: engine %d retain %s (%s) layout %s"
-                  % (i, step.get("engine", 0), step["program"],
+                  % (i, runner._step_engine(step), step["program"],
                      prog["fw_name"], layout))
             if step.get("inputs"):
                 print("   inputs  %s -> outputs %s"
@@ -407,7 +631,8 @@ def main():
     for entry in sorted(report, key=lambda e: e["step"]):
         print("step %(step)d engine %(engine)d %(program)s "
               "%(latency_ns)d ns digest %(digest)s" % entry)
-    print(json.dumps({"steps": sorted(report, key=lambda e: e["step"])}))
+    print(json.dumps({"steps": sorted(report, key=lambda e: e["step"]),
+                      "residency": runner.stats}))
     return 0
 
 
