@@ -248,6 +248,7 @@ check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_t6050 tes
 	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan test_input_magic
 	sh test_ane_run_tile_shift.sh ./ane-run
 	./test_input_magic
+	sh test_ane_run_input_magic.sh ./ane-run
 	./test_libane_t6050
 	./test_libane_v3 ../fixtures/h15-hwx/add/model.hwx ../fixtures/h15-hwx/add/load/base
 	$(PYTHON) test_j615_kit.py

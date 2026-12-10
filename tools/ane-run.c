@@ -1940,6 +1940,7 @@ int main(int argc, char **argv)
 	/* 0 = libane's default unit (__ane_init); else __ane_init_shift. */
 	uint32_t tile_shift = 0;
 	const char *expect_bind = NULL;
+	int is_hwx = 0;
 
 	/* --in/--out mean NAME=FILE under --ports and IDX=FILE without it,
 	 * wherever --ports stands on the command line. */
@@ -1952,6 +1953,8 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if ((!strcmp(argv[i], "--anec") || !strcmp(argv[i], "--hwx")) &&
 		    i + 1 < argc) {
+			/* Last flag wins, matching the path overwrite. */
+			is_hwx = !strcmp(argv[i], "--hwx");
 			anec = argv[++i];
 		} else if (!strcmp(argv[i], "--in") && i + 1 < argc) {
 			if (ports_mode) {
@@ -2082,14 +2085,9 @@ int main(int argc, char **argv)
 		FILE *fp = fopen(anec, "rb");
 
 		if (fp) {
-			uint8_t head[4];
+			uint8_t head[8];
 			char msg[ANE_INPUT_MAGIC_MSG_MAX];
-			int is_hwx = 0;
-			int i;
 
-			for (i = 1; i < argc; i++)
-				if (!strcmp(argv[i], "--hwx"))
-					is_hwx = 1;
 			if (fread(head, 1, sizeof(head), fp) ==
 				    sizeof(head) &&
 			    ane_input_reject(anec, head, is_hwx, msg,
