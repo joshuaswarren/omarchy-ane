@@ -579,5 +579,45 @@ def test_runner_uses_retain_mem_on_accel_engines(tmp_path):
     assert ane_chain.DRM_IOCTL_ACCEL_CALL_ONE in reqs
 
 
+def test_load_programs_keeps_no_pack_bytes(tmp_path):
+    """load_programs keeps parsed metadata + the path, not the pack
+    bytes: the pool bounds resident handles, not host memory."""
+    r = ChainRunner({"engines": ["eng0"],
+                     "programs": {"p": {"file": str(_pack(tmp_path))}},
+                     "steps": []},
+                    lambda p: Resident(p, FakeDev()))
+    r.load_programs()
+    assert "data" not in r.programs["p"]
+    assert r.programs["p"]["file"].endswith(".anep")
+
+
+def test_debugfs_run_never_rereads_pack_bytes(tmp_path):
+    """Once loaded, a debugfs run does not touch the pack file at all -
+    the bytes are only for a memory retain, which debugfs never does."""
+    pack = _pack(tmp_path)
+    spec = {"engines": ["eng0"],
+            "programs": {"p": {"file": str(pack)}},
+            "steps": [{"program": "p", "outputs": {}}]}
+    r = ChainRunner(spec, lambda p: Resident(p, FakeDev()))
+    r.load_programs()
+    pack.unlink()
+    r.run()
+
+
+def test_accel_retain_rereads_pack_on_demand(tmp_path):
+    """The memory retain reads the pack at retain time, not at load:
+    unlinking it after load fails the run at the retain, not earlier."""
+    pack = _pack(tmp_path)
+    spec = {"engines": ["/dev/accel/accel0"],
+            "programs": {"p": {"file": str(pack)}},
+            "steps": [{"program": "p", "outputs": {}}]}
+    r = ChainRunner(spec,
+                    lambda p: ane_chain.AccelResident(p, FakeAccelDev()))
+    r.load_programs()
+    pack.unlink()
+    with pytest.raises(ChainError, match="No such file"):
+        r.run()
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

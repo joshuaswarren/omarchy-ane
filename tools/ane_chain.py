@@ -478,7 +478,11 @@ class ChainRunner:
                                  prog["ios"])
         if hasattr(engine, "retain_mem"):
             try:
-                handle = engine.retain_mem(prog["data"], **layout)
+                # Pack bytes are read per retain and dropped - the pool
+                # bounds resident handles, not host memory (a debugfs
+                # engine never sends them at all).
+                handle = engine.retain_mem(
+                    Path(prog["file"]).read_bytes(), **layout)
             except PermissionError:
                 # RETAIN_MEM wants CAP_SYS_ADMIN; fall back to the
                 # firmware-name retain (pack staged under /lib/firmware).
@@ -491,11 +495,12 @@ class ChainRunner:
 
     def load_programs(self):
         for name, spec in self.spec.get("programs", {}).items():
+            if name in self.programs:
+                continue
             file = spec["file"]
-            data = Path(file).read_bytes()
-            secs, ios = parse_anep(data)
+            secs, ios = parse_anep(Path(file).read_bytes())
             self.programs[name] = {
-                "spec": spec, "secs": secs, "ios": ios, "data": data,
+                "spec": spec, "secs": secs, "ios": ios, "file": file,
                 "fw_name": spec.get("fw_name", Path(file).name)}
 
     def load_data(self):
