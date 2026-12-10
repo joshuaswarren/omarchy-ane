@@ -117,7 +117,7 @@ static uint64_t digest_dsts(unsigned char **maps, const uint64_t *n,
 }
 
 struct phases {
-	double send, exec, read; /* ms/request */
+	double fill, send, exec, read; /* ms/request */
 };
 
 /* Returns -1, or the request index of the first failed ane_exec. */
@@ -191,8 +191,13 @@ static int run_zero_copy(struct ane_nn *nn, unsigned char **src_maps,
 		ms_now(&t1);
 		rd += ms_since(&t0, &t1);
 	}
-	*ms_req = (exec + rd) / requests;
+	/* The wall covers fill + exec + digest, the same work the pipeline
+	 * arm's wall covers (its fill is overlapped). Earlier builds
+	 * excluded fill here and made the pipeline arm look like a
+	 * regression when it was hiding the fill inside its wall. */
+	*ms_req = (fill + exec + rd) / requests;
 	*ms_fill = fill / requests;
+	ph->fill = fill / requests;
 	ph->send = 0;
 	ph->exec = exec / requests;
 	ph->read = rd / requests;
@@ -556,8 +561,9 @@ int main(int argc, char **argv)
 		printf("classic:   %.3f ms/request (send %.3f + exec %.3f + "
 		       "read %.3f)\n", ms_c, ph_c.send, ph_c.exec, ph_c.read);
 	if (fail_z == -1)
-		printf("zero-copy: %.3f ms/request (exec %.3f + digest %.3f)\n",
-		       ms_z, ph_z.exec, ph_z.read);
+		printf("zero-copy: %.3f ms/request (fill %.3f + exec %.3f + "
+		       "digest %.3f)\n",
+		       ms_z, ph_z.fill, ph_z.exec, ph_z.read);
 	if (fail_p == -1)
 		printf("pipeline:  %.3f ms/request wall (exec %.3f + read %.3f, "
 		       "fill overlapped)\n", ms_p, pc.exec_ms / requests,
