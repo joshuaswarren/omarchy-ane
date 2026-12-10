@@ -31,8 +31,22 @@
 
 #include <ane_accel.h>
 
+/* Deterministic realloc failure injection for testing link_edge() OOM paths. */
+static int fail_realloc_at = -1;
+static int realloc_calls;
+
+static void *test_realloc(void *ptr, size_t size)
+{
+	if (fail_realloc_at >= 0 && realloc_calls++ == fail_realloc_at) {
+		return NULL;
+	}
+	return realloc(ptr, size);
+}
+
+#define realloc test_realloc
 #define ANE_SESSION_TEST
 #include "ane-session.c"
+#undef realloc
 
 /* ---- fake DRM node: counts BO_INITs/BO_FREEs/EXECs ---- */
 
@@ -586,6 +600,95 @@ int main(void)
 	check(n_execs == 0, "scenario 7: no execs inside the refused chain");
 	free(out);
 	free(cmds);
+
+	/* Scenario 8: FREEing a producer while a consumer still borrows its
+	 * private output BO must be refused (`linked`) so the consumer cannot
+	 * later submit a freed GEM handle; freeing the consumer first lets the
+	 * producer FREE cleanly. */
+	n_bo_inits = 0;
+	n_bo_frees = 0;
+	n_execs = 0;
+	clen = 2 * (strlen(add) + strlen(mul)) + 256;
+	cmds = malloc(clen);
+	snprintf(cmds, clen,
+		 "LOADIDX a %s 0,1 0\nLOADIDX b %s 0 0\n"
+		 "LINK b 0 a out 0\nFREE a\nQUIT\n",
+		 add, mul);
+	rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+			 &out, &out_len);
+	check(rc == 1, "scenario 8a: session exit 1 (FREE linked producer)");
+	check(count_sub(out, out_len, "ERR FREE a linked") == 1,
+	      "scenario 8a: FREE of linked producer refused linked");
+	check(n_bo_frees == n_bo_inits,
+	      "scenario 8a: every BO freed once at QUIT");
+	free(out);
+	free(cmds);
+
+	n_bo_inits = 0;
+	n_bo_frees = 0;
+	clen = 2 * (strlen(add) + strlen(mul)) + 256;
+	cmds = malloc(clen);
+	snprintf(cmds, clen,
+		 "LOADIDX a %s 0,1 0\nLOADIDX b %s 0 0\n"
+		 "LINK b 0 a out 0\nFREE b\nFREE a\nQUIT\n",
+		 add, mul);
+	rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+			 &out, &out_len);
+	check(rc == 0, "scenario 8b: FREE consumer then producer exits 0");
+	check(count_sub(out, out_len, "OK FREE b") == 1 &&
+	      count_sub(out, out_len, "OK FREE a") == 1,
+	      "scenario 8b: both FREEs answered OK");
+	check(n_bo_frees == n_bo_inits,
+	      "scenario 8b: every BO freed once");
+	free(out);
+	free(cmds);
+
+	/* Scenario 9: realloc failure mid-link_edge() must never double-free
+	 * previously grown link arrays or leak BOs. First LINK establishes
+	 * existing link_in/link_handle/link_in_tile allocations; second LINK
+	 * triggers realloc failure on each successive realloc call (cons
+	 * link_handle after link_in succeeded, and src link_out_tile after
+	 * link_out succeeded). */
+	{
+		int fail_step;
+		unsigned n_err_links = 0;
+
+		clen = 3 * (strlen(add) + strlen(mul)) + 256;
+		cmds = malloc(clen);
+		snprintf(cmds, clen,
+			 "LOADIDX p1 %s 0 0\nLOADIDX p2 %s 0 0\n"
+			 "LOADIDX c %s 0,1 0\n"
+			 "LINK c 0 p1 out 0\nLINK c 1 p2 out 0\nQUIT\n",
+			 mul, mul, add);
+		/* Inject OOM across every realloc in LOADIDX and both LINKs
+		 * (including every realloc inside the second LINK where
+		 * cons->link_* already hold live allocations). */
+		for (fail_step = 0; fail_step <= 16; fail_step++) {
+			n_bo_inits = 0;
+			n_bo_frees = 0;
+			realloc_calls = 0;
+			fail_realloc_at = fail_step;
+			rc = run_session(lockpath, cmds, strlen(cmds), cmdpath,
+					 outpath, &out, &out_len);
+			fail_realloc_at = -1;
+			check(n_bo_frees == n_bo_inits,
+			      "scenario 9: every BO freed once under realloc OOM");
+			if (rc == 1) {
+				check(count_sub(out, out_len, "ERR ") >= 1,
+				      "scenario 9: OOM session answered ERR");
+				n_err_links += count_sub(out, out_len,
+							 "ERR LINK c ");
+			}
+			free(out);
+		}
+		check(n_err_links >= 5,
+		      "scenario 9: exercised >=5 realloc OOM paths in LINK");
+		free(cmds);
+	}
+
+	unlink(cmdpath);
+	unlink(outpath);
+	unlink(lockpath);
 
 	if (!failures) {
 		printf("PASS session-link\n");

@@ -349,6 +349,53 @@ int main(void)
 	/* Two new keys loaded (15 each); the refused third added none. */
 	check(n_bo_inits - inits_before == 30,
 	      "scenario 2: only the two new keys did BO_INITs");
+	free(out);
+	out = NULL;
+
+	/* Scenario 3: LOAD with a malformed ports.json that fails AFTER
+	 * parsing port 0 must refuse bad-ports without leaking `prog`,
+	 * `pr.ports`, or parsed port names (caught by test_ane_session_cache_lsan). */
+	inits_before = n_bo_inits;
+	{
+		char badports[] = "/tmp/test_sess_badports-XXXXXX";
+		int bfd = mkstemp(badports);
+		size_t clen;
+		char *cmds;
+
+		check(bfd >= 0, "scenario 3: created temp badports file");
+		if (bfd >= 0) {
+			static const char bad_json[] =
+				"{\"program\": \"prog_004\", \"ports\": ["
+				"{\"name\": \"t0\", \"direction\": \"input\", "
+				"\"shape\": [1, 1, 16, 128], \"dtype\": \"fp16\", "
+				"\"strides\": [4096, 4096, 256, 2], "
+				"\"surface_bytes\": 4096, \"tile_bytes\": 16384, "
+				"\"bar_slot\": 4, \"buffer_id\": 5, \"channel\": 5}, "
+				"{\"name\": \"t1\", \"direction\": \"bogus\"}]}";
+			FILE *bfp = fdopen(bfd, "wb");
+
+			if (bfp) {
+				fwrite(bad_json, 1, sizeof(bad_json) - 1, bfp);
+				fclose(bfp);
+			} else {
+				close(bfd);
+			}
+			clen = strlen("LOAD bad A P\nQUIT\n") + strlen(anec) +
+			       strlen(badports) + 1;
+			cmds = malloc(clen);
+			snprintf(cmds, clen, "LOAD bad %s %s\nQUIT\n", anec,
+				 badports);
+			rc = run_session(lockpath, cmds, cmdpath, outpath, 0,
+					 &out);
+			free(cmds);
+			unlink(badports);
+		}
+	}
+	check(rc == 1, "scenario 3: session exit 1 (malformed ports.json)");
+	check(out && count_sub(out, "ERR LOAD bad bad-ports") == 1,
+	      "scenario 3: malformed ports.json refused bad-ports");
+	check(n_bo_inits == inits_before,
+	      "scenario 3: malformed ports.json did no BO_INITs");
 
 	printf(failures ? "SESSION-CACHE FAIL\n" : "SESSION-CACHE PASS\n");
 	unlink(cmdpath);
