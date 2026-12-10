@@ -378,6 +378,41 @@ def test_slot_cap_is_per_engine(tmp_path):
     assert runner.stats[1]["retained"] == n
 
 
+def test_resident_class_is_the_one_its_own_retain_used(tmp_path):
+    """A pack swapped and re-retained on a second engine rewrites
+    _classes[name], but the first engine's resident copy still sits in
+    the original IOVA class. A same-class retain on engine 0 must free
+    that copy first - the stale entry's stored class, not the new one,
+    decides the collision (wB4)."""
+    pack = _pack(tmp_path)
+    runner, devs = _runner(
+        tmp_path, [],
+        engines=["eng0", "eng1"],
+        programs={"p": {"file": str(pack)},
+                  "q": {"file": str(pack)}})
+    runner.load_programs()
+    runner._retain(0, "p")
+    cls0 = runner._classes["p"]
+    # The layout changes before engine 1 retains the same name.
+    runner.programs["p"]["spec"]["bufs"] = "0x31000000"
+    runner._retain(1, "p")
+    assert runner._classes["p"] != cls0
+    # q resolves to p's ORIGINAL class; engine 0's stale p still occupies
+    # that window, so the retain must free it first.
+    runner._retain(0, "q")
+    writes = devs["eng0"].writes
+    frees = [w for w in writes if w.startswith(b"free")]
+    retains = [w for w in writes if w.startswith(b"retain")]
+    assert len(frees) == 1 and len(retains) == 2
+    # The free sits between the two retains (both wires are identical,
+    # so order is checked positionally).
+    assert writes[0].startswith(b"retain")
+    assert writes[1].startswith(b"free")
+    assert writes[2].startswith(b"retain")
+    assert runner.stats[0]["evicted"] == 1
+    assert set(runner.slots[0]) == {"q"}
+
+
 def test_unpinned_steps_shard_by_program_name(tmp_path):
     """With no explicit "engine" and distinct IOVA classes, a step lands
     on crc32(program) % len(engines) - stable across runs, so the

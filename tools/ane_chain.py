@@ -505,9 +505,12 @@ class ChainRunner:
         cls = (layout["bufs"], layout["text"], layout["kern"])
         self._classes[name] = cls
         # Same-class programs overlap on IOVA - evict the resident
-        # sibling before its colliding twin is retained.
+        # sibling before its colliding twin is retained. The class of a
+        # resident entry is the one its own retain used: a pack swapped
+        # and re-retained on another engine rewrites _classes[name] but
+        # not the IOVA window this copy still occupies.
         victim = next((n2 for n2 in slots
-                       if self._layout_class(n2) == cls), None)
+                       if slots[n2]["cls"] == cls), None)
         if victim is None and len(slots) >= self.slot_cap:
             victim = next(iter(slots))
         if victim is not None:
@@ -524,7 +527,7 @@ class ChainRunner:
                 handle = engine.retain(prog["fw_name"], **layout)
         else:
             handle = engine.retain(prog["fw_name"], **layout)
-        slots[name] = {"handle": handle, "ios": ios}
+        slots[name] = {"handle": handle, "ios": ios, "cls": cls}
         self._stat(engine_idx, "retained")
         return slots[name]
 
