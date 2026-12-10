@@ -5,6 +5,7 @@
 #include <drm.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2076,6 +2077,126 @@ static void bo_release(struct ane_nn *nn, struct ane_bo *bo)
 	}
 }
 
+struct ane_m2_prog_ref {
+	int fd;
+	uint32_t prog_id;
+	uint32_t refs;
+};
+
+/* Kernel fd->progs tracks each prog_id once per DRM file (not per open).
+ * Keep a per-(fd, prog_id) userspace reference count so a shared fd with
+ * multiple ane_nn handles only emits DRM_IOCTL_ANE_PROG_RELEASE when the
+ * last handle referencing that program closes or unwinds. */
+static pthread_mutex_t ane_m2_prog_refs_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct ane_m2_prog_ref *ane_m2_prog_refs;
+static size_t ane_m2_prog_refs_len;
+static size_t ane_m2_prog_refs_cap;
+
+static int ane_m2_prog_ref_add(int fd, uint32_t prog_id)
+{
+	size_t i;
+	size_t next_cap;
+	struct ane_m2_prog_ref *grown;
+
+	pthread_mutex_lock(&ane_m2_prog_refs_lock);
+	for (i = 0; i < ane_m2_prog_refs_len; i++) {
+		if (ane_m2_prog_refs[i].fd == fd &&
+		    ane_m2_prog_refs[i].prog_id == prog_id) {
+			if (ane_m2_prog_refs[i].refs == UINT32_MAX) {
+				pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+				return -EOVERFLOW;
+			}
+			ane_m2_prog_refs[i].refs++;
+			pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+			return 0;
+		}
+	}
+	if (ane_m2_prog_refs_len == ane_m2_prog_refs_cap) {
+		next_cap = ane_m2_prog_refs_cap ? ane_m2_prog_refs_cap * 2 : 8;
+		if (next_cap > SIZE_MAX / sizeof(*grown)) {
+			pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+			return -ENOMEM;
+		}
+		grown = realloc(ane_m2_prog_refs, next_cap * sizeof(*grown));
+		if (!grown) {
+			pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+			return -ENOMEM;
+		}
+		ane_m2_prog_refs = grown;
+		ane_m2_prog_refs_cap = next_cap;
+	}
+	ane_m2_prog_refs[ane_m2_prog_refs_len].fd = fd;
+	ane_m2_prog_refs[ane_m2_prog_refs_len].prog_id = prog_id;
+	ane_m2_prog_refs[ane_m2_prog_refs_len].refs = 1;
+	ane_m2_prog_refs_len++;
+	pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+	return 0;
+}
+
+static int ane_m2_prog_ref_drop(int fd, uint32_t prog_id)
+{
+	size_t i;
+
+	pthread_mutex_lock(&ane_m2_prog_refs_lock);
+	for (i = 0; i < ane_m2_prog_refs_len; i++) {
+		if (ane_m2_prog_refs[i].fd == fd &&
+		    ane_m2_prog_refs[i].prog_id == prog_id) {
+			if (ane_m2_prog_refs[i].refs > 1) {
+				ane_m2_prog_refs[i].refs--;
+				pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+				return 0;
+			}
+			ane_m2_prog_refs_len--;
+			ane_m2_prog_refs[i] =
+				ane_m2_prog_refs[ane_m2_prog_refs_len];
+			if (ane_m2_prog_refs_len == 0) {
+				free(ane_m2_prog_refs);
+				ane_m2_prog_refs = NULL;
+				ane_m2_prog_refs_cap = 0;
+			}
+			pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+			return 1;
+		}
+	}
+	pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+	return 1;
+}
+
+static void ane_m2_prog_release_ioctl(struct ane_nn *nn, uint32_t prog_id)
+{
+	struct drm_ane_prog_release release;
+	int saved_errno = errno;
+
+	/* Drop this file's reference on a program it loaded or looked up
+	 * (DRM_ANE_PROG_RELEASE, owner-voluntary). The driver unloads when
+	 * this was the last reference; a refusal (held_out, HELD state) is
+	 * not fatal since the firmware slot is reclaimed at fd close.
+	 * Older ABI-2 kernels (including in-tree linux-aurora 7.3.0
+	 * ane_t6021) predate DRM_ANE_PROG_RELEASE and return -EINVAL
+	 * (from drm_ioctl() when nr >= num_ioctls) or -ENOTTY; stay
+	 * quiet on those since release.pad is 0 here and the slot is
+	 * reclaimed on fd close, while still logging real errors. */
+	release.prog_id = prog_id;
+	release.pad = 0;
+	release.held_out = 0;
+	if (ioctl(nn->fd, DRM_IOCTL_ANE_PROG_RELEASE, &release) < 0 &&
+	    errno != EINVAL && errno != ENOTTY) {
+		ane_m2_err("DRM_IOCTL_ANE_PROG_RELEASE failed: %s\n",
+			   strerror(errno));
+	}
+	errno = saved_errno;
+}
+
+static void ane_m2_prog_release(struct ane_nn *nn, uint32_t prog_id)
+{
+	int saved_errno = errno;
+
+	if (ane_m2_prog_ref_drop(nn->fd, prog_id)) {
+		ane_m2_prog_release_ioctl(nn, prog_id);
+	}
+	errno = saved_errno;
+}
+
 static void ane_m2_ctx_free(struct ane_nn *nn, struct ane_m2_ctx *ctx,
 			    int created_secs, int created_ios)
 {
@@ -2195,6 +2316,7 @@ int ane_m2_open(struct ane_nn *nn, const char *path,
 	uint32_t tmp;
 	uint8_t digest[ANE_SHA256_LEN];
 	int found = 0;
+	int has_prog = 0;
 	int created_ios = 0;
 	int err;
 
@@ -2240,6 +2362,17 @@ int ane_m2_open(struct ane_nn *nn, const char *path,
 		if (ioctl(nn->fd, DRM_IOCTL_ANE_PROG_LOOKUP, &lk) == 0) {
 			found = lk.found_out;
 			ctx->prog_id = found ? lk.prog_id_out : 0;
+			if (found) {
+				err = ane_m2_prog_ref_add(nn->fd, ctx->prog_id);
+				if (err) {
+					if (err == -ENOMEM) {
+						ane_m2_prog_release_ioctl(
+							nn, ctx->prog_id);
+					}
+					goto error;
+				}
+				has_prog = 1;
+			}
 		}
 	}
 
@@ -2317,8 +2450,17 @@ int ane_m2_open(struct ane_nn *nn, const char *path,
 		ane_m2_err("DRM_IOCTL_ANE_PROG_LOAD failed: %s\n", strerror(errno));
 		goto error;
 	}
-	if (!found)
+	if (!found) {
 		ctx->prog_id = load.prog_id_out;
+		err = ane_m2_prog_ref_add(nn->fd, ctx->prog_id);
+		if (err) {
+			if (err == -ENOMEM) {
+				ane_m2_prog_release_ioctl(nn, ctx->prog_id);
+			}
+			goto error;
+		}
+		has_prog = 1;
+	}
 
 	create.prog_id = ctx->prog_id;
 	create.proc_id_out = 0;
@@ -2345,6 +2487,12 @@ int ane_m2_open(struct ane_nn *nn, const char *path,
 	return 0;
 
 error:
+	/* Release any program reference taken by PROG_LOOKUP or PROG_LOAD so
+	 * a failed IO bo_alloc or PROC_CREATE does not pin a firmware slot
+	 * or fd->progs entry until the fd closes. */
+	if (has_prog) {
+		ane_m2_prog_release(nn, ctx->prog_id);
+	}
 	/* Slot indices are visited out of size order, so free every slot:
 	 * bo_release is a no-op on the never-created ones. */
 	ane_m2_ctx_free(nn, ctx, ANE_M2_SEC_COUNT, created_ios);
@@ -2354,31 +2502,12 @@ error:
 void ane_m2_close(struct ane_nn *nn)
 {
 	struct ane_m2_ctx *ctx = nn->m2;
-	struct drm_ane_prog_release release;
 
 	if (!ctx) {
 		return;
 	}
 	nn->m2 = NULL;
-	/* This nn is done with the program: drop the reference its open
-	 * took. The driver unloads when this was the last reference
-	 * (DRM_ANE_PROG_RELEASE, owner-voluntary); the "never unloaded
-	 * under a client" invariant holds because nothing of this nn
-	 * names the id after close. A refusal (held_out, HELD state) is
-	 * not fatal: the firmware slot is reclaimed at fd close.
-	 * Older ABI-2 kernels (including in-tree linux-aurora 7.3.0
-	 * ane_t6021) predate DRM_ANE_PROG_RELEASE and return -EINVAL
-	 * (from drm_ioctl() when nr >= num_ioctls) or -ENOTTY; stay
-	 * quiet on those since release.pad is 0 here and the slot is
-	 * reclaimed on fd close, while still logging real errors. */
-	release.prog_id = ctx->prog_id;
-	release.pad = 0;
-	release.held_out = 0;
-	if (ioctl(nn->fd, DRM_IOCTL_ANE_PROG_RELEASE, &release) < 0 &&
-	    errno != EINVAL && errno != ENOTTY) {
-		ane_m2_err("DRM_IOCTL_ANE_PROG_RELEASE failed: %s\n",
-			   strerror(errno));
-	}
+	ane_m2_prog_release(nn, ctx->prog_id);
 	ane_m2_ctx_free(nn, ctx, ANE_M2_SEC_COUNT, (int)ctx->model.io_count);
 }
 

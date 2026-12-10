@@ -539,7 +539,9 @@ static inline int ane_device_open(struct ane_nn *nn, int dev_id,
 
 static inline void ane_device_close(struct ane_nn *nn)
 {
-	device_close(nn->fd);
+	if (!nn->fd_shared) {
+		device_close(nn->fd);
+	}
 	nn->fd = 0;
 }
 

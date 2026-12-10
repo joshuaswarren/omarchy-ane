@@ -102,6 +102,9 @@ static uint32_t next_prog_id;
  * libane uses (u64 id, u64 size, bytes, sections in order). */
 static int fake_lookup_enotty;	/* kernel without PROG_LOOKUP */
 static int fake_release_errno;	/* non-zero: PROG_RELEASE fails with errno */
+static unsigned fake_release_calls;
+static uint32_t fake_last_release_id;
+static int fail_next_proc_create;
 static int fake_quarantine;	/* quarantined firmware refuses */
 static int fake_quarantine_on_lookup;
 /* Models the race w7K called out: the device quarantines WHILE a
@@ -469,6 +472,11 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 	case DRM_IOCTL_ANE_PROG_LOAD:
 		return fake_prog_load(arg);
 	case DRM_IOCTL_ANE_PROC_CREATE:
+		if (fail_next_proc_create) {
+			fail_next_proc_create = 0;
+			errno = ENOMEM;
+			return -1;
+		}
 		((struct drm_ane_proc_create *)arg)->proc_id_out = 1;
 		return 0;
 	case DRM_IOCTL_ANE_EXEC:
@@ -479,6 +487,9 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 			fake_prog_lookup(arg) :
 			refuse("PROG_LOOKUP on ABI 1", request);
 	case DRM_IOCTL_ANE_PROG_RELEASE:
+		fake_release_calls++;
+		fake_last_release_id =
+			((struct drm_ane_prog_release *)arg)->prog_id;
 		if (fake_release_errno) {
 			errno = fake_release_errno;
 			return -1;
@@ -1539,6 +1550,229 @@ static void run_m2_chan_map(const char *path)
 	       failures == before ? "ok" : "FAIL");
 }
 
+static void run_open_error_prog_release(const char *path)
+{
+	int before = failures;
+	int shared_fd;
+	struct ane_nn *nn;
+	struct ane_nn *nn2;
+	uint32_t h, expected_id;
+
+	abi_major = ANE_ABI_M2_MAJOR;
+	fake_lookup_enotty = 0;
+	fake_release_errno = 0;
+	fake_quarantine = 0;
+	fake_quarantine_on_lookup = 0;
+
+	/* 1. Fresh PROG_LOAD followed by PROC_CREATE failure must release
+	 * the newly loaded prog_id so the firmware slot is not pinned. */
+	fake_nprogs = 0;
+	fake_release_calls = 0;
+	fake_last_release_id = 0;
+	fail_next_proc_create = 1;
+	expected_id = next_prog_id + 1;
+	nn = ane_init(path);
+	if (nn) {
+		printf("FAIL open-err-release(proc-create): init succeeded\n");
+		failures++;
+		ane_free(nn);
+	}
+	if (fake_release_calls != 1 || fake_last_release_id != expected_id) {
+		printf("FAIL open-err-release(proc-create): calls=%u id=%u "
+		       "want calls=1 id=%u\n",
+		       fake_release_calls, fake_last_release_id, expected_id);
+		failures++;
+	}
+	for (h = 1; h <= next_handle; h++) {
+		if (live[h]) {
+			printf("FAIL open-err-release(proc-create): BO %u "
+			       "leaked\n", h);
+			failures++;
+			live[h] = 0;
+		}
+	}
+
+	/* 2. PROG_LOOKUP hit (cached from step 1) followed by IO BO mmap
+	 * failure must release the looked-up prog_id. */
+	fake_release_calls = 0;
+	fake_last_release_id = 0;
+	mmap_countdown = 1;
+	nn = ane_init(path);
+	if (nn) {
+		printf("FAIL open-err-release(lookup-mmap): init succeeded\n");
+		failures++;
+		ane_free(nn);
+	}
+	if (mmap_countdown != 0) {
+		printf("FAIL open-err-release(lookup-mmap): mmap not hit\n");
+		failures++;
+		mmap_countdown = 0;
+	}
+	if (fake_release_calls != 1 || fake_last_release_id != expected_id) {
+		printf("FAIL open-err-release(lookup-mmap): calls=%u id=%u "
+		       "want calls=1 id=%u\n",
+		       fake_release_calls, fake_last_release_id, expected_id);
+		failures++;
+	}
+	for (h = 1; h <= next_handle; h++) {
+		if (live[h]) {
+			printf("FAIL open-err-release(lookup-mmap): BO %u "
+			       "leaked\n", h);
+			failures++;
+			live[h] = 0;
+		}
+	}
+
+	/* 3. PROG_LOAD failure itself acquired no prog_id and must NOT issue
+	 * PROG_RELEASE. */
+	fake_nprogs = 0;
+	fake_release_calls = 0;
+	fake_last_release_id = 0;
+	fail_next_prog_load = 1;
+	nn = ane_init(path);
+	if (nn) {
+		printf("FAIL open-err-release(prog-load): init succeeded\n");
+		failures++;
+		ane_free(nn);
+	}
+	if (fake_release_calls != 0) {
+		printf("FAIL open-err-release(prog-load): unexpected "
+		       "PROG_RELEASE (%u calls)\n", fake_release_calls);
+		failures++;
+	}
+	for (h = 1; h <= next_handle; h++) {
+		if (live[h]) {
+			printf("FAIL open-err-release(prog-load): BO %u "
+			       "leaked\n", h);
+			failures++;
+			live[h] = 0;
+		}
+	}
+
+	/* 4. Shared fd: a live sibling already holds prog_id. A second open
+	 * hitting PROG_LOOKUP and failing PROC_CREATE must NOT drop the
+	 * sibling's sole kernel fd->progs reference and must NOT close the
+	 * caller-lent shared_fd. */
+	fake_nprogs = 0;
+	fake_release_calls = 0;
+	fake_last_release_id = 0;
+	shared_fd = open(FAKE_NODE, O_RDWR | O_CLOEXEC);
+	if (shared_fd < 0) {
+		printf("FAIL open-err-release(shared-sibling): open failed\n");
+		failures++;
+	} else {
+		expected_id = next_prog_id + 1;
+		nn = __ane_init_on(path, shared_fd);
+		if (!nn) {
+			printf("FAIL open-err-release(shared-sibling): "
+			       "first init failed\n");
+			failures++;
+		} else {
+			fail_next_proc_create = 1;
+			nn2 = __ane_init_on(path, shared_fd);
+			if (nn2) {
+				printf("FAIL open-err-release(shared-sibling): "
+				       "second init succeeded\n");
+				failures++;
+				ane_free(nn2);
+			}
+			if (!fake_fd_p(shared_fd)) {
+				printf("FAIL open-err-release(shared-sibling): "
+				       "failed open closed shared_fd\n");
+				failures++;
+			}
+			if (fake_release_calls != 0) {
+				printf("FAIL open-err-release(shared-sibling): "
+				       "dropped sibling ref (%u calls)\n",
+				       fake_release_calls);
+				failures++;
+			}
+			if (ane_exec(nn) != 0) {
+				printf("FAIL open-err-release(shared-sibling): "
+				       "live sibling exec failed\n");
+				failures++;
+			}
+			ane_free(nn);
+			if (fake_release_calls != 1 ||
+			    fake_last_release_id != expected_id) {
+				printf("FAIL open-err-release(shared-sibling): "
+				       "after sibling close calls=%u id=%u "
+				       "want calls=1 id=%u\n",
+				       fake_release_calls,
+				       fake_last_release_id, expected_id);
+				failures++;
+			}
+		}
+		close(shared_fd);
+	}
+	for (h = 1; h <= next_handle; h++) {
+		if (live[h]) {
+			printf("FAIL open-err-release(shared-sibling): BO %u "
+			       "leaked\n", h);
+			failures++;
+			live[h] = 0;
+		}
+	}
+
+	/* 5. Shared fd: two live siblings share prog_id; closing the first
+	 * must keep the kernel ref alive until the last sibling closes. */
+	fake_release_calls = 0;
+	fake_last_release_id = 0;
+	shared_fd = open(FAKE_NODE, O_RDWR | O_CLOEXEC);
+	if (shared_fd < 0) {
+		printf("FAIL open-err-release(shared-close): open failed\n");
+		failures++;
+	} else {
+		nn = __ane_init_on(path, shared_fd);
+		nn2 = __ane_init_on(path, shared_fd);
+		if (!nn || !nn2) {
+			printf("FAIL open-err-release(shared-close): "
+			       "init failed\n");
+			failures++;
+			if (nn2) {
+				ane_free(nn2);
+			}
+			if (nn) {
+				ane_free(nn);
+			}
+		} else {
+			ane_free(nn2);
+			if (fake_release_calls != 0) {
+				printf("FAIL open-err-release(shared-close): "
+				       "released while sibling alive (%u)\n",
+				       fake_release_calls);
+				failures++;
+			}
+			if (ane_exec(nn) != 0) {
+				printf("FAIL open-err-release(shared-close): "
+				       "surviving sibling exec failed\n");
+				failures++;
+			}
+			ane_free(nn);
+			if (fake_release_calls != 1 ||
+			    fake_last_release_id != expected_id) {
+				printf("FAIL open-err-release(shared-close): "
+				       "final close calls=%u id=%u want 1/%u\n",
+				       fake_release_calls,
+				       fake_last_release_id, expected_id);
+				failures++;
+			}
+		}
+		close(shared_fd);
+	}
+	for (h = 1; h <= next_handle; h++) {
+		if (live[h]) {
+			printf("FAIL open-err-release(shared-close): BO %u "
+			       "leaked\n", h);
+			failures++;
+			live[h] = 0;
+		}
+	}
+
+	printf("  [%s] ABI 2: PROG_RELEASE on ane_m2_open error paths\n",
+	       failures == before ? "ok" : "FAIL");
+}
+
 int main(int argc, char **argv)
 {
 	const char *dir = argc > 1 ? argv[1] : "../fixtures/h14-anec";
@@ -1572,6 +1806,7 @@ int main(int argc, char **argv)
 	run_exec_batch(path);
 	run_prog_release_compat(path);
 	run_m2_chan_map(path);
+	run_open_error_prog_release(path);
 	printf(failures ? "IOCTL-CHECK FAIL\n" : "IOCTL-CHECK PASS\n");
 	return failures != 0;
 }
