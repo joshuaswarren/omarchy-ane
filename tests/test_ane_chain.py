@@ -7,8 +7,11 @@ fd - no silicon: the ASCII retain/call/free protocol, the CALL_MULTI_IO
 request layout against ane_h18_res_uapi.h, output->input handoff across
 chain steps, and per-engine parallelism."""
 
+import ctypes
+import errno
 import struct
 import sys
+import zlib
 from pathlib import Path
 
 import pytest
@@ -305,5 +308,661 @@ def test_embedded_input_surface_is_not_writable(tmp_path):
         runner.run()
 
 
+def _distinct_pack(tmp_path, name, cls=0):
+    """One file per program name so fw_name (and thus the retain wire
+    line) is unique; `cls` selects the IOVA slot class via a distinct
+    bufs base (the fixture ladder steps 0x170000 per slot)."""
+    spec = {"file": str(_pack(tmp_path, "%s.anep" % name))}
+    if cls:
+        spec["bufs"] = hex(0x30000000 + cls * 0x170000)
+    return spec
+
+
+def test_lru_evicts_the_oldest_program_at_the_slot_cap(tmp_path):
+    """17 programs on one engine: the 17th retain frees program 0's
+    handle first - free precedes retain so the freed IOVA slot never
+    coexists with the incoming program."""
+    n = ane_chain.ANE_H18_RES_SLOTS
+    programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i)
+                for i in range(n + 1)}
+    steps = [{"program": "p%d" % i, "outputs": {}}
+             for i in range(n + 1)]
+    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner.run()
+    writes = next(iter(devs.values())).writes
+    retains = [w for w in writes if w.startswith(b"retain")]
+    frees = [w for w in writes if w.startswith(b"free")]
+    assert len(retains) == n + 1 and len(frees) == 1
+    # The free is issued after 16 retains and before the 17th.
+    assert writes.index(frees[0]) > writes.index(retains[n - 1])
+    assert writes.index(frees[0]) < writes.index(retains[n])
+    assert runner.stats[0]["retained"] == n + 1
+    assert runner.stats[0]["evicted"] == 1
+    assert runner.stats[0]["calls"] == n + 1
+
+
+def test_lru_hit_marks_the_program_most_recent(tmp_path):
+    """Re-calling the oldest program before the overflow keeps it
+    resident; the next-oldest is evicted instead."""
+    n = ane_chain.ANE_H18_RES_SLOTS
+    programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i)
+                for i in range(n + 1)}
+    steps = ([{"program": "p%d" % i, "outputs": {}} for i in range(n)]
+             + [{"program": "p0", "outputs": {}},
+                {"program": "p%d" % n, "outputs": {}}])
+    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner.run()
+    writes = next(iter(devs.values())).writes
+    retains = [w for w in writes if w.startswith(b"retain")]
+    frees = [w for w in writes if w.startswith(b"free")]
+    assert len(retains) == n + 1 and len(frees) == 1
+    # p0 was re-touched, so p1's handle is the one freed. Handle for
+    # p1 was the 2nd retain reply: FakeDev bumps its counter per retain.
+    assert frees[0] == b"free %016x\n" % (0x100000001 + 1)
+    assert runner.stats[0]["evicted"] == 1
+
+
+def test_slot_cap_is_per_engine(tmp_path):
+    """Two engines each hold a full slot table - 16 + 16 programs
+    resident with no eviction."""
+    n = ane_chain.ANE_H18_RES_SLOTS
+    programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i)
+                for i in range(2 * n)}
+    steps = [{"engine": i // n, "program": "p%d" % i, "outputs": {}}
+             for i in range(2 * n)]
+    runner, devs = _runner(tmp_path, steps,
+                           engines=["eng0", "eng1"], programs=programs)
+    runner.run()
+    for path, dev in devs.items():
+        assert not [w for w in dev.writes if w.startswith(b"free")]
+    assert runner.stats[0]["retained"] == n
+    assert runner.stats[1]["retained"] == n
+
+
+def test_resident_class_is_the_one_its_own_retain_used(tmp_path):
+    """A pack swapped and re-retained on a second engine rewrites
+    _classes[name], but the first engine's resident copy still sits in
+    the original IOVA class. A same-class retain on engine 0 must free
+    that copy first - the stale entry's stored class, not the new one,
+    decides the collision (wB4)."""
+    pack = _pack(tmp_path)
+    runner, devs = _runner(
+        tmp_path, [],
+        engines=["eng0", "eng1"],
+        programs={"p": {"file": str(pack)},
+                  "q": {"file": str(pack)}})
+    runner.load_programs()
+    runner._retain(0, "p")
+    cls0 = runner._classes["p"]
+    # The layout changes before engine 1 retains the same name.
+    runner.programs["p"]["spec"]["bufs"] = "0x31000000"
+    runner._retain(1, "p")
+    assert runner._classes["p"] != cls0
+    # q resolves to p's ORIGINAL class; engine 0's stale p still occupies
+    # that window, so the retain must free it first.
+    runner._retain(0, "q")
+    writes = devs["eng0"].writes
+    frees = [w for w in writes if w.startswith(b"free")]
+    retains = [w for w in writes if w.startswith(b"retain")]
+    assert len(frees) == 1 and len(retains) == 2
+    # The free sits between the two retains (both wires are identical,
+    # so order is checked positionally).
+    assert writes[0].startswith(b"retain")
+    assert writes[1].startswith(b"free")
+    assert writes[2].startswith(b"retain")
+    assert runner.stats[0]["evicted"] == 1
+    assert set(runner.slots[0]) == {"q"}
+
+
+def test_unpinned_steps_shard_by_program_name(tmp_path):
+    """With no explicit "engine" and distinct IOVA classes, a step lands
+    on crc32(program) % len(engines) - stable across runs, so the
+    program stays resident on one engine."""
+    names = ["p%d" % i for i in range(8)]
+    split = {}
+    for name in names:
+        split.setdefault(zlib.crc32(name.encode()) % 2, []).append(name)
+    assert len(split) == 2  # sanity: the fixture names really shard
+    programs = {name: _distinct_pack(tmp_path, name, i + 1)
+                for i, name in enumerate(names)}
+    steps = [{"program": name, "outputs": {}} for name in names]
+    runner, devs = _runner(tmp_path, steps,
+                           engines=["eng0", "eng1"], programs=programs)
+    report = runner.run()
+    for entry in report:
+        assert entry["engine"] == \
+            zlib.crc32(entry["program"].encode()) % 2
+    assert set(devs) == {"eng0", "eng1"}
+
+
+def test_a_repeated_program_keeps_its_shard(tmp_path):
+    runner, devs = _runner(
+        tmp_path,
+        engines=["eng0", "eng1"],
+        steps=[{"program": "p", "outputs": {}},
+               {"program": "p", "outputs": {}},
+               {"program": "p", "outputs": {}}],
+    )
+    runner.run()
+    home = zlib.crc32(b"p") % 2
+    assert len(runner.slots[home]) == 1
+    assert runner.stats[home]["retained"] == 1
+    assert runner.stats[home]["calls"] == 3
+
+
+def test_explicit_engine_overrides_the_shard(tmp_path):
+    runner, devs = _runner(
+        tmp_path,
+        engines=["eng0", "eng1"],
+        steps=[{"engine": 0, "program": "p", "outputs": {}}],
+    )
+    runner.run()
+    home = zlib.crc32(b"p") % 2
+    assert 0 in runner.slots
+    assert home not in runner.slots or home == 0
+
+
+def test_same_class_siblings_never_share_an_engine(tmp_path):
+    """Two programs requesting the same IOVAs are assigned different
+    home engines even when their hashes agree - the shard nudge keeps
+    class siblings apart."""
+    base = [n for n in ("a", "b", "c", "d", "e", "f")
+            if zlib.crc32(n.encode()) % 2 == zlib.crc32(b"a") % 2]
+    names = base[:2]  # same crc parity, same class (no bufs override)
+    programs = {name: _distinct_pack(tmp_path, name)
+                for name in names}
+    steps = [{"program": name, "outputs": {}} for name in names]
+    runner, devs = _runner(tmp_path, steps,
+                           engines=["eng0", "eng1"], programs=programs)
+    report = runner.run()
+    assert {e["engine"] for e in report} == {0, 1}
+
+
+def test_same_class_on_one_engine_forces_eviction(tmp_path):
+    """Class siblings pinned to one engine: the incoming retain frees
+    the resident sibling first - the colliding retain is never issued."""
+    programs = {name: _distinct_pack(tmp_path, name)
+                for name in ("p", "q")}  # same default class
+    steps = [{"engine": 0, "program": "p", "outputs": {}},
+             {"engine": 0, "program": "q", "outputs": {}}]
+    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner.run()
+    writes = next(iter(devs.values())).writes
+    retains = [w for w in writes if w.startswith(b"retain")]
+    frees = [w for w in writes if w.startswith(b"free")]
+    assert len(retains) == 2 and len(frees) == 1
+    assert writes.index(frees[0]) < writes.index(retains[1])
+    assert runner.stats[0]["evicted"] == 1
+
+
+def test_resident_slots_override(tmp_path):
+    programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i + 1)
+                for i in range(3)}
+    steps = [{"program": "p%d" % i, "outputs": {}} for i in range(3)]
+    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner.spec["resident_slots"] = 2
+    runner.slot_cap = 2
+    runner.run()
+    dev = next(iter(devs.values()))
+    assert len([w for w in dev.writes if w.startswith(b"free")]) == 1
+    assert runner.stats[0]["evicted"] == 1
+
+
+def test_resident_slots_refuses_zero(tmp_path):
+    spec = {"engines": ["eng0"], "programs": {}, "steps": [],
+            "resident_slots": 0}
+    with pytest.raises(ChainError, match="resident_slots"):
+        ChainRunner(spec, lambda p: Resident(p, FakeDev()))
+
+
+class FakeAccelDev:
+    """A /dev/accel/accelN node: binary ioctls only (no ASCII); RETAIN_MEM
+    hands back the next handle and stores the pinned blob per handle,
+    CALL_ONE reports a digest computed from the retained pack's embedded
+    input - a stripped record yields the zeroed-input digest, so tests
+    catch a patch that ate an input it should have kept."""
+
+    def __init__(self):
+        self.ioctls = []
+        self.mem = {}
+        self.progs = {}
+        self.next_addr = 0x2000
+        self.handle = 0x200000000
+
+    def open(self, path, flags):
+        self.path = path
+        return 9
+
+    def close(self, fd):
+        pass
+
+    def write(self, fd, data):
+        raise AssertionError("accel nodes take binary ioctls, not ASCII")
+
+    def read(self, fd, size):
+        raise AssertionError("accel nodes take binary ioctls, not ASCII")
+
+    def pin(self, mem):
+        self.mem[id(mem)] = mem
+        import ctypes
+        return ctypes.addressof(ctypes.c_char.from_buffer(mem))
+
+    def ioctl(self, fd, req, buf):
+        self.ioctls.append((req, bytes(buf), fd))
+        if req == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM:
+            self.handle += 1
+            ptr, size = struct.unpack_from("<QQ", buf, 48)
+            blob = next(m for m in self.mem.values()
+                        if ctypes.addressof(
+                            ctypes.c_char.from_buffer(m)) == ptr)
+            self.progs[self.handle] = bytes(blob[:size])
+            struct.pack_into("<Q", buf, 32, self.handle)
+        elif req == ane_chain.DRM_IOCTL_ACCEL_CALL_ONE:
+            handle = struct.unpack_from("<Q", buf, 8)[0]
+            blob = self.progs.get(handle, b"")
+            emb = b""
+            if blob:
+                _secs, ios = parse_anep(blob)
+                for _bid, dirn, _s, doff, dsize in ios:
+                    if dirn == 0 and dsize:
+                        emb += blob[doff:doff + dsize]
+            h = 0xcbf29ce484222325
+            for (w,) in struct.iter_unpack("<I", emb or bytes(4)):
+                h = ((h ^ w) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+            struct.pack_into("<QQ", buf, 16, 777, h)
+
+
+def _pinned_blob(dev, ptr):
+    return dev.mem[next(k for k, m in dev.mem.items()
+                        if ctypes.addressof(
+                            ctypes.c_char.from_buffer(m)) == ptr)]
+
+
+def test_accel_resident_retain_mem_request_layout(tmp_path):
+    """The 80-byte RETAIN_MEM request matches ane_h18_res_retain_mem_req:
+    iovas first, out-handle at 32, prog ptr/size at 48/56 - and the
+    embedded input record's (doff, dsize) are zeroed before submit."""
+    blob = bytearray(EMBEDDED_PACK.read_bytes())
+    _secs, ios = parse_anep(bytes(blob))
+    dev = FakeAccelDev()
+    eng = ane_chain.AccelResident("/dev/accel/accel0", dev).open()
+    handle = eng.retain_mem(bytes(blob), 0x30000000, 0x30008000, 0x140,
+                            0x30060000, 1)
+    assert handle == dev.handle
+    req, buf, _fd = dev.ioctls[0]
+    assert req == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM
+    assert len(buf) == 80
+    ver, flags, bufs, text, kern, _h, tc, ks, ptr, size = \
+        struct.unpack_from("<IIQQQQIIQQ", buf, 0)
+    assert (ver, flags, bufs, text, kern, tc, ks) == \
+        (1, 0, 0x30000000, 0x30008000, 0x30060000, 0x140, 1)
+    assert size == len(blob)
+    pinned = _pinned_blob(dev, ptr)
+    _magic, _ver, nsec, _nio = struct.unpack_from("<IIII", blob, 0)
+    for i, (_bid, dirn, _s, doff, dsize) in enumerate(ios):
+        if dirn == 0 and dsize:
+            # The record's (doff, dsize) sit at +16/+24: zeroed in the
+            # pinned copy, everything else intact.
+            rec = 0x20 + (nsec + i) * 0x20
+            assert struct.unpack_from("<QQ", pinned, rec + 16) == (0, 0)
+            before = bytes(pinned)
+            assert before[:rec + 16] == bytes(blob)[:rec + 16]
+            assert before[rec + 32:] == bytes(blob)[rec + 32:]
+
+
+def test_retain_mem_unembed_off_pins_the_blob_verbatim(tmp_path):
+    """Embedded-call programs retain with input records intact so
+    CALL_ONE feeds the pack's real embedded input."""
+    blob = EMBEDDED_PACK.read_bytes()
+    dev = FakeAccelDev()
+    eng = ane_chain.AccelResident("/dev/accel/accel0", dev).open()
+    eng.retain_mem(blob, 0x30000000, 0x30008000, 0x140, 0x30060000, 1,
+                   unembed_inputs=False)
+    _req, buf, _fd = dev.ioctls[0]
+    ptr = struct.unpack_from("<Q", buf, 48)[0]
+    assert bytes(_pinned_blob(dev, ptr)) == blob
+
+
+def test_anep_unembed_only_patches_embedded_inputs():
+    """Plain packs (no dir-0 data records) are returned untouched;
+    only embedded input records lose their (doff, dsize)."""
+    plain = bytearray(PACK.read_bytes())
+    assert ane_chain._anep_unembed(plain) == 0
+    assert plain == PACK.read_bytes()
+    emb = bytearray(EMBEDDED_PACK.read_bytes())
+    assert ane_chain._anep_unembed(emb) == 1
+    _secs, ios = parse_anep(EMBEDDED_PACK.read_bytes())
+    src = EMBEDDED_PACK.read_bytes()
+    _m, _v, nsec, _n = struct.unpack_from("<IIII", src, 0)
+    for i, (_bid, dirn, _s, _doff, _dsize) in enumerate(ios):
+        rec = 0x20 + (nsec + i) * 0x20
+        if dirn == 0 and _dsize:
+            assert struct.unpack_from("<QQ", emb, rec + 16) == (0, 0)
+        else:
+            assert emb[rec:rec + 0x20] == src[rec:rec + 0x20]
+
+
+def _build_anep(sec_datas, io_recs):
+    """sec_datas [(sid, bytes)]; io_recs [(bid, dirn, size, data|None)]
+    -> ANEP pack bytes, io data payloads embedded after the sections."""
+    nsec, nio = len(sec_datas), len(io_recs)
+    pos = 0x20 + (nsec + nio) * 0x20
+    body = bytearray(pos)
+    secs = []
+    for sid, data in sec_datas:
+        off = len(body)
+        body += data
+        body += bytes(-len(body) % 16)
+        secs.append((sid, len(data), off))
+    ios = []
+    for bid, dirn, size, data in io_recs:
+        if data is None:
+            ios.append((bid, dirn, size, 0, 0))
+        else:
+            doff = len(body)
+            body += data
+            body += bytes(-len(body) % 16)
+            ios.append((bid, dirn, size, doff, len(data)))
+    out = struct.pack("<4sIIIQQ", b"ANEP", 1, nsec, nio, len(body), 0)
+    for sid, size, off in secs:
+        out += struct.pack("<IIQQQ", sid, 0, size, off, 0)
+    for bid, dirn, size, doff, dsize in ios:
+        out += struct.pack("<IIQQQ", bid, dirn, size, doff, dsize)
+    return out + bytes(body[pos:])
+
+
+def test_runner_unembed_flag_follows_the_step_kind(tmp_path):
+    """The unembed set is the surface ids the steps feed, not the
+    program: the bound-call ABI EINVALs per requested surface, so a
+    bound call on a plain surface leaves every embedded input record
+    intact - including for a program used both ways, whose CALL_ONE
+    then still runs on its real embedded input."""
+    x_in = bytes(range(256)) * 32
+    y_in = bytes(range(255, -1, -1)) * 32
+    mixed = _build_anep(
+        [(1, bytes(0x60))],
+        [(5, 0, 0x8000, x_in),        # embedded input, never bound
+         (7, 0, 0x8000, y_in),        # second embedded input
+         (6, 0, 0x8000, None),        # plain input    -> bindable
+         (4, 1, 0x8000, None)])       # output
+    programs = {"e": {"file": str(_pack(tmp_path, "e.anep",
+                                        EMBEDDED_PACK.read_bytes()))},
+                "b": {"file": str(_pack(tmp_path, "b.anep", mixed))},
+                "x": {"file": str(_pack(tmp_path, "x.anep", mixed))}}
+    dev = FakeAccelDev()
+    spec = {
+        "engines": ["/dev/accel/accel0"],
+        "programs": programs,
+        "data": {"d": {"hex": "11" * 8}},
+        "steps": [
+            {"program": "e", "outputs": {}},
+            {"program": "b", "inputs": {"6": "d"}, "outputs": {"4": "o"}},
+            {"program": "x", "outputs": {}},
+            {"program": "x", "inputs": {"6": "d"}, "outputs": {"4": "o2"}},
+        ],
+    }
+    runner = ChainRunner(spec, lambda p: ane_chain.AccelResident(p, dev))
+    runner.load_programs()
+    assert runner.programs["e"]["unembed"] == ()
+    assert runner.programs["b"]["unembed"] == {6}
+    assert runner.programs["x"]["unembed"] == {6}
+    runner.run()
+    # Every pinned blob is verbatim - no bound step ever feeds an
+    # embedded surface, so no record is un-embedded (wB4's mixed-use
+    # regression: the embedded call on x must see its real input).
+    pinned = [_pinned_blob(dev, struct.unpack_from("<Q", buf, 48)[0])
+              for req, buf, _f in dev.ioctls
+              if req == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM]
+    assert bytes(pinned[0]) == EMBEDDED_PACK.read_bytes()
+    assert bytes(pinned[1]) == mixed
+    assert bytes(pinned[2]) == mixed
+    # x's embedded call digests the REAL embedded inputs (5+7), proving
+    # the preserved records reached CALL_ONE.
+    want = 0xcbf29ce484222325
+    for (w,) in struct.iter_unpack("<I", x_in + y_in):
+        want = ((want ^ w) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    x_call = next(e for e in runner.report
+                  if e["program"] == "x" and e["step"] == 2)
+    assert int(x_call["digest"], 16) == want
+
+
+def test_anep_unembed_per_surface_selection():
+    """_anep_unembed(blob, ids) zeroes only the named surfaces' records;
+    a bound step feeding one embedded surface leaves the rest intact."""
+    x_in = bytes(range(256)) * 32
+    y_in = bytes(range(255, -1, -1)) * 32
+    blob = bytearray(_build_anep(
+        [(1, bytes(0x60))],
+        [(5, 0, 0x8000, x_in),
+         (7, 0, 0x8000, y_in),
+         (6, 0, 0x8000, None),
+         (4, 1, 0x8000, None)]))
+    src = bytes(blob)
+    _m, _v, nsec, _n = struct.unpack_from("<IIII", blob, 0)
+    rec = lambda i: 0x20 + (nsec + i) * 0x20
+    assert ane_chain._anep_unembed(blob, {5}) == 1
+    assert struct.unpack_from("<QQ", blob, rec(0) + 16) == (0, 0)
+    assert blob[rec(1):rec(1) + 0x20] == src[rec(1):rec(1) + 0x20]
+    # And a second pass un-embeds 7 without touching anything else.
+    assert ane_chain._anep_unembed(blob, {7}) == 1
+    assert struct.unpack_from("<QQ", blob, rec(1) + 16) == (0, 0)
+    assert blob[rec(2):] == src[rec(2):]
+
+
+def test_accel_resident_call_one_and_free(tmp_path):
+    """CALL_ONE's digest is a real function of the retained pack's
+    embedded input: the verbatim pack hashes its payload, a pack whose
+    input record was un-embedded hashes the zeroed surface."""
+    blob = EMBEDDED_PACK.read_bytes()
+    _secs, ios = parse_anep(blob)
+    emb = b"".join(blob[d:d + ds] for _b, dn, _s, d, ds in ios
+                   if dn == 0 and ds)
+    want = 0xcbf29ce484222325
+    for (w,) in struct.iter_unpack("<I", emb):
+        want = ((want ^ w) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    dev = FakeAccelDev()
+    eng = ane_chain.AccelResident("/dev/accel/accel0", dev).open()
+    h1 = eng.retain_mem(blob, 0x30000000, 0x30008000, 0x140, 0x30060000,
+                        1, unembed_inputs=False)
+    latency, digest = eng.call(h1)
+    assert (latency, digest) == (777, want)
+    h2 = eng.retain_mem(blob, 0x30000000, 0x30008000, 0x140, 0x30060000,
+                        1)   # unembed_inputs=True strips the record
+    _lat, digest2 = eng.call(h2)
+    assert digest2 != digest    # zeroed input -> different result
+    eng.free(h1)
+    eng.free(h2)
+    reqs = [r for r, _b, _f in dev.ioctls]
+    assert reqs == [ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM,
+                    ane_chain.DRM_IOCTL_ACCEL_CALL_ONE,
+                    ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM,
+                    ane_chain.DRM_IOCTL_ACCEL_CALL_ONE,
+                    ane_chain.DRM_IOCTL_ACCEL_FREE,
+                    ane_chain.DRM_IOCTL_ACCEL_FREE]
+
+
+def test_open_resident_picks_the_transport(tmp_path):
+    assert isinstance(ane_chain.open_resident("/dev/accel/accel1"),
+                      ane_chain.AccelResident)
+    assert isinstance(ane_chain.open_resident("/sys/kernel/debug/ane/resident"),
+                      Resident)
+
+
+def test_runner_uses_retain_mem_on_accel_engines(tmp_path):
+    """An accel engine retains straight from the pack bytes - no
+    /lib/firmware staging - and records residency stats."""
+    dev = FakeAccelDev()
+    spec = {
+        "engines": ["/dev/accel/accel0"],
+        "programs": {"p": {"file": str(_pack(tmp_path))}},
+        "steps": [{"program": "p", "outputs": {}}],
+    }
+    ChainRunner(spec, lambda p: ane_chain.AccelResident(p, dev)).run()
+    reqs = [r for r, _b, _f in dev.ioctls]
+    assert ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM in reqs
+    assert ane_chain.DRM_IOCTL_ACCEL_CALL_ONE in reqs
+
+
+def test_load_programs_keeps_no_pack_bytes(tmp_path):
+    """load_programs keeps parsed metadata + the path, not the pack
+    bytes: the pool bounds resident handles, not host memory."""
+    r = ChainRunner({"engines": ["eng0"],
+                     "programs": {"p": {"file": str(_pack(tmp_path))}},
+                     "steps": []},
+                    lambda p: Resident(p, FakeDev()))
+    r.load_programs()
+    assert "data" not in r.programs["p"]
+    assert r.programs["p"]["file"].endswith(".anep")
+
+
+def test_debugfs_run_never_rereads_pack_bytes(tmp_path):
+    """Once loaded, a debugfs run does not touch the pack file at all -
+    the bytes are only for a memory retain, which debugfs never does."""
+    pack = _pack(tmp_path)
+    spec = {"engines": ["eng0"],
+            "programs": {"p": {"file": str(pack)}},
+            "steps": [{"program": "p", "outputs": {}}]}
+    r = ChainRunner(spec, lambda p: Resident(p, FakeDev()))
+    r.load_programs()
+    pack.unlink()
+    r.run()
+
+
+def test_accel_retain_rereads_pack_on_demand(tmp_path):
+    """The memory retain reads the pack at retain time, not at load:
+    unlinking it after load fails the run at the retain, not earlier."""
+    pack = _pack(tmp_path)
+    spec = {"engines": ["/dev/accel/accel0"],
+            "programs": {"p": {"file": str(pack)}},
+            "steps": [{"program": "p", "outputs": {}}]}
+    r = ChainRunner(spec,
+                    lambda p: ane_chain.AccelResident(p, FakeAccelDev()))
+    r.load_programs()
+    pack.unlink()
+    with pytest.raises(ChainError, match="No such file"):
+        r.run()
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_pack_swap_after_load_retains_and_calls_the_new_pack(tmp_path):
+    """An ANEP replaced on disk after load_programs is retained by its
+    own bytes: layout and surface tables are parsed from the exact
+    buffer RETAIN_MEM pins, so a step naming the swapped-in surface
+    runs and a step naming the stale one is refused before any call
+    reaches the engine (wB4 round 4: load-time metadata + lazy bytes
+    let a swapped pack retain surface 7 while emitting calls for
+    stale surface 6)."""
+    pack_a = _build_anep([(1, bytes(0x60))],
+                         [(6, 0, 0x8000, None), (4, 1, 0x8000, None)])
+    pack_b = _build_anep([(1, bytes(0x60))],
+                         [(7, 0, 0x8000, None), (4, 1, 0x8000, None)])
+    path = _pack(tmp_path, "p.anep", pack_a)
+    dev = FakeAccelDev()
+    spec = {
+        "engines": ["/dev/accel/accel0"],
+        "programs": {"p": {"file": str(path)}},
+        "data": {"d": {"hex": "11" * 8}},
+        "steps": [{"program": "p", "inputs": {"7": "d"},
+                   "outputs": {"4": "o"}},
+                  {"program": "p", "inputs": {"6": "d"},
+                   "outputs": {"4": "o2"}}],
+    }
+    runner = ChainRunner(spec, lambda p: ane_chain.AccelResident(p, dev))
+    runner.load_programs()
+    runner.load_data()
+    path.write_bytes(pack_b)  # swap after metadata load
+    with pytest.raises(ChainError, match="not a plain input surface"):
+        runner.run()
+    # The pinned blob is the swapped pack, and the only call issued
+    # names its real input surface (7): nothing was emitted for stale
+    # surface 6.
+    pinned = [_pinned_blob(dev, struct.unpack_from("<Q", buf, 48)[0])
+              for req, buf, _f in dev.ioctls
+              if req == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM]
+    assert bytes(pinned[0]) == pack_b
+    calls = [buf for req, buf, _f in dev.ioctls
+             if req == ane_chain.DRM_IOCTL_ACCEL_CALL_MULTI_IO]
+    assert len(calls) == 1
+    assert struct.unpack_from("<I", calls[0], 24)[0] == 7
+    assert runner.report[0]["step"] == 0
+
+
+class BusyFreeAccelDev(FakeAccelDev):
+    """An accel node whose lifecycle FREE always fails - the kernel-side
+    residency table can no longer be trusted after that."""
+
+    def ioctl(self, fd, req, buf):
+        if req == ane_chain.DRM_IOCTL_ACCEL_FREE:
+            self.ioctls.append((req, bytes(buf), fd))
+            raise OSError(errno.EBUSY, "device or resource busy")
+        super().ioctl(fd, req, buf)
+
+
+def test_a_failed_free_halts_the_engine_session(tmp_path):
+    """The slot leaves the table only after FREE succeeds: an EBUSY
+    free keeps the resident entry, marks the engine's session dead,
+    and every later step on it is refused before any ioctl goes out
+    (wB4 round 6). The other engine's session runs to completion."""
+    programs = {name: _distinct_pack(tmp_path, name)
+                for name in ("p", "q", "r")}  # same default class
+    steps = [{"engine": 0, "program": "p", "outputs": {}},
+             {"engine": 0, "program": "q", "outputs": {}},
+             {"engine": 0, "program": "r", "outputs": {}},
+             {"engine": 1, "program": "r", "outputs": {}}]
+    devs = {}
+    spec = {"engines": ["/dev/accel/accel0", "/dev/accel/accel1"],
+            "programs": programs, "steps": steps}
+    runner = ChainRunner(
+        spec, lambda p: ane_chain.AccelResident(
+            p, devs.setdefault(p, BusyFreeAccelDev())))
+    # p retains + calls on engine 0; q's step tries to evict p and the
+    # FREE fails; r's step on engine 0 is refused before any ioctl.
+    with pytest.raises(ChainError, match="step 1 failed"):
+        runner.run()
+    # p's entry never left the table - the free did not succeed.
+    assert set(runner.slots[0]) == {"p"}
+    dev0 = devs["/dev/accel/accel0"]
+    reqs = [req for req, _b, _f in dev0.ioctls]
+    retains = [r for r in reqs if r == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM]
+    calls = [r for r in reqs if r == ane_chain.DRM_IOCTL_ACCEL_CALL_ONE]
+    frees = [r for r in reqs if r == ane_chain.DRM_IOCTL_ACCEL_FREE]
+    assert len(retains) == 1 and len(calls) == 1 and len(frees) == 1
+    assert runner.stats[1]["calls"] == 1
+
+
+class RefusingFreeDev(FakeDev):
+    """A debugfs resident node that refuses the free verb."""
+
+    def write(self, fd, data):
+        if data.startswith(b"free"):
+            self.writes.append(data)
+            self.replies.append(b"busy\n")
+            return
+        super().write(fd, data)
+
+
+def test_a_refused_debugfs_free_also_halts_the_session(tmp_path):
+    """The same halt applies on the ASCII transport: Resident.free
+    raises ChainError when the reply is not "ok", and a refused free
+    keeps the slot, marks the session dead and refuses every later
+    step on it before any wire traffic (wB4 round 7)."""
+    programs = {name: _distinct_pack(tmp_path, name)
+                for name in ("p", "q", "r")}  # same default class
+    steps = [{"program": "p", "outputs": {}},
+             {"program": "q", "outputs": {}},
+             {"program": "r", "outputs": {}}]
+    pack = _pack(tmp_path)
+    dev = RefusingFreeDev()
+    spec = {"engines": ["eng0"], "programs": programs, "steps": steps}
+    runner = ChainRunner(spec, lambda p: Resident(p, dev))
+    with pytest.raises(ChainError, match="step 1 failed"):
+        runner.run()
+    # p's entry never left the table; q and r never reached the wire
+    # (one retain + one call + the refused free only).
+    assert set(runner.slots[0]) == {"p"}
+    assert [w.split()[0] for w in dev.writes] == [
+        b"retain", b"call", b"free"]
+    assert 0 in runner._dead
