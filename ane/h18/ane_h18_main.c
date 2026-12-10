@@ -69,6 +69,19 @@
 #include <drm/drm_file.h>
 #include <drm/drm_ioctl.h>
 
+#if __has_include(<linux/soc/apple/clpc.h>)
+#include <linux/soc/apple/clpc.h>
+#else
+struct apple_clpc_ane;
+static inline int apple_clpc_ane_get(struct device *dev, struct apple_clpc_ane **out)
+{
+	*out = NULL;
+	return 0;
+}
+static inline void apple_clpc_ane_set_active(struct apple_clpc_ane *ane, bool active) {}
+static inline void apple_clpc_ane_put(struct apple_clpc_ane *ane) {}
+#endif
+
 #include "ane_h18.h"
 #include "ane_h18_dt.h"
 #include "ane_h18_fw_pins.h"
@@ -466,6 +479,8 @@ struct ane_h18 {
 	bool live;
 	bool live_broken;
 	bool pmc_attached;
+	struct apple_clpc_ane *clpc;
+	unsigned int clpc_depth;
 	bool res_open;
 	struct mutex res_lock;
 	struct dentry *res_dir;
@@ -712,6 +727,13 @@ struct ane_h18_pmc {
 
 static DEFINE_MUTEX(ane_h18_pmc_lock);
 static struct ane_h18_pmc ane_h18_pmc;
+/* Both engines share the provider's one CLPC input, so the vote must toggle
+ * only on the edges of that engine's own in-flight count. Each engine votes
+ * on its own client handle; the provider aggregates across handles, so
+ * interleaved A-begin/B-begin/A-end/B-end leaves every handle clean. The
+ * count and the write move together under the lock: a preempt between them
+ * could otherwise land a stale set_active that clears or sticks a vote. */
+static DEFINE_SPINLOCK(ane_h18_clpc_lock);
 
 static bool ane_h18_pmc_want(const struct ane_h18_soc *s)
 {
@@ -837,7 +859,16 @@ static int ane_h18_pmc_attach(struct ane_h18 *ane)
 static void ane_h18_pmc_work_begin(struct ane_h18 *ane)
 {
 	struct ane_h18_pmc *p = &ane_h18_pmc;
+	unsigned long flags;
 
+	/* Only engines holding a handle vote: an engine without one must not
+	 * consume the edge and starve a bound engine's vote. */
+	if (ane->clpc) {
+		spin_lock_irqsave(&ane_h18_clpc_lock, flags);
+		if (!ane->clpc_depth++)
+			apple_clpc_ane_set_active(ane->clpc, true);
+		spin_unlock_irqrestore(&ane_h18_clpc_lock, flags);
+	}
 	if (!ane->pmc_attached)
 		return;
 	mutex_lock(&ane_h18_pmc_lock);
@@ -855,7 +886,14 @@ static void ane_h18_pmc_work_begin(struct ane_h18 *ane)
 static void ane_h18_pmc_work_end(struct ane_h18 *ane, bool immediate)
 {
 	struct ane_h18_pmc *p = &ane_h18_pmc;
+	unsigned long flags;
 
+	if (ane->clpc) {
+		spin_lock_irqsave(&ane_h18_clpc_lock, flags);
+		if (ane->clpc_depth && !--ane->clpc_depth)
+			apple_clpc_ane_set_active(ane->clpc, false);
+		spin_unlock_irqrestore(&ane_h18_clpc_lock, flags);
+	}
 	if (!ane->pmc_attached)
 		return;
 	mutex_lock(&ane_h18_pmc_lock);
@@ -939,6 +977,9 @@ static void ane_h18_unmap(struct ane_h18 *ane)
 	unsigned int i;
 
 	ane_h18_pmc_detach(ane);
+	if (!IS_ERR_OR_NULL(ane->clpc))
+		apple_clpc_ane_put(ane->clpc);
+	ane->clpc = NULL;
 
 	for (i = 0; i < ANE_H18_NPSD; i++)
 		if (ane->psd[i]) {
@@ -4106,6 +4147,8 @@ out_unmap_eng:
 		ret = ane_h18_pmc_attach(ane);
 		if (ret)
 			goto out;
+		if (apple_clpc_ane_get(ane->dev, &ane->clpc) || IS_ERR(ane->clpc))
+			ane->clpc = NULL;
 	}
 	if (stage_idx == ANE_H18_STAGE_BOOT)
 		ane_h18_boot_overlay_owned = true;
