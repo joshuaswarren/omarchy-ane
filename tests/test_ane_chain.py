@@ -516,16 +516,18 @@ class FakeAccelDev:
             struct.pack_into("<QQ", buf, 16, 777, 0xcafe)
 
 
+def _pinned_blob(dev, ptr):
+    return dev.mem[next(k for k, m in dev.mem.items()
+                        if ctypes.addressof(
+                            ctypes.c_char.from_buffer(m)) == ptr)]
+
+
 def test_accel_resident_retain_mem_request_layout(tmp_path):
     """The 80-byte RETAIN_MEM request matches ane_h18_res_retain_mem_req:
     iovas first, out-handle at 32, prog ptr/size at 48/56 - and the
-    embedded-IO section record is zeroed before submit."""
-    blob = bytearray(PACK.read_bytes())
-    marker_at = None
-    for off in range(0x100, min(0x400, len(blob) - 32), 8):
-        if struct.unpack_from("<Q", blob, off)[0] == 0x1000000001:
-            marker_at = off
-            break
+    embedded input record's (doff, dsize) are zeroed before submit."""
+    blob = bytearray(EMBEDDED_PACK.read_bytes())
+    _secs, ios = parse_anep(bytes(blob))
     dev = FakeAccelDev()
     eng = ane_chain.AccelResident("/dev/accel/accel0", dev).open()
     handle = eng.retain_mem(bytes(blob), 0x30000000, 0x30008000, 0x140,
@@ -539,11 +541,120 @@ def test_accel_resident_retain_mem_request_layout(tmp_path):
     assert (ver, flags, bufs, text, kern, tc, ks) == \
         (1, 0, 0x30000000, 0x30008000, 0x30060000, 0x140, 1)
     assert size == len(blob)
-    if marker_at is not None:
-        pinned = dev.mem[next(k for k, m in dev.mem.items()
-                              if ctypes.addressof(
-                                  ctypes.c_char.from_buffer(m)) == ptr)]
-        assert struct.unpack_from("<QQ", pinned, marker_at - 16) == (0, 0)
+    pinned = _pinned_blob(dev, ptr)
+    _magic, _ver, nsec, _nio = struct.unpack_from("<IIII", blob, 0)
+    for i, (_bid, dirn, _s, doff, dsize) in enumerate(ios):
+        if dirn == 0 and dsize:
+            # The record's (doff, dsize) sit at +16/+24: zeroed in the
+            # pinned copy, everything else intact.
+            rec = 0x20 + (nsec + i) * 0x20
+            assert struct.unpack_from("<QQ", pinned, rec + 16) == (0, 0)
+            before = bytes(pinned)
+            assert before[:rec + 16] == bytes(blob)[:rec + 16]
+            assert before[rec + 32:] == bytes(blob)[rec + 32:]
+
+
+def test_retain_mem_unembed_off_pins_the_blob_verbatim(tmp_path):
+    """Embedded-call programs retain with input records intact so
+    CALL_ONE feeds the pack's real embedded input."""
+    blob = EMBEDDED_PACK.read_bytes()
+    dev = FakeAccelDev()
+    eng = ane_chain.AccelResident("/dev/accel/accel0", dev).open()
+    eng.retain_mem(blob, 0x30000000, 0x30008000, 0x140, 0x30060000, 1,
+                   unembed_inputs=False)
+    _req, buf, _fd = dev.ioctls[0]
+    ptr = struct.unpack_from("<Q", buf, 48)[0]
+    assert bytes(_pinned_blob(dev, ptr)) == blob
+
+
+def test_anep_unembed_only_patches_embedded_inputs():
+    """Plain packs (no dir-0 data records) are returned untouched;
+    only embedded input records lose their (doff, dsize)."""
+    plain = bytearray(PACK.read_bytes())
+    assert ane_chain._anep_unembed(plain) == 0
+    assert plain == PACK.read_bytes()
+    emb = bytearray(EMBEDDED_PACK.read_bytes())
+    assert ane_chain._anep_unembed(emb) == 1
+    _secs, ios = parse_anep(EMBEDDED_PACK.read_bytes())
+    src = EMBEDDED_PACK.read_bytes()
+    _m, _v, nsec, _n = struct.unpack_from("<IIII", src, 0)
+    for i, (_bid, dirn, _s, _doff, _dsize) in enumerate(ios):
+        rec = 0x20 + (nsec + i) * 0x20
+        if dirn == 0 and _dsize:
+            assert struct.unpack_from("<QQ", emb, rec + 16) == (0, 0)
+        else:
+            assert emb[rec:rec + 0x20] == src[rec:rec + 0x20]
+
+
+def _build_anep(sec_datas, io_recs):
+    """sec_datas [(sid, bytes)]; io_recs [(bid, dirn, size, data|None)]
+    -> ANEP pack bytes, io data payloads embedded after the sections."""
+    nsec, nio = len(sec_datas), len(io_recs)
+    pos = 0x20 + (nsec + nio) * 0x20
+    body = bytearray(pos)
+    secs = []
+    for sid, data in sec_datas:
+        off = len(body)
+        body += data
+        body += bytes(-len(body) % 16)
+        secs.append((sid, len(data), off))
+    ios = []
+    for bid, dirn, size, data in io_recs:
+        if data is None:
+            ios.append((bid, dirn, size, 0, 0))
+        else:
+            doff = len(body)
+            body += data
+            body += bytes(-len(body) % 16)
+            ios.append((bid, dirn, size, doff, len(data)))
+    out = struct.pack("<4sIIIQQ", b"ANEP", 1, nsec, nio, len(body), 0)
+    for sid, size, off in secs:
+        out += struct.pack("<IIQQQ", sid, 0, size, off, 0)
+    for bid, dirn, size, doff, dsize in ios:
+        out += struct.pack("<IIQQQ", bid, dirn, size, doff, dsize)
+    return out + bytes(body[pos:])
+
+
+def test_runner_unembed_flag_follows_the_step_kind(tmp_path):
+    """Embedded-call programs retain unpatched (real input reaches
+    CALL_ONE); bound-call programs get un-embedded records; a program
+    used both ways is un-embedded since the bound call has no fallback."""
+    x_in = bytes(range(256)) * 32
+    mixed = _build_anep(
+        [(1, bytes(0x60))],
+        [(5, 0, 0x8000, x_in),        # embedded input -> patchable
+         (6, 0, 0x8000, None),        # plain input    -> bindable
+         (4, 1, 0x8000, None)])       # output
+    programs = {"e": {"file": str(_pack(tmp_path, "e.anep",
+                                        EMBEDDED_PACK.read_bytes()))},
+                "b": {"file": str(_pack(tmp_path, "b.anep", mixed))},
+                "x": {"file": str(_pack(tmp_path, "x.anep", mixed))}}
+    dev = FakeAccelDev()
+    spec = {
+        "engines": ["/dev/accel/accel0"],
+        "programs": programs,
+        "data": {"d": {"hex": "11" * 8}},
+        "steps": [
+            {"program": "e", "outputs": {}},
+            {"program": "b", "inputs": {"6": "d"}, "outputs": {"4": "o"}},
+            {"program": "x", "outputs": {}},
+            {"program": "x", "inputs": {"6": "d"}, "outputs": {"4": "o2"}},
+        ],
+    }
+    runner = ChainRunner(spec, lambda p: ane_chain.AccelResident(p, dev))
+    runner.load_programs()
+    assert runner.programs["e"]["unembed"] is False
+    assert runner.programs["b"]["unembed"] is True
+    assert runner.programs["x"]["unembed"] is True
+    runner.run()
+    pinned = [_pinned_blob(dev, struct.unpack_from("<Q", buf, 48)[0])
+              for req, buf, _f in dev.ioctls
+              if req == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM]
+    _m, _v, nsec, _n = struct.unpack_from("<IIII", mixed, 0)
+    emb_rec = 0x20 + nsec * 0x20        # io record 0 = embedded input
+    assert bytes(pinned[0]) == EMBEDDED_PACK.read_bytes()
+    assert struct.unpack_from("<QQ", pinned[1], emb_rec + 16) == (0, 0)
+    assert struct.unpack_from("<QQ", pinned[2], emb_rec + 16) == (0, 0)
 
 
 def test_accel_resident_call_one_and_free(tmp_path):

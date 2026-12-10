@@ -139,6 +139,26 @@ def parse_anep(data):
     return secs, ios
 
 
+def _anep_unembed(blob):
+    """Zero (doff, dsize) of every embedded input record (dir 0 with
+    data): a bound call EINVALs while a pack still names embedded input
+    data, and EINVAL'd binds wedge the domain (toxic-bind rule in the
+    fixture NOTES). Returns the patched record count; a malformed blob
+    is left for the driver's own parse to reject."""
+    try:
+        _secs, ios = parse_anep(bytes(blob))
+    except ChainError:
+        return 0
+    patched = 0
+    _magic, _ver, nsec, nio = struct.unpack_from("<IIII", blob, 0)
+    for i, (_bid, dirn, _size, doff, dsize) in enumerate(ios):
+        if dirn == 0 and dsize:
+            rec = 0x20 + (nsec + i) * 0x20
+            struct.pack_into("<QQ", blob, rec + 16, 0, 0)
+            patched += 1
+    return patched
+
+
 class Resident:
     """One resident debugfs session (one ANE engine)."""
 
@@ -226,18 +246,18 @@ class AccelResident:
             raise ChainError("retain %s: zero handle" % name)
         return handle
 
-    def retain_mem(self, blob, bufs, text, text_const, kern, kern_slot):
+    def retain_mem(self, blob, bufs, text, text_const, kern, kern_slot,
+                   unembed_inputs=True):
         """RETAIN_MEM straight from the pack bytes - no /lib/firmware
         staging, but the program's task descriptors choose engine DMA
-        addresses so the kernel wants CAP_SYS_ADMIN (-EPERM)."""
+        addresses so the kernel wants CAP_SYS_ADMIN (-EPERM).
+        unembed_inputs zeroes the embedded input records: a bound
+        CALL_MULTI_IO EINVALs on a pack that still names embedded input
+        data, while the embedded CALL_ONE needs them intact to feed the
+        program's real input."""
         blob = bytearray(blob)
-        # Zero the section-record pair ahead of the embedded-IO marker:
-        # an unpatched record makes the stream malformed and EINVAL'd
-        # binds wedge the domain (toxic-bind rule in the fixture NOTES).
-        for off in range(0x100, min(0x400, len(blob) - 32), 8):
-            if struct.unpack_from("<Q", blob, off)[0] == 0x1000000001:
-                struct.pack_into("<QQ", blob, off - 16, 0, 0)
-                break
+        if unembed_inputs:
+            _anep_unembed(blob)
         req = bytearray(struct.pack(RETAIN_MEM_REQ,
                                     ANE_H18_RES_ABI_VERSION, 0,
                                     bufs, text, kern, 0, text_const,
@@ -482,7 +502,8 @@ class ChainRunner:
                 # bounds resident handles, not host memory (a debugfs
                 # engine never sends them at all).
                 handle = engine.retain_mem(
-                    Path(prog["file"]).read_bytes(), **layout)
+                    Path(prog["file"]).read_bytes(),
+                    unembed_inputs=prog.get("unembed", True), **layout)
             except PermissionError:
                 # RETAIN_MEM wants CAP_SYS_ADMIN; fall back to the
                 # firmware-name retain (pack staged under /lib/firmware).
@@ -494,6 +515,13 @@ class ChainRunner:
         return handle
 
     def load_programs(self):
+        # Programs a step feeds through CALL_MULTI_IO must retain with
+        # their embedded input records zeroed (the bound-call ABI
+        # EINVALs on them); embedded-call programs keep the records so
+        # CALL_ONE feeds the program's real input. A program used both
+        # ways gets unembed - the bound call has no fallback.
+        bound = {s["program"] for s in self.spec.get("steps", [])
+                 if s.get("inputs")}
         for name, spec in self.spec.get("programs", {}).items():
             if name in self.programs:
                 continue
@@ -501,6 +529,7 @@ class ChainRunner:
             secs, ios = parse_anep(Path(file).read_bytes())
             self.programs[name] = {
                 "spec": spec, "secs": secs, "ios": ios, "file": file,
+                "unembed": name in bound,
                 "fw_name": spec.get("fw_name", Path(file).name)}
 
     def load_data(self):
