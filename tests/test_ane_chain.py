@@ -931,3 +931,38 @@ def test_a_failed_free_halts_the_engine_session(tmp_path):
     frees = [r for r in reqs if r == ane_chain.DRM_IOCTL_ACCEL_FREE]
     assert len(retains) == 1 and len(calls) == 1 and len(frees) == 1
     assert runner.stats[1]["calls"] == 1
+
+
+class RefusingFreeDev(FakeDev):
+    """A debugfs resident node that refuses the free verb."""
+
+    def write(self, fd, data):
+        if data.startswith(b"free"):
+            self.writes.append(data)
+            self.replies.append(b"busy\n")
+            return
+        super().write(fd, data)
+
+
+def test_a_refused_debugfs_free_also_halts_the_session(tmp_path):
+    """The same halt applies on the ASCII transport: Resident.free
+    raises ChainError when the reply is not "ok", and a refused free
+    keeps the slot, marks the session dead and refuses every later
+    step on it before any wire traffic (wB4 round 7)."""
+    programs = {name: _distinct_pack(tmp_path, name)
+                for name in ("p", "q", "r")}  # same default class
+    steps = [{"program": "p", "outputs": {}},
+             {"program": "q", "outputs": {}},
+             {"program": "r", "outputs": {}}]
+    pack = _pack(tmp_path)
+    dev = RefusingFreeDev()
+    spec = {"engines": ["eng0"], "programs": programs, "steps": steps}
+    runner = ChainRunner(spec, lambda p: Resident(p, dev))
+    with pytest.raises(ChainError, match="step 1 failed"):
+        runner.run()
+    # p's entry never left the table; q and r never reached the wire
+    # (one retain + one call + the refused free only).
+    assert set(runner.slots[0]) == {"p"}
+    assert [w.split()[0] for w in dev.writes] == [
+        b"retain", b"call", b"free"]
+    assert 0 in runner._dead

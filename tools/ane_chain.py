@@ -521,7 +521,7 @@ class ChainRunner:
             # every later submission on it is refused.
             try:
                 engine.free(slots[victim]["handle"])
-            except OSError as exc:
+            except (OSError, ChainError) as exc:
                 self._dead.add(engine_idx)
                 raise ChainError(
                     "%s: freeing resident %s failed on engine %d (%s); "
