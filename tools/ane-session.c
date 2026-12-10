@@ -364,6 +364,31 @@ static struct session_key *session_key_find(struct session *s,
 	return NULL;
 }
 
+static int prog_has_active_borrowers(const struct session *s,
+				     const struct session_prog *p)
+{
+	uint32_t i, j, k;
+
+	if (!p->npriv_out) {
+		return 0;
+	}
+	for (i = 0; i < ANE_SESSION_MAX_PROGS; i++) {
+		const struct session_prog *q = &s->progs[i];
+
+		if (!q->name || q == p) {
+			continue;
+		}
+		for (j = 0; j < q->nlink_in; j++) {
+			for (k = 0; k < p->npriv_out; k++) {
+				if (q->link_handle[j] == p->priv_out[k].handle) {
+					return 1;
+				}
+			}
+		}
+	}
+	return 0;
+}
+
 static void session_prog_free(struct session *s, struct session_prog *p)
 {
 	/* The key cache owns the program: FREE drops the name binding
@@ -690,6 +715,7 @@ static int cmd_loadidx(struct session *s, const char *name,
 		for (i = 0; i < n_in; i++) {
 			struct ane_m2_port_spec ps;
 			char pname[16];
+			char *dup;
 			uint64_t sz = __ane_src_size(nn, ins[i]);
 
 			if (!sz) {
@@ -702,12 +728,14 @@ static int cmd_loadidx(struct session *s, const char *name,
 			}
 			snprintf(pname, sizeof(pname), "i%u", (unsigned)ins[i]);
 			memset(&ps, 0, sizeof(ps));
-			ps.name = strdup(pname);
+			dup = strdup(pname);
+			ps.name = dup;
 			ps.dir = 0;
 			ps.buffer_id = ins[i];
 			ps.bar_slot = ins[i];
 			ps.tile_bytes = sz;
-			if (!ps.name || port_read_push(&pr, &ps)) {
+			if (!dup || port_read_push(&pr, &ps)) {
+				free(dup);
 				replyf("ERR LOADIDX %s no-mem\n", name);
 				ane_free(nn);
 				free_port_read(&pr);
@@ -718,6 +746,7 @@ static int cmd_loadidx(struct session *s, const char *name,
 		for (i = 0; i < n_out; i++) {
 			struct ane_m2_port_spec ps;
 			char pname[16];
+			char *dup;
 			uint64_t sz = __ane_dst_size(nn, outs[i]);
 
 			if (!sz) {
@@ -730,12 +759,14 @@ static int cmd_loadidx(struct session *s, const char *name,
 			}
 			snprintf(pname, sizeof(pname), "o%u", (unsigned)outs[i]);
 			memset(&ps, 0, sizeof(ps));
-			ps.name = strdup(pname);
+			dup = strdup(pname);
+			ps.name = dup;
 			ps.dir = 1;
 			ps.buffer_id = outs[i];
 			ps.bar_slot = outs[i];
 			ps.tile_bytes = sz;
-			if (!ps.name || port_read_push(&pr, &ps)) {
+			if (!dup || port_read_push(&pr, &ps)) {
+				free(dup);
 				replyf("ERR LOADIDX %s no-mem\n", name);
 				ane_free(nn);
 				free_port_read(&pr);
@@ -1000,6 +1031,7 @@ static const char *link_edge(struct session_prog *cons, uint32_t in_pos,
 {
 	uint32_t handle = 0;
 	int ki, ks;
+	int need_out = 0;
 	const char *why = NULL;
 
 	ki = port_at(&cons->key->pr, 0, in_pos);
@@ -1017,73 +1049,85 @@ static const char *link_edge(struct session_prog *cons, uint32_t in_pos,
 	} else if (cons->nlink_in >= ANE_SESSION_MAX_LINKS) {
 		why = "too-many-links";
 	}
-	if (!why) {
-		if (dir) {
-			/* A linked output always spills to a private BO:
-			 * names sharing one key exec one ctx, and the
-			 * next sibling's exec would overwrite the
-			 * shared output BO before the consumer ran.
-			 * The producer's call borrows this BO as its
-			 * output; consumers borrow it as input. */
-			if (priv_out_get(src, src_pos,
-					 src->key->pr.ports[ks].tile_bytes,
-					 &handle)) {
-				why = "link-failed";
-			}
-		} else if (ane_io_handle(src->key->nn, dir, src_pos, &handle)) {
-			why = "link-failed";
+	if (!why && dir && !link_at_out(src, src_pos)) {
+		need_out = 1;
+		if (src->nlink_out >= ANE_SESSION_MAX_LINKS ||
+		    src->npriv_out >= ANE_SESSION_MAX_LINKS) {
+			why = "too-many-links";
 		}
 	}
 	if (why) {
 		return why;
 	}
+	/* Grow every link array before mutating counts or creating a private
+	 * BO, committing each successful realloc immediately so a later OOM
+	 * never leaves a freed pointer in the struct (which would double-free
+	 * at teardown) or half-commits the edge. */
 	{
-		uint32_t *li = realloc(cons->link_in,
-				       (cons->nlink_in + 1) *
-					       sizeof(*cons->link_in));
-		uint32_t *lh = realloc(cons->link_handle,
-				       (cons->nlink_in + 1) *
-					       sizeof(*cons->link_handle));
-		uint64_t *lt = realloc(cons->link_in_tile,
-				       (cons->nlink_in + 1) *
-					       sizeof(*cons->link_in_tile));
+		uint32_t *li, *lh;
+		uint64_t *lt;
 
-		if (!li || !lh || !lt) {
-			free(li);
-			free(lh);
-			free(lt);
+		li = realloc(cons->link_in,
+			     (cons->nlink_in + 1) * sizeof(*cons->link_in));
+		if (!li) {
 			return "no-mem";
 		}
 		cons->link_in = li;
+		lh = realloc(cons->link_handle,
+			     (cons->nlink_in + 1) * sizeof(*cons->link_handle));
+		if (!lh) {
+			return "no-mem";
+		}
 		cons->link_handle = lh;
+		lt = realloc(cons->link_in_tile,
+			     (cons->nlink_in + 1) *
+				     sizeof(*cons->link_in_tile));
+		if (!lt) {
+			return "no-mem";
+		}
 		cons->link_in_tile = lt;
 	}
-	cons->link_in[cons->nlink_in] = in_pos;
-	cons->link_handle[cons->nlink_in] = handle;
-	cons->link_in_tile[cons->nlink_in] =
-		cons->key->pr.ports[port_at(&cons->key->pr, 0, in_pos)]
-			.tile_bytes;
-	cons->nlink_in++;
-	if (dir && !link_at_out(src, src_pos)) {
-		uint32_t *lo = realloc(src->link_out,
-				       (src->nlink_out + 1) *
-					       sizeof(*src->link_out));
-		uint64_t *lot = realloc(src->link_out_tile,
-					(src->nlink_out + 1) *
-						sizeof(*src->link_out_tile));
+	if (need_out) {
+		uint32_t *lo;
+		uint64_t *lot;
 
-		if (!lo || !lot) {
-			free(lo);
-			free(lot);
+		lo = realloc(src->link_out,
+			     (src->nlink_out + 1) * sizeof(*src->link_out));
+		if (!lo) {
 			return "no-mem";
 		}
 		src->link_out = lo;
+		lot = realloc(src->link_out_tile,
+			      (src->nlink_out + 1) *
+				      sizeof(*src->link_out_tile));
+		if (!lot) {
+			return "no-mem";
+		}
 		src->link_out_tile = lot;
+	}
+	if (dir) {
+		/* A linked output always spills to a private BO:
+		 * names sharing one key exec one ctx, and the
+		 * next sibling's exec would overwrite the
+		 * shared output BO before the consumer ran.
+		 * The producer's call borrows this BO as its
+		 * output; consumers borrow it as input. */
+		if (priv_out_get(src, src_pos,
+				 src->key->pr.ports[ks].tile_bytes,
+				 &handle)) {
+			return "link-failed";
+		}
+	} else if (ane_io_handle(src->key->nn, dir, src_pos, &handle)) {
+		return "link-failed";
+	}
+	cons->link_in[cons->nlink_in] = in_pos;
+	cons->link_handle[cons->nlink_in] = handle;
+	cons->link_in_tile[cons->nlink_in] = cons->key->pr.ports[ki].tile_bytes;
+	cons->nlink_in++;
+	if (need_out) {
 		src->link_out[src->nlink_out] = src_pos;
 		src->link_out_tile[src->nlink_out] =
-			src->key->pr.ports[port_at(&src->key->pr, 1,
-						   src_pos)]
-				.tile_bytes;
+			src->key->pr.ports[ks].tile_bytes;
 		src->nlink_out++;
 	}
 	return NULL;
@@ -1840,7 +1884,8 @@ int main(int argc, char **argv)
 			if (!p1 || !(p2 = strchr(p1, ' ')) ||
 			    !(p3 = strchr(p2 + 1, ' '))) {
 				fprintf(stderr, "ane-session: bad LOAD\n");
-				return 2;
+				ret = 2;
+				goto out;
 			}
 			*p2++ = 0;
 			*p3++ = 0;
@@ -1852,7 +1897,8 @@ int main(int argc, char **argv)
 			    !(p3 = strchr(p2 + 1, ' ')) ||
 			    !(p4 = strchr(p3 + 1, ' '))) {
 				fprintf(stderr, "ane-session: bad LOADIDX\n");
-				return 2;
+				ret = 2;
+				goto out;
 			}
 			*p2++ = 0;
 			*p3++ = 0;
@@ -1863,11 +1909,17 @@ int main(int argc, char **argv)
 
 			if (!p1) {
 				fprintf(stderr, "ane-session: bad FREE\n");
-				return 2;
+				ret = 2;
+				goto out;
 			}
 			p = session_prog_find(&s, p1);
 			if (!p) {
 				replyf("ERR FREE %s not-loaded\n", p1);
+				s.failed = 1;
+				continue;
+			}
+			if (prog_has_active_borrowers(&s, p)) {
+				replyf("ERR FREE %s linked\n", p1);
 				s.failed = 1;
 				continue;
 			}
@@ -1890,7 +1942,8 @@ int main(int argc, char **argv)
 			 * so the session ends like any other malformed command. */
 			if (!d || extra || parse_u64(d, &nr)) {
 				fprintf(stderr, "ane-session: bad STATE\n");
-				return 2;
+				ret = 2;
+				goto out;
 			}
 			ok = !parse_u64(a, &ia) && !parse_u64(b, &ib) &&
 			     !parse_u64(c, &rb);
@@ -1907,13 +1960,15 @@ int main(int argc, char **argv)
 			extra = sp ? strtok_r(NULL, " ", &save) : NULL;
 			if (!sp || extra) {
 				fprintf(stderr, "ane-session: bad LINK\n");
-				return 2;
+				ret = 2;
+				goto out;
 			}
 			cmd_link(&s, cname, ip, sname, dir, sp);
 		} else if (!strcmp(cmd, "PLAN")) {
 			if (!p1 || strchr(p1, ' ')) {
 				fprintf(stderr, "ane-session: bad PLAN\n");
-				return 2;
+				ret = 2;
+				goto out;
 			}
 			cmd_plan(&s, p1);
 		} else if (!strcmp(cmd, "RESET")) {
@@ -1921,23 +1976,27 @@ int main(int argc, char **argv)
 		} else if (!strcmp(cmd, "CALL")) {
 			if (!p1) {
 				fprintf(stderr, "ane-session: bad CALL\n");
-				return 2;
+				ret = 2;
+				goto out;
 			}
 			cmd_call(&s, p1);
 		} else if (!strcmp(cmd, "CHAIN")) {
 			if (!p1) {
 				fprintf(stderr, "ane-session: bad CHAIN\n");
-				return 2;
+				ret = 2;
+				goto out;
 			}
 			cmd_chain(&s, p1);
 		} else {
 			fprintf(stderr, "ane-session: unknown command %s\n",
 				cmd);
-			return 2;
+			ret = 2;
+			goto out;
 		}
 	}
-	free(line);
 	ret = s.failed ? 1 : 0;
+out:
+	free(line);
 	session_free(&s);
 	return ret;
 }

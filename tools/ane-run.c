@@ -187,6 +187,9 @@ static int json_read_u64(const char *p, const char **end, uint64_t *out)
 		} else {
 			break;
 		}
+		if (v > (UINT64_MAX - (uint64_t)d) / (uint64_t)base) {
+			return -1;
+		}
 		v = v * (uint64_t)base + (uint64_t)d;
 		s++;
 		seen = 1;
@@ -236,6 +239,64 @@ static int json_read_shape(const char *p, const char **end,
 		return -1;
 	}
 	*end = p;
+	return 0;
+}
+
+/* Skip one JSON value of any shape (string, scalar, array, object)
+ * without consuming the enclosing delimiter (',' or '}' or ']').
+ * Tracks backslash escapes inside strings and rejects unterminated
+ * strings or unbalanced containers. */
+static int json_skip_value(const char *p, const char **end)
+{
+	const char *q;
+	int depth = 0;
+	int in_str = 0;
+	int esc = 0;
+
+	p = json_skip_ws(p);
+	if (!*p || *p == ',' || *p == '}' || *p == ']') {
+		return -1;
+	}
+	for (q = p; *q; q++) {
+		int c = (unsigned char)*q;
+
+		if (in_str) {
+			if (esc) {
+				esc = 0;
+			} else if (c == '\\') {
+				esc = 1;
+			} else if (c == '"') {
+				in_str = 0;
+			}
+			continue;
+		}
+		if (c == '"') {
+			in_str = 1;
+			continue;
+		}
+		if (c == '{' || c == '[') {
+			depth++;
+			continue;
+		}
+		if (c == '}' || c == ']') {
+			if (depth == 0) {
+				break;
+			}
+			depth--;
+			if (depth == 0) {
+				q++;
+				break;
+			}
+			continue;
+		}
+		if (c == ',' && depth == 0) {
+			break;
+		}
+	}
+	if (depth != 0 || in_str) {
+		return -1;
+	}
+	*end = q;
 	return 0;
 }
 
@@ -322,7 +383,7 @@ static int json_read_port(const char *p, const char **end,
 		} else if (!strcmp(key, "buffer_id") ||
 			   !strcmp(key, "channel")) {
 			uint64_t v;
-			if (json_read_u64(p, &p, &v)) {
+			if (json_read_u64(p, &p, &v) || v > UINT32_MAX) {
 				free(key);
 				free(name_buf);
 				return -1;
@@ -331,7 +392,7 @@ static int json_read_port(const char *p, const char **end,
 			seen_buf = 1;
 		} else if (!strcmp(key, "bar_slot")) {
 			uint64_t v;
-			if (json_read_u64(p, &p, &v)) {
+			if (json_read_u64(p, &p, &v) || v > UINT32_MAX) {
 				free(key);
 				free(name_buf);
 				return -1;
@@ -367,55 +428,11 @@ static int json_read_port(const char *p, const char **end,
 			 * Python coverage pass and the human verifier use
 			 * these. Strictly typed so a typo like "tileByte"
 			 * still fails loud. */
-			const char *q;
-			int depth = 0;
-			int opened = 0;
-			int in_str = 0;
-
-			p = json_skip_ws(p);
-			for (q = p; *q; q++) {
-				int c = (unsigned char)*q;
-				if (in_str) {
-					if (c == '"' && q[-1] != '\\') {
-						in_str = 0;
-					}
-					continue;
-				}
-				if (c == '"') {
-					in_str = 1;
-					continue;
-				}
-				if (c == '{' || c == '[') {
-					depth++;
-					opened = 1;
-					continue;
-				}
-				if (c == '}' || c == ']') {
-					/* A close before we've matched a
-					 * nested structure is the parent
-					 * object's close: stop without
-					 * consuming (the outer loop will
-					 * see the `}` and break). */
-					if (!opened) {
-						break;
-					}
-					depth--;
-					if (depth == 0) {
-						q++;
-						break;
-					}
-					continue;
-				}
-				if (c == ',' && depth == 0) {
-					break;
-				}
-			}
-			if (depth != 0) {
+			if (json_skip_value(p, &p)) {
 				free(key);
 				free(name_buf);
 				return -1;
 			}
-			p = q;
 		} else {
 			free(key);
 			free(name_buf);
@@ -470,6 +487,7 @@ static int json_read_top(const char *p, const char **end,
 			 struct port_read *pr)
 {
 	char *prog = NULL;
+	char *key = NULL;
 	int seen_prog = 0, seen_ports = 0;
 
 	p = json_skip_ws(p);
@@ -477,7 +495,6 @@ static int json_read_top(const char *p, const char **end,
 		return -1;
 	}
 	while (1) {
-		char *key = NULL;
 		const char *kend;
 
 		p = json_skip_ws(p);
@@ -485,26 +502,24 @@ static int json_read_top(const char *p, const char **end,
 			break;
 		}
 		if (json_read_string(p, &kend, &key)) {
-			return -1;
+			goto fail;
 		}
 		p = json_skip_ws(kend);
 		if (json_expect(p, &p, ':')) {
-			free(key);
-			return -1;
+			goto fail;
 		}
 		p = json_skip_ws(p);
 		if (!strcmp(key, "program")) {
 			free(prog);
+			prog = NULL;
 			if (json_read_string(p, &p, &prog)) {
-				free(key);
-				return -1;
+				goto fail;
 			}
 			seen_prog = 1;
 		} else if (!strcmp(key, "ports")) {
 			p = json_skip_ws(p);
 			if (json_expect(p, &p, '[')) {
-				free(key);
-				return -1;
+				goto fail;
 			}
 			while (1) {
 				p = json_skip_ws(p);
@@ -512,8 +527,7 @@ static int json_read_top(const char *p, const char **end,
 					break;
 				}
 				if (json_read_port(p, &p, pr)) {
-					free(key);
-					return -1;
+					goto fail;
 				}
 				p = json_skip_ws(p);
 				if (*p == ',') {
@@ -523,12 +537,10 @@ static int json_read_top(const char *p, const char **end,
 				if (*p == ']') {
 					break;
 				}
-				free(key);
-				return -1;
+				goto fail;
 			}
 			if (json_expect(p, &p, ']')) {
-				free(key);
-				return -1;
+				goto fail;
 			}
 			seen_ports = 1;
 		} else {
@@ -536,54 +548,12 @@ static int json_read_top(const char *p, const char **end,
 			 * strings, numbers, arrays, objects. We do a
 			 * bracket-balanced skip rather than a full parse
 			 * so sidecar additions do not break us. */
-			int depth = 0;
-			const char *q;
-			int in_str = 0;
-
-			p = json_skip_ws(p);
-			for (q = p; *q; q++) {
-				int c = (unsigned char)*q;
-				if (in_str) {
-					if (c == '"' && q[-1] != '\\') {
-						in_str = 0;
-					}
-					continue;
-				}
-				if (c == '"') {
-					in_str = 1;
-					continue;
-				}
-				if (c == '{' || c == '[') {
-					depth++;
-					continue;
-				}
-				if (c == '}' || c == ']') {
-					/* A close outside any nested value of
-					 * the skipped member is the enclosing
-					 * object's close (the member was a
-					 * scalar and the last one): stop
-					 * without consuming it. */
-					if (depth == 0) {
-						break;
-					}
-					depth--;
-					if (depth == 0) {
-						q++;
-						break;
-					}
-					continue;
-				}
-				if (c == ',' && depth == 0) {
-					break;
-				}
+			if (json_skip_value(p, &p)) {
+				goto fail;
 			}
-			if (depth != 0) {
-				free(key);
-				return -1;
-			}
-			p = q;
 		}
 		free(key);
+		key = NULL;
 		p = json_skip_ws(p);
 		if (*p == ',') {
 			p++;
@@ -592,11 +562,10 @@ static int json_read_top(const char *p, const char **end,
 		if (*p == '}') {
 			break;
 		}
-		return -1;
+		goto fail;
 	}
 	if (json_expect(p, &p, '}')) {
-		free(prog);
-		return -1;
+		goto fail;
 	}
 	free(prog);
 	if (!seen_prog || !seen_ports) {
@@ -604,49 +573,11 @@ static int json_read_top(const char *p, const char **end,
 	}
 	*end = p;
 	return 0;
-}
 
-static int read_port_file(const char *path, struct port_read *pr)
-{
-	FILE *fp = fopen(path, "rb");
-	long end;
-	char *buf;
-	int err;
-
-	if (!fp) {
-		fprintf(stderr, "failed to open port table %s\n", path);
-		return -1;
-	}
-	if (fseek(fp, 0, SEEK_END)) {
-		fclose(fp);
-		return -1;
-	}
-	end = ftell(fp);
-	if (end < 0 || fseek(fp, 0, SEEK_SET)) {
-		fclose(fp);
-		return -1;
-	}
-	buf = malloc((size_t)end + 1);
-	if (!buf) {
-		fclose(fp);
-		return -1;
-	}
-	if (fread(buf, 1, (size_t)end, fp) != (size_t)end) {
-		fprintf(stderr, "short read on %s\n", path);
-		free(buf);
-		fclose(fp);
-		return -1;
-	}
-	fclose(fp);
-	buf[end] = 0;
-	err = json_read_top(buf, (const char **)&end, pr);
-	free(buf);
-	if (err) {
-		fprintf(stderr, "%s: malformed port-table JSON (strict "
-				"reader accepts only the documented schema)\n",
-			path);
-	}
-	return err;
+fail:
+	free(key);
+	free(prog);
+	return -1;
 }
 
 static void free_port_read(struct port_read *pr)
@@ -657,6 +588,56 @@ static void free_port_read(struct port_read *pr)
 		free((void *)pr->ports[k].name);
 	}
 	free(pr->ports);
+	pr->ports = NULL;
+	pr->count = 0;
+	pr->cap = 0;
+}
+
+static int read_port_file(const char *path, struct port_read *pr)
+{
+	FILE *fp;
+	long fsz;
+	const char *json_end = NULL;
+	char *buf;
+	int err;
+
+	memset(pr, 0, sizeof(*pr));
+	fp = fopen(path, "rb");
+	if (!fp) {
+		fprintf(stderr, "failed to open port table %s\n", path);
+		return -1;
+	}
+	if (fseek(fp, 0, SEEK_END)) {
+		fclose(fp);
+		return -1;
+	}
+	fsz = ftell(fp);
+	if (fsz < 0 || fseek(fp, 0, SEEK_SET)) {
+		fclose(fp);
+		return -1;
+	}
+	buf = malloc((size_t)fsz + 1);
+	if (!buf) {
+		fclose(fp);
+		return -1;
+	}
+	if (fread(buf, 1, (size_t)fsz, fp) != (size_t)fsz) {
+		fprintf(stderr, "short read on %s\n", path);
+		free(buf);
+		fclose(fp);
+		return -1;
+	}
+	fclose(fp);
+	buf[fsz] = 0;
+	err = json_read_top(buf, &json_end, pr);
+	free(buf);
+	if (err) {
+		free_port_read(pr);
+		fprintf(stderr, "%s: malformed port-table JSON (strict "
+				"reader accepts only the documented schema)\n",
+			path);
+	}
+	return err;
 }
 
 /* Find a port by name. Returns the index in `pr` or -1. */
@@ -704,6 +685,7 @@ static int dry_run_ports(const char *anec_path, const struct port_read *pr)
 	uint32_t i;
 	uint32_t pair_count;
 	FILE *fp;
+	long fsz;
 
 	fp = fopen(anec_path, "rb");
 	if (!fp) {
@@ -714,11 +696,12 @@ static int dry_run_ports(const char *anec_path, const struct port_read *pr)
 		fclose(fp);
 		return 1;
 	}
-	size = (uint64_t)ftell(fp);
-	if (fseek(fp, 0, SEEK_SET)) {
+	fsz = ftell(fp);
+	if (fsz < 0 || fseek(fp, 0, SEEK_SET)) {
 		fclose(fp);
 		return 1;
 	}
+	size = (uint64_t)fsz;
 	buf = malloc(size);
 	if (!buf) {
 		fclose(fp);
