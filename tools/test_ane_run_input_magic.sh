@@ -17,8 +17,8 @@ check() { # check NAME EXPECTED_RC ACTUAL_RC
 }
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
-printf 'ANEP\x00\x00\x00\x00' > "$d/container.anep"
-printf '\x00\x42\x00\x00\x00\x00\x00\x00' > "$d/model.anec"
+printf 'ANEP\000\000\000\000' > "$d/container.anep"
+printf '\000\102\000\000\000\000\000\000' > "$d/model.anec"
 
 out=$("$run" --hwx "$d/container.anep" --repeat 1 2>&1); check "anep under hwx refused" 2 $?
 case $out in *"ANEP program container"*) echo "PASS anep hwx message" ;; *) echo "FAIL anep hwx message: $out"; bad=1 ;; esac
