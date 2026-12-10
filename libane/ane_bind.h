@@ -267,23 +267,43 @@ static inline int ane_bind_init(const struct anec *anec, const void *stream,
 /* The last byte offset (exclusive) ane_tile/ane_untile touch in a channel for
  * one fp16 header geometry: N * C * plane on the dense fast path and for the
  * memset, else the end of the last row they copy. UINT64_MAX when the
- * geometry cannot be tiled at all (rows narrower than W fp16 elements --
- * e.g. a 1-byte bool surface, which only raw consumers may move). */
+ * geometry cannot be tiled at all (zero dimensions or row stride, rows
+ * narrower than W fp16 elements -- e.g. a 1-byte bool surface, which only
+ * raw consumers may move -- planes with fewer than H rows, or arithmetic
+ * overflow in the span computation). */
 static inline uint64_t ane_bind_tile_span(const uint64_t nchw[6])
 {
 	const uint64_t n = nchw[0], c = nchw[1], h = nchw[2], w = nchw[3];
 	const uint64_t plane = nchw[4], row = nchw[5];
-	uint64_t rows, cols, last;
+	uint64_t w_bytes, rows, cols, nc, total_plane;
+	uint64_t dense_elems, dense_bytes;
+	uint64_t plane_elems, tail_elems, row_off, last_elems, last;
 
-	if (!n || !c || !h || !w)
-		return 0;
-	if (row < w * sizeof(uint16_t))
+	if (!n || !c || !h || !w || !row)
+		return UINT64_MAX;
+	if (__builtin_mul_overflow(w, (uint64_t)sizeof(uint16_t), &w_bytes) ||
+	    row < w_bytes)
 		return UINT64_MAX;
 	rows = plane / row;
+	if (rows < h)
+		return UINT64_MAX;
 	cols = row / sizeof(uint16_t);
-	last = (((n - 1) * c + (c - 1)) * rows * cols + (h - 1) * cols + w) *
-	       sizeof(uint16_t);
-	return last > n * c * plane ? last : n * c * plane;
+	if (__builtin_mul_overflow(n, c, &nc) ||
+	    __builtin_mul_overflow(nc, plane, &total_plane) ||
+	    __builtin_mul_overflow(nc, h, &dense_elems) ||
+	    __builtin_mul_overflow(dense_elems, w, &dense_elems) ||
+	    __builtin_mul_overflow(dense_elems, (uint64_t)sizeof(uint16_t),
+				   &dense_bytes) ||
+	    __builtin_mul_overflow(rows, cols, &plane_elems) ||
+	    __builtin_mul_overflow(nc - 1, plane_elems, &tail_elems) ||
+	    __builtin_mul_overflow(h - 1, cols, &row_off) ||
+	    __builtin_add_overflow(tail_elems, row_off, &last_elems) ||
+	    __builtin_add_overflow(last_elems, w, &last_elems) ||
+	    __builtin_mul_overflow(last_elems, (uint64_t)sizeof(uint16_t),
+				   &last))
+		return UINT64_MAX;
+	(void)dense_bytes;
+	return last > total_plane ? last : total_plane;
 }
 
 /* Find a surface channel the engine would overrun: a live source-1 or
