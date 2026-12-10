@@ -139,20 +139,23 @@ def parse_anep(data):
     return secs, ios
 
 
-def _anep_unembed(blob):
-    """Zero (doff, dsize) of every embedded input record (dir 0 with
-    data): a bound call EINVALs while a pack still names embedded input
-    data, and EINVAL'd binds wedge the domain (toxic-bind rule in the
-    fixture NOTES). Returns the patched record count; a malformed blob
-    is left for the driver's own parse to reject."""
+def _anep_unembed(blob, surfaces=None):
+    """Zero (doff, dsize) of embedded input records the caller binds
+    over: the bound-call ABI EINVALs only on surfaces the request
+    actually names (ane_h18_res_resolve), and EINVAL'd binds wedge the
+    domain (toxic-bind rule in the fixture NOTES). Unbound embedded
+    inputs stay intact so the program's real input still reaches the
+    unit. surfaces=None un-embeds every input record; an iterable
+    selects surface ids. Returns the patched record count; a malformed
+    blob is left for the driver's own parse to reject."""
     try:
         _secs, ios = parse_anep(bytes(blob))
     except ChainError:
         return 0
     patched = 0
     _magic, _ver, nsec, nio = struct.unpack_from("<IIII", blob, 0)
-    for i, (_bid, dirn, _size, doff, dsize) in enumerate(ios):
-        if dirn == 0 and dsize:
+    for i, (bid, dirn, _size, doff, dsize) in enumerate(ios):
+        if dirn == 0 and dsize and (surfaces is None or bid in surfaces):
             rec = 0x20 + (nsec + i) * 0x20
             struct.pack_into("<QQ", blob, rec + 16, 0, 0)
             patched += 1
@@ -251,13 +254,16 @@ class AccelResident:
         """RETAIN_MEM straight from the pack bytes - no /lib/firmware
         staging, but the program's task descriptors choose engine DMA
         addresses so the kernel wants CAP_SYS_ADMIN (-EPERM).
-        unembed_inputs zeroes the embedded input records: a bound
-        CALL_MULTI_IO EINVALs on a pack that still names embedded input
-        data, while the embedded CALL_ONE needs them intact to feed the
-        program's real input."""
+        unembed_inputs selects the embedded input records to un-embed:
+        True un-embeds all, an iterable only the named surface ids,
+        falsy keeps every record. The bound-call ABI EINVALs only on
+        surfaces the request names; the embedded CALL_ONE needs them
+        intact to feed the program's real input."""
         blob = bytearray(blob)
-        if unembed_inputs:
+        if unembed_inputs is True:
             _anep_unembed(blob)
+        elif unembed_inputs:
+            _anep_unembed(blob, set(unembed_inputs))
         req = bytearray(struct.pack(RETAIN_MEM_REQ,
                                     ANE_H18_RES_ABI_VERSION, 0,
                                     bufs, text, kern, 0, text_const,
@@ -503,7 +509,7 @@ class ChainRunner:
                 # engine never sends them at all).
                 handle = engine.retain_mem(
                     Path(prog["file"]).read_bytes(),
-                    unembed_inputs=prog.get("unembed", True), **layout)
+                    unembed_inputs=prog.get("unembed", ()), **layout)
             except PermissionError:
                 # RETAIN_MEM wants CAP_SYS_ADMIN; fall back to the
                 # firmware-name retain (pack staged under /lib/firmware).
@@ -515,13 +521,16 @@ class ChainRunner:
         return handle
 
     def load_programs(self):
-        # Programs a step feeds through CALL_MULTI_IO must retain with
-        # their embedded input records zeroed (the bound-call ABI
-        # EINVALs on them); embedded-call programs keep the records so
-        # CALL_ONE feeds the program's real input. A program used both
-        # ways gets unembed - the bound call has no fallback.
-        bound = {s["program"] for s in self.spec.get("steps", [])
-                 if s.get("inputs")}
+        # A bound call EINVALs only on surfaces the request names, so a
+        # program's unembed set is the surface ids its steps feed - the
+        # records of every other embedded input stay intact for the
+        # embedded call (surface checks refuse embedded-surface binds,
+        # so in practice the set is always disjoint from embedded
+        # records and embedded-call packs retain verbatim).
+        bound = {}
+        for s in self.spec.get("steps", []):
+            for sid in s.get("inputs", {}):
+                bound.setdefault(s["program"], set()).add(int(sid))
         for name, spec in self.spec.get("programs", {}).items():
             if name in self.programs:
                 continue
@@ -529,7 +538,7 @@ class ChainRunner:
             secs, ios = parse_anep(Path(file).read_bytes())
             self.programs[name] = {
                 "spec": spec, "secs": secs, "ios": ios, "file": file,
-                "unembed": name in bound,
+                "unembed": bound.get(name, ()),
                 "fw_name": spec.get("fw_name", Path(file).name)}
 
     def load_data(self):
