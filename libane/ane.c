@@ -1191,7 +1191,7 @@ int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
 	if (!nn || !out_ptr || !out_bytes)
 		return -EINVAL;
 	if (nn->m2)
-		return -EOPNOTSUPP; /* m2 surfaces have no exposed map */
+		return ane_m2_chan_map(nn, dir, idx, out_ptr, out_bytes);
 	if (nn->v3)
 		return ane_v3_chan_map(nn, dir, idx, out_ptr, out_bytes);
 	if (dir != 0 && dir != 1)

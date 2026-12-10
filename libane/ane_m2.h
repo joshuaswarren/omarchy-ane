@@ -189,6 +189,11 @@ int ane_m2_exec(struct ane_nn *nn);
 int ane_m2_exec_batch(struct ane_nn *nn, uint32_t batch);
 int ane_m2_send(struct ane_nn *nn, const void *from, uint32_t idx);
 int ane_m2_read(struct ane_nn *nn, void *to, uint32_t idx);
+/* ABI-2 half of ane_chan_map: the mapped pointer and declared size of
+ * the io BO at direction `dir` (0 input, 1 output), dir-position `idx`.
+ */
+int ane_m2_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
+		    uint64_t *out_bytes);
 /* ABI-2 halves of ane_io_handle/ane_exec_map (struct ane_borrow is in
  * ane.h). */
 int ane_m2_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,

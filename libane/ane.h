@@ -184,7 +184,7 @@ int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
  * *out_ptr and read outputs from it without the __ane_send/__ane_read
  * host copies. The pointer stays valid for the nn's lifetime. Returns
  * 0, -EINVAL on a bad dir/index, or -EOPNOTSUPP on backends that do
- * not expose mapped surfaces (m2). */
+ * not expose mapped surfaces. */
 int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
 		 uint64_t *out_bytes);
 int ane_exec_batch(struct ane_nn *nn, uint32_t batch);
