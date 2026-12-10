@@ -8,6 +8,7 @@ request layout against ane_h18_res_uapi.h, output->input handoff across
 chain steps, and per-engine parallelism."""
 
 import ctypes
+import errno
 import struct
 import sys
 import zlib
@@ -887,3 +888,46 @@ def test_pack_swap_after_load_retains_and_calls_the_new_pack(tmp_path):
     assert len(calls) == 1
     assert struct.unpack_from("<I", calls[0], 24)[0] == 7
     assert runner.report[0]["step"] == 0
+
+
+class BusyFreeAccelDev(FakeAccelDev):
+    """An accel node whose lifecycle FREE always fails - the kernel-side
+    residency table can no longer be trusted after that."""
+
+    def ioctl(self, fd, req, buf):
+        if req == ane_chain.DRM_IOCTL_ACCEL_FREE:
+            self.ioctls.append((req, bytes(buf), fd))
+            raise OSError(errno.EBUSY, "device or resource busy")
+        super().ioctl(fd, req, buf)
+
+
+def test_a_failed_free_halts_the_engine_session(tmp_path):
+    """The slot leaves the table only after FREE succeeds: an EBUSY
+    free keeps the resident entry, marks the engine's session dead,
+    and every later step on it is refused before any ioctl goes out
+    (wB4 round 6). The other engine's session runs to completion."""
+    programs = {name: _distinct_pack(tmp_path, name)
+                for name in ("p", "q", "r")}  # same default class
+    steps = [{"engine": 0, "program": "p", "outputs": {}},
+             {"engine": 0, "program": "q", "outputs": {}},
+             {"engine": 0, "program": "r", "outputs": {}},
+             {"engine": 1, "program": "r", "outputs": {}}]
+    devs = {}
+    spec = {"engines": ["/dev/accel/accel0", "/dev/accel/accel1"],
+            "programs": programs, "steps": steps}
+    runner = ChainRunner(
+        spec, lambda p: ane_chain.AccelResident(
+            p, devs.setdefault(p, BusyFreeAccelDev())))
+    # p retains + calls on engine 0; q's step tries to evict p and the
+    # FREE fails; r's step on engine 0 is refused before any ioctl.
+    with pytest.raises(ChainError, match="step 1 failed"):
+        runner.run()
+    # p's entry never left the table - the free did not succeed.
+    assert set(runner.slots[0]) == {"p"}
+    dev0 = devs["/dev/accel/accel0"]
+    reqs = [req for req, _b, _f in dev0.ioctls]
+    retains = [r for r in reqs if r == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM]
+    calls = [r for r in reqs if r == ane_chain.DRM_IOCTL_ACCEL_CALL_ONE]
+    frees = [r for r in reqs if r == ane_chain.DRM_IOCTL_ACCEL_FREE]
+    assert len(retains) == 1 and len(calls) == 1 and len(frees) == 1
+    assert runner.stats[1]["calls"] == 1

@@ -428,6 +428,7 @@ class ChainRunner:
         self._classes = {}
         self._homes = {}
         self._class_engines = {}
+        self._dead = set()
 
     def _engine(self, index):
         with self.lock:
@@ -514,7 +515,18 @@ class ChainRunner:
         if victim is None and len(slots) >= self.slot_cap:
             victim = next(iter(slots))
         if victim is not None:
-            engine.free(slots.pop(victim)["handle"])
+            # The slot leaves the table only after FREE succeeds: a
+            # failed free means the kernel-side residency state can no
+            # longer be trusted, so the engine's session is halted and
+            # every later submission on it is refused.
+            try:
+                engine.free(slots[victim]["handle"])
+            except OSError as exc:
+                self._dead.add(engine_idx)
+                raise ChainError(
+                    "%s: freeing resident %s failed on engine %d (%s); "
+                    "session halted" % (name, victim, engine_idx, exc))
+            del slots[victim]
             self._stat(engine_idx, "evicted")
         if blob is not None:
             try:
@@ -561,6 +573,10 @@ class ChainRunner:
 
     def _step(self, index, step):
         engine_idx = self._step_engine(step)
+        if engine_idx in self._dead:
+            raise ChainError(
+                "step %d: engine %d resident session is halted"
+                % (index, engine_idx))
         entry = self._retain(engine_idx, step["program"])
         engine = self._engine(engine_idx)
         handle, ios = entry["handle"], entry["ios"]
