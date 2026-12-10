@@ -1489,15 +1489,18 @@ static void run_m2_chan_map(const char *path)
 		failures++;
 	}
 	/* The fixture binds two inputs and one output: the third input
-	 * position and the second output must refuse. */
-	rc = ane_chan_map(nn, 0, 2, &bad_p, &bad_n) ||
-	     ane_chan_map(nn, 1, 1, &bad_p, &bad_n) ||
-	     ane_chan_map(nn, 2, 0, &bad_p, &bad_n) ||
-	     ane_chan_map(nn, 0, 0, NULL, &bad_n) ||
-	     ane_chan_map(nn, 0, 0, &bad_p, NULL) ||
-	     ane_chan_map(NULL, 0, 0, &bad_p, &bad_n);
-	if (!rc) {
-		printf("FAIL m2-chan-map: bad dir/index/NULL accepted\n");
+	 * position and the second output must refuse. Every negative
+	 * case runs so a regression in a late guard is not masked by an
+	 * early refusal. */
+	rc = (ane_chan_map(nn, 0, 2, &bad_p, &bad_n) != -EINVAL) +
+	     (ane_chan_map(nn, 1, 1, &bad_p, &bad_n) != -EINVAL) +
+	     (ane_chan_map(nn, 2, 0, &bad_p, &bad_n) != -EINVAL) +
+	     (ane_chan_map(nn, 0, 0, NULL, &bad_n) != -EINVAL) +
+	     (ane_chan_map(nn, 0, 0, &bad_p, NULL) != -EINVAL) +
+	     (ane_chan_map(NULL, 0, 0, &bad_p, &bad_n) != -EINVAL);
+	if (rc) {
+		printf("FAIL m2-chan-map: %d bad dir/index/NULL case(s) "
+		       "did not return -EINVAL\n", rc);
 		failures++;
 	}
 	golden = in_n ? malloc(in_n) : NULL;
