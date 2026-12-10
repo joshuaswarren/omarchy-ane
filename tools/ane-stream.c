@@ -73,10 +73,33 @@ static void fill_req(unsigned char *p, uint64_t n, uint32_t req, uint64_t seed)
 	uint64_t *w = (uint64_t *)p;
 	uint64_t nw = n / sizeof(uint64_t);
 
+/* ANE_STNP_FILL: stream the fill with non-temporal stores so the
+ * fill thread stops competing for the cache lines the ANE exec's
+ * DMA reads; measured in the pipeline-vs-zc contention analysis
+ * (scratch/main/cards/w73-ane-pipeline-contention.md). */
+#if defined(__aarch64__) && defined(ANE_STNP_FILL)
+	for (uint64_t i = 0; i + 1 < nw; i += 2) {
+		uint64_t a, b;
+
+		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+		a = s;
+		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+		b = s;
+		__asm__ volatile("stnp %0, %1, [%2]"
+				 :: "r"(a), "r"(b), "r"(w + i)
+				 : "memory");
+	}
+	if (nw & 1) {
+		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+		w[nw - 1] = s;
+	}
+	__asm__ volatile("dsb st" ::: "memory");
+#else
 	for (uint64_t i = 0; i < nw; i++) {
 		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
 		w[i] = s;
 	}
+#endif
 	for (uint64_t i = nw * sizeof(uint64_t); i < n; i++) {
 		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
 		p[i] = (unsigned char)(s >> 33);
@@ -94,7 +117,7 @@ static uint64_t digest_dsts(unsigned char **maps, const uint64_t *n,
 }
 
 struct phases {
-	double send, exec, read; /* ms/request */
+	double fill, send, exec, read; /* ms/request */
 };
 
 /* Returns -1, or the request index of the first failed ane_exec. */
@@ -135,8 +158,11 @@ static int run_classic(struct ane_nn *nn, unsigned char **staging,
 		ms_now(&t1);
 		rd += ms_since(&t0, &t1);
 	}
-	*ms_req = (send + exec + rd) / requests;
+	/* Fill + send + exec + read, matching the zero-copy and pipeline
+	 * arms' walls so the delta compares the same work. */
+	*ms_req = (fill + send + exec + rd) / requests;
 	*ms_fill = fill / requests;
+	ph->fill = fill / requests;
 	ph->send = send / requests;
 	ph->exec = exec / requests;
 	ph->read = rd / requests;
@@ -168,8 +194,13 @@ static int run_zero_copy(struct ane_nn *nn, unsigned char **src_maps,
 		ms_now(&t1);
 		rd += ms_since(&t0, &t1);
 	}
-	*ms_req = (exec + rd) / requests;
+	/* The wall covers fill + exec + digest, the same work the pipeline
+	 * arm's wall covers (its fill is overlapped). Earlier builds
+	 * excluded fill here and made the pipeline arm look like a
+	 * regression when it was hiding the fill inside its wall. */
+	*ms_req = (fill + exec + rd) / requests;
 	*ms_fill = fill / requests;
+	ph->fill = fill / requests;
 	ph->send = 0;
 	ph->exec = exec / requests;
 	ph->read = rd / requests;
@@ -530,11 +561,13 @@ int main(int argc, char **argv)
 	}
 
 	if (fail_c == -1 && fail_z == -1)
-		printf("classic:   %.3f ms/request (send %.3f + exec %.3f + "
-		       "read %.3f)\n", ms_c, ph_c.send, ph_c.exec, ph_c.read);
+		printf("classic:   %.3f ms/request (fill %.3f + send %.3f + "
+		       "exec %.3f + read %.3f)\n",
+		       ms_c, ph_c.fill, ph_c.send, ph_c.exec, ph_c.read);
 	if (fail_z == -1)
-		printf("zero-copy: %.3f ms/request (exec %.3f + digest %.3f)\n",
-		       ms_z, ph_z.exec, ph_z.read);
+		printf("zero-copy: %.3f ms/request (fill %.3f + exec %.3f + "
+		       "digest %.3f)\n",
+		       ms_z, ph_z.fill, ph_z.exec, ph_z.read);
 	if (fail_p == -1)
 		printf("pipeline:  %.3f ms/request wall (exec %.3f + read %.3f, "
 		       "fill overlapped)\n", ms_p, pc.exec_ms / requests,
@@ -542,7 +575,8 @@ int main(int argc, char **argv)
 	else if (!pipe_up)
 		printf("pipeline:  unavailable\n");
 	printf("fill:      %.3f ms/request classic, %.3f zero-copy, %.3f "
-	       "pipeline (input generation, excluded above)\n", fill_c,
+	       "pipeline (input generation; classic and zero-copy include "
+	       "it in the wall, the pipeline overlaps it)\n", fill_c,
 	       fill_z, fill_p);
 	if (fail_c == -1 && fail_z == -1)
 		printf("delta: %.3f ms/request classic-vs-zc (%.1f%%)",
