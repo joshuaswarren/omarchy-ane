@@ -158,8 +158,11 @@ static int run_classic(struct ane_nn *nn, unsigned char **staging,
 		ms_now(&t1);
 		rd += ms_since(&t0, &t1);
 	}
-	*ms_req = (send + exec + rd) / requests;
+	/* Fill + send + exec + read, matching the zero-copy and pipeline
+	 * arms' walls so the delta compares the same work. */
+	*ms_req = (fill + send + exec + rd) / requests;
 	*ms_fill = fill / requests;
+	ph->fill = fill / requests;
 	ph->send = send / requests;
 	ph->exec = exec / requests;
 	ph->read = rd / requests;
@@ -558,8 +561,9 @@ int main(int argc, char **argv)
 	}
 
 	if (fail_c == -1 && fail_z == -1)
-		printf("classic:   %.3f ms/request (send %.3f + exec %.3f + "
-		       "read %.3f)\n", ms_c, ph_c.send, ph_c.exec, ph_c.read);
+		printf("classic:   %.3f ms/request (fill %.3f + send %.3f + "
+		       "exec %.3f + read %.3f)\n",
+		       ms_c, ph_c.fill, ph_c.send, ph_c.exec, ph_c.read);
 	if (fail_z == -1)
 		printf("zero-copy: %.3f ms/request (fill %.3f + exec %.3f + "
 		       "digest %.3f)\n",
@@ -571,7 +575,8 @@ int main(int argc, char **argv)
 	else if (!pipe_up)
 		printf("pipeline:  unavailable\n");
 	printf("fill:      %.3f ms/request classic, %.3f zero-copy, %.3f "
-	       "pipeline (input generation, excluded above)\n", fill_c,
+	       "pipeline (input generation; classic and zero-copy include "
+	       "it in the wall, the pipeline overlaps it)\n", fill_c,
 	       fill_z, fill_p);
 	if (fail_c == -1 && fail_z == -1)
 		printf("delta: %.3f ms/request classic-vs-zc (%.1f%%)",
