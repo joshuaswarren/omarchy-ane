@@ -809,3 +809,46 @@ def test_accel_retain_rereads_pack_on_demand(tmp_path):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_pack_swap_after_load_retains_and_calls_the_new_pack(tmp_path):
+    """An ANEP replaced on disk after load_programs is retained by its
+    own bytes: layout and surface tables are parsed from the exact
+    buffer RETAIN_MEM pins, so a step naming the swapped-in surface
+    runs and a step naming the stale one is refused before any call
+    reaches the engine (wB4 round 4: load-time metadata + lazy bytes
+    let a swapped pack retain surface 7 while emitting calls for
+    stale surface 6)."""
+    pack_a = _build_anep([(1, bytes(0x60))],
+                         [(6, 0, 0x8000, None), (4, 1, 0x8000, None)])
+    pack_b = _build_anep([(1, bytes(0x60))],
+                         [(7, 0, 0x8000, None), (4, 1, 0x8000, None)])
+    path = _pack(tmp_path, "p.anep", pack_a)
+    dev = FakeAccelDev()
+    spec = {
+        "engines": ["/dev/accel/accel0"],
+        "programs": {"p": {"file": str(path)}},
+        "data": {"d": {"hex": "11" * 8}},
+        "steps": [{"program": "p", "inputs": {"7": "d"},
+                   "outputs": {"4": "o"}},
+                  {"program": "p", "inputs": {"6": "d"},
+                   "outputs": {"4": "o2"}}],
+    }
+    runner = ChainRunner(spec, lambda p: ane_chain.AccelResident(p, dev))
+    runner.load_programs()
+    runner.load_data()
+    path.write_bytes(pack_b)  # swap after metadata load
+    with pytest.raises(ChainError, match="not a plain input surface"):
+        runner.run()
+    # The pinned blob is the swapped pack, and the only call issued
+    # names its real input surface (7): nothing was emitted for stale
+    # surface 6.
+    pinned = [_pinned_blob(dev, struct.unpack_from("<Q", buf, 48)[0])
+              for req, buf, _f in dev.ioctls
+              if req == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM]
+    assert bytes(pinned[0]) == pack_b
+    calls = [buf for req, buf, _f in dev.ioctls
+             if req == ane_chain.DRM_IOCTL_ACCEL_CALL_MULTI_IO]
+    assert len(calls) == 1
+    assert struct.unpack_from("<I", calls[0], 24)[0] == 7
+    assert runner.report[0]["step"] == 0

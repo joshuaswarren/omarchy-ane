@@ -484,13 +484,26 @@ class ChainRunner:
 
     def _retain(self, engine_idx, name):
         slots = self.slots.setdefault(engine_idx, {})
-        handle = slots.get(name)
-        if handle is not None:
+        entry = slots.get(name)
+        if entry is not None:
             slots[name] = slots.pop(name)  # LRU: now most-recent
-            return handle
+            return entry
         prog = self.programs[name]
         engine = self._engine(engine_idx)
-        cls = self._layout_class(name)
+        # Pack bytes are read per retain and dropped - the pool bounds
+        # resident handles, not host memory (a debugfs engine never
+        # sends them at all). Metadata is parsed from the exact bytes
+        # the retain sends, so a pack swapped on disk between load and
+        # retain can never desync the resident program's layout or
+        # surface table from the calls emitted for it.
+        blob = None
+        secs, ios = prog["secs"], prog["ios"]
+        if hasattr(engine, "retain_mem"):
+            blob = Path(prog["file"]).read_bytes()
+            secs, ios = parse_anep(blob)
+        layout = _resolve_layout(name, prog["spec"], secs, ios)
+        cls = (layout["bufs"], layout["text"], layout["kern"])
+        self._classes[name] = cls
         # Same-class programs overlap on IOVA - evict the resident
         # sibling before its colliding twin is retained.
         victim = next((n2 for n2 in slots
@@ -498,17 +511,12 @@ class ChainRunner:
         if victim is None and len(slots) >= self.slot_cap:
             victim = next(iter(slots))
         if victim is not None:
-            engine.free(slots.pop(victim))
+            engine.free(slots.pop(victim)["handle"])
             self._stat(engine_idx, "evicted")
-        layout = _resolve_layout(name, prog["spec"], prog["secs"],
-                                 prog["ios"])
-        if hasattr(engine, "retain_mem"):
+        if blob is not None:
             try:
-                # Pack bytes are read per retain and dropped - the pool
-                # bounds resident handles, not host memory (a debugfs
-                # engine never sends them at all).
                 handle = engine.retain_mem(
-                    Path(prog["file"]).read_bytes(),
+                    blob,
                     unembed_inputs=prog.get("unembed", ()), **layout)
             except PermissionError:
                 # RETAIN_MEM wants CAP_SYS_ADMIN; fall back to the
@@ -516,9 +524,9 @@ class ChainRunner:
                 handle = engine.retain(prog["fw_name"], **layout)
         else:
             handle = engine.retain(prog["fw_name"], **layout)
-        slots[name] = handle
+        slots[name] = {"handle": handle, "ios": ios}
         self._stat(engine_idx, "retained")
-        return handle
+        return slots[name]
 
     def load_programs(self):
         # A bound call EINVALs only on surfaces the request names, so a
@@ -549,10 +557,10 @@ class ChainRunner:
                 self.surfaces[name] = bytes.fromhex(src["hex"])
 
     def _step(self, index, step):
-        prog = self.programs[step["program"]]
         engine_idx = self._step_engine(step)
-        handle = self._retain(engine_idx, step["program"])
+        entry = self._retain(engine_idx, step["program"])
         engine = self._engine(engine_idx)
+        handle, ios = entry["handle"], entry["ios"]
         ins = [(int(sid), self.surfaces[src])
                for sid, src in sorted(step.get("inputs", {}).items(),
                                       key=lambda kv: int(kv[0]))]
@@ -560,14 +568,14 @@ class ChainRunner:
         for sid, alias in sorted(step.get("outputs", {}).items(),
                                  key=lambda kv: int(kv[0])):
             sid = int(sid)
-            size = next((size for bid, dirn, size, _d, _ds in prog["ios"]
+            size = next((size for bid, dirn, size, _d, _ds in ios
                          if bid == sid and dirn == 1), None)
             if size is None:
                 raise ChainError(
                     "step %d: surface %d is not an output surface"
                     % (index, sid))
             outs.append((sid, size, alias))
-        _check_surfaces(step["program"], prog["ios"], ins,
+        _check_surfaces(step["program"], ios, ins,
                         [(sid, size) for sid, size, _a in outs])
         if outs and not ins:
             raise ChainError(
