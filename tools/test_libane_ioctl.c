@@ -1553,7 +1553,9 @@ static void run_m2_chan_map(const char *path)
 static void run_open_error_prog_release(const char *path)
 {
 	int before = failures;
+	int shared_fd;
 	struct ane_nn *nn;
+	struct ane_nn *nn2;
 	uint32_t h, expected_id;
 
 	abi_major = ANE_ABI_M2_MAJOR;
@@ -1641,6 +1643,126 @@ static void run_open_error_prog_release(const char *path)
 	for (h = 1; h <= next_handle; h++) {
 		if (live[h]) {
 			printf("FAIL open-err-release(prog-load): BO %u "
+			       "leaked\n", h);
+			failures++;
+			live[h] = 0;
+		}
+	}
+
+	/* 4. Shared fd: a live sibling already holds prog_id. A second open
+	 * hitting PROG_LOOKUP and failing PROC_CREATE must NOT drop the
+	 * sibling's sole kernel fd->progs reference and must NOT close the
+	 * caller-lent shared_fd. */
+	fake_nprogs = 0;
+	fake_release_calls = 0;
+	fake_last_release_id = 0;
+	shared_fd = open(FAKE_NODE, O_RDWR | O_CLOEXEC);
+	if (shared_fd < 0) {
+		printf("FAIL open-err-release(shared-sibling): open failed\n");
+		failures++;
+	} else {
+		expected_id = next_prog_id + 1;
+		nn = __ane_init_on(path, shared_fd);
+		if (!nn) {
+			printf("FAIL open-err-release(shared-sibling): "
+			       "first init failed\n");
+			failures++;
+		} else {
+			fail_next_proc_create = 1;
+			nn2 = __ane_init_on(path, shared_fd);
+			if (nn2) {
+				printf("FAIL open-err-release(shared-sibling): "
+				       "second init succeeded\n");
+				failures++;
+				ane_free(nn2);
+			}
+			if (!fake_fd_p(shared_fd)) {
+				printf("FAIL open-err-release(shared-sibling): "
+				       "failed open closed shared_fd\n");
+				failures++;
+			}
+			if (fake_release_calls != 0) {
+				printf("FAIL open-err-release(shared-sibling): "
+				       "dropped sibling ref (%u calls)\n",
+				       fake_release_calls);
+				failures++;
+			}
+			if (ane_exec(nn) != 0) {
+				printf("FAIL open-err-release(shared-sibling): "
+				       "live sibling exec failed\n");
+				failures++;
+			}
+			ane_free(nn);
+			if (fake_release_calls != 1 ||
+			    fake_last_release_id != expected_id) {
+				printf("FAIL open-err-release(shared-sibling): "
+				       "after sibling close calls=%u id=%u "
+				       "want calls=1 id=%u\n",
+				       fake_release_calls,
+				       fake_last_release_id, expected_id);
+				failures++;
+			}
+		}
+		close(shared_fd);
+	}
+	for (h = 1; h <= next_handle; h++) {
+		if (live[h]) {
+			printf("FAIL open-err-release(shared-sibling): BO %u "
+			       "leaked\n", h);
+			failures++;
+			live[h] = 0;
+		}
+	}
+
+	/* 5. Shared fd: two live siblings share prog_id; closing the first
+	 * must keep the kernel ref alive until the last sibling closes. */
+	fake_release_calls = 0;
+	fake_last_release_id = 0;
+	shared_fd = open(FAKE_NODE, O_RDWR | O_CLOEXEC);
+	if (shared_fd < 0) {
+		printf("FAIL open-err-release(shared-close): open failed\n");
+		failures++;
+	} else {
+		nn = __ane_init_on(path, shared_fd);
+		nn2 = __ane_init_on(path, shared_fd);
+		if (!nn || !nn2) {
+			printf("FAIL open-err-release(shared-close): "
+			       "init failed\n");
+			failures++;
+			if (nn2) {
+				ane_free(nn2);
+			}
+			if (nn) {
+				ane_free(nn);
+			}
+		} else {
+			ane_free(nn2);
+			if (fake_release_calls != 0) {
+				printf("FAIL open-err-release(shared-close): "
+				       "released while sibling alive (%u)\n",
+				       fake_release_calls);
+				failures++;
+			}
+			if (ane_exec(nn) != 0) {
+				printf("FAIL open-err-release(shared-close): "
+				       "surviving sibling exec failed\n");
+				failures++;
+			}
+			ane_free(nn);
+			if (fake_release_calls != 1 ||
+			    fake_last_release_id != expected_id) {
+				printf("FAIL open-err-release(shared-close): "
+				       "final close calls=%u id=%u want 1/%u\n",
+				       fake_release_calls,
+				       fake_last_release_id, expected_id);
+				failures++;
+			}
+		}
+		close(shared_fd);
+	}
+	for (h = 1; h <= next_handle; h++) {
+		if (live[h]) {
+			printf("FAIL open-err-release(shared-close): BO %u "
 			       "leaked\n", h);
 			failures++;
 			live[h] = 0;

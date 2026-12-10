@@ -5,6 +5,7 @@
 #include <drm.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2076,7 +2077,92 @@ static void bo_release(struct ane_nn *nn, struct ane_bo *bo)
 	}
 }
 
-static void ane_m2_prog_release(struct ane_nn *nn, uint32_t prog_id)
+struct ane_m2_prog_ref {
+	int fd;
+	uint32_t prog_id;
+	uint32_t refs;
+};
+
+/* Kernel fd->progs tracks each prog_id once per DRM file (not per open).
+ * Keep a per-(fd, prog_id) userspace reference count so a shared fd with
+ * multiple ane_nn handles only emits DRM_IOCTL_ANE_PROG_RELEASE when the
+ * last handle referencing that program closes or unwinds. */
+static pthread_mutex_t ane_m2_prog_refs_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct ane_m2_prog_ref *ane_m2_prog_refs;
+static size_t ane_m2_prog_refs_len;
+static size_t ane_m2_prog_refs_cap;
+
+static int ane_m2_prog_ref_add(int fd, uint32_t prog_id)
+{
+	size_t i;
+	size_t next_cap;
+	struct ane_m2_prog_ref *grown;
+
+	pthread_mutex_lock(&ane_m2_prog_refs_lock);
+	for (i = 0; i < ane_m2_prog_refs_len; i++) {
+		if (ane_m2_prog_refs[i].fd == fd &&
+		    ane_m2_prog_refs[i].prog_id == prog_id) {
+			if (ane_m2_prog_refs[i].refs == UINT32_MAX) {
+				pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+				return -EOVERFLOW;
+			}
+			ane_m2_prog_refs[i].refs++;
+			pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+			return 0;
+		}
+	}
+	if (ane_m2_prog_refs_len == ane_m2_prog_refs_cap) {
+		next_cap = ane_m2_prog_refs_cap ? ane_m2_prog_refs_cap * 2 : 8;
+		if (next_cap > SIZE_MAX / sizeof(*grown)) {
+			pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+			return -ENOMEM;
+		}
+		grown = realloc(ane_m2_prog_refs, next_cap * sizeof(*grown));
+		if (!grown) {
+			pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+			return -ENOMEM;
+		}
+		ane_m2_prog_refs = grown;
+		ane_m2_prog_refs_cap = next_cap;
+	}
+	ane_m2_prog_refs[ane_m2_prog_refs_len].fd = fd;
+	ane_m2_prog_refs[ane_m2_prog_refs_len].prog_id = prog_id;
+	ane_m2_prog_refs[ane_m2_prog_refs_len].refs = 1;
+	ane_m2_prog_refs_len++;
+	pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+	return 0;
+}
+
+static int ane_m2_prog_ref_drop(int fd, uint32_t prog_id)
+{
+	size_t i;
+
+	pthread_mutex_lock(&ane_m2_prog_refs_lock);
+	for (i = 0; i < ane_m2_prog_refs_len; i++) {
+		if (ane_m2_prog_refs[i].fd == fd &&
+		    ane_m2_prog_refs[i].prog_id == prog_id) {
+			if (ane_m2_prog_refs[i].refs > 1) {
+				ane_m2_prog_refs[i].refs--;
+				pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+				return 0;
+			}
+			ane_m2_prog_refs_len--;
+			ane_m2_prog_refs[i] =
+				ane_m2_prog_refs[ane_m2_prog_refs_len];
+			if (ane_m2_prog_refs_len == 0) {
+				free(ane_m2_prog_refs);
+				ane_m2_prog_refs = NULL;
+				ane_m2_prog_refs_cap = 0;
+			}
+			pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+			return 1;
+		}
+	}
+	pthread_mutex_unlock(&ane_m2_prog_refs_lock);
+	return 1;
+}
+
+static void ane_m2_prog_release_ioctl(struct ane_nn *nn, uint32_t prog_id)
 {
 	struct drm_ane_prog_release release;
 	int saved_errno = errno;
@@ -2097,6 +2183,16 @@ static void ane_m2_prog_release(struct ane_nn *nn, uint32_t prog_id)
 	    errno != EINVAL && errno != ENOTTY) {
 		ane_m2_err("DRM_IOCTL_ANE_PROG_RELEASE failed: %s\n",
 			   strerror(errno));
+	}
+	errno = saved_errno;
+}
+
+static void ane_m2_prog_release(struct ane_nn *nn, uint32_t prog_id)
+{
+	int saved_errno = errno;
+
+	if (ane_m2_prog_ref_drop(nn->fd, prog_id)) {
+		ane_m2_prog_release_ioctl(nn, prog_id);
 	}
 	errno = saved_errno;
 }
@@ -2266,7 +2362,17 @@ int ane_m2_open(struct ane_nn *nn, const char *path,
 		if (ioctl(nn->fd, DRM_IOCTL_ANE_PROG_LOOKUP, &lk) == 0) {
 			found = lk.found_out;
 			ctx->prog_id = found ? lk.prog_id_out : 0;
-			has_prog = found != 0;
+			if (found) {
+				err = ane_m2_prog_ref_add(nn->fd, ctx->prog_id);
+				if (err) {
+					if (err == -ENOMEM) {
+						ane_m2_prog_release_ioctl(
+							nn, ctx->prog_id);
+					}
+					goto error;
+				}
+				has_prog = 1;
+			}
 		}
 	}
 
@@ -2346,6 +2452,13 @@ int ane_m2_open(struct ane_nn *nn, const char *path,
 	}
 	if (!found) {
 		ctx->prog_id = load.prog_id_out;
+		err = ane_m2_prog_ref_add(nn->fd, ctx->prog_id);
+		if (err) {
+			if (err == -ENOMEM) {
+				ane_m2_prog_release_ioctl(nn, ctx->prog_id);
+			}
+			goto error;
+		}
 		has_prog = 1;
 	}
 
