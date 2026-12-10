@@ -274,11 +274,12 @@ static inline int ane_fread(const char *fname, void *data, uint64_t size)
 	}
 
 	done = fread((char *)data, sizeof(char), size, fp);
+	fclose(fp);
 	if (done != size) {
 		ane_err("only read 0x%zx/0x%zx requested\n", done, size);
+		return -EINVAL;
 	}
 
-	fclose(fp);
 	return 0;
 }
 
@@ -443,7 +444,14 @@ static inline int is_ane_device(int fd, int *abi_major, int *abi_minor)
 		return -EINVAL;
 	}
 
+	if (version.name_len > SIZE_MAX - 1) {
+		return -EINVAL;
+	}
+
 	version.name = (char *)ane_malloc(version.name_len + 1);
+	if (!version.name) {
+		return -ENOMEM;
+	}
 	version.date_len = 0;
 	version.desc_len = 0;
 
@@ -656,6 +664,17 @@ static inline int ane_model_init(struct ane_nn *nn, const char *path,
 
 	if (!anec->size) {
 		ane_err("invalid anec at %s\n", path);
+		return -EINVAL;
+	}
+
+	if (anec->src_count > TILE_COUNT - ANE_BIND_FIRST_SURFACE ||
+	    anec->dst_count > TILE_COUNT - ANE_BIND_FIRST_SURFACE ||
+	    anec->src_count + anec->dst_count >
+		    TILE_COUNT - ANE_BIND_FIRST_SURFACE) {
+		ane_err("%s: surface counts (%u src, %u dst) exceed %u "
+			"channels\n",
+			path, anec->src_count, anec->dst_count,
+			(unsigned)(TILE_COUNT - ANE_BIND_FIRST_SURFACE));
 		return -EINVAL;
 	}
 
@@ -902,7 +921,12 @@ static int ane_exec_with_state_swap(struct ane_nn *nn, int swap_state,
 	if (swap_state) {
 		uint32_t src = src_bdx(nn, state_src_idx);
 		uint32_t dst = dst_bdx(nn, state_dst_idx);
-		uint32_t handle = args.handles[src];
+		uint32_t handle;
+
+		if (src >= ANE_TILE_COUNT || dst >= ANE_TILE_COUNT) {
+			return -EINVAL;
+		}
+		handle = args.handles[src];
 		args.handles[src] = args.handles[dst];
 		args.handles[dst] = handle;
 	}
@@ -965,11 +989,21 @@ int ane_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
 		return -EOPNOTSUPP;
 	}
 	if (dir == 0 && pos < ane_src_count(nn)) {
-		*handle = nn->chans[src_bdx(nn, pos)].handle;
+		uint32_t bdx = src_bdx(nn, pos);
+
+		if (bdx >= TILE_COUNT) {
+			return -EINVAL;
+		}
+		*handle = nn->chans[bdx].handle;
 		return 0;
 	}
 	if (dir == 1 && pos < ane_dst_count(nn)) {
-		*handle = nn->chans[dst_bdx(nn, pos)].handle;
+		uint32_t bdx = dst_bdx(nn, pos);
+
+		if (bdx >= TILE_COUNT) {
+			return -EINVAL;
+		}
+		*handle = nn->chans[bdx].handle;
 		return 0;
 	}
 	return -EINVAL;
@@ -1000,8 +1034,14 @@ int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 	for (b = 0; b < nborrows; b++) {
 		uint32_t n = borrows[b].dir ? ane_dst_count(nn)
 					    : ane_src_count(nn);
+		uint32_t ch;
 
 		if (borrows[b].dir > 1 || borrows[b].pos >= n) {
+			return -EINVAL;
+		}
+		ch = borrows[b].dir ? dst_bdx(nn, borrows[b].pos)
+				    : src_bdx(nn, borrows[b].pos);
+		if (ch >= ANE_TILE_COUNT) {
 			return -EINVAL;
 		}
 	}
@@ -1096,20 +1136,32 @@ int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,
 
 uint64_t ane_kernel_capacity(struct ane_nn *nn)
 {
-	const struct anec *anec = to_anec(nn);
-	uint64_t offset = (anec->tsk_size + 15) & ~15ULL;
+	const struct anec *anec;
+	uint64_t offset;
+
+	if (!nn || nn->m2 || nn->v3 || !nn->chans[0].map) {
+		return 0;
+	}
+	anec = to_anec(nn);
+	offset = (anec->tsk_size + 15) & ~15ULL;
 	return offset <= nn->chans[0].size ? nn->chans[0].size - offset : 0;
 }
 
 int ane_bind_kernel(struct ane_nn *nn, const void *from, uint64_t size)
 {
-	const struct anec *anec = to_anec(nn);
-	uint64_t offset = (anec->tsk_size + 15) & ~15ULL;
-	uint64_t capacity = ane_kernel_capacity(nn);
-	if (!from || size > capacity ||
-	    offset + size > nn->chans[0].size)
+	const struct anec *anec;
+	uint64_t offset;
+	uint64_t capacity;
+
+	if (!nn || nn->m2 || nn->v3 || !nn->chans[0].map || !from)
 		return -EINVAL;
-	memcpy((uint8_t *)nn->chans[0].map + offset, from, size);
+	anec = to_anec(nn);
+	offset = (anec->tsk_size + 15) & ~15ULL;
+	capacity = ane_kernel_capacity(nn);
+	if (size > capacity || offset + size > nn->chans[0].size)
+		return -EINVAL;
+	if (size)
+		memcpy((uint8_t *)nn->chans[0].map + offset, from, size);
 	return 0;
 }
 
@@ -1130,6 +1182,8 @@ int ane_bind_kernel(struct ane_nn *nn, const void *from, uint64_t size)
 
 uint64_t __ane_src_size(struct ane_nn *nn, const uint32_t idx)
 {
+	uint32_t bdx;
+
 	if (nn->m2) {
 		return ane_m2_src_size(nn, idx);
 	}
@@ -1137,11 +1191,17 @@ uint64_t __ane_src_size(struct ane_nn *nn, const uint32_t idx)
 		return ane_v3_src_size(nn, idx);
 	}
 	INDEX_CHECK(ane_src_count(nn), idx, 0);
-	return tile_size(nn, src_bdx(nn, idx));
+	bdx = src_bdx(nn, idx);
+	if (bdx >= TILE_COUNT) {
+		return 0;
+	}
+	return tile_size(nn, bdx);
 }
 
 uint64_t __ane_dst_size(struct ane_nn *nn, const uint32_t idx)
 {
+	uint32_t bdx;
+
 	if (nn->m2) {
 		return ane_m2_dst_size(nn, idx);
 	}
@@ -1149,7 +1209,11 @@ uint64_t __ane_dst_size(struct ane_nn *nn, const uint32_t idx)
 		return ane_v3_dst_size(nn, idx);
 	}
 	INDEX_CHECK(ane_dst_count(nn), idx, 0);
-	return tile_size(nn, dst_bdx(nn, idx));
+	bdx = dst_bdx(nn, idx);
+	if (bdx >= TILE_COUNT) {
+		return 0;
+	}
+	return tile_size(nn, bdx);
 }
 
 /* The M2 port model, not the ANEC header, counts the M2 io: the header
@@ -1157,6 +1221,9 @@ uint64_t __ane_dst_size(struct ane_nn *nn, const uint32_t idx)
  * table binds, so the legacy index check would skip every later one. */
 void __ane_send(struct ane_nn *nn, void *from, const uint32_t idx)
 {
+	uint32_t bdx;
+	uint64_t sz;
+
 	if (nn->m2) {
 		ane_m2_send(nn, from, idx);
 		return;
@@ -1166,12 +1233,21 @@ void __ane_send(struct ane_nn *nn, void *from, const uint32_t idx)
 		return;
 	}
 	INDEX_CHECK(ane_src_count(nn), idx, );
-	memcpy(nn->chans[src_bdx(nn, idx)].map, from,
-	       tile_size(nn, src_bdx(nn, idx)));
+	bdx = src_bdx(nn, idx);
+	if (bdx >= TILE_COUNT || !nn->chans[bdx].map || !from) {
+		return;
+	}
+	sz = tile_size(nn, bdx);
+	if (sz) {
+		memcpy(nn->chans[bdx].map, from, sz);
+	}
 }
 
 void __ane_read(struct ane_nn *nn, void *to, const uint32_t idx)
 {
+	uint32_t bdx;
+	uint64_t sz;
+
 	if (nn->m2) {
 		ane_m2_read(nn, to, idx);
 		return;
@@ -1181,13 +1257,21 @@ void __ane_read(struct ane_nn *nn, void *to, const uint32_t idx)
 		return;
 	}
 	INDEX_CHECK(ane_dst_count(nn), idx, );
-	memcpy(to, nn->chans[dst_bdx(nn, idx)].map,
-	       tile_size(nn, dst_bdx(nn, idx)));
+	bdx = dst_bdx(nn, idx);
+	if (bdx >= TILE_COUNT || !nn->chans[bdx].map || !to) {
+		return;
+	}
+	sz = tile_size(nn, bdx);
+	if (sz) {
+		memcpy(to, nn->chans[bdx].map, sz);
+	}
 }
 
 int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
 		 uint64_t *out_bytes)
 {
+	uint32_t bdx;
+
 	if (!nn || !out_ptr || !out_bytes)
 		return -EINVAL;
 	if (nn->m2)
@@ -1198,13 +1282,15 @@ int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
 		return -EINVAL;
 	if (dir == 0) {
 		INDEX_CHECK(ane_src_count(nn), idx, -EINVAL);
-		*out_ptr = nn->chans[src_bdx(nn, idx)].map;
-		*out_bytes = tile_size(nn, src_bdx(nn, idx));
+		bdx = src_bdx(nn, idx);
 	} else {
 		INDEX_CHECK(ane_dst_count(nn), idx, -EINVAL);
-		*out_ptr = nn->chans[dst_bdx(nn, idx)].map;
-		*out_bytes = tile_size(nn, dst_bdx(nn, idx));
+		bdx = dst_bdx(nn, idx);
 	}
+	if (bdx >= TILE_COUNT)
+		return -EINVAL;
+	*out_ptr = nn->chans[bdx].map;
+	*out_bytes = tile_size(nn, bdx);
 	if (!*out_ptr)
 		return -EINVAL;
 	return 0;
@@ -1215,14 +1301,20 @@ void ane_tile(void *data, void *tile, const uint64_t N, const uint64_t C,
 	      const uint64_t H, const uint64_t W, const uint64_t P,
 	      const uint64_t R)
 {
-	const uint64_t new_H = P / R;
-	const uint64_t new_W = R / sizeof(uint16_t);
-	const uint64_t stride = W * sizeof(uint16_t);
+	uint64_t new_H, new_W, stride, C0, C1, H0, H1;
 
-	const uint64_t C0 = C * H * W;
-	const uint64_t C1 = C * new_H * new_W;
-	const uint64_t H0 = H * W;
-	const uint64_t H1 = new_H * new_W;
+	if (!data || !tile || !N || !C || !H || !W || !R) {
+		return;
+	}
+
+	new_H = P / R;
+	new_W = R / sizeof(uint16_t);
+	stride = W * sizeof(uint16_t);
+
+	C0 = C * H * W;
+	C1 = C * new_H * new_W;
+	H0 = H * W;
+	H1 = new_H * new_W;
 
 	if ((new_H == H) && (new_W == W)) {
 		memcpy(tile, data, N * C * P);
@@ -1247,14 +1339,20 @@ void ane_untile(void *data, void *tile, const uint64_t N, const uint64_t C,
 		const uint64_t H, const uint64_t W, const uint64_t P,
 		const uint64_t R)
 {
-	const uint64_t new_H = P / R;
-	const uint64_t new_W = R / sizeof(uint16_t);
-	const uint64_t stride = W * sizeof(uint16_t);
+	uint64_t new_H, new_W, stride, C0, C1, H0, H1;
 
-	const uint64_t C0 = C * H * W;
-	const uint64_t C1 = C * new_H * new_W;
-	const uint64_t H0 = H * W;
-	const uint64_t H1 = new_H * new_W;
+	if (!data || !tile || !N || !C || !H || !W || !R) {
+		return;
+	}
+
+	new_H = P / R;
+	new_W = R / sizeof(uint16_t);
+	stride = W * sizeof(uint16_t);
+
+	C0 = C * H * W;
+	C1 = C * new_H * new_W;
+	H0 = H * W;
+	H1 = new_H * new_W;
 
 	if ((new_H == H) && (new_W == W)) {
 		memcpy(data, tile, N * C * H * W * sizeof(uint16_t));
@@ -1294,10 +1392,12 @@ static int tile_fits(struct ane_nn *nn, const int bdx)
 	uint64_t geometry[6];
 	uint64_t span;
 
+	if (bdx < 0 || bdx >= TILE_COUNT || !nn->chans[bdx].map)
+		return 0;
 	for (int i = 0; i < 6; i++)
 		geometry[i] = anec->nchw[bdx][i];
 	span = ane_bind_tile_span(geometry);
-	if (span <= nn->chans[bdx].size)
+	if (span != UINT64_MAX && span <= nn->chans[bdx].size)
 		return 1;
 	ane_err("channel %d geometry spans %llu bytes past its %llu-byte "
 		"mapping; refusing the transfer\n",
@@ -1308,9 +1408,14 @@ static int tile_fits(struct ane_nn *nn, const int bdx)
 
 int __ane_tile_send(struct ane_nn *nn, void *from, const uint32_t idx)
 {
-	const struct anec *anec = to_anec(nn);
+	const struct anec *anec;
 	int bdx;
 
+	if (!nn || !from)
+		return -EINVAL;
+	if (nn->m2 || nn->v3)
+		return -EOPNOTSUPP;
+	anec = to_anec(nn);
 	INDEX_CHECK(ane_src_count(nn), idx, -EINVAL);
 	bdx = src_bdx(nn, idx);
 	if (!tile_fits(nn, bdx))
@@ -1323,9 +1428,14 @@ int __ane_tile_send(struct ane_nn *nn, void *from, const uint32_t idx)
 
 int __ane_tile_read(struct ane_nn *nn, void *to, const uint32_t idx)
 {
-	const struct anec *anec = to_anec(nn);
+	const struct anec *anec;
 	int bdx;
 
+	if (!nn || !to)
+		return -EINVAL;
+	if (nn->m2 || nn->v3)
+		return -EOPNOTSUPP;
+	anec = to_anec(nn);
 	INDEX_CHECK(ane_dst_count(nn), idx, -EINVAL);
 	bdx = dst_bdx(nn, idx);
 	if (!tile_fits(nn, bdx))
