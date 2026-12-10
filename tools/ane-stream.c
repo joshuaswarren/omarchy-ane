@@ -73,10 +73,33 @@ static void fill_req(unsigned char *p, uint64_t n, uint32_t req, uint64_t seed)
 	uint64_t *w = (uint64_t *)p;
 	uint64_t nw = n / sizeof(uint64_t);
 
+/* ANE_STNP_FILL: stream the fill with non-temporal stores so the
+ * fill thread stops competing for the cache lines the ANE exec's
+ * DMA reads; measured in the pipeline-vs-zc contention analysis
+ * (scratch/main/cards/w73-ane-pipeline-contention.md). */
+#if defined(__aarch64__) && defined(ANE_STNP_FILL)
+	for (uint64_t i = 0; i + 1 < nw; i += 2) {
+		uint64_t a, b;
+
+		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+		a = s;
+		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+		b = s;
+		__asm__ volatile("stnp %0, %1, [%2]"
+				 :: "r"(a), "r"(b), "r"(w + i)
+				 : "memory");
+	}
+	if (nw & 1) {
+		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+		w[nw - 1] = s;
+	}
+	__asm__ volatile("dsb st" ::: "memory");
+#else
 	for (uint64_t i = 0; i < nw; i++) {
 		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
 		w[i] = s;
 	}
+#endif
 	for (uint64_t i = nw * sizeof(uint64_t); i < n; i++) {
 		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
 		p[i] = (unsigned char)(s >> 33);
