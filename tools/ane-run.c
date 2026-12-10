@@ -19,6 +19,7 @@ void ane_set_oracle_nchw(struct ane_nn *nn, uint32_t ch,
 			 const uint64_t nchw[6]);
 #include "ane_f16_add.h"
 #include "ane_check_band.h"
+#include "ane_input_magic.h"
 #include "ane_timing.h"
 
 /*
@@ -812,7 +813,7 @@ static int write_exact(const char *path, const void *buf, uint64_t size)
  * encoder swaps them: ch5 = w (second MIL input), ch6 = x (first
  * MIL input), ch4 = product. Reference formula:
  *   out[b,c,m,n] = sum_k x[b,c,m,k] * w[b,c,k,n].
- * PROVEN on the M2 (jw14m2-linux boot 2a4f18f7) for the three encoded
+ * PROVEN on an M2 Max (linux boot 2a4f18f7) for the three encoded
  * islands (island-c-pv, island-a-kt, island-a-attn-p1); the swap is
  * consistent with all the H14 encoder templates
  * (H14IslandTemplates.inc).
@@ -1020,16 +1021,16 @@ static int select_shape(const struct ane_nn *nn,
 
 /* Batched matmul (bmm): derive M, K, N from the loaded ANEC header.
  *
- * Shapes (parakeet-island oracles under
- * /home/joshuawarren/src/mil-hwx-h14-mint-wt/research/oracles/h14/,
- * recorded by the H14 encoder at H14IslandTemplates.inc):
+ * Shapes (parakeet-island oracles under the compiler tree's
+ * research/oracles/h14/, recorded by the H14 encoder at
+ * H14IslandTemplates.inc):
  *   ch 5 (--in 0) = w, the SECOND MIL input (matmul w = k): [B, C, K, N]
  *                  in NCHW ([B, C, K, N] -> rows are K, cols are N).
  *   ch 6 (--in 1) = x, the FIRST MIL input (matmul x = q): [B, C, M, K]
  *                  in NCHW ([B, C, M, K] -> rows are M, cols are K).
  *   ch 4 (--out 0)= product: [B, C, M, N].
  *
- * PROVEN on the M2 (jw14m2-linux boot 2a4f18f7) for three of the
+ * PROVEN on an M2 Max (linux boot 2a4f18f7) for three of the
  * three encoded islands: the kernel sees w on ch 5, x on ch 6, out on
  * ch 4. The MIL declaration order is (x, w) but the encoder swaps
  * the operands into ch 5/6; this swap is the proven pattern.
@@ -1939,6 +1940,7 @@ int main(int argc, char **argv)
 	/* 0 = libane's default unit (__ane_init); else __ane_init_shift. */
 	uint32_t tile_shift = 0;
 	const char *expect_bind = NULL;
+	int is_hwx = 0;
 
 	/* --in/--out mean NAME=FILE under --ports and IDX=FILE without it,
 	 * wherever --ports stands on the command line. */
@@ -1951,6 +1953,8 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if ((!strcmp(argv[i], "--anec") || !strcmp(argv[i], "--hwx")) &&
 		    i + 1 < argc) {
+			/* Last flag wins, matching the path overwrite. */
+			is_hwx = !strcmp(argv[i], "--hwx");
 			anec = argv[++i];
 		} else if (!strcmp(argv[i], "--in") && i + 1 < argc) {
 			if (ports_mode) {
@@ -2073,6 +2077,27 @@ int main(int argc, char **argv)
 	if (ports_mode && tile_shift) {
 		fprintf(stderr, "--tile-shift applies to index mode, not --ports\n");
 		return 2;
+	}
+	{
+		/* Reject mismatched containers before any parse; a file we
+		 * cannot open or read stays on the load path so the missing-
+		 * file diagnostics are unchanged. */
+		FILE *fp = fopen(anec, "rb");
+
+		if (fp) {
+			uint8_t head[8];
+			char msg[ANE_INPUT_MAGIC_MSG_MAX];
+			size_t got;
+
+			got = fread(head, 1, sizeof(head), fp);
+			if (ane_input_reject(anec, head, got, is_hwx, msg,
+					     sizeof(msg))) {
+				fprintf(stderr, "%s\n", msg);
+				fclose(fp);
+				return 2;
+			}
+			fclose(fp);
+		}
 	}
 	if (ports_mode && read_port_file(ports_path, &pr) < 0) {
 		free_port_read(&pr);

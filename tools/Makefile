@@ -24,7 +24,7 @@ check-h15-firmware:
 	test -n "$(H15_FW_ANE1_INPUT_DIR)"
 	H15_FW_INPUT_DIR="$(H15_FW_INPUT_DIR)" H15_FW_ANE1_INPUT_DIR="$(H15_FW_ANE1_INPUT_DIR)" python3 test_h15_firmware.py -v
 
-ane-run: ane-run.c ane_f16_add.h ane_check_band.h ane_timing.h ane_cpu_floor.h $(LIB) ../libane/ane.h ../libane/ane_m2.h
+ane-run: ane-run.c ane_f16_add.h ane_check_band.h ane_input_magic.h ane_timing.h ane_cpu_floor.h $(LIB) ../libane/ane.h ../libane/ane_m2.h
 	$(CC) $(CFLAGS) -o $@ ane-run.c $(LIB) -lm
 
 # Resident session (qwen_m2_decode --resident): includes ane-run.c for the
@@ -40,6 +40,12 @@ ane-selfcheck: ane-selfcheck.c ane_f16_add.h $(LIB) ../libane/ane.h \
 # Lane acceptance of ane-run --check matvec and rms, host only (no device).
 test_check_band: test_check_band.c ane_check_band.h
 	$(CC) $(CFLAGS) -o $@ test_check_band.c -lm
+
+# Input magic validation (ane_input_magic.h): rejects ANEP containers and
+# flag mismatches before any device opens, host only (no device).
+test_input_magic: test_input_magic.c ane_input_magic.h
+	$(CC) $(CFLAGS) -o $@ test_input_magic.c
+	./test_input_magic
 
 # Bit-parity smoke for ane_chan_map (needs a live device to run).
 test_chan_map: test_chan_map.c $(LIB) ../libane/ane.h
@@ -239,8 +245,10 @@ test_ane_session_cache_lsan: test_ane_session_cache.c ane-session.c ane-run.c an
 
 check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_t6021_progtab test_t6021_mring test_t6021_legtab \
 	test_ane_session_cache test_ane_session_state test_ane_session_idx test_ane_session_link test_ane_session_plan test_ane_bo_probe test_t6021_prog_lookup test_check_band test_ane_timing test_ane_latency \
-	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan
+	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan test_input_magic
 	sh test_ane_run_tile_shift.sh ./ane-run
+	./test_input_magic
+	sh test_ane_run_input_magic.sh ./ane-run
 	./test_libane_t6050
 	./test_libane_v3 ../fixtures/h15-hwx/add/model.hwx ../fixtures/h15-hwx/add/load/base
 	$(PYTHON) test_j615_kit.py
