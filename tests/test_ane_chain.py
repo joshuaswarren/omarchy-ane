@@ -328,6 +328,57 @@ def test_mixed_spec_serializes_each_engine(tmp_path):
         assert dev.max_in_flight == 1, path
 
 
+class BoomDev(FakeDev):
+    """FakeDev whose call fails when the input is the 'bad' payload."""
+
+    def ioctl(self, fd, req, buf):
+        super().ioctl(fd, req, buf)
+        ins = self.ioctls[-1][1]
+        if ins and ins[0][1] == b"\xef" * len(ins[0][1]):
+            raise OSError(22, "ioctl refused")
+
+
+def test_pool_error_drains_the_queue_so_waiters_do_not_hang(tmp_path):
+    """A pooled failure stops the feed; steps never pulled must still
+    release their producer events or a static waiter deadlocks and the
+    real ChainError never surfaces."""
+    pack = _pack(tmp_path)
+    devs = {}
+
+    def opener(path):
+        devs[path] = BoomDev()
+        return Resident(path, devs[path])
+
+    spec = {
+        "engines": ["eng0", "eng1"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"x": {"hex": "11" * 32}, "bad": {"hex": "ef" * 32}},
+        "steps": [
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "bad"}, "outputs": {"4": "r"}},
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "q"}},
+            {"engine": 0, "program": "p",
+             "inputs": {"5": "q"}, "outputs": {"4": "s"}},
+        ],
+    }
+    runner = ChainRunner(spec, opener)
+    outcome = []
+
+    def go():
+        try:
+            runner.run()
+        except Exception as exc:
+            outcome.append(exc)
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join(15)
+    assert outcome, "run() deadlocked on a pool failure"
+    assert isinstance(outcome[0], ChainError)
+    assert "step 0 failed" in str(outcome[0])
+
+
 def test_pool_step_output_feeds_a_later_static_step(tmp_path):
     """A pooled step's output still hands to a dependent static step
     through the producer event."""

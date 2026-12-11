@@ -692,10 +692,19 @@ class ChainRunner:
             feed.put(i)
 
         def pool_work(engine_idx):
+            def stop():
+                # Steps never pulled still own producer events: set them
+                # or a downstream waiter hangs past the error forever.
+                while True:
+                    try:
+                        events[feed.get_nowait()].set()
+                    except queue.Empty:
+                        return
+
             while True:
                 with self.lock:
                     if errors:
-                        return
+                        return stop()
                 try:
                     i = feed.get_nowait()
                 except queue.Empty:
