@@ -9,9 +9,14 @@ more MACs behind each doorbell: the wide topology runs 6 calls per
 layer (2 K-tiles each for gate/up, 2 disjoint N-tiles for down)
 against 48 for the 256x256 tiles.
 
-    tools/ane_shexp_layer.py --spec spec-s8.json [--rounds 20]
+    tools/ane_shexp_layer.py --spec spec-s8.json [more specs ...]
+        [--rounds 20]
         [--engines /sys/kernel/debug/ane/resident,/sys/kernel/debug/ane1/resident]
-        [--npy NPY_DIR --layer 0 --verify]
+        [--npy NPY_DIR --layer 0 --verify] [--model-layers 41]
+
+Multiple --spec files run a real multi-layer pass: one Layer per spec,
+layer i's output feeding layer i+1 (all retained resident programs are
+distinct, so a pass exercises cross-layer program switching).
 
 The spec (built by tools/ane_shexp_build.py) maps tile name -> retain
 layout, same shape as the resident-sweep specs:
@@ -23,7 +28,11 @@ layout, same shape as the resident-sweep specs:
 
 "tiles" gives each mat's (n-blocks, k-blocks, n-tile, k-tile); absent
 means the 48-tile 256x256 layout (gate/up 2x8 of [256,2048], down 8x2
-of [2048,512]).
+of [2048,512]). A "gu" entry instead of gate/up selects the fused
+topology: W_gu = concat(W_gate, W_up) as one [2G, K] weight, its
+K-tiles split across engines, the [S, 2G] output halved back into
+gate and up. Fused wide is 4 calls/layer (2 gu K-tiles + 2 down
+N-tiles) and 2 resident slots/engine/layer.
 """
 import argparse
 import fcntl
@@ -51,13 +60,17 @@ DEFAULT_TILES = {"gate": (2, 8, 256, 256), "up": (2, 8, 256, 256),
 
 
 def topo_of(spec):
-    return {m: tuple(spec.get("tiles", {}).get(m, DEFAULT_TILES[m]))
+    tiles = spec.get("tiles", {})
+    if "gu" in tiles:   # fused gate+up: one [2*G, K] weight, split output
+        return {"gu": tuple(tiles["gu"]), "down": tuple(tiles["down"])}
+    return {m: tuple(tiles.get(m, DEFAULT_TILES[m]))
             for m in ("gate", "up", "down")}
 
 
 def names_of(topo):
+    mats = ("gu",) if "gu" in topo else ("gate", "up")
     return (["%s-n%d-k%d" % (m, nb, kb)
-             for m in ("gate", "up")
+             for m in mats
              for nb in range(topo[m][0]) for kb in range(topo[m][1])]
             + ["down-n%d-k%d" % (nb, kb)
                for nb in range(topo["down"][0])
@@ -65,7 +78,10 @@ def names_of(topo):
 
 
 def engine_of(name, down_half):
-    m, nb = name.split("-")[0], int(name.split("-")[1][1:])
+    m = name.split("-")[0]
+    nb = int(name.split("-")[1][1:])
+    if m == "gu":            # fused gate+up K-tiles spread across engines
+        return int(name.split("-k")[1]) % 2
     return 0 if m == "gate" or (m == "down" and nb < down_half) else 1
 
 
@@ -122,11 +138,8 @@ class Layer:
                     yb, np.float16).reshape(self.s, n_t)
 
     def run(self, x8):
-        gu_out = self.topo["gate"][0] * self.topo["gate"][2]
         d_in = self.topo["down"][1] * self.topo["down"][3]
         d_out = self.topo["down"][0] * self.topo["down"][2]
-        g = np.zeros((self.s, gu_out), np.float32)
-        u = np.zeros((self.s, gu_out), np.float32)
         d = np.zeros((self.s, d_out), np.float32)
         err = []
 
@@ -136,13 +149,35 @@ class Layer:
             except Exception as e:  # a dead worker must not pass silently
                 err.append(e)
 
-        ts = [threading.Thread(
-                  target=guard, args=(self.matvec, m, x8, eng, acc))
-              for m, eng, acc in (("gate", 0, g), ("up", 1, u))]
-        [t.start() for t in ts]
-        [t.join() for t in ts]
-        if err:
-            raise err[0]
+        if "gu" in self.topo:
+            # fused gate+up: the [2G, K] tile's output splits into
+            # gate = gu[:, :G], up = gu[:, G:]; both K-tiles run in
+            # parallel, one per engine. Each engine accumulates into
+            # its own buffer: a shared acc would race the +=.
+            gu_out = self.topo["gu"][0] * self.topo["gu"][2]
+            parts = [np.zeros((self.s, gu_out), np.float32)
+                     for _ in (0, 1)]
+            ts = [threading.Thread(
+                      target=guard,
+                      args=(self.matvec, "gu", x8, e, parts[e]))
+                  for e in (0, 1)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+            if err:
+                raise err[0]
+            gu = parts[0] + parts[1]
+            g, u = gu[:, :gu_out // 2], gu[:, gu_out // 2:]
+        else:
+            gu_out = self.topo["gate"][0] * self.topo["gate"][2]
+            g = np.zeros((self.s, gu_out), np.float32)
+            u = np.zeros((self.s, gu_out), np.float32)
+            ts = [threading.Thread(
+                      target=guard, args=(self.matvec, m, x8, eng, acc))
+                  for m, eng, acc in (("gate", 0, g), ("up", 1, u))]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+            if err:
+                raise err[0]
         hid = (silu(g) * u).astype(np.float16)
         assert hid.shape[1] == d_in
         ts = [threading.Thread(
@@ -156,60 +191,76 @@ class Layer:
         return d
 
 
-def reference(npy, layer, x8):
+def reference(npy, layer, x64):
     w = {m: np.load(Path(npy) / ("blk.%d.ffn_%s_shexp.weight.npy" % (layer, m)))
          .astype(np.float64) for m in ("gate", "up", "down")}
-    x64 = x8.astype(np.float64)
     return (silu(x64 @ w["gate"].T) * (x64 @ w["up"].T)) @ w["down"].T
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--spec", required=True)
+    ap.add_argument("--spec", required=True, nargs="+",
+                    help="one spec per layer; multiple specs run a "
+                         "chained multi-layer pass (layer i output feeds "
+                         "layer i+1)")
     ap.add_argument("--engines", default="0,1",
                     help="debugfs resident index list, e.g. 0,1 or 0")
     ap.add_argument("--rounds", type=int, default=20)
     ap.add_argument("--npy", help="npy weight dir for --verify")
-    ap.add_argument("--layer", type=int, default=0)
+    ap.add_argument("--layer", type=int, default=0,
+                    help="npy blk index for a single-spec --verify")
     ap.add_argument("--verify", action="store_true",
-                    help="run one layer pass and compare vs the fp64 reference")
+                    help="run one pass and compare vs the fp64 reference "
+                         "(multi-spec: chained over npy blk.0..N)")
+    ap.add_argument("--model-layers", type=int, default=41)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
-    spec = json.loads(Path(args.spec).read_text())
-    s = spec["rows"]
+    specs = [json.loads(Path(p).read_text()) for p in args.spec]
+    s = specs[0]["rows"]
     paths = sorted(glob.glob("/sys/kernel/debug/*/resident"))
     picked = [paths[int(i)] for i in args.engines.split(",")]
     nodes = [Node(ane_chain.open_resident(p).open()) for p in picked]
     nodes = nodes * (2 // len(nodes))
 
     t0 = time.perf_counter()
-    layer = Layer(nodes, spec, s)
+    layers = [Layer(nodes, sp, s) for sp in specs]
     retain_s = time.perf_counter() - t0
     rng = np.random.default_rng(11)
     x8 = (rng.standard_normal((s, 2048)) * 0.5).astype(np.float16)
 
     if args.verify:
-        got = layer.run(x8)
-        ref = reference(args.npy, args.layer, x8)
-        rel = np.linalg.norm(got - ref) / np.linalg.norm(ref)
-        print("verify: rel_l2=%.6f" % rel)
+        got = x8
+        ref = x8.astype(np.float64)
+        for i, layer in enumerate(layers):
+            got = layer.run(got)
+            ref = reference(args.npy, args.layer + i, ref)
+        rel = np.linalg.norm(got.astype(np.float64) - ref) \
+            / np.linalg.norm(ref)
+        print("verify %d-layer chain: rel_l2=%.6f" % (len(layers), rel))
         return
 
     ts = []
     for _ in range(args.rounds):
+        x = x8
         t0 = time.perf_counter()
-        layer.run(x8)
+        for layer in layers:
+            x = layer.run(x)
         ts.append(time.perf_counter() - t0)
     ts = sorted(ts)
     p50 = ts[len(ts) // 2]
+    per_layer = p50 / len(layers)
     if not args.quiet:
-        print("engines=%s rows=%d rounds=%d retained_in=%.1fs"
-              % (picked, s, args.rounds, retain_s))
-    print("ms/layer p50=%.3f min=%.3f max=%.3f"
-          % (p50 * 1e3, ts[0] * 1e3, ts[-1] * 1e3))
-    print("S=%d tok/layer-pass -> %.2f tok/s at 40 layers; us/token-in-layer=%.1f"
-          % (s, s / (40 * p50), p50 * 1e6 / s))
+        print("engines=%s rows=%d rounds=%d layers=%d programs=%d "
+              "retained_in=%.1fs"
+              % (picked, s, args.rounds, len(layers),
+                 sum(len(x.h) for x in layers), retain_s))
+    print("%d-layer pass p50=%.3fms min=%.3f max=%.3f -> %.3fms/layer"
+          % (len(layers), p50 * 1e3, ts[0] * 1e3, ts[-1] * 1e3,
+             per_layer * 1e3))
+    print("S=%d -> %.2f tok/s at %d model layers; us/token-in-layer=%.1f"
+          % (s, s / (args.model_layers * per_layer),
+             args.model_layers, per_layer * 1e6 / s))
 
 
 if __name__ == "__main__":
