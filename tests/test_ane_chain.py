@@ -222,16 +222,40 @@ def test_pool_steps_pull_dispatch_across_engines(tmp_path):
     """"engine": "pool" steps run on whichever engine's worker comes
     free, each with its own retained copy - the work-conserving split
     a static per-engine list cannot give."""
-    runner, devs = _runner(
-        tmp_path,
-        engines=["eng0", "eng1"],
-        steps=[
+    pack = _pack(tmp_path)
+    devs = {}
+    # Instant fakes let the first worker drain the feed before the
+    # second starts, so the first call on each engine waits on a
+    # barrier: both workers must be inside a call before either
+    # proceeds, and the split is deterministic rather than a race.
+    barrier = threading.Barrier(2)
+
+    class BarrierDev(FakeDev):
+        def __init__(self):
+            super().__init__()
+            self._first = True
+
+        def ioctl(self, fd, req, buf):
+            if self._first:
+                self._first = False
+                barrier.wait(10)
+            return super().ioctl(fd, req, buf)
+
+    def opener(path):
+        devs[path] = BarrierDev()
+        return Resident(path, devs[path])
+
+    spec = {
+        "engines": ["eng0", "eng1"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"x": {"hex": "11" * 32}},
+        "steps": [
             {"engine": "pool", "program": "p",
              "inputs": {"5": "x"}, "outputs": {"4": "a%d" % i}}
             for i in range(6)
         ],
-        data={"x": {"hex": "11" * 32}},
-    )
+    }
+    runner = ChainRunner(spec, opener)
     runner.run()
     assert set(devs) == {"eng0", "eng1"}
     total = sum(len(dev.ioctls) for dev in devs.values())
@@ -325,6 +349,69 @@ def test_pool_consumer_parks_without_its_engine_lock(tmp_path):
     assert outcome == []
     # the parked consumer held no lock; only the gated producer's does
     assert len(free) == 1
+
+
+def test_pool_runs_independents_while_a_consumer_parks(tmp_path):
+    """A consumer whose producers have not finished must not stall the
+    independent jobs behind it: the worker holds it back and pulls on.
+    Three workers each hold a parked consumer; the trailing
+    independents still run while the gated producer sits mid-call."""
+    gate = threading.Event()
+    marker = b"\x99" * 32
+    pack = _pack(tmp_path)
+    devs = {}
+
+    class GatedDev(FakeDev):
+        def ioctl(self, fd, req, buf):
+            super().ioctl(fd, req, buf)
+            ins = self.ioctls[-1][1]
+            if ins and ins[0][1] == marker:
+                gate.wait(30)
+
+    def opener(path):
+        devs[path] = GatedDev()
+        return Resident(path, devs[path])
+
+    spec = {
+        "engines": ["eng0", "eng1", "eng2"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"xg": {"hex": "99" * 32}, "x": {"hex": "11" * 32}},
+        "steps": [
+            {"engine": 0, "program": "p",
+             "inputs": {"5": "xg"}, "outputs": {"4": "a"}},
+        ] + [
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "a"}, "outputs": {"4": "b%d" % i}}
+            for i in range(3)
+        ] + [
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "c%d" % i}}
+            for i in range(3)
+        ],
+    }
+    runner = ChainRunner(spec, opener)
+    outcome = []
+
+    def go():
+        try:
+            runner.run()
+        except Exception as exc:
+            outcome.append(exc)
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    # the producer plus at least two independents land while the gate
+    # is still closed - the third may sit behind the producer's lock
+    deadline = time.monotonic() + 15
+    while sum(len(d.ioctls) for d in devs.values()) < 3:
+        assert time.monotonic() < deadline, "independents never ran"
+        time.sleep(0.02)
+    assert not any(k.startswith("b") for k in runner.surfaces)
+    gate.set()
+    t.join(15)
+    assert not t.is_alive(), "run() deadlocked behind a parked consumer"
+    assert outcome == []
+    assert {"b0", "b1", "b2", "c0", "c1", "c2"} <= set(runner.surfaces)
 
 
 def test_pool_steps_chain_through_produced_surfaces(tmp_path):

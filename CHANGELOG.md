@@ -12,9 +12,10 @@
   through the per-engine LRU tables) instead of on a statically
   assigned engine. A pool step may consume produced surfaces: the feed
   hands out indices in order and every producer sits earlier in the
-  spec, so the pulling engine parks on the producer's completion
-  event - before taking the engine's step lock, or a static producer
-  on that engine would deadlock against it.
+  spec, so the pulling engine holds a not-yet-ready consumer back and
+  pulls on (the wait happens only once the feed drains, and never
+  under the engine's step lock, or a static producer on that engine
+  would deadlock against it).
 - `tools`: `ane_engine_pool.py`, a work-conserving pull dispatcher for
   independent resident calls across engines (accel0+accel1 on dual-ANE
   boards), plus `ane_pool_bench.py` for the static-split vs pull-queue
