@@ -407,15 +407,21 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         addr_map[const["addr"]] = text_addr + (const["addr"] - text["addr"])
         if kern is not None:
             addr_map[kern["addr"]] = kern_addr
-        s3b, s2b = bytearray(sec3), bytearray(sec2)
-        for blob in (s3b, s2b):
+        # Only the task stream and the const window may carry baked
+        # section references. The kern payload is weight data: two
+        # adjacent fp16 halfwords can read as a compiled IOVA
+        # ((0x0000, 0x3001) is 0x30010000 == the kern section's own
+        # address in the measured Qwen4 packs), and "relocating" it
+        # silently corrupts one output column.
+        s3b, s2c = bytearray(sec3), bytearray(sec2[:CONST_BYTES])
+        for blob in (s3b, s2c):
             for off in range(0, len(blob) - 3, 4):
                 word, = struct.unpack_from("<I", blob, off)
                 moved = addr_map.get(word)
                 if moved is not None:
                     struct.pack_into("<I", blob, off, moved)
                     rebased += 1
-        sec3, sec2 = bytes(s3b), bytes(s2b)
+        sec3, sec2 = bytes(s3b), bytes(s2c) + sec2[CONST_BYTES:]
 
     # The firmware's program parser walks the LOAD_PROGRAM section table and
     # asserts pbuf->size != 0 on a record the task stream expects but that was
