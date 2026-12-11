@@ -5,7 +5,7 @@
  * nprops records of char name[32] + u32 size (&0x7fffffff) + value
  * padded to 4, then nchild nested nodes — all little-endian. The
  * header carries no total size, so every offset is bounded by
- * devtree_size (callers pass a 16 MiB cap when the field is 0).
+ * devtree_size (callers pass ADT_SIZE_CAP when the field is 0).
  *
  * Included by payload.c (target) and test_adt_walk.c (host); both
  * define puts_/put_hex before the include. */
