@@ -17,6 +17,8 @@
  * kboot_boot_t8152: entry(kernel), args[0]=dt for the kernel path.)
  */
 
+.equ	ADT_PTR_OFF, 0x60
+
 	.section .text._start
 	.globl _start
 
@@ -56,12 +58,10 @@ _start:
 	b	1b
 2:
 	/* resolve the ADT pointer: the kernel-record route (mode != 0)
-	 * hands the FDT in x0. The chainload route hands the ADT pointer
-	 * in x1 by contract; with no pointer there is no device tree and
-	 * payload_main aborts on the nil fdt_ptr. */
+	 * hands the FDT in x0. The chainload route leaves the ADT pointer
+	 * at ADT_PTR_OFF in the boot structure, per the entry contract. */
 	cbnz	x20, 3f
-	cbz	x1, 3f
-	mov	x19, x1
+	ldr	x19, [x19, #ADT_PTR_OFF]
 3:
 	adrp	x1, fdt_ptr
 	add	x1, x1, :lo12:fdt_ptr
