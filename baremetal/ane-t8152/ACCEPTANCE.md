@@ -71,7 +71,10 @@ one paired 16-byte `stp` per mailbox.c on this SoC.
 - One line per rung over the console/log, and the rung halts visibly on
   failure (parks at `wfe`, never resets silently).
 - **rung 0 PASS**: banner + FDT walk output (or the explicit no-FDT
-  line when the hand-off carries no devtree).
+  / ADT-fallback line when the hand-off carries no parseable tree).
+  A valid FDT walked with no `ane*` node match prints
+  `rung0: FAIL (FDT present, no ane* node)` and fails the payload
+  result — the walk is the rung's job.
 - **rung 1 PASS**: both slots acknowledge state 0 within 1000 ms.
 - **rung 2 PASS**: all reads return; IORVBAR is expected to read
   `0x10000000001` and CPU_STATUS `0xa` on a cold boot (reported, not
@@ -199,7 +202,8 @@ rung0: PASS
 ```
 
 and `rung0: no FDT in x0 — constants fallback` when `x0` is null or
-not an FDT.
+not an FDT. When the walk runs but matches no `ane*` node the rung
+prints `rung0: FAIL (FDT present, no ane* node)` instead of PASS.
 
 ## Host checks (done now, no Mac)
 

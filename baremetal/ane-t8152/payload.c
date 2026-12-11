@@ -235,7 +235,7 @@ static unsigned int adt_dapf_slices;
  * the first match (BMN-AUDIT-4). The handed-over DTB uses standard
  * FDT layout (off_mem_rsvmap, off_dt_struct, off_dt_strings from the
  * header). */
-static void rung0_adt(void)
+static int rung0_adt(void)
 {
 	uint8_t *fdt = (uint8_t *)fdt_ptr;
 	uint32_t *tok, *end;
@@ -248,7 +248,7 @@ static void rung0_adt(void)
 		else
 			puts_("rung0: chainload ADT hand-off (no FDT parse) —"
 			      " constants fallback\n");
-		return;
+		return 1;	/* documented constants fallback: the rung is green */
 	}
 	put_hex("rung0: fdt @", fdt_ptr);
 	tok = (uint32_t *)(fdt + be32(fdt + 8));
@@ -264,11 +264,11 @@ static void rung0_adt(void)
 		if (t == FDT_BEGIN_NODE) {
 			const char *n = (const char *)tok;
 			depth++;
-			if (name_is_ane(n)) {
+			if (name_is_ane(n) && !in_ane) {
 				found = 1; in_ane = 1; ane_depth = depth;
 				puts_("rung0: ane node: "); puts_(n); puts_("\n");
 			}
-			if (name_is_dartane(n)) {
+			if (name_is_dartane(n) && !in_dart) {
 				in_dart = 1; dart_depth = depth;
 				puts_("rung0: dart node: "); puts_(n); puts_("\n");
 			}
@@ -325,8 +325,11 @@ static void rung0_adt(void)
 		}
 		break;	/* unknown token: stop */
 	}
-	if (!found)
+	if (!found) {
 		puts_("rung0: no ane node in the handed-over FDT\n");
+		return 0;	/* a walked FDT with no ane* node fails the rung */
+	}
+	return 1;
 }
 
 /* ---------- rung 1: PSD power ---------- */
@@ -2087,8 +2090,12 @@ void payload_main(void)
 	puts_("\nane-t8152 payload: BMN first step, rungs 0-6\n");
 	put_hex("log @", (uint64_t)result_log);
 
-	rung0_adt();
-	puts_("rung0: PASS\n");
+	if (rung0_adt())
+		puts_("rung0: PASS\n");
+	else {
+		puts_("rung0: FAIL (FDT present, no ane* node)\n");
+		fail = 1;
+	}
 
 	if (psd_request(PSD_SLOT0, PSD_P0_RUN))
 		fail = 1;
