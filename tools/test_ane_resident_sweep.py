@@ -210,6 +210,7 @@ with tempfile.TemporaryDirectory() as td:
           res["failed_at"])
     check("call-fail name", res["failed_at"]["name"] == "a",
           res["failed_at"])
+    check("call-fail calls_ok", res["calls_ok"] == 1, res["calls_ok"])
 
     # /dev/accel path exercises retain_mem with the pack blob
     FakeAccel.instances.clear()

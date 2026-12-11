@@ -24,7 +24,7 @@ modules:
 	$(MAKE) -C $(KERNELDIR) M=$(PWD) modules
 
 sim/sim_h18: sim/sim_harness.c sim/shim.h ane_h18_main.c ane_h18_soc.c ane_h18.h ane_h18_dt.h ane_h18_progtab.h ane_h18_res_uapi.h
-	$(SIM_CC) $(SIM_CFLAGS) -I sim -I sim/inc -o $@ sim/sim_harness.c
+	$(SIM_CC) $(SIM_CFLAGS) -I sim -I sim/inc -I sim/inc/drm -o $@ sim/sim_harness.c
 
 sim/sim_dt_pmp: sim/test_dt_pmp.c ane_h18_dt.c ane_h18_dt.h ane_h18_dt_data.h ane_h18_dt_boot_data.h ane_h18_dt_t8132_data.h
 	$(SIM_CC) $(SIM_CFLAGS) -I sim -o $@ sim/test_dt_pmp.c

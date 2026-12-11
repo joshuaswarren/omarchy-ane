@@ -353,6 +353,7 @@ static inline void dma_free_noncontiguous(struct device *d, size_t size, struct 
 static inline void dma_sync_sgtable_for_device(struct device *d, struct sg_table *sgt, enum dma_data_direction dir) { (void)d; (void)sgt; (void)dir; }
 static inline void dma_sync_sgtable_for_cpu(struct device *d, struct sg_table *sgt, enum dma_data_direction dir) { (void)d; (void)sgt; (void)dir; }
 static inline void *devm_kzalloc(struct device *d, size_t n, int f) { (void)d; (void)f; return calloc(1, n); }
+static inline void *devm_kcalloc(struct device *d, size_t n, size_t sz, int f) { (void)d; (void)f; return calloc(n, sz); }
 static inline void platform_set_drvdata(struct platform_device *p, void *d) { p->drvdata = d; }
 static inline void *platform_get_drvdata(struct platform_device *p) { return p->drvdata; }
 
@@ -820,6 +821,11 @@ static inline void mutex_lock(struct mutex *m) { pthread_mutex_lock(&m->value); 
 static inline void mutex_unlock(struct mutex *m) { sim_mutex_depth--; pthread_mutex_unlock(&m->value); }
 /* the kernel's DEFINE_MUTEX does not add a storage class; callers write `static DEFINE_MUTEX(...)` */
 #define DEFINE_MUTEX(n) struct mutex n = { .value = PTHREAD_MUTEX_INITIALIZER }
+typedef unsigned long spinlock_t;
+#define DEFINE_SPINLOCK(n) spinlock_t n = 0
+#define spin_lock_init(l) do { *(l) = 0; } while (0)
+#define spin_lock_irqsave(l, f) do { (void)(l); (void)(f); } while (0)
+#define spin_unlock_irqrestore(l, f) do { (void)(l); (void)(f); } while (0)
 static inline char *strim(char *s)
 {
 	char *end;
