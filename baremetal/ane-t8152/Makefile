@@ -28,7 +28,16 @@ ane-t8152-payload.bin: ane-t8152-payload.elf
 check: ane-t8152-payload.elf
 	python3 check_payload.py ane-t8152-payload.elf
 
-clean:
-	rm -f $(OBJS) ane-t8152-payload.elf ane-t8152-payload.bin ane-t8152-payload.map
+payload.o: adt.h
 
-.PHONY: all check clean
+HOSTCC ?= cc
+test_adt_walk: test_adt_walk.c adt.h
+	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_adt_walk.c
+
+host-test: test_adt_walk
+	./test_adt_walk
+
+clean:
+	rm -f $(OBJS) ane-t8152-payload.elf ane-t8152-payload.bin ane-t8152-payload.map test_adt_walk
+
+.PHONY: all check host-test clean

@@ -28,19 +28,22 @@ Each trampoline flags its mode in `x20` before falling into `_start`;
 pointer: the kernel record (offset 0x000) hands an Apple FDT in `x0`;
 the chainload entry (offset 0x800) hands `boot_args.devtree`, which is
 the **ADT** — the ADT's binary node/property format has no `0xd00dfeed`
-header, so rung 0 does not parse it yet: the FDT walk is the
-kernel-record route's output only, and a chainload run prints
-`rung0: chainload ADT hand-off (no FDT parse) — constants fallback`
-every time. The kernel-record route prints `rung0: no FDT in x0 —
+header. Rung 0 walks the ADT on the chainload route (the flattened
+Apple format of `tools/ane_adt_scan.py`, bounded by `devtree_size`
+from `+0x68`, 16 MiB cap when the field is 0) and prints
+`rung0: adt @0x...` plus the same node dump the FDT route prints; it
+falls back to `rung0: chainload ADT hand-off (no ADT parse) —
+constants fallback` only when the pointer is null or the records are
+malformed. The kernel-record route prints `rung0: no FDT in x0 —
 constants fallback` when `x0` is null or fails the `0xd00dfeed`
-check. Nodes on the FDT route are named like `ane0`/`dart-ane0`, not
+check. Nodes are named `ane0`/`dart-ane0` on both routes, not
 Linux's `ane@419600000` unit-address form.
 
 ## Register program
 
 | step | action | addresses |
 |---|---|---|
-| rung 0 | print banner; if FDT: walk nodes, dump `ane*` `ane-type`, `reg`, power/psd props | x0 |
+| rung 0 | print banner; walk the handed-over tree (FDT on the kernel record, ADT on chainload), dump `ane*` `ane-type`, `reg`, power/psd props, `dart-ane*` dapf props | x0 |
 | rung 1 | write PSD REQUEST = 0, poll VALID bit0 then STATUS[2:0]==0, 1000 ms per slot, slots 30 then 31 | `0x303a10000 + (slot<<8)`, REQUEST +0x90, STATUS +0x80, VALID +0xbc, DIAG +0xa0 |
 | rung 2 | read and print | CPU_STATUS `0x419600048`, IORVBAR `0x419050000`, SCRATCH0..7 `0x4198a0024+4i`, DOORBELL `0x4198a4000`, IPI_PENDING `0x4198ac000`, IPI_ACK `0x4198b0000`, POFF_STATUS `0x316010c20` |
 | rung 3 | DART probe: read PARAMS3/PARAMS4/ERROR/PROTECT/PROTECT_LOCK per instance; apply ADT tunables (RMW); clear all TCR/TTBR; ENABLE_STREAMS=`0xffffffff`; ERROR_MASK=0; TTBR0=VALID\|(pa>>14<<2); TCR0=TRANSLATE\|FOUR_LEVEL(4-lvl); TLB flush-all — gen3/SPTM flush, one 16-byte record per SID to the dart-tlbi-aperture (`0x200000000`, lo = VALID\|route\|sid, route read back from +0x4604) paired with a broadcast `tlbi vale1os`; the +0x80 register answers translation queries on gen3, it is not the flush; re-protect; read-back verify. DAPF probe: dart0 UNPROTECT bit1, dump 5 record fields, restore PROTECT. Table build + buffer round-trip in payload RAM. | instances `0x419800000+i*0x20000` +0xc000: ERROR +0x100, ERROR_MASK +0x104, PROTECT +0x200, UNPROTECT +0x204, PROTECT_LOCK +0x208, ENABLE_STREAMS +0xc00, TCR +0x1000+4s, TTBR +0x1400+4s, TLBI route +0x4604; TLBI aperture `0x200000000`; DAPF window `0x419810000` (read only) |
@@ -73,7 +76,7 @@ one paired 16-byte `stp` per mailbox.c on this SoC.
 - **rung 0 PASS**: banner + FDT walk output (or the explicit no-FDT
   / ADT-fallback line when the hand-off carries no parseable tree).
   A valid FDT walked with no `ane*` node match prints
-  `rung0: FAIL (FDT present, no ane* node)` and fails the payload
+  `rung0: FAIL (devtree walked, no ane* node)` and fails the payload
   result — the walk is the rung's job.
 - **rung 1 PASS**: both slots acknowledge state 0 within 1000 ms.
 - **rung 2 PASS**: all reads return; IORVBAR is expected to read
@@ -124,7 +127,11 @@ Expected output (KIS path):
 ```
 ane-t8152 payload: BMN first step, rungs 0-6
 log @0x...
-rung0: chainload ADT hand-off (no FDT parse) — constants fallback
+rung0: adt @0x...
+rung0: ane node: ane0
+  ...(ane-type / reg / power-prop dumps; ane1 too on this chip)...
+rung0: dart node: dart-ane0
+  dapf prop dapf-instance-... len 0x...
 rung0: PASS
 rung1: psd request slot 0x000000000000001e
   ack status 0x...
@@ -203,9 +210,21 @@ rung0: PASS
 
 and `rung0: no FDT in x0 — constants fallback` when `x0` is null or
 not an FDT. When the walk runs but matches no `ane*` node the rung
-prints `rung0: FAIL (FDT present, no ane* node)` instead of PASS.
+prints `rung0: FAIL (devtree walked, no ane* node)` instead of PASS.
+On the chainload route `rung0: chainload ADT hand-off
+(no ADT parse) — constants fallback` covers a null `devtree` or a
+malformed blob, and a walked ADT with no `ane*` node fails the rung
+the same way.
 
 ## Host checks (done now, no Mac)
+
+`make host-test`: `test_adt_walk` compiles the shipped walker from
+`adt.h` for the host and feeds it a synthetic ADT carrying the
+ane-nodes research fixture's shape in omarchy-mplus-private
+(ane0/ane1 + dart-ane0 with a 52-byte
+`dapf-instance-1`): the node dump, ane-type, reg pairs, gate lists,
+the slice fill, the truncated-blob refusal and the no-ane line all
+assert.
 
 `make check`: all PASS — the five MMIO bases equal the checked-in
 `ane_t8152_soc` row, all T8152 offsets present in regs.h, the rung-4
