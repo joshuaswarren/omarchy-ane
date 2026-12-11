@@ -36,8 +36,9 @@ A step's "engine" may also be the string "pool": pool steps join one
 pull queue that every spec engine feeds from, so a run of independent
 calls splits work-conservingly instead of by static list - the faster
 engine simply does more jobs and the tail is at most one job. A pool
-step must not consume another step's output (the queue carries no
-ordering), though its own outputs still feed later steps.
+step may consume another step's output: the feed hands out indices in
+order and every producer sits earlier, so the pulling engine just
+waits on the producer's completion event before it submits.
 
 A step with no "inputs" uses the embedded call (ASCII "call" on
 debugfs, CALL_ONE ioctl on an accel node) instead: the program runs on
@@ -660,19 +661,15 @@ class ChainRunner:
         # "engine": "pool" instead join one pull queue every spec engine
         # feeds from - a static split leaves the slower engine's list as
         # the wall, the pull queue moves its share to the faster engine.
-        # A pool step must not consume produced surfaces (the queue has
-        # no ordering), though its own outputs still feed later steps.
+        # A pool step may consume produced surfaces: the feed hands out
+        # indices in order, every producer sits earlier and is therefore
+        # pulled first, and the waiter must not hold the engine's step
+        # lock or a static producer on that engine deadlocks against it.
         events = {i: threading.Event() for i in range(len(steps))}
         errors = []
 
         pool_set = {i for i, s in enumerate(steps)
                     if s.get("engine") == "pool"}
-        for i in sorted(pool_set):
-            for src in steps[i].get("inputs", {}).values():
-                if src in producers:
-                    raise ChainError(
-                        "step %d: a \"pool\" step must not consume "
-                        "produced surfaces" % i)
 
         def work(my_steps):
             for i in my_steps:
@@ -710,6 +707,13 @@ class ChainRunner:
                 except queue.Empty:
                     return
                 try:
+                    # Producer events are waited on before _step_on so
+                    # the engine's step lock is never held while parked:
+                    # a static step on this engine needs that lock to
+                    # finish producing and would deadlock against it.
+                    for src in steps[i].get("inputs", {}).values():
+                        if src in producers:
+                            events[producers[src]].wait()
                     self._step_on(i, steps[i], engine_idx)
                 except Exception as exc:
                     with self.lock:

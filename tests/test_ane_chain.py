@@ -242,11 +242,13 @@ def test_pool_steps_pull_dispatch_across_engines(tmp_path):
     assert all(e in (0, 1) for e in engines)
 
 
-def test_pool_step_consuming_a_produced_surface_is_refused(tmp_path):
-    """The pool queue has no step ordering, so a pooled step may only
-    read static data, never an earlier step's output."""
-    runner, _devs = _runner(
+def test_pool_step_consumes_a_produced_surface(tmp_path):
+    """A pooled step may read an earlier step's output: the feed hands
+    out indices in order and every producer sits earlier, so the
+    pulling engine waits on the producer's completion event."""
+    runner, devs = _runner(
         tmp_path,
+        engines=["eng0", "eng1"],
         steps=[
             {"program": "p", "inputs": {"5": "x"}, "outputs": {"4": "a"}},
             {"engine": "pool", "program": "p",
@@ -254,8 +256,99 @@ def test_pool_step_consuming_a_produced_surface_is_refused(tmp_path):
         ],
         data={"x": {"hex": "11" * 32}},
     )
-    with pytest.raises(ChainError, match='"pool" step'):
-        runner.run()
+    runner.run()
+    # step 1's input was step 0's produced bytes, not the static data
+    data_in = None
+    for dev in devs.values():
+        for _buf, ins, _outs in dev.ioctls:
+            if ins and ins[0][1] != b"\x11" * len(ins[0][1]):
+                data_in = ins[0][1]
+    produced = bytes(b ^ 4 for b in b"\x11" * len(data_in))
+    assert data_in == produced
+
+
+def test_pool_consumer_parks_without_its_engine_lock(tmp_path):
+    """The pool worker waits on the producer event BEFORE _step_on
+    takes the engine lock. Worker A sits inside a gated call holding
+    its engine's lock while worker B parks on the producer event:
+    exactly one lock is held, and it must be A's."""
+    gate = threading.Event()
+    marker = b"\x99" * 32
+    pack = _pack(tmp_path)
+    devs = {}
+
+    class GatedDev(FakeDev):
+        def ioctl(self, fd, req, buf):
+            super().ioctl(fd, req, buf)
+            ins = self.ioctls[-1][1]
+            if ins and ins[0][1] == marker:
+                gate.wait(30)
+
+    def opener(path):
+        devs[path] = GatedDev()
+        return Resident(path, devs[path])
+
+    spec = {
+        "engines": ["eng0", "eng1"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"xg": {"hex": "99" * 32}},
+        "steps": [
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "xg"}, "outputs": {"4": "a"}},
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "a"}, "outputs": {"4": "b"}},
+        ],
+    }
+    runner = ChainRunner(spec, opener)
+    outcome = []
+
+    def go():
+        try:
+            runner.run()
+        except Exception as exc:
+            outcome.append(exc)
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    deadline = time.monotonic() + 10
+    while not any(d.ioctls for d in devs.values()):
+        assert time.monotonic() < deadline, "producer never submitted"
+        time.sleep(0.02)
+    time.sleep(0.3)  # the consumer worker has parked on the event
+    free = [i for i, lock in enumerate(runner._step_locks)
+            if lock.acquire(timeout=5)]
+    for i in free:
+        runner._step_locks[i].release()
+    gate.set()
+    t.join(15)
+    assert not t.is_alive(), "run() deadlocked on a pool consumer"
+    assert outcome == []
+    # the parked consumer held no lock; only the gated producer's does
+    assert len(free) == 1
+
+
+def test_pool_steps_chain_through_produced_surfaces(tmp_path):
+    """A pooled step's output feeds a later pooled step: producers are
+    pulled first because the feed is index-ordered."""
+    runner, devs = _runner(
+        tmp_path,
+        engines=["eng0", "eng1"],
+        steps=[
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "a"}},
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "a"}, "outputs": {"4": "b"}},
+        ],
+        data={"x": {"hex": "11" * 32}},
+    )
+    runner.run()
+    data_in = None
+    for dev in devs.values():
+        for _buf, ins, _outs in dev.ioctls:
+            if ins and ins[0][1] != b"\x11" * len(ins[0][1]):
+                data_in = ins[0][1]
+    produced = bytes(b ^ 4 for b in b"\x11" * len(data_in))
+    assert data_in == produced
 
 
 class GuardDev(FakeDev):
