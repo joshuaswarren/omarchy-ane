@@ -55,11 +55,13 @@ _start:
 	add	x9, x9, #8
 	b	1b
 2:
-	/* resolve the ADT pointer: the kernel record hands the FDT in x0;
-	 * the chainload route hands BootArgs, whose devtree field (+0x60)
-	 * is the ADT physical address. */
+	/* resolve the ADT pointer: the kernel-record route (mode != 0)
+	 * hands the FDT in x0. The chainload route hands the ADT pointer
+	 * in x1 by contract; with no pointer there is no device tree and
+	 * payload_main aborts on the nil fdt_ptr. */
 	cbnz	x20, 3f
-	ldr	x19, [x19, #0x60]
+	cbz	x1, 3f
+	mov	x19, x1
 3:
 	adrp	x1, fdt_ptr
 	add	x1, x1, :lo12:fdt_ptr
