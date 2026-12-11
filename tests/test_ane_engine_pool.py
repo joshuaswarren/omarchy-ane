@@ -179,6 +179,28 @@ def test_bench_opens_engines_through_open_resident(monkeypatch):
     assert [s.path for s in sessions] == seen
 
 
+def test_bench_jobs_repeat_per_surface():
+    """--in-id/--in-len and --out-id/--out-len repeat per surface so a
+    multi-io program (e.g. parakeet-whole's mask+feat in, hid+mask out)
+    submits every surface it declares; mismatched counts refuse."""
+    import argparse
+
+    import ane_pool_bench
+
+    args = argparse.Namespace(in_id=[5, 6], in_len=[6000, 768000],
+                              out_id=[4, 7], out_len=[480000, 750],
+                              jobs=2)
+    jobs = ane_pool_bench._jobs(args)
+    assert len(jobs) == 2
+    assert [sid for sid, _ in jobs[0]["inputs"]] == [5, 6]
+    assert [len(data) for _, data in jobs[0]["inputs"]] == [6000, 768000]
+    assert jobs[0]["outputs"] == [(4, 480000), (7, 750)]
+
+    args.in_len = [6000]
+    with pytest.raises(ane_chain.ChainError, match="same number"):
+        ane_pool_bench._jobs(args)
+
+
 def test_empty_job_list_and_empty_pool():
     pool = EnginePool([MockSession("e0")])
     result = pool.run([], _submit)
