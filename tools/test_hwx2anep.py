@@ -271,6 +271,29 @@ def main():
         check("h17 size mismatch reason",
               "the manifest says" in result.stderr, True)
 
+        # --iova-base: the kern payload is weight data, not a relocation
+        # field. A halfword pair there can read as a compiled address
+        # (0x0000_0000_5000_0000 == the fixture kern's address) and must
+        # not be rewritten, while stream and const-window words still
+        # relocate.
+        kern_payload = struct.pack("<I", 0x50000000) + b"W" * (0x80 - 4)
+        payloads = {TEXT_OFF: struct.pack("<I", 0x40000000) + b"T" * (0x100 - 4),
+                    CONST_OFF: struct.pack("<I", 0x40000000) + b"C" * (0x4000 - 4),
+                    KERN_OFF: kern_payload}
+        hp, mp = stage(tmp, sections=base_sections(kern=True), payloads=payloads)
+        out = Path(tmp) / "rb.bin"
+        result = run(hp, mp, ("-o", str(out), "--iova-base", "0x10000000"))
+        check("rebase rc", result.returncode, 0)
+        data = out.read_bytes()
+        magic, version, secs, ios = parse_anep(data)
+        sec = {s[0]: s for s in secs}
+        check("rebase stream word",
+              struct.unpack_from("<I", data, sec[3][3])[0], 0x10010000)
+        check("rebase const word",
+              struct.unpack_from("<I", data, sec[2][3])[0], 0x10010000)
+        check("rebase kern data kept",
+              struct.unpack_from("<I", data, sec[2][3] + 0x4000)[0], 0x50000000)
+
     if fails:
         print("---")
         for fail in fails:
