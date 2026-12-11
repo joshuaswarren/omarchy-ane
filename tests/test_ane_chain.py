@@ -222,16 +222,40 @@ def test_pool_steps_pull_dispatch_across_engines(tmp_path):
     """"engine": "pool" steps run on whichever engine's worker comes
     free, each with its own retained copy - the work-conserving split
     a static per-engine list cannot give."""
-    runner, devs = _runner(
-        tmp_path,
-        engines=["eng0", "eng1"],
-        steps=[
+    pack = _pack(tmp_path)
+    devs = {}
+    # Instant fakes let the first worker drain the feed before the
+    # second starts, so the first call on each engine waits on a
+    # barrier: both workers must be inside a call before either
+    # proceeds, and the split is deterministic rather than a race.
+    barrier = threading.Barrier(2)
+
+    class BarrierDev(FakeDev):
+        def __init__(self):
+            super().__init__()
+            self._first = True
+
+        def ioctl(self, fd, req, buf):
+            if self._first:
+                self._first = False
+                barrier.wait(10)
+            return super().ioctl(fd, req, buf)
+
+    def opener(path):
+        devs[path] = BarrierDev()
+        return Resident(path, devs[path])
+
+    spec = {
+        "engines": ["eng0", "eng1"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"x": {"hex": "11" * 32}},
+        "steps": [
             {"engine": "pool", "program": "p",
              "inputs": {"5": "x"}, "outputs": {"4": "a%d" % i}}
             for i in range(6)
         ],
-        data={"x": {"hex": "11" * 32}},
-    )
+    }
+    runner = ChainRunner(spec, opener)
     runner.run()
     assert set(devs) == {"eng0", "eng1"}
     total = sum(len(dev.ioctls) for dev in devs.values())
