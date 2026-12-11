@@ -25,10 +25,14 @@ Two entry trampolines, one flat image (#717):
 
 Each trampoline flags its mode in `x20` before falling into `_start`;
 `_start` saves `x0` and the mode before the bss clear and resolves the
-FDT pointer (direct for the kernel record, `devtree` for chainload).
-Rung 0 parses the FDT only if it carries the `0xd00dfeed` magic; the
-hand-off under either entry is an Apple FDT — nodes are named like
-`ane0`/`dart-ane0`, not Linux's `ane@419600000` unit-address form.
+pointer: the kernel record (offset 0x000) hands an Apple FDT in `x0`;
+the chainload entry (offset 0x800) hands `boot_args.devtree`, which is
+the **ADT** — the ADT's binary node/property format has no `0xd00dfeed`
+header, so rung 0 does not parse it yet: the FDT walk is the
+kernel-record route's output only, and a chainload run prints the
+constant fallback ("no FDT in hand-off") every time. Nodes on the FDT
+route are named like `ane0`/`dart-ane0`, not Linux's `ane@419600000`
+unit-address form.
 
 ## Register program
 

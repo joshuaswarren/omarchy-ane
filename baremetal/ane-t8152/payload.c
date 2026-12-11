@@ -242,7 +242,8 @@ static void rung0_adt(void)
 	int in_ane = 0, in_dart = 0, depth = 0, ane_depth = 0, dart_depth = 0, found = 0;
 
 	if (!fdt || be32(fdt) != FDT_MAGIC) {
-		puts_("rung0: no FDT in hand-off — constants fallback\n");
+		puts_("rung0: chainload ADT hand-off (no FDT parse) — constants"
+		      " fallback\n");
 		return;
 	}
 	put_hex("rung0: fdt @", fdt_ptr);
