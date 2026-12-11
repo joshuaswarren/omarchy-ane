@@ -2,8 +2,12 @@
 /*
  * ane_h18_progtab.h: kernel-side binding lifetime for N resident H18 programs.
  *
- * Host table limit (ANE_H18_MAX_RESIDENT = 16) is a host-driver cap, not a
- * hardware limit. Each resident slot owns its parsed ANEP layout, DMA surfaces,
+ * Host table limit (ANE_H18_MAX_RESIDENT = 64) is a host-driver cap, not a
+ * hardware limit; the firmware-side resident count is unproven above 16
+ * (the ane_chain measured 16 was a same-IOVA-window bound, not a slot
+ * bound - disjoint --iova-base packs get disjoint fixed ranges, so the
+ * real firmware cap is what a multi-resident retain sweep measures).
+ * Each resident slot owns its parsed ANEP layout, DMA surfaces,
  * fixed-IOVA alias reservations, firmware program/process IDs, and a monotonic
  * generation-tagged u64 handle ((u64)gen << 32 | slot_idx, gen >= 1).
  *
@@ -32,7 +36,7 @@
 
 #include "ane_h18.h"
 
-#define ANE_H18_MAX_RESIDENT		16
+#define ANE_H18_MAX_RESIDENT		64
 #define ANE_H18_SLOT_MAX_RANGES		(2 + ANE_H18_PROG_MAX_IO)
 #define ANE_H18_FIXED_IOVA_LIMIT	0xe0000000ULL
 #define ANE_H18_RES_NOID		0xffffffffu
