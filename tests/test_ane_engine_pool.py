@@ -156,6 +156,29 @@ def test_bench_refuses_a_self_overlapping_layout():
     assert layout["text"] == 0x30100000
 
 
+def test_bench_opens_engines_through_open_resident(monkeypatch):
+    """--engine paths route through open_resident so a /dev/accel
+    node gets the binary-ioctl session, not the ASCII debugfs one."""
+    seen, opened = [], []
+
+    class _Session:
+        def __init__(self, path):
+            self.path = path
+
+        def open(self):
+            opened.append(self.path)
+            return self
+
+    monkeypatch.setattr(
+        ane_chain, "open_resident",
+        lambda path, dev=None: seen.append(path) or _Session(path))
+    sessions = ane_pool_bench._open_sessions(
+        ["/dev/accel/accel0", "res1"])
+    assert seen == ["/dev/accel/accel0", "res1"]
+    assert opened == seen
+    assert [s.path for s in sessions] == seen
+
+
 def test_empty_job_list_and_empty_pool():
     pool = EnginePool([MockSession("e0")])
     result = pool.run([], _submit)

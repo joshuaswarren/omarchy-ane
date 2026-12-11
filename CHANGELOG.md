@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `tools`: `ane_pool_bench.py` opens `--engine` paths through
+  `ane_chain.open_resident`, so a `/dev/accel/accelN` node gets the
+  binary-ioctl session instead of the debugfs ASCII one it cannot
+  speak.
 - `tools`: `ane_chain.py` accepts `"engine": "pool"` on a step, wiring
   the pull queue into chain specs: pooled steps run on whichever spec
   engine comes free (each retaining its own copy of the program
