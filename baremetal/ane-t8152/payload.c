@@ -194,16 +194,22 @@ static uint64_t be64(const void *p)
 	return ((uint64_t)be32(p) << 32) | be32((const uint8_t *)p + 4);
 }
 
+/* The handed-over FDT carries ADT node names verbatim: "ane0" (and
+ * "ane1" on dual-ANE parts), "dart-ane0" — not the Linux-style
+ * "ane@419600000" unit-address form. Accept a digit or '@' (or end)
+ * after the prefix; the earlier NUL/'@'-only matcher missed the real
+ * nodes and the walk found nothing (BMN-AUDIT-4). */
 static int name_is_ane(const char *n)
 {
-	return n[0] == 'a' && n[1] == 'n' && n[2] == 'e' && (n[3] == 0 || n[3] == '@');
+	return n[0] == 'a' && n[1] == 'n' && n[2] == 'e' &&
+	       (n[3] == 0 || n[3] == '@' || (n[3] >= '0' && n[3] <= '9'));
 }
 
 static int name_is_dartane(const char *n)
 {
 	return n[0] == 'd' && n[1] == 'a' && n[2] == 'r' && n[3] == 't' &&
 	       n[4] == '-' && n[5] == 'a' && n[6] == 'n' && n[7] == 'e' &&
-	       (n[8] == 0 || n[8] == '@');
+	       (n[8] == 0 || n[8] == '@' || (n[8] >= '0' && n[8] <= '9'));
 }
 
 static int name_has_prefix(const char *n, const char *pfx)
@@ -223,9 +229,11 @@ static int name_has_prefix(const char *n, const char *pfx)
 static uint8_t adt_dapf[DAPF_MAX_SLICES * DAPF_SLICE_BYTES];
 static unsigned int adt_dapf_slices;
 
-/* Minimal walker: find the first node named ane* and dump its props.
- * The handed-over DTB uses standard FDT layout (off_mem_rsvmap,
- * off_dt_struct, off_dt_strings from the header). */
+/* Minimal walker: find every node named ane* and dump its props —
+ * T8152 ships ane0 and ane1, and the spec asks for `ane*` props, not
+ * the first match (BMN-AUDIT-4). The handed-over DTB uses standard
+ * FDT layout (off_mem_rsvmap, off_dt_struct, off_dt_strings from the
+ * header). */
 static void rung0_adt(void)
 {
 	uint8_t *fdt = (uint8_t *)fdt_ptr;
@@ -234,7 +242,7 @@ static void rung0_adt(void)
 	int in_ane = 0, in_dart = 0, depth = 0, ane_depth = 0, dart_depth = 0, found = 0;
 
 	if (!fdt || be32(fdt) != FDT_MAGIC) {
-		puts_("rung0: no FDT in x0 (KIS path) — constants fallback\n");
+		puts_("rung0: no FDT in hand-off — constants fallback\n");
 		return;
 	}
 	put_hex("rung0: fdt @", fdt_ptr);
@@ -251,7 +259,7 @@ static void rung0_adt(void)
 		if (t == FDT_BEGIN_NODE) {
 			const char *n = (const char *)tok;
 			depth++;
-			if (name_is_ane(n) && !found) {
+			if (name_is_ane(n)) {
 				found = 1; in_ane = 1; ane_depth = depth;
 				puts_("rung0: ane node: "); puts_(n); puts_("\n");
 			}
