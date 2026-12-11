@@ -18,12 +18,17 @@
  *
  * WRITE SAFETY (ane_tm.c bisect notes + ane_drv.c qualification
  * table): on T8103 the measured SET block sits at PMGR + 0xc000 —
- * the same power-controller words PMGR_CHAIN drives. Raw writes
- * external-abort the SoC (the T8103 kill was named at 0x23b70c000);
- * the only safe write is the pmgr-pwrstate request protocol, which
- * is what pmgr_on issues (T600x's locked ps window is PMGR + 0x8c000
- * — this draft ran on T8103 values). The engine-side pmgr mirror
- * (ane reg[1]) reads 0 and is never touched.
+ * the same power-controller words PMGR_CHAIN drives. The kernel
+ * notes call the SET words firmware-locked: a direct write
+ * external-aborts the SoC, and the T8103 kill was named at
+ * 0x23b70c000 with the 95dbcf3-era gate armed. pmgr_on's
+ * read-modify-write of these words follows upstream
+ * apple_pmgr_ps_set's request protocol, but whether that store
+ * differs enough from the one that killed T8103 to be safe is
+ * UNVERIFIED — treat the PMGR_CHAIN writes as a hazard the first
+ * silicon run must absorb (T600x's locked ps window is PMGR +
+ * 0x8c000 — this draft ran on T8103 values). The engine-side pmgr
+ * mirror (ane reg[1]) reads 0 and is never touched.
  */
 
 #ifndef ANE_ADD_REGS_H
