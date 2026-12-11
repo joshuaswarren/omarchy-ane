@@ -6,9 +6,9 @@
   independent resident calls across engines (accel0+accel1 on dual-ANE
   boards), plus `ane_pool_bench.py` for the static-split vs pull-queue
   wall-clock A/B. A static per-engine split cannot absorb per-call cost
-  variance or the measured ~5% rate asymmetry between the two t8152
-  engines; the pull queue leaves the slower engine idle for at most one
-  job. Sessions are `ane_chain.Resident`-shaped, so the debugfs and
+  variance or the per-call rate gap between the two t8152 engines
+  (measured 0.5% to ~5% depending on boot and load); the pull queue
+  leaves the slower engine idle for at most one job. Sessions are `ane_chain.Resident`-shaped, so the debugfs and
   accel ioctl transports both plug in; `tests/test_ane_engine_pool.py`
   covers the scheduler, the retain-once-per-engine contract, the stop
   semantics on job failure, and the bench's static baseline.

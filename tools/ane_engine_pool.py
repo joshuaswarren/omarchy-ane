@@ -7,8 +7,9 @@
 ane_chain assigns each step to an engine in the spec, so a two-engine run
 is a static split fixed before the first call. A static split cannot
 absorb per-call cost variance or a rate asymmetry between accel0 and
-accel1 (on the t8152 pair the second engine measures ~5% slower per
-resident call); whichever list the slower engine draws becomes the wall.
+accel1 (on the t8152 pair the per-call rates have measured 0.5% to ~5%
+apart depending on boot and load); whichever list the slower engine
+draws becomes the wall.
 
 The pool instead holds one pull queue: each engine thread takes the next
 job when its call returns, so a faster engine simply does more jobs and
