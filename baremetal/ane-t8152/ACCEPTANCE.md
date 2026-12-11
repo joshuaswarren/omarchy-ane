@@ -29,10 +29,12 @@ pointer: the kernel record (offset 0x000) hands an Apple FDT in `x0`;
 the chainload entry (offset 0x800) hands `boot_args.devtree`, which is
 the **ADT** — the ADT's binary node/property format has no `0xd00dfeed`
 header, so rung 0 does not parse it yet: the FDT walk is the
-kernel-record route's output only, and a chainload run prints the
-constant fallback ("no FDT in hand-off") every time. Nodes on the FDT
-route are named like `ane0`/`dart-ane0`, not Linux's `ane@419600000`
-unit-address form.
+kernel-record route's output only, and a chainload run prints
+`rung0: chainload ADT hand-off (no FDT parse) — constants fallback`
+every time. The kernel-record route prints `rung0: no FDT in x0 —
+constants fallback` when `x0` is null or fails the `0xd00dfeed`
+check. Nodes on the FDT route are named like `ane0`/`dart-ane0`, not
+Linux's `ane@419600000` unit-address form.
 
 ## Register program
 
@@ -119,11 +121,7 @@ Expected output (KIS path):
 ```
 ane-t8152 payload: BMN first step, rungs 0-6
 log @0x...
-rung0: fdt @0x...
-rung0: ane node: ane0
-  ...(ane-type / reg / power-prop dumps; ane1 too on this chip)...
-rung0: dart node: dart-ane0
-  dapf prop dapf-instance-... len 0x...
+rung0: chainload ADT hand-off (no FDT parse) — constants fallback
 rung0: PASS
 rung1: psd request slot 0x000000000000001e
   ack status 0x...
@@ -187,6 +185,21 @@ rung6: matvec digest matches the pinned output
 rung6: PASS
 ANE_T8152_RESULT PASS
 ```
+
+Under the kernel-record entry (offset `0x000`, `x0` = prepared FDT)
+rung 0 instead prints the FDT walk:
+
+```
+rung0: fdt @0x...
+rung0: ane node: ane0
+  ...(ane-type / reg / power-prop dumps; ane1 too on this chip)...
+rung0: dart node: dart-ane0
+  dapf prop dapf-instance-... len 0x...
+rung0: PASS
+```
+
+and `rung0: no FDT in x0 — constants fallback` when `x0` is null or
+not an FDT.
 
 ## Host checks (done now, no Mac)
 

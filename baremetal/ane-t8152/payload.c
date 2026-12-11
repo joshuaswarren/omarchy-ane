@@ -41,6 +41,7 @@
 #include "dart_tunables.h"
 
 uint64_t fdt_ptr;
+uint64_t entry_mode;	/* start.S: 0 = chainload (x0 = BootArgs), else kernel record (x0 = FDT) */
 
 /* ---------- mmio: non-posted device access ---------- */
 
@@ -242,8 +243,11 @@ static void rung0_adt(void)
 	int in_ane = 0, in_dart = 0, depth = 0, ane_depth = 0, dart_depth = 0, found = 0;
 
 	if (!fdt || be32(fdt) != FDT_MAGIC) {
-		puts_("rung0: chainload ADT hand-off (no FDT parse) — constants"
-		      " fallback\n");
+		if (entry_mode)
+			puts_("rung0: no FDT in x0 — constants fallback\n");
+		else
+			puts_("rung0: chainload ADT hand-off (no FDT parse) —"
+			      " constants fallback\n");
 		return;
 	}
 	put_hex("rung0: fdt @", fdt_ptr);

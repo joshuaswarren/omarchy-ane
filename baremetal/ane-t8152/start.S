@@ -37,8 +37,8 @@ entry_bootargs:
 
 _start:
 	/* x0 (FDT or BootArgs) goes to x19, mode to x20, while the bss
-	 * clear clobbers x0/x1/x9; fdt_ptr itself sits in .bss, so the
-	 * store must run after the clear. */
+	 * clear clobbers x0/x1/x9; fdt_ptr and entry_mode sit in .bss,
+	 * so the stores must run after the clear. */
 	mov	x19, x0
 
 	adrp	x0, stack_top
@@ -66,6 +66,9 @@ _start:
 	adrp	x1, fdt_ptr
 	add	x1, x1, :lo12:fdt_ptr
 	str	x19, [x1, #0]
+	adrp	x1, entry_mode
+	add	x1, x1, :lo12:entry_mode
+	str	x20, [x1, #0]
 
 	bl	payload_main
 
