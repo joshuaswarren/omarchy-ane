@@ -1148,15 +1148,13 @@ static int mal_poll(void)
 	slot = mal_ring + mal_cursor * 8;
 	dc_inval(slot, HS_CH_SLOT);
 	hdr = slot[0];
-	if (hdr & 1) {
-		mal_cursor = (mal_cursor + 1) % mal_slots;
+	if (hdr & 1)
 		return 0;
-	}
 	size = slot[1];
 	mode = slot[2];
 	if (!hdr && !size)
 		return 0;
-	if (!hdr) {				/* MALLOC */
+	if (!hdr && mode <= 0xffffffffULL) {	/* MALLOC */
 		if (size % DART_PGSZ || size > HS_MAL_MAX_SIZE || mal_off + size > HS_MAL_CARVE) {
 			put_hex("rung5: fw MALLOC refused, size ", size);
 			return -1;
@@ -1196,6 +1194,7 @@ static int mal_poll(void)
 	} else {
 		put_hex("rung5: mal bad entry ", hdr);
 		put_hex("rung5: mal bad size ", size);
+		put_hex("rung5: mal bad mode ", mode);
 		return -1;
 	}
 	mmio_w32(MBI_DOORBELL, 1U << mal_bit);
