@@ -34,6 +34,7 @@ class FakeDev:
         self.retains = []
         self.names = {}   # handle -> tile name
         self.calls = []
+        self.attempts = 0
         self.fail_on_call = None
 
     def open(self, path, flags):
@@ -63,7 +64,11 @@ class FakeDev:
     def ioctl(self, fd, req, buf):
         assert req == ane_chain.ANE_H18_IOC_CALL_MULTI_IO
         handle = struct.unpack_from("<Q", buf, 8)[0]
-        if len(self.calls) == self.fail_on_call:
+        # attempts must count up front: two engine threads can both pass a
+        # "len(calls) == fail_on_call" check before either appends, which
+        # would skip the injected failure and make the test flaky.
+        self.attempts += 1
+        if self.fail_on_call is not None and self.attempts > self.fail_on_call:
             raise OSError(5, "EIO")
         sid, ilen, iaddr = struct.unpack_from("<IIQ", buf, IN_DESC)
         _osid, olen, oaddr = struct.unpack_from("<IIQ", buf, OUT_DESC)
