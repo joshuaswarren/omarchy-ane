@@ -1,0 +1,14 @@
+#!/bin/sh
+# omarchy-ane-check shim for t8152/H18: the packaged check targets the ANEC
+# driver; on H18 the resident ane_h18 driver is the ANE path. Exit 0 when at
+# least one ane engine is bound, 1 otherwise. Used by collect_deep --ane-smoke.
+n=0
+for d in /sys/bus/platform/drivers/ane_h18/*.ane; do
+  [ -d "$d" ] && n=$((n+1))
+done
+if [ "$n" -ge 1 ]; then
+  echo "ane_h18 resident driver bound on t8152; engines=$n (w91 h18 shim)"
+  exit 0
+fi
+echo "FAILED: no ane_h18 device bound"
+exit 1
