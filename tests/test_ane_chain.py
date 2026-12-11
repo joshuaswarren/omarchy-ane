@@ -216,6 +216,69 @@ def test_two_engines_retain_and_run_independently(tmp_path):
         assert len(dev.ioctls) == 1
 
 
+def test_pool_steps_pull_dispatch_across_engines(tmp_path):
+    """"engine": "pool" steps run on whichever engine's worker comes
+    free, each with its own retained copy - the work-conserving split
+    a static per-engine list cannot give."""
+    runner, devs = _runner(
+        tmp_path,
+        engines=["eng0", "eng1"],
+        steps=[
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "a%d" % i}}
+            for i in range(6)
+        ],
+        data={"x": {"hex": "11" * 32}},
+    )
+    runner.run()
+    assert set(devs) == {"eng0", "eng1"}
+    total = sum(len(dev.ioctls) for dev in devs.values())
+    assert total == 6
+    # both engines worked; neither ran the whole list
+    assert all(0 < len(dev.ioctls) < 6 for dev in devs.values())
+    engines = sorted(e["engine"] for e in runner.report)
+    assert all(e in (0, 1) for e in engines)
+
+
+def test_pool_step_consuming_a_produced_surface_is_refused(tmp_path):
+    """The pool queue has no step ordering, so a pooled step may only
+    read static data, never an earlier step's output."""
+    runner, _devs = _runner(
+        tmp_path,
+        steps=[
+            {"program": "p", "inputs": {"5": "x"}, "outputs": {"4": "a"}},
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "a"}, "outputs": {"4": "b"}},
+        ],
+        data={"x": {"hex": "11" * 32}},
+    )
+    with pytest.raises(ChainError, match='"pool" step'):
+        runner.run()
+
+
+def test_pool_step_output_feeds_a_later_static_step(tmp_path):
+    """A pooled step's output still hands to a dependent static step
+    through the producer event."""
+    runner, devs = _runner(
+        tmp_path,
+        engines=["eng0", "eng1"],
+        steps=[
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "a"}},
+            {"engine": 0, "program": "p",
+             "inputs": {"5": "a"}, "outputs": {"4": "b"}},
+        ],
+        data={"x": {"hex": "11" * 32}},
+    )
+    runner.run()
+    # the FakeDev transform xor's input by surface id: step 1's input
+    # must be step 0's produced bytes, not the original data
+    last_ioctl = devs["eng0"].ioctls[-1]
+    data_in = last_ioctl[1][0][1]
+    produced = bytes(b ^ 4 for b in b"\x11" * len(data_in))
+    assert data_in == produced
+
+
 def test_step_without_inputs_uses_the_embedded_call(tmp_path):
     runner, devs = _runner(
         tmp_path,

@@ -32,6 +32,13 @@ every engine already holds the class, the program falls back to its
 hash home and the forced class eviction above keeps the run correct.
 A single-engine spec is unchanged: everything lands on engine 0.
 
+A step's "engine" may also be the string "pool": pool steps join one
+pull queue that every spec engine feeds from, so a run of independent
+calls splits work-conservingly instead of by static list - the faster
+engine simply does more jobs and the tail is at most one job. A pool
+step must not consume another step's output (the queue carries no
+ordering), though its own outputs still feed later steps.
+
 A step with no "inputs" uses the embedded call (ASCII "call" on
 debugfs, CALL_ONE ioctl on an accel node) instead: the program runs on
 its embedded ANEP buffers and returns the digest only - that is the
@@ -64,6 +71,7 @@ import argparse
 import fcntl
 import json
 import os
+import queue
 import struct
 import sys
 import threading
@@ -572,7 +580,9 @@ class ChainRunner:
                 self.surfaces[name] = bytes.fromhex(src["hex"])
 
     def _step(self, index, step):
-        engine_idx = self._step_engine(step)
+        return self._step_on(index, step, self._step_engine(step))
+
+    def _step_on(self, index, step, engine_idx):
         if engine_idx in self._dead:
             raise ChainError(
                 "step %d: engine %d resident session is halted"
@@ -636,9 +646,23 @@ class ChainRunner:
                         "step %d: input %r is produced later" % (i, src))
         # One worker per engine, each running that engine's steps in spec
         # order; a step waits for the steps that produced its inputs, so
-        # independent steps on accel0 and accel1 overlap.
+        # independent steps on accel0 and accel1 overlap. Steps with
+        # "engine": "pool" instead join one pull queue every spec engine
+        # feeds from - a static split leaves the slower engine's list as
+        # the wall, the pull queue moves its share to the faster engine.
+        # A pool step must not consume produced surfaces (the queue has
+        # no ordering), though its own outputs still feed later steps.
         events = {i: threading.Event() for i in range(len(steps))}
         errors = []
+
+        pool_set = {i for i, s in enumerate(steps)
+                    if s.get("engine") == "pool"}
+        for i in sorted(pool_set):
+            for src in steps[i].get("inputs", {}).values():
+                if src in producers:
+                    raise ChainError(
+                        "step %d: a \"pool\" step must not consume "
+                        "produced surfaces" % i)
 
         def work(my_steps):
             for i in my_steps:
@@ -653,11 +677,39 @@ class ChainRunner:
                 finally:
                     events[i].set()
 
+        feed = queue.Queue()
+        for i in sorted(pool_set):
+            feed.put(i)
+
+        def pool_work(engine_idx):
+            while True:
+                with self.lock:
+                    if errors:
+                        return
+                try:
+                    i = feed.get_nowait()
+                except queue.Empty:
+                    return
+                try:
+                    self._step_on(i, steps[i], engine_idx)
+                except Exception as exc:
+                    with self.lock:
+                        errors.append((i, exc))
+                finally:
+                    events[i].set()
+
         by_engine = {}
         for i, step in enumerate(steps):
+            if i in pool_set:
+                continue
             by_engine.setdefault(self._step_engine(step), []).append(i)
         threads = [threading.Thread(target=work, args=(idxs,))
                    for idxs in by_engine.values()]
+        if pool_set:
+            threads += [
+                threading.Thread(target=pool_work, args=(e,))
+                for e in range(len(self.spec["engines"]))
+            ]
         for t in threads:
             t.start()
         for t in threads:
@@ -688,7 +740,7 @@ def main():
             prog = runner.programs[step["program"]]
             layout = _resolve_layout(step["program"], prog["spec"],
                                      prog["secs"], prog["ios"])
-            print("step %d: engine %d retain %s (%s) layout %s"
+            print("step %d: engine %s retain %s (%s) layout %s"
                   % (i, runner._step_engine(step), step["program"],
                      prog["fw_name"], layout))
             if step.get("inputs"):
