@@ -54,6 +54,10 @@ N-tiles of `[8,512]x[512,1024]`), spec-driven via the `tiles` map in
   `rel_l2 = 9.05e-4` vs fp64). Single-engine: 2.702 ms -> 74.0 tok/s.
 - 9.6x SME2's 12.72 tok/s. The ~300us ack floor is unchanged; each
   doorbell now carries 16-32x the MACs.
+- **Batch-1 decode wins too**: the same 6-call topology at S=1 gives
+  layer p50 = 1.309-1.322 ms -> **18.9-19.1 tok/s dual-ANE** —
+  1.49x SME2 on single-token decode (`rel_l2 = 8.68e-4`).
+  Single-engine S=1 wide: 2.228 ms -> 11.22 tok/s.
 
 ## Environment
 
