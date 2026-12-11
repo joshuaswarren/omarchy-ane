@@ -16,7 +16,9 @@ if os.geteuid() != 0 and "--as-root" not in sys.argv:
     sys.exit(p.returncode)
 sys.argv = [a for a in sys.argv if a != "--as-root"]
 
-sys.path.insert(0, "/home/joshuawarren/scratch/w91-pool-bench/tools")
+sys.path.insert(0, os.environ.get(
+    "ANE_TOOLS_DIR",
+    str(__import__("pathlib").Path(__file__).resolve().parents[2] / "tools")))
 import ane_chain
 
 CALLS = 20

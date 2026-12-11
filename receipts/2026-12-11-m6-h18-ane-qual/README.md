@@ -15,17 +15,27 @@ program, whose inputs are streaming surfaces.
   inputs `(i*131+7)&0xff` on surfaces 5 (6000B) and 6 (768000B), outputs 4
   (480000B) and 7 (750B), sha256 over the output surfaces per call).
 - Smoke: `attempted: true, available: true, exit 0, errors 0` —
-  **20/20 calls bit-exact**, golden sha256
+  **20/20 calls produced identical output digests**, sha256
   `ebcd264091fa7c800ca454524ac7a9de8e9d429e90a626a384da2fca53966485`,
   driver digest `d5822508d01ed941` stable across all calls.
+  Scope note: `golden_sha256` here is the first observed digest —
+  it proves determinism across calls and runs, not correctness
+  against an independent reference. No macOS ANE or CPU/MLX
+  reference comparison exists for this program yet.
 - Timing: median 116.5 ms/call, min 76.7 ms (engine 1, no other load;
   load1 0.22, PSI 0 recorded by the collector's idle gate).
-- Golden reproduces across separate retains and runs (three independent
-  runs produced the same sha256).
+- The same sha256 reproduced across separate retains and runs
+  (three independent runs — deterministic across calls and runs,
+  no independent reference; submitted record
+  `v1/results/3a06dafc6e66096cef67e695c7801d673c03439b5cd5d24b4c8d77825c8cbcc7`).
 - Submitted record:
   `v1/results/3a06dafc6e66096cef67e695c7801d673c03439b5cd5d24b4c8d77825c8cbcc7`
-- Kernel `7.3.0-m6-union+`, driver `ane_h18` bound on both engines
-  (`419600000.ane`, `481600000.ane`), zero oops/panic from the smoke path.
+- Kernel `7.3.0-m6-union+`, boot id `dd949198`, driver `ane_h18`
+  bound on both engines (`419600000.ane`, `481600000.ane`), zero
+  oops/panic from the smoke path. Smoke runs and logs:
+  `~/scratch/w91-h18-smoke/` on the host (`collect.log`,
+  `collect2.log`, runner `omarchy-ane-smoke-h18`,
+  `~/.local/bin/omarchy-ane-check` shim).
 
 ## Environment notes
 
