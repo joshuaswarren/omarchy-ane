@@ -35,7 +35,7 @@ it carries the `0xd00dfeed` magic.
 
 | rung 4 | verify `IORVBAR` holds the staged preload IOVA; map the staged firmware TEXT+DATA segments at their ADT segment IOVAs in rung 3's tables + TLB flush; write `CPU_CONTROL \|= RUN`; then poll the Postoffice alias channel and run the RTKit management exchange: pop each 16-byte RX message with one `ldp`, decode type (bits 59:52) and endpoint (low byte of msg1), answer HELLO with version 12, answer EPMAP (base in bits 34:32, LAST flag bit 51) and STARTEP each announced system endpoint after the last map, answer IOP_PWR_ACK PWR_ON with AP_PWR PWR_ON, and on the AP ack STARTEP every announced application endpoint. Bound: 2000 ms handshake + 300 ms drain, ≤12 sends, every drain loop deadline-bounded. | `0x419600044` CPU_CONTROL, `0x316010c00` RX +0x00 / TX +0x10 / STATUS +0x20 (RX count bits 3:0, TX free bits 11:8) |
 | rung 5 | wait for AP power ON ack (≤1000 ms); read SCRATCH0..7, require SCRATCH7==READY `0x08042006` and SCRATCH0<`0x21`; carve + DART-map POOL 256 KiB / IPC (firmware-asked, ≤1 MiB) / MAL 4 MiB / HEAP (firmware-asked, ≤8 MiB carve) at fixed IOVAs in rung 3's tables + TLB flush; build the `0x174`-byte init block in POOL (the `ane_h18_handshake` field map, cfg `0x380000`); publish block addr in SCRATCH0:1, write SCRATCH7=`0xf7fbdff9`; poll ≤1000 ms for the firmware's table address (RTKit still answered); validate 8 table entries (type≤2, bit<32, ≤`0x400` slots, ring inside the table's surface, no overlaps); own every H2T slot header; write SCRATCH3=READY, wait ≤1000 ms for firmware to clear it; 100 ms settle answering SHAREDMALLOC MALLOC/FREE (doorbell `BIT(bit)` at `0x4198a4000`) + IPI ack. | SCRATCH0..7 `0x4198a0024+4i` writes 0/1/3/7; DOORBELL `0x4198a4000`; IPI_ACK `0x4198b0000` |
-| rung 6 | run the shipped command prelude on the IO ring (PRINT_ENABLE arg → START → CONFIG_GET → RESOURCE_INFO_GET, 20 ms RTKit/IPI/MAL-serviced settle after each); copy the embedded ANEP (the device-proven pack, sha256 `32e86745…`) into a payload arena and DART-map it at the proven manifest IOVAs (`0x30000000` bufs / `0x30008000` text / `0x30010000` kern / `0x30100000+` sections) in a second table set + TLB flush; write the `0x400`-byte cmd block in POOL; LOAD_PROGRAM (parse + IOVA-rewrite the slot records first, pid `0xadd0`), CREATE_PROCESS (`0x10`), PROCEDURE_CALL (header `0x60+nio*0x30` + io-array tail); drain T2H events for the cookie-tagged finish (state 1, ≤5000 ms); FNV-1a the output buffer's u32 words and compare to `0xd3a0124512a70025`; TERMINATE_PROCESS then DESTROY_PROGRAM. Every wait services firmware traffic; every command waits ≤500 ms for its reply. | cmd-block writes inside POOL (DMA-visible RAM, not MMIO); DOORBELL `BIT(io bit)` + `BIT(t2h bit)` at `0x4198a4000`; IPI_ACK `0x4198b0000` |
+| rung 6 | run the shipped command prelude on the IO ring (PRINT_ENABLE arg → START → CONFIG_GET → RESOURCE_INFO_GET); copy the embedded ANEP (the device-proven pack, sha256 `32e86745…`) into a payload arena and DART-map it at the proven manifest IOVAs (`0x30000000` bufs / `0x30008000` text / `0x30010000` kern / `0x30080000+` sections) in a second table set + TLB flush; write the `0x400`-byte cmd block in POOL; LOAD_PROGRAM (parse + IOVA-rewrite the slot records first), CREATE_PROCESS (`0x10`), PROCEDURE_CALL (header `0x60+nio*0x30` + io-array tail, call cookie `0xadd0`); drain T2H events for the cookie-tagged finish (state 1, ≤2000 ms); FNV-1a the output buffer's u32 words and compare to `0xd3a0124512a70025`; TERMINATE_PROCESS then DESTROY_PROGRAM. Every wait services firmware traffic; every command waits ≤2000 ms for its reply; a 20 ms RTKit/IPI/MAL-serviced settle follows LOAD_PROGRAM, CREATE_PROCESS, the finish event and each teardown command. | cmd-block writes inside POOL (DMA-visible RAM, not MMIO); DOORBELL `BIT(io bit)` + `BIT(t2h bit)` at `0x4198a4000`; IPI_ACK `0x4198b0000` |
 
 Writes this image performs: PSD REQUEST (slot 30), PSD REQUEST (slot
 31), uart UTXH if `UART_BASE` != 0, rung 3's DART program — the
@@ -86,9 +86,9 @@ one paired 16-byte `stp` per mailbox.c on this SoC.
   Each step logs its failure verb (not READY / above limit / above the
   carve / no table / fails checks / overlaps / stuck / answer failed).
 - **rung 6 PASS**: each prelude command is acknowledged with a zero
-  status word within 500 ms, LOAD_PROGRAM/CREATE_PROCESS/
+  status word within 2000 ms, LOAD_PROGRAM/CREATE_PROCESS/
   PROCEDURE_CALL likewise, and the cookie-tagged T2H event arrives
-  with state 1 within 5000 ms. The output buffer's FNV-1a digest
+  with state 1 within 2000 ms. The output buffer's FNV-1a digest
   equals the pinned `0xd3a0124512a70025`. Every failure logs its
   verb (no IO channel / parse failed / unanswered / mis-acked /
   timeout / digest mismatch).
@@ -153,15 +153,22 @@ rung5: fw MALLOC size 0x... -> iova 0x... (0 or more)
 rung5: mal bufs granted 0x..., mal carve used 0x...
 rung5: cpu_status 0x...
 rung5: PASS
-rung6: io channel h2t 0x... t2h 0x... bit 0x.. (or a doc-verbatim
-  setup line naming the missing channel)
-rung6: anep 0x27160 bytes, 0x.. io, 0x.. sections
-rung6: prelude PRINT_ENABLE/START/CONFIG_GET/RESOURCE_INFO_GET acked
-rung6: LOAD_PROGRAM pid 0xadd0, CREATE_PROCESS 0x10
-rung6: PROCEDURE_CALL sent 0x... bytes, event cookie 0xadd0
+rung6: IO slots 0x...
+rung6: IO bit 0x...
+rung6: anep sections 0x...
+rung6: anep buffers 0x...
+rung6: arena used 0x...
+rung6: cmd 0x... (one per command: prelude, LOAD_PROGRAM,
+  CREATE_PROCESS, PROCEDURE_CALL)
+rung6: config_get reply 0x...
+rung6: LOAD_PROGRAM program 0x...
+rung6: CREATE_PROCESS process 0x...
 rung6: call finished, send-to-event ms 0x...
-rung6: out buf 0x..., nonzero words 0x..., digest 0xd3a0124512a70025
-rung6: digest matches the pinned output
+rung6: out buf 0x...
+  nonzero words 0x...
+  digest 0xd3a0124512a70025
+  words 0x...
+rung6: matvec digest matches the pinned output
 rung6: PASS
 ANE_T8152_RESULT PASS
 ```
@@ -217,7 +224,7 @@ POFFICE or MBI target, image links.
   IPC/HEAP — `surf_of` accepts all three; any other surface is a fail.
 - Rung 6's IOVAs come from the proven H18 manifest (`prog_iova_bufs`
   `0x30000000` / text `0x30008000` / kern `0x30010000`, sections at
-  `0x30100000+`), which sits in a separate top-level DART window from
+  `0x30080000+`), which sits in a separate top-level DART window from
   the handshake surfaces — the image builds a second table set for it.
   If the firmware's own convention for program IOVAs differs (the
   manifest values were userspace-chosen), LOAD_PROGRAM's ack still
