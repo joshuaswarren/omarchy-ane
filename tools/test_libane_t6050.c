@@ -203,6 +203,23 @@ int main(void)
 	       "by_chip T8142 refuses family 13");
 	fake_chip_family = ANE_CHIP_H17;
 
+	/* 9. T6041 (M4 Max) row matches ABI 3 family 16 and refuses other
+	 * families */
+	fake_chip_family = ANE_CHIP_H16;
+	info.fd = -1;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T6041, &info), 0,
+	       "by_chip T6041 on V3 family 16");
+	if (info.chip_family != ANE_CHIP_H16 || info.abi_major != 3) {
+		printf("FAIL T6041 info fields: family %u abi %d\n",
+		       info.chip_family, info.abi_major);
+		failures++;
+	}
+	close(info.fd);
+	fake_chip_family = ANE_CHIP_H17;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T6041, &info), -ENODEV,
+	       "by_chip T6041 refuses family 17");
+	fake_chip_family = ANE_CHIP_H16;
+
 	if (failures) {
 		printf("%d failure(s)\n", failures);
 		return 1;
