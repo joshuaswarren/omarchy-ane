@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+# omarchy-ane-smoke-h18: H18 resident-ABI smoke, packaged omarchy-ane-smoke
+# contract shape. 20 deterministic calls on parakeet-whole (streaming ins),
+# sha256 of each call's output surfaces; all must match the observed golden.
+# Exit 0 bit-exact, 1 call failed/mismatched, 2 unavailable.
+# The packaged add fixture cannot run here: its inputs are embedded
+# (doff/dsize != 0) so the resident user-io ABI refuses them by design.
+import hashlib, json, os, statistics, sys, time
+
+# The debugfs resident nodes are root-only; the qual collector runs this
+# unprivileged, so re-exec under sudo -n. No sudo -> exit 2.
+if os.geteuid() != 0 and "--as-root" not in sys.argv:
+    import subprocess
+    p = subprocess.run(["sudo", "-n", sys.executable, os.path.abspath(__file__),
+                        "--as-root"] + sys.argv[1:])
+    sys.exit(p.returncode)
+sys.argv = [a for a in sys.argv if a != "--as-root"]
+
+sys.path.insert(0, "/home/joshuawarren/scratch/w91-pool-bench/tools")
+import ane_chain
+
+CALLS = 20
+FW = "ane_h18_prog-parakeet-whole.bin"
+INS = [(5, 6000), (6, 768000)]
+OUTS = [(4, 480000), (7, 750)]
+ENGINES = ["/sys/kernel/debug/ane/resident", "/sys/kernel/debug/ane1/resident"]
+
+
+def emit(obj, msg, code):
+    print(json.dumps(obj, sort_keys=True))
+    print("omarchy-ane-smoke-h18: " + msg, file=sys.stderr)
+    return code
+
+
+def payload(n):
+    return bytes((i * 131 + 7) & 0xFF for i in range(n))
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--engine", default=None)
+    ap.add_argument("--calls", type=int, default=CALLS)
+    args = ap.parse_args()
+
+    engines = [args.engine] if args.engine else ENGINES
+    sess = None
+    for path in engines:
+        try:
+            sess = ane_chain.open_resident(path).open()
+            engine = path
+            break
+        except OSError:
+            continue
+    if sess is None:
+        return emit({"name": "resident-parakeet-whole", "chip": "t8152",
+                     "available": False, "reason": "no resident engine node"},
+                    "unavailable: no resident engine node", 2)
+    try:
+        try:
+            h = sess.retain(FW, 0, 0, 0, 0, 0)
+        except OSError as e:
+            sess.close()
+            return emit({"name": "resident-parakeet-whole", "chip": "t8152",
+                         "available": False, "reason": f"retain failed: {e}"},
+                        f"unavailable: retain failed: {e}", 2)
+        inputs = [(sid, payload(n)) for sid, n in INS]
+        hashes, digests, times = [], [], []
+        problem = None
+        for i in range(args.calls):
+            try:
+                lat, dig, outs = sess.call_multi(h, inputs, OUTS)
+            except OSError as e:
+                problem = f"call {i}: {e}"
+                break
+            blob = b"".join(bytes(o) for _sid, o in sorted(
+                zip([s for s, _ in OUTS], outs)))
+            hashes.append(hashlib.sha256(blob).hexdigest())
+            digests.append("%016x" % dig)
+            times.append(lat / 1e6)
+        try:
+            sess.free(h)
+        except Exception:
+            pass
+        sess.close()
+    except Exception as e:
+        return emit({"name": "resident-parakeet-whole", "chip": "t8152",
+                     "available": False, "reason": str(e)},
+                    f"unavailable: {e}", 2)
+
+    golden = hashes[0] if hashes else None
+    exact = bool(hashes) and all(x == golden for x in hashes)
+    res = {"name": "resident-parakeet-whole", "chip": "t8152",
+           "engine": engine, "available": True,
+           "sha256": hashes, "driver_digests": digests,
+           "golden_sha256": golden, "bit_exact": exact,
+           "calls": len(hashes), "errors": 0 if exact else 1,
+           "min_ms": round(min(times), 3) if times else None,
+           "median_ms": round(statistics.median(times), 3) if times else None,
+           "exec_ms": {"min": round(min(times), 3) if times else None,
+                        "median": round(statistics.median(times), 3) if times else None,
+                        "max": round(max(times), 3) if times else None}}
+    if problem:
+        res["problem"] = problem
+        res["reason"] = problem
+        return emit(res, f"FAILED {problem}", 1)
+    if not exact:
+        res["reason"] = "output digest not stable across calls"
+        return emit(res, "FAILED output digest not stable across calls", 1)
+    return emit(res, f"PASS {len(hashes)} calls bit-exact on {engine}", 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
