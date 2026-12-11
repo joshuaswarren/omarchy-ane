@@ -3,7 +3,7 @@
  *
  * Chainloaded in RAM by the lab aura/m1n1 loader over the KIS
  * debug-USB path on the-13-inch-host (T8103, G13G). Powers the GPU's PMGR chain
- * (ps_pmp -> ps_gfx), reads the seven-word identity block plus the
+ * (ps_pmp -> ps_gfx), reads the six-word identity block plus the
  * three core-mask words out of the SGX window, prints them on the
  * debug uart and PASS/FAILs against the G13G golden decode
  * (family 0x4, variant 0x2, 8 cores / 1 cluster / 1 die).

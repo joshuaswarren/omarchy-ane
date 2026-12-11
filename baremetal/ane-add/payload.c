@@ -457,6 +457,28 @@ int payload_main(void)
 		return -1;
 	}
 
+	/* 6b. release q4 — the tail ane_tm_execute runs on success. A nid
+	 * mismatch is the kernel's -EIO wedge case, not a releasable
+	 * queue: record it, unlatch in wedge order (STATUS first, then
+	 * NID1 bit0 only if set, ane_tm.c:639-643), and fail. */
+	{
+		uint32_t nid_word = mmio_r(ANE_TQ, TQ_NID1(QID));
+		if (((nid_word >> 8) & 0xff) != ANE_FIFO_NID) {
+			puts_("nid mismatch on release, want 0x");
+			put_u32(ANE_FIFO_NID);
+			puts_(" got 0x");
+			put_u32((nid_word >> 8) & 0xff);
+			puts_("\n");
+			mmio_w(ANE_TQ, TQ_STATUS(QID), 0);
+			if (nid_word & 1)
+				mmio_w(ANE_TQ, TQ_NID1(QID), nid_word & ~1U);
+			return -1;
+		}
+		mmio_w(ANE_TQ, TQ_NID1(QID), nid_word & ~1U);
+		dsb();
+		mmio_w(ANE_TQ, TQ_STATUS(QID), 0);
+	}
+
 	/* 7. read back the output tile */
 	dc_op_range(buf_out, sizeof buf_out, 0);
 	uint32_t bad = 0;

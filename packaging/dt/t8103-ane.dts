@@ -10,8 +10,9 @@
  *       -> ane_sys (470); the DARTs -> ane_sys.
  * Stock T8103 trees already carry AIC, ane_sys and ane_sys_cpu. Their phandles
  * differ between kernels and boards, so this overlay reaches them by path.
- * set5 (c030) is inside this ANE's ADT pmgr window (ane reg[1]
- * 0x23b700000+0x8c000), unlike on T600x. The power states set status
+ * set5 (c030) is inside this ANE's pmgr window (the SET block,
+ * measured at 0x23b70c000 — T600x carries its ps window at
+ * pmgr+0x8c000 instead). The power states set status
  * "okay": aurora-silicon/linux #155 ships them at the same paths, disabled
  * with its untested T8103 ANE, and a node without a status here would stay
  * disabled when the overlay merges into it
