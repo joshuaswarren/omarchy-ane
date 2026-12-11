@@ -12,6 +12,7 @@ pair makes the static-vs-pull delta visible on real firmware.
 
     ane_pool_bench.py --engine /sys/kernel/debug/ane/resident \
         --engine /sys/kernel/debug/ane1/resident \
+        --pack /path/to/prog.anep \
         --fw ane_h18_prog-parakeet-whole.bin \
         --in-id 5 --in-len 60000 --out-id 4 --out-len 96000 \
         --jobs 400 --mode pool --reps 1
@@ -34,6 +35,11 @@ from ane_engine_pool import EnginePool
 
 
 def _layout(args, secs, ios):
+    if not args.pack and (args.bufs is None or args.text is None):
+        raise ane_chain.ChainError(
+            "--pack is required unless both --bufs and --text are given: "
+            "with no io surface list the emitter default maps text onto "
+            "bufs and ane_h18_res_plan_ranges refuses the self-overlap")
     prog = {"file": args.pack}
     for key in ("bufs", "text", "text_const", "kern", "kern_slot"):
         value = getattr(args, key)

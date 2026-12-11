@@ -16,7 +16,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import ane_chain
 import ane_engine_pool
+import ane_pool_bench
 from ane_engine_pool import EnginePool, PoolError
 
 
@@ -101,16 +103,41 @@ def test_retain_all_retains_once_per_engine():
 
 
 def test_failing_job_stops_the_feed_and_names_its_index():
+    submits = []
+
     def boom(session, _e, job):
-        if job.get("fail"):
+        submits.append(job["n"])
+        if job["n"] == 2:
             raise RuntimeError("boom")
         return _submit(session, _e, job)
 
     jobs = _jobs(8)
-    jobs[2]["fail"] = True
-    pool = EnginePool([MockSession("e0"), MockSession("e1")])
+    for i, job in enumerate(jobs):
+        job["n"] = i
+    # a single worker makes the submit count deterministic: job 2's
+    # failure must stop the feed after exactly three submits.
+    pool = EnginePool([MockSession("e0")])
     with pytest.raises(PoolError, match="job 2 failed"):
         pool.run(jobs, boom)
+    assert submits == [0, 1, 2]
+
+
+def test_bench_refuses_a_self_overlapping_layout():
+    # without --pack the emitter default maps text onto bufs and
+    # ane_h18_res_plan_ranges would answer -EINVAL; the bench must
+    # refuse first unless the caller places both ranges explicitly.
+    import argparse
+
+    bare = argparse.Namespace(pack=None, bufs=None, text=None,
+                              text_const=None, kern=None, kern_slot=None)
+    with pytest.raises(ane_chain.ChainError, match="--pack is required"):
+        ane_pool_bench._layout(bare, [], [])
+
+    placed = argparse.Namespace(pack=None, bufs="0x30000000",
+                                text="0x30100000", text_const=None,
+                                kern=None, kern_slot=None)
+    layout = ane_pool_bench._layout(placed, [], [])
+    assert layout["text"] == 0x30100000
 
 
 def test_empty_job_list_and_empty_pool():
