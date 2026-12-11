@@ -53,19 +53,24 @@ def _layout(args, secs, ios):
     return ane_chain._resolve_layout("pack", prog, secs, ios)
 
 
-def _jobs(args):
+def _io_pairs(args):
     if len(args.in_id) != len(args.in_len):
         raise ane_chain.ChainError(
             "--in-id and --in-len must repeat the same number of times")
     if len(args.out_id) != len(args.out_len):
         raise ane_chain.ChainError(
             "--out-id and --out-len must repeat the same number of times")
+    return (list(zip(args.in_id, args.in_len)),
+            list(zip(args.out_id, args.out_len)))
+
+
+def _jobs(args):
+    ins, outs = _io_pairs(args)
     inputs = [
         (in_id, bytes((i * 131 + 7) & 0xFF for i in range(in_len)))
-        for in_id, in_len in zip(args.in_id, args.in_len)
+        for in_id, in_len in ins
     ]
-    outputs = list(zip(args.out_id, args.out_len))
-    return [{"inputs": inputs, "outputs": outputs}
+    return [{"inputs": inputs, "outputs": outs}
             for _ in range(args.jobs)]
 
 
@@ -140,6 +145,8 @@ def main():
                     help="warm jobs per engine, untimed")
     args = ap.parse_args()
 
+    ins, outs = _io_pairs(args)
+
     secs, ios = ([], [])
     if args.pack:
         secs, ios = ane_chain.parse_anep(Path(args.pack).read_bytes())
@@ -164,9 +171,8 @@ def main():
             return latency, digest
 
         warm_job = {"inputs": [(in_id, b"\x00" * in_len)
-                               for in_id, in_len in
-                               zip(args.in_id, args.in_len)],
-                    "outputs": list(zip(args.out_id, args.out_len))}
+                               for in_id, in_len in ins],
+                    "outputs": outs}
         for _rep in range(args.warm):
             for i, session in enumerate(sessions):
                 submit(session, i, warm_job)

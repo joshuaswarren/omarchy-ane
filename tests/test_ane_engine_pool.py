@@ -201,6 +201,32 @@ def test_bench_jobs_repeat_per_surface():
         ane_pool_bench._jobs(args)
 
 
+def test_bench_refuses_mismatched_pairs_before_opening_engines(monkeypatch):
+    """A malformed --in-id/--in-len pair must be refused before any
+    engine is opened: on hardware a silently zip-truncated warm call
+    can wedge a slot until reboot."""
+    import sys
+
+    import ane_pool_bench
+
+    opened = []
+    monkeypatch.setattr(
+        ane_pool_bench, "_open_sessions",
+        lambda paths: opened.append(paths))
+    monkeypatch.setattr(sys, "argv", [
+        "ane_pool_bench.py",
+        "--engine", "res0", "--engine", "res1",
+        "--fw", "prog.bin",
+        "--bufs", "0", "--text", "0",
+        "--in-id", "5", "--in-id", "6", "--in-len", "6000",
+        "--out-id", "4", "--out-len", "480000",
+        "--mode", "pool",
+    ])
+    with pytest.raises(ane_chain.ChainError, match="same number"):
+        ane_pool_bench.main()
+    assert opened == []
+
+
 def test_empty_job_list_and_empty_pool():
     pool = EnginePool([MockSession("e0")])
     result = pool.run([], _submit)
