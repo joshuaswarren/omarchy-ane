@@ -11,6 +11,8 @@ import ctypes
 import errno
 import struct
 import sys
+import threading
+import time
 import zlib
 from pathlib import Path
 
@@ -214,6 +216,190 @@ def test_two_engines_retain_and_run_independently(tmp_path):
     for path, dev in devs.items():
         assert dev.writes[0].startswith(b"retain ")
         assert len(dev.ioctls) == 1
+
+
+def test_pool_steps_pull_dispatch_across_engines(tmp_path):
+    """"engine": "pool" steps run on whichever engine's worker comes
+    free, each with its own retained copy - the work-conserving split
+    a static per-engine list cannot give."""
+    runner, devs = _runner(
+        tmp_path,
+        engines=["eng0", "eng1"],
+        steps=[
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "a%d" % i}}
+            for i in range(6)
+        ],
+        data={"x": {"hex": "11" * 32}},
+    )
+    runner.run()
+    assert set(devs) == {"eng0", "eng1"}
+    total = sum(len(dev.ioctls) for dev in devs.values())
+    assert total == 6
+    # both engines worked; neither ran the whole list
+    assert all(0 < len(dev.ioctls) < 6 for dev in devs.values())
+    engines = sorted(e["engine"] for e in runner.report)
+    assert all(e in (0, 1) for e in engines)
+
+
+def test_pool_step_consuming_a_produced_surface_is_refused(tmp_path):
+    """The pool queue has no step ordering, so a pooled step may only
+    read static data, never an earlier step's output."""
+    runner, _devs = _runner(
+        tmp_path,
+        steps=[
+            {"program": "p", "inputs": {"5": "x"}, "outputs": {"4": "a"}},
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "a"}, "outputs": {"4": "b"}},
+        ],
+        data={"x": {"hex": "11" * 32}},
+    )
+    with pytest.raises(ChainError, match='"pool" step'):
+        runner.run()
+
+
+class GuardDev(FakeDev):
+    """FakeDev that counts protocol calls in flight: the per-engine
+    step lock must keep a shared engine single-threaded."""
+
+    def __init__(self):
+        super().__init__()
+        self.in_flight = 0
+        self.max_in_flight = 0
+        self._fl = threading.Lock()
+
+    def _enter(self):
+        with self._fl:
+            self.in_flight += 1
+            self.max_in_flight = max(self.max_in_flight, self.in_flight)
+
+    def _leave(self):
+        with self._fl:
+            self.in_flight -= 1
+
+    def write(self, fd, data):
+        self._enter()
+        try:
+            time.sleep(0.001)
+            return super().write(fd, data)
+        finally:
+            self._leave()
+
+    def ioctl(self, fd, req, buf):
+        self._enter()
+        try:
+            time.sleep(0.001)
+            return super().ioctl(fd, req, buf)
+        finally:
+            self._leave()
+
+
+def test_mixed_spec_serializes_each_engine(tmp_path):
+    """Static and pool workers share an engine on a mixed spec; the
+    per-engine lock must keep retain-through-call single-threaded -
+    a second protocol call in flight would corrupt the ASCII session
+    and the slot table."""
+    pack = _pack(tmp_path)
+    devs = {}
+
+    def opener(path):
+        devs[path] = GuardDev()
+        return Resident(path, devs[path])
+
+    spec = {
+        "engines": ["eng0", "eng1"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"x": {"hex": "11" * 32}},
+        "steps": [
+            {"engine": 0, "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "s"}},
+            {"engine": 0, "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "s2"}},
+        ] + [
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "q%d" % i}}
+            for i in range(6)
+        ],
+    }
+    runner = ChainRunner(spec, opener)
+    runner.run()
+    assert set(devs) == {"eng0", "eng1"}
+    for path, dev in devs.items():
+        assert dev.max_in_flight == 1, path
+
+
+class BoomDev(FakeDev):
+    """FakeDev whose call fails when the input is the 'bad' payload."""
+
+    def ioctl(self, fd, req, buf):
+        super().ioctl(fd, req, buf)
+        ins = self.ioctls[-1][1]
+        if ins and ins[0][1] == b"\xef" * len(ins[0][1]):
+            raise OSError(22, "ioctl refused")
+
+
+def test_pool_error_drains_the_queue_so_waiters_do_not_hang(tmp_path):
+    """A pooled failure stops the feed; steps never pulled must still
+    release their producer events or a static waiter deadlocks and the
+    real ChainError never surfaces."""
+    pack = _pack(tmp_path)
+    devs = {}
+
+    def opener(path):
+        devs[path] = BoomDev()
+        return Resident(path, devs[path])
+
+    spec = {
+        "engines": ["eng0", "eng1"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"x": {"hex": "11" * 32}, "bad": {"hex": "ef" * 32}},
+        "steps": [
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "bad"}, "outputs": {"4": "r"}},
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "q"}},
+            {"engine": 0, "program": "p",
+             "inputs": {"5": "q"}, "outputs": {"4": "s"}},
+        ],
+    }
+    runner = ChainRunner(spec, opener)
+    outcome = []
+
+    def go():
+        try:
+            runner.run()
+        except Exception as exc:
+            outcome.append(exc)
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join(15)
+    assert outcome, "run() deadlocked on a pool failure"
+    assert isinstance(outcome[0], ChainError)
+    assert "step 0 failed" in str(outcome[0])
+
+
+def test_pool_step_output_feeds_a_later_static_step(tmp_path):
+    """A pooled step's output still hands to a dependent static step
+    through the producer event."""
+    runner, devs = _runner(
+        tmp_path,
+        engines=["eng0", "eng1"],
+        steps=[
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "a"}},
+            {"engine": 0, "program": "p",
+             "inputs": {"5": "a"}, "outputs": {"4": "b"}},
+        ],
+        data={"x": {"hex": "11" * 32}},
+    )
+    runner.run()
+    # the FakeDev transform xor's input by surface id: step 1's input
+    # must be step 0's produced bytes, not the original data
+    last_ioctl = devs["eng0"].ioctls[-1]
+    data_in = last_ioctl[1][0][1]
+    produced = bytes(b ^ 4 for b in b"\x11" * len(data_in))
+    assert data_in == produced
 
 
 def test_step_without_inputs_uses_the_embedded_call(tmp_path):
