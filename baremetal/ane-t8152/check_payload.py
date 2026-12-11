@@ -114,6 +114,7 @@ if elf_m.exists():
 
 # 2. every write site touches a PSD, UART, DART, ASC, POFFICE or MBI word only
 writes = [w for w in re.findall(r"mmio_w32\(([^,]+),", src) if w.strip() != "uint64_t pa"]
+writes += [w for w in re.findall(r"mmio_w128\(([^,]+),", src) if w.strip() != "uint64_t pa"]
 writes += [w for w in re.findall(r"po_store16\(([^,]+),", src) if w.strip() != "uint64_t pa"]
 ok &= check("mmio writes exist", len(writes) > 0, str(len(writes)))
 for w in writes:
