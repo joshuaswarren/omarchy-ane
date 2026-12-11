@@ -266,7 +266,7 @@ module_param(prog_iova_kern, ullong, 0444);
 MODULE_PARM_DESC(prog_iova_kern, "hs_prog: nonzero copies program section 2 behind its first 0x4000 bytes (the HWX __KERN_0, the weights) into its own surface and maps it at this fixed IOVA, 16 KiB aligned, below 0xe0000000 (the matvec program: 0x30010000). Same alias mapping and unmap as prog_iova_bufs. Default 0: not mapped.");
 static unsigned int max_resident = ANE_H18_RES_DEFAULT_MAX;
 module_param(max_resident, uint, 0444);
-MODULE_PARM_DESC(max_resident, "resident program table slots per engine, 1..64; default 16 matches the measured same-IOVA-window bound - raise only after a disjoint-window retain sweep measures the firmware count");
+MODULE_PARM_DESC(max_resident, "resident program table slots per engine, 1..160; default 16 is conservative - t8152 firmware accepts 144 resident programs per engine and refuses retain 145");
 
 static bool prog_kern_slot;
 module_param(prog_kern_slot, bool, 0444);

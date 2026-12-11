@@ -3412,10 +3412,10 @@ static void pos_residency(void)
 		    "RP4d max_resident=24 admits 24 retains and the 25th fails -ENOSPC");
 
 		res_boot_live();
-		max_resident = 100;
+		max_resident = ANE_H18_RES_HARD_MAX + 1;
 		probe_now();
 		chk(max_resident == ANE_H18_RES_HARD_MAX,
-		    "RP4e max_resident over the 64 hard max clamps at probe");
+		    "RP4e max_resident over the 160 hard max clamps at probe");
 		ane_h18_remove(&pdev);
 
 		max_resident = ANE_H18_RES_DEFAULT_MAX;
