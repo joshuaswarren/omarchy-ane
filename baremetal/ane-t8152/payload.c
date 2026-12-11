@@ -486,14 +486,34 @@ static int dart_flush_sids(uint64_t base, int sids)
 	uint32_t route = mmio_r32(base + DART_TLBI_ROUTE) & 0xf;
 	int sid;
 
-	for (sid = 0; sid < sids; sid++)
+	/* Aurora's apple_dart_gen3_hw_invalidate_tlb pairs the doorbell
+	 * record with its own tlbi per SID; batching the writes then
+	 * issuing one tlbi only invalidates the last SID (w7B finding 1).
+	 * Also guard HCR_EL2: under VHE Aurora clears TGE so the broadcast
+	 * tlbi applies to the expected regime (w7B finding 2); save,
+	 * clear TGE (bit 27), flush, restore. */
+	uint64_t hcr;
+	asm volatile("mrs %0, hcr_el2" : "=r"(hcr));
+	uint64_t hcr_saved = hcr;
+	if (hcr & (1ULL << 27)) {
+		hcr &= ~(1ULL << 27);
+		asm volatile("msr hcr_el2, %0" :: "r"(hcr));
+		asm volatile("isb" ::: "memory");
+	}
+	for (sid = 0; sid < sids; sid++) {
 		mmio_w128(DART_TLBI_APERTURE,
 			  DART_TLBI_VALID |
 			  ((uint64_t)route << DART_TLBI_ROUTE_SHIFT) |
 			  ((uint64_t)sid << DART_TLBI_SID_SHIFT), 0);
-	/* tlbi vale1os, xzr — .inst because older assemblers lack the op */
-	asm volatile(".inst 0xd50881bf" ::: "memory");
-	asm volatile("dsb sy" ::: "memory");
+		/* tlbi vale1os, xzr — one per SID doorbell record.
+		 * .inst because older assemblers lack the alias. */
+		asm volatile(".inst 0xd50881bf" ::: "memory");
+		asm volatile("dsb sy" ::: "memory");
+	}
+	if (hcr_saved != hcr) {
+		asm volatile("msr hcr_el2, %0" :: "r"(hcr_saved));
+		asm volatile("isb" ::: "memory");
+	}
 	return 0;
 }
 
