@@ -94,6 +94,41 @@ def _run(dev, spec, calls=1, extra=()):
     return code, json.loads(out.getvalue())
 
 
+class FakeAccel:
+    """AccelResident stand-in for the /dev/accel retain_mem path."""
+
+    instances = []
+
+    def __init__(self, path):
+        self.path = path
+        self.retained = []
+        self.freed = []
+        self.handle = 0x200000000
+        self.digests = {}
+        self.fail_call_on = None
+        FakeAccel.instances.append(self)
+
+    def open(self):
+        return self
+
+    def close(self):
+        pass
+
+    def retain_mem(self, blob, bufs, text, text_const, kern, kern_slot):
+        self.handle += 1
+        self.retained.append((bufs, kern_slot))
+        self.digests[self.handle] = 0xcafe
+        return self.handle
+
+    def call_multi(self, handle, ins, outs):
+        if self.fail_call_on == len(self.retained):
+            raise OSError(5, "Input/output error")
+        return 4242, self.digests[handle], b""
+
+    def free(self, handle):
+        self.freed.append(handle)
+
+
 def check(name, cond, detail=""):
     if not cond:
         print("FAIL %s %s" % (name, detail))
@@ -112,16 +147,17 @@ with tempfile.TemporaryDirectory() as td:
     check("solo_match", res["solo_match"] is True, res["solo_match"])
     bufs = [int(t[2], 16) for t in dev.retains]
     check("distinct windows", len(set(bufs)) == 3, bufs)
+    # every handle freed: 3 solo + 3 co-resident
     check("free-by-default", sorted(dev.frees) ==
           sorted(h for h in dev.digests), dev.frees)
 
     dev = FakeDev()
     code, res = _run(dev, _spec(tmp, ["keepme"]), extra=("--keep",))
     check("--keep exit", code == 0, code)
-    check("--keep no free", dev.frees == [], dev.frees)
+    check("--keep ring not freed", len(dev.frees) == 1, dev.frees)
 
     dev = FakeDev()
-    dev.fail_on_retain = 3
+    dev.fail_on_retain = 7  # 4 solo retains pass, 3rd ring retain fails
     code, res = _run(dev, _spec(tmp, ["a", "b", "c", "d"]))
     check("retain-fail exit", code == 1, code)
     check("reach", res["retained"] == 2, res["retained"])
@@ -129,30 +165,71 @@ with tempfile.TemporaryDirectory() as td:
           res["failed_at"]["phase"] == "retain", res["failed_at"])
     check("live-still-called", res["calls_ok"] == 2, res["calls_ok"])
 
+    # solo pass failing early also reports
     dev = FakeDev()
-    code, res = _run(dev, _spec(tmp, ["e"]), calls=1)
-    first = dev.retains and dev.digests
-    # corrupt the first program's co-resident ring digest after solo
-    dev.digests[dev.handle] = 0xbad
-    # rebuild run manually: retain again and flip before ring
-    dev2 = FakeDev()
-    orig_ioctl = dev2.ioctl
+    dev.fail_on_retain = 3
+    code, res = _run(dev, _spec(tmp, ["a", "b", "c", "d"]))
+    check("solo-retain-fail exit", code == 1, code)
+    check("solo-retain phase", res["failed_at"]["phase"] == "solo-retain",
+          res["failed_at"])
+    check("solo-retain reach", res["retained"] == 0, res["retained"])
 
-    def flip_once(fd, req, buf):
+    # co-resident ring digest differing from the solo baseline fails
+    dev = FakeDev()
+    n = {"c": 0}
+
+    def flip_ring(fd, req, buf):
+        n["c"] += 1
         handle = struct.unpack_from("<Q", buf, 8)[0]
-        solo = handle in dev2.seen_solo
-        if not solo:
-            dev2.seen_solo.add(handle)
         struct.pack_into("<QQ", buf, 280, 4242,
-                         0xdeadbeef if not solo else 0xbad)
-    dev2.seen_solo = set()
-    dev2.ioctl = flip_once
-    code, res = _run(dev2, _spec(tmp, ["f"]), calls=1)
+                         0xdeadbeef if n["c"] == 1 else 0xbad)
+    dev.ioctl = flip_ring
+    code, res = _run(dev, _spec(tmp, ["f"]), calls=1)
     check("solo-mismatch exit", code == 1, code)
     check("solo_match false", res["solo_match"] is False,
           res.get("solo_match"))
 
     code, res = _run(FakeDev(), tmp / "nope.json")
     check("missing-spec exit", code == 2, code)
+
+    # call-failure break: a ring call raises -> phase "call" on that
+    # program, exit 1
+    dev = FakeDev()
+    calls = {"n": 0}
+    orig_ioctl = dev.ioctl
+
+    def flaky(fd, req, buf):
+        calls["n"] += 1
+        if calls["n"] == 4:  # 2 solo + first ring call pass, second fails
+            raise OSError(5, "Input/output error")
+        orig_ioctl(fd, req, buf)
+    dev.ioctl = flaky
+    code, res = _run(dev, _spec(tmp, ["a", "b"]), calls=2)
+    check("call-fail exit", code == 1, code)
+    check("call-fail phase", res["failed_at"]["phase"] == "call",
+          res["failed_at"])
+    check("call-fail name", res["failed_at"]["name"] == "a",
+          res["failed_at"])
+
+    # /dev/accel path exercises retain_mem with the pack blob
+    FakeAccel.instances.clear()
+    spec = _spec(tmp, ["x", "y"])
+    argv = ["sweep", "--engine", "/dev/accel/accel0", "--spec", str(spec),
+            "--calls", "1"]
+    out = io.StringIO()
+    with unittest.mock.patch.object(ane_resident_sweep, "AccelResident",
+                                    FakeAccel), \
+         unittest.mock.patch.object(ane_resident_sweep.os, "geteuid",
+                                    lambda: 0), \
+         unittest.mock.patch.object(sys, "argv", argv), \
+         unittest.mock.patch.object(sys, "stdout", out):
+        code = ane_resident_sweep.main()
+    res = json.loads(out.getvalue())
+    ac = FakeAccel.instances[0]
+    check("accel exit", code == 0, res)
+    check("accel retains", len(ac.retained) == 4, ac.retained)  # 2 solo + 2 ring
+    check("accel freed all", sorted(ac.freed) == sorted(ac.digests),
+          ac.freed)
+    check("accel solo_match", res["solo_match"] is True, res["solo_match"])
 
 print("PASS ane_resident_sweep FakeDev cases")

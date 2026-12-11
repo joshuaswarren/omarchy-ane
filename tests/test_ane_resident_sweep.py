@@ -99,13 +99,13 @@ def test_all_packs_coresident(monkeypatch, tmp_path):
     # every retain carried its own iova_bufs window (arg 2 of the line)
     bufs = [int(t[2], 16) for t in dev.retains]
     assert len(set(bufs)) == 3
-    # frees are the default; --keep opts out
-    assert len(dev.frees) == 3
+    # frees are the default; --keep opts out (3 solo + 3 ring frees)
+    assert len(dev.frees) == 6
 
 
 def test_retain_failure_reports_reach(monkeypatch, tmp_path):
     dev = FakeDev()
-    dev.fail_on_retain = 3
+    dev.fail_on_retain = 7  # 4 solo retains pass, 3rd ring retain fails
     spec = _spec(tmp_path, ["a", "b", "c", "d"])
     code, res = _run(monkeypatch, tmp_path, dev, spec)
     assert code == 1
