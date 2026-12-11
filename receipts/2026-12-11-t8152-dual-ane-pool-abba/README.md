@@ -55,7 +55,7 @@ static leg is `ab-run1.log`, same boot: 400 jobs, 25.038 s,
   code path — the embedded `call` opcode on an embedded-input
   program — wedged engine 0 on the same boot; that is a separate
   defect tracked as omarchy-ane#731, dmesg capture
-  `~/scratch/w91-h18-smoke/wedge-dmesg-dd949198.log` on the host.
+  `~/scratch/w91-h18-smoke/wedge-dmesg-3d16b431.log` on the host.
 
 ## Reproduce
 

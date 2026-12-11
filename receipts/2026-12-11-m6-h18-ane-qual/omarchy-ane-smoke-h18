@@ -2,7 +2,8 @@
 # omarchy-ane-smoke-h18: H18 resident-ABI smoke, packaged omarchy-ane-smoke
 # contract shape. 20 deterministic calls on parakeet-whole (streaming ins),
 # sha256 of each call's output surfaces; all must match the observed golden.
-# Exit 0 bit-exact, 1 call failed/mismatched, 2 unavailable.
+# Exit 0 deterministic across calls, 1 call failed/mismatched,
+# 2 unavailable.
 # The packaged add fixture cannot run here: its inputs are embedded
 # (doff/dsize != 0) so the resident user-io ABI refuses them by design.
 import hashlib, json, os, statistics, sys, time
@@ -95,7 +96,7 @@ def main():
     res = {"name": "resident-parakeet-whole", "chip": "t8152",
            "engine": engine, "available": True,
            "sha256": hashes, "driver_digests": digests,
-           "golden_sha256": golden, "bit_exact": exact,
+           "golden_sha256": golden, "deterministic": exact,
            "calls": len(hashes), "errors": 0 if exact else 1,
            "min_ms": round(min(times), 3) if times else None,
            "median_ms": round(statistics.median(times), 3) if times else None,
@@ -109,7 +110,7 @@ def main():
     if not exact:
         res["reason"] = "output digest not stable across calls"
         return emit(res, "FAILED output digest not stable across calls", 1)
-    return emit(res, f"PASS {len(hashes)} calls bit-exact on {engine}", 0)
+    return emit(res, f"PASS {len(hashes)} calls deterministic on {engine}", 0)
 
 
 if __name__ == "__main__":
