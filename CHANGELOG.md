@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `tools`: `ane_engine_pool.py`, a work-conserving pull dispatcher for
+  independent resident calls across engines (accel0+accel1 on dual-ANE
+  boards), plus `ane_pool_bench.py` for the static-split vs pull-queue
+  wall-clock A/B. A static per-engine split cannot absorb per-call cost
+  variance or the measured ~5% rate asymmetry between the two t8152
+  engines; the pull queue leaves the slower engine idle for at most one
+  job. Sessions are `ane_chain.Resident`-shaped, so the debugfs and
+  accel ioctl transports both plug in; `tests/test_ane_engine_pool.py`
+  covers the scheduler, the retain-once-per-engine contract, the stop
+  semantics on job failure, and the bench's static baseline.
 - T8112 (M2) ANE on by default. (community row 8daf7f3eae06 by rjianwei: intree, linux-aurora 7.3.0, check ready, 20/20 bit-exact)
 - T6040/T6041: `omarchy-ane-smoke` no longer maps them to the H15 add fixture. On a T6040 with linux-aurora 7.3.0.aurora5, the in-tree `ane_t6021` refused that fixture at load (`ENOEXEC`, `jobs 0`), so the smoke reported 0/20 (exit 1). It now reports unavailable (exit 2), because no H16 program is packaged. `omarchy-ane-check` now names `ane_t6021` in the `driver_source` line on T6040/T6041; the check as a whole still fails there (no omarchy-ane driver). The T6040 README row and `ane/h16/README-bringup.md` separate the Fedora Aurora vane run (aurora-silicon/vane#27) from the aurora5 binding and rejection observations. They also scope the `ane_h16` run-time overlay to kernels where no in-tree driver has claimed the node.
 - `docs`: `docs/m6-g18g-compute-constraints.md` records the G18G

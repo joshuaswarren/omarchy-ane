@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright 2026 Joshua Warren
+
+"""Dual-engine throughput A/B on the resident debugfs sessions.
+
+--mode static assigns jobs alternately (engine0 gets jobs 0,2,4..., the
+ane_chain spec model); --mode pool runs the same jobs through
+EnginePool's work-conserving pull queue. Both retain the program once
+per engine and report wall seconds and the per-engine split, so the
+pair makes the static-vs-pull delta visible on real firmware.
+
+    ane_pool_bench.py --engine /sys/kernel/debug/ane/resident \
+        --engine /sys/kernel/debug/ane1/resident \
+        --fw ane_h18_prog-parakeet-whole.bin \
+        --in-id 5 --in-len 60000 --out-id 4 --out-len 96000 \
+        --jobs 400 --mode pool --reps 1
+
+Retain layout defaults follow ane_chain's emitter layout for the pack;
+pass --bufs/--text/--text-const/--kern/--kern-slot only to override.
+"""
+
+import argparse
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import ane_chain
+from ane_engine_pool import EnginePool
+
+
+def _layout(args, secs, ios):
+    prog = {"file": args.pack}
+    for key in ("bufs", "text", "text_const", "kern", "kern_slot"):
+        value = getattr(args, key)
+        if value is not None:
+            prog[key] = str(value)
+    return ane_chain._resolve_layout("pack", prog, secs, ios)
+
+
+def _jobs(args):
+    payload = bytes((i * 131 + 7) & 0xFF for i in range(args.in_len))
+    return [
+        {"inputs": [(args.in_id, payload)],
+         "outputs": [(args.out_id, args.out_len)]}
+        for _ in range(args.jobs)
+    ]
+
+
+def _run_pool(sessions, jobs, submit):
+    pool = EnginePool(sessions)
+    t0 = time.perf_counter()
+    result = pool.run(jobs, submit)
+    wall = time.perf_counter() - t0
+    return wall, result.engine_calls
+
+
+def _run_static(sessions, jobs, submit):
+    """The ane_chain model: fixed per-engine job lists, one thread each."""
+    calls = [[0, 0.0] for _ in sessions]
+    errors = []
+
+    def worker(engine_idx, session, my_jobs):
+        for index, job in my_jobs:
+            t0 = time.perf_counter()
+            try:
+                submit(session, engine_idx, job)
+            except Exception as exc:  # noqa: BLE001 - reported like the pool
+                errors.append((index, exc))
+                return
+            calls[engine_idx][0] += 1
+            calls[engine_idx][1] += time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    threads = [
+        threading.Thread(target=worker, args=(
+            i, session, [(k, jobs[k]) for k in range(i, len(jobs),
+                                                  len(sessions))]))
+        for i, session in enumerate(sessions)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        index, exc = errors[0]
+        raise ane_chain.ChainError("job %d failed: %s" % (index, exc))
+    return time.perf_counter() - t0, calls
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--engine", action="append", required=True,
+                    help="resident debugfs path; repeat per engine")
+    ap.add_argument("--fw", required=True,
+                    help="firmware name for the retain (as /lib/firmware)")
+    ap.add_argument("--pack", help="ANEP pack for the emitter-default layout")
+    for key in ("bufs", "text", "text_const", "kern", "kern_slot"):
+        ap.add_argument("--" + key.replace("_", "-"),
+                        help="retain layout override")
+    ap.add_argument("--in-id", type=int, required=True)
+    ap.add_argument("--in-len", type=int, required=True)
+    ap.add_argument("--out-id", type=int, required=True)
+    ap.add_argument("--out-len", type=int, required=True)
+    ap.add_argument("--jobs", type=int, default=400)
+    ap.add_argument("--mode", choices=["static", "pool"], required=True)
+    ap.add_argument("--reps", type=int, default=1)
+    ap.add_argument("--warm", type=int, default=2,
+                    help="warm jobs per engine, untimed")
+    args = ap.parse_args()
+
+    secs, ios = ([], [])
+    if args.pack:
+        secs, ios = ane_chain.parse_anep(Path(args.pack).read_bytes())
+    layout = _layout(args, secs, ios)
+
+    sessions = [ane_chain.Resident(path).open() for path in args.engine]
+    retain_s = []
+    handles = []
+    for session in sessions:
+        t0 = time.perf_counter()
+        handles.append(session.retain(args.fw, layout["bufs"],
+                                      layout["text"], layout["text_const"],
+                                      layout["kern"], layout["kern_slot"]))
+        retain_s.append(time.perf_counter() - t0)
+
+    def submit(session, engine_idx, job):
+        latency, digest, outs = session.call_multi(
+            handles[engine_idx], job["inputs"], job["outputs"])
+        return latency, digest
+
+    for rep in range(max(1, args.warm) if args.warm else 0):
+        for i, session in enumerate(sessions):
+            submit(session, i, _jobs(args)[0])
+
+    jobs = _jobs(args)
+    runner = _run_static if args.mode == "static" else _run_pool
+    rows = []
+    for _rep in range(max(1, args.reps)):
+        wall, calls = runner(sessions, jobs, submit)
+        rows.append({
+            "mode": args.mode,
+            "wall_s": round(wall, 3),
+            "jobs": args.jobs,
+            "jobs_per_s": round(args.jobs / wall, 3),
+            "engines": [
+                {"jobs": n, "seconds": round(s, 3),
+                 "avg_ms": round(1000 * s / n, 2) if n else None}
+                for n, s in calls
+            ],
+        })
+    for session in sessions:
+        session.close()
+    print(json.dumps({
+        "fw": args.fw, "mode": args.mode, "runs": rows,
+        "retain_s": [round(r, 3) for r in retain_s],
+        "layout": {k: hex(v) for k, v in layout.items()},
+    }))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
