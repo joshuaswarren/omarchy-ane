@@ -2,12 +2,15 @@
 /*
  * ane_h18_progtab.h: kernel-side binding lifetime for N resident H18 programs.
  *
- * Host table limit (ANE_H18_MAX_RESIDENT = 64) is a host-driver cap, not a
- * hardware limit; the firmware-side resident count is unproven above 16
- * (the ane_chain measured 16 was a same-IOVA-window bound, not a slot
- * bound - disjoint --iova-base packs get disjoint fixed ranges, so the
- * real firmware cap is what a multi-resident retain sweep measures).
- * Each resident slot owns its parsed ANEP layout, DMA surfaces,
+ * Host table limit (max_resident module param, default
+ * ANE_H18_RES_DEFAULT_MAX = 16, ceiling ANE_H18_RES_HARD_MAX = 64) is a
+ * host-driver cap, not a hardware limit; the firmware-side resident count
+ * is unproven above 16 (the ane_chain measured 16 was a same-IOVA-window
+ * bound, not a slot bound - disjoint --iova-base packs get disjoint fixed
+ * ranges, so the real firmware cap is what a multi-resident retain sweep
+ * measures). The default stays at the measured bound; the param raises
+ * the table for measured hosts. Each resident slot owns its parsed ANEP
+ * layout, DMA surfaces,
  * fixed-IOVA alias reservations, firmware program/process IDs, and a monotonic
  * generation-tagged u64 handle ((u64)gen << 32 | slot_idx, gen >= 1).
  *
@@ -36,7 +39,8 @@
 
 #include "ane_h18.h"
 
-#define ANE_H18_MAX_RESIDENT		64
+#define ANE_H18_RES_DEFAULT_MAX		16
+#define ANE_H18_RES_HARD_MAX		64
 #define ANE_H18_SLOT_MAX_RANGES		(2 + ANE_H18_PROG_MAX_IO)
 #define ANE_H18_FIXED_IOVA_LIMIT	0xe0000000ULL
 #define ANE_H18_RES_NOID		0xffffffffu
@@ -94,7 +98,8 @@ struct ane_h18_res_slot {
 };
 
 struct ane_h18_res_tab {
-	struct ane_h18_res_slot slots[ANE_H18_MAX_RESIDENT];
+	struct ane_h18_res_slot *slots;	/* nslots entries, allocated at probe */
+	u32 nslots;
 	u32 next_gen;
 };
 
@@ -190,7 +195,7 @@ static inline int ane_h18_res_check_overlap(const struct ane_h18_res_tab *t,
 {
 	unsigned int s, i, j;
 
-	for (s = 0; s < ANE_H18_MAX_RESIDENT; s++) {
+	for (s = 0; s < t->nslots; s++) {
 		const struct ane_h18_res_slot *slot = &t->slots[s];
 
 		if (slot->state == ANE_H18_SLOT_FREE)
@@ -208,7 +213,7 @@ static inline struct ane_h18_res_slot *ane_h18_res_alloc_slot(struct ane_h18_res
 {
 	unsigned int i;
 
-	for (i = 0; i < ANE_H18_MAX_RESIDENT; i++) {
+	for (i = 0; i < t->nslots; i++) {
 		if (t->slots[i].state == ANE_H18_SLOT_FREE) {
 			*idx_out = i;
 			return &t->slots[i];
@@ -248,7 +253,7 @@ static inline struct ane_h18_res_slot *ane_h18_res_lookup(struct ane_h18_res_tab
 	u32 gen = (u32)(handle >> 32);
 	struct ane_h18_res_slot *slot;
 
-	if (!handle || !gen || idx >= ANE_H18_MAX_RESIDENT) {
+	if (!handle || !gen || idx >= t->nslots) {
 		*err_out = -ENOENT;
 		return NULL;
 	}
@@ -287,7 +292,7 @@ static inline unsigned int ane_h18_res_count_state(const struct ane_h18_res_tab 
 {
 	unsigned int i, n = 0;
 
-	for (i = 0; i < ANE_H18_MAX_RESIDENT; i++)
+	for (i = 0; i < t->nslots; i++)
 		if (t->slots[i].state == state)
 			n++;
 	return n;
@@ -298,7 +303,7 @@ static inline bool ane_h18_res_has_prog_id(const struct ane_h18_res_tab *t, u32 
 {
 	unsigned int i;
 
-	for (i = 0; i < ANE_H18_MAX_RESIDENT; i++) {
+	for (i = 0; i < t->nslots; i++) {
 		const struct ane_h18_res_slot *slot = &t->slots[i];
 
 		if (slot->state != ANE_H18_SLOT_FREE && slot->prog_id != ANE_H18_RES_NOID &&

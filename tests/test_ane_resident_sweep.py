@@ -20,6 +20,7 @@ class FakeDev:
         self.replies = []
         self.mem = {}
         self.retains = []
+        self.frees = []
         self.next_addr = 0x1000
         self.handle = 0x100000000
         self.fail_on_retain = None
@@ -40,6 +41,7 @@ class FakeDev:
                 self.handle += 1
                 self.replies.append(("%016x" % self.handle).encode() + b"\n")
         elif toks[0] == "free":
+            self.frees.append(int(toks[1], 16))
             self.replies.append(b"ok\n")
 
     def read(self, fd, size):
@@ -92,10 +94,13 @@ def test_all_packs_coresident(monkeypatch, tmp_path):
     assert code == 0
     assert res["retained"] == 3
     assert res["calls_ok"] == 6
+    assert res["solo_match"] is True
     assert len(res["handles"]) == 3
     # every retain carried its own iova_bufs window (arg 2 of the line)
     bufs = [int(t[2], 16) for t in dev.retains]
     assert len(set(bufs)) == 3
+    # frees are the default; --keep opts out
+    assert len(dev.frees) == 3
 
 
 def test_retain_failure_reports_reach(monkeypatch, tmp_path):

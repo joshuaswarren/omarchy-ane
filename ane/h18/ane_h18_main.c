@@ -264,6 +264,9 @@ MODULE_PARM_DESC(prog_text_const, "hs_prog with prog_iova_text: copy the first 0
 static unsigned long long prog_iova_kern;
 module_param(prog_iova_kern, ullong, 0444);
 MODULE_PARM_DESC(prog_iova_kern, "hs_prog: nonzero copies program section 2 behind its first 0x4000 bytes (the HWX __KERN_0, the weights) into its own surface and maps it at this fixed IOVA, 16 KiB aligned, below 0xe0000000 (the matvec program: 0x30010000). Same alias mapping and unmap as prog_iova_bufs. Default 0: not mapped.");
+static unsigned int max_resident = ANE_H18_RES_DEFAULT_MAX;
+module_param(max_resident, uint, 0444);
+MODULE_PARM_DESC(max_resident, "resident program table slots per engine, 1..64; default 16 matches the measured same-IOVA-window bound - raise only after a disjoint-window retain sweep measures the firmware count");
 
 static bool prog_kern_slot;
 module_param(prog_kern_slot, bool, 0444);
@@ -3898,6 +3901,18 @@ static int ane_h18_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	ane->dev = &pdev->dev;
 	ane->soc = soc_sel;
+	if (!max_resident)
+		max_resident = ANE_H18_RES_DEFAULT_MAX;
+	if (max_resident > ANE_H18_RES_HARD_MAX) {
+		dev_warn(&pdev->dev, "ane_h18 max_resident %u over hard max %u, clamped\n",
+			 max_resident, ANE_H18_RES_HARD_MAX);
+		max_resident = ANE_H18_RES_HARD_MAX;
+	}
+	ane->res_tab.slots = devm_kcalloc(&pdev->dev, max_resident,
+					sizeof(*ane->res_tab.slots), GFP_KERNEL);
+	if (!ane->res_tab.slots)
+		return -ENOMEM;
+	ane->res_tab.nslots = max_resident;
 	mutex_init(&ane->res_lock);
 	ane->kpsd = of_property_present(pdev->dev.of_node, "power-domains");
 	ane->pd_count = of_count_phandle_with_args(pdev->dev.of_node, "power-domains",
@@ -4741,7 +4756,7 @@ static int ane_h18_res_teardown_all(struct ane_h18 *ane)
 	unsigned int i;
 	int first_err = 0;
 
-	for (i = 0; i < ANE_H18_MAX_RESIDENT; i++) {
+	for (i = 0; i < ane->res_tab.nslots; i++) {
 		struct ane_h18_res_slot *slot = &ane->res_tab.slots[i];
 
 		if (slot->state == ANE_H18_SLOT_LIVE) {

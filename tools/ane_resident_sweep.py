@@ -54,9 +54,9 @@ def main():
     ap.add_argument("--spec", required=True, help="JSON programs map")
     ap.add_argument("--calls", type=int, default=3,
                     help="calls per live handle (default 3)")
-    ap.add_argument("--free", action="store_true",
-                    help="free retained handles after the call ring "
-                         "(default: leave resident for inspection)")
+    ap.add_argument("--keep", action="store_true",
+                    help="leave retained handles resident after the "
+                         "call ring (default: free them)")
     args = ap.parse_args()
     _sudo_check(args)
 
@@ -70,7 +70,7 @@ def main():
 
     res = {"engine": args.engine, "packs": len(programs),
            "retained": 0, "calls_ok": 0, "handles": [],
-           "failed_at": None, "digests": {}}
+           "failed_at": None, "digests": {}, "solo_match": None}
 
     try:
         eng = (AccelResident(args.engine).open()
@@ -106,6 +106,16 @@ def main():
             live.append((name, handle, ins, outs))
             res["retained"] += 1
             res["handles"].append(hex(handle))
+            # solo baseline: call while this program is the newest
+            # resident so the ring below can prove co-residency did not
+            # change its output
+            try:
+                lat, digest, _out = eng.call_multi(handle, ins, outs)
+                res["digests"][name] = [hex(digest)]
+            except (OSError, ChainError) as e:
+                res["failed_at"] = {"name": name, "phase": "solo-call",
+                                    "error": str(e)}
+                break
 
         call_err = False
         for name, handle, ins, outs in live:
@@ -114,9 +124,12 @@ def main():
                     t0 = time.monotonic()
                     lat, digest, _out = eng.call_multi(handle, ins, outs)
                     res["calls_ok"] += 1
+                    base = res["digests"].get(name, [None])[0]
                     res["digests"].setdefault(name, []).append(
                         (lat, hex(digest), round(
                             (time.monotonic() - t0) * 1e3, 1)))
+                    if base is not None and digest != int(base, 16):
+                        res["solo_match"] = False
                 except (OSError, ChainError) as e:
                     res["failed_at"] = {"name": name, "phase": "call",
                                         "error": str(e)}
@@ -124,8 +137,10 @@ def main():
                     break
             if call_err:
                 break
+        if res["solo_match"] is None:
+            res["solo_match"] = True
     finally:
-        if args.free:
+        if not args.keep:
             for _name, handle, _i, _o in live:
                 try:
                     eng.free(handle)
@@ -136,6 +151,8 @@ def main():
     if res["failed_at"]:
         return _emit(res, "%s %s failed" % (
             res["failed_at"]["name"], res["failed_at"]["phase"]), 1)
+    if not res["solo_match"]:
+        return _emit(res, "FAIL co-resident output differs from solo", 1)
     return _emit(res, "PASS %d/%d co-resident, %d calls"
                  % (res["retained"], res["packs"], res["calls_ok"]), 0)
 
