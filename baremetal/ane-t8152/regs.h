@@ -57,6 +57,7 @@
 #define CPU_RUN			(1U << 4)
 #define CPU_ST_RUNNING		(1U << 0)
 #define CPU_ST_STOPPED		(1U << 1)
+#define CPU_ST_SHUTDOWN		(1U << 2)	/* stopped-after-shutdown: CPU_STATUS reads 0xe */
 #define ASC_RVBAR		(ENGINE_PA + 0x1050000)	/* board: 0x10000000001 */
 #define RVBAR_EXPECT		0x10000000001ULL
 
@@ -76,10 +77,13 @@
  * on each (t8152-j873-ane-boot-dart.dts, boot 89dd5a30 evidence).
  *
  * Register model: drivers/iommu/apple-dart.c apple_dart_hw_t8110 —
- * PARAMS3 (pa/va width + version), PARAMS4 (num_sids), TLB_CMD/TLB_START/
- * TLB_END flush interface, ERROR latch, PROTECT/UNPROTECT/PROTECT_LOCK
+ * PARAMS3 (pa/va width + version), PARAMS4 (num_sids), the SPTM TLBI
+ * doorbell, ERROR latch, PROTECT/UNPROTECT/PROTECT_LOCK
  * for the TTBR_TCR and DAPF-aperture locks, ENABLE_STREAMS bitmask, and
- * per-stream TCR/TTBR windows. */
+ * per-stream TCR/TTBR windows. The ERROR block below is the T8110 set
+ * (0x100/0x104/0x170/0x174, upstream apple-dart.c:116-131) — not the
+ * T8020 block (0x40/0x50/0x54) ane/src/ane_dart.c carries for the
+ * T8103 boards it serves. */
 #define DART0_PA		0x419800000ULL
 #define DART_INST_STRIDE	0x20000
 #define DART_INSTANCES		4
@@ -93,12 +97,16 @@
 #define DART_PARAMS3_PA(v)	(((v) >> 24) & 0x3f)
 #define DART_PARAMS4_SIDS(v)	((v) & 0x1ff)
 
-#define DART_TLB_CMD		0x80	/* BUSY bit31, OP 10:8, STREAM 7:0 */
-#define DART_TLB_CMD_BUSY	(1U << 31)
-#define DART_TLB_CMD_OP_ALL	0U	/* FLUSH_ALL */
-#define DART_TLB_CMD_OP_SID	1U	/* FLUSH_SID */
-#define DART_TLB_CMD_V2		(1U << 15)
-#define DART_TLB_TIMEOUT_MS	2U	/* upstream FLUSH_BUSY_TIMEOUT */
+/* gen3/SPTM invalidation: the shared TLBI doorbell, NOT the DART
+ * window's 0x80 command — on gen3 that register answers translation
+ * queries instead of flushing (register map; aurora apple-dart.c).
+ * The doorbell takes a 128-bit record (lo + zero); lo carries
+ * VALID | route | sid. route is the low nibble of TLBI_ROUTE. */
+#define DART_TLBI_APERTURE	0x200000000ULL	/* dart-ane: tlbi-aperture-offset 0 */
+#define DART_TLBI_ROUTE		0x4604		/* bits 3:0 = route */
+#define DART_TLBI_VALID		(1ULL << 60)
+#define DART_TLBI_ROUTE_SHIFT	56
+#define DART_TLBI_SID_SHIFT	48
 #define DART_ERROR		0x100	/* FLAG bit31, STREAM 27:20, CODE 14:0 */
 #define DART_ERROR_FLAG		(1U << 31)
 #define DART_ERROR_MASK		0x104
