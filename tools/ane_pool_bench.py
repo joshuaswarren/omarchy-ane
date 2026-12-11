@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright 2026 Joshua Warren
 
-"""Dual-engine throughput A/B on the resident debugfs sessions.
+"""Dual-engine throughput A/B on resident sessions.
+
+--engine takes a resident debugfs node or a /dev/accel/accelN device;
+each path is opened through ane_chain.open_resident, which picks the
+transport the path speaks.
 
 --mode static assigns jobs alternately (engine0 gets jobs 0,2,4..., the
 ane_chain spec model); --mode pool runs the same jobs through
@@ -98,10 +102,15 @@ def _run_static(sessions, jobs, submit):
     return time.perf_counter() - t0, calls
 
 
+def _open_sessions(paths):
+    return [ane_chain.open_resident(path).open() for path in paths]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--engine", action="append", required=True,
-                    help="resident debugfs path; repeat per engine")
+                    help="engine session path: a resident debugfs node or "
+                         "a /dev/accel/accelN device; repeat per engine")
     ap.add_argument("--fw", required=True,
                     help="firmware name for the retain (as /lib/firmware)")
     ap.add_argument("--pack", help="ANEP pack for the emitter-default layout")
@@ -124,7 +133,7 @@ def main():
         secs, ios = ane_chain.parse_anep(Path(args.pack).read_bytes())
     layout = _layout(args, secs, ios)
 
-    sessions = [ane_chain.Resident(path).open() for path in args.engine]
+    sessions = _open_sessions(args.engine)
     try:
         retain_s = []
         handles = []
