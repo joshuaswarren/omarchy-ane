@@ -37,8 +37,9 @@ pull queue that every spec engine feeds from, so a run of independent
 calls splits work-conservingly instead of by static list - the faster
 engine simply does more jobs and the tail is at most one job. A pool
 step may consume another step's output: the feed hands out indices in
-order and every producer sits earlier, so the pulling engine just
-waits on the producer's completion event before it submits.
+order and every producer sits earlier, so the pulling engine holds the
+consumer back until its producers finish - waiting only once the feed
+drains, and never under the engine's step lock.
 
 A step with no "inputs" uses the embedded call (ASCII "call" on
 debugfs, CALL_ONE ioctl on an accel node) instead: the program runs on
@@ -663,8 +664,11 @@ class ChainRunner:
         # the wall, the pull queue moves its share to the faster engine.
         # A pool step may consume produced surfaces: the feed hands out
         # indices in order, every producer sits earlier and is therefore
-        # pulled first, and the waiter must not hold the engine's step
-        # lock or a static producer on that engine deadlocks against it.
+        # pulled first. A consumer whose producers have not finished is
+        # held back while the worker pulls on - it only waits on the
+        # events once the feed is drained, and never while holding the
+        # engine's step lock (a static producer on that engine would
+        # deadlock against it).
         events = {i: threading.Event() for i in range(len(steps))}
         errors = []
 
@@ -689,6 +693,8 @@ class ChainRunner:
             feed.put(i)
 
         def pool_work(engine_idx):
+            deferred = []
+
             def stop():
                 # Steps never pulled still own producer events: set them
                 # or a downstream waiter hangs past the error forever.
@@ -696,24 +702,45 @@ class ChainRunner:
                     try:
                         events[feed.get_nowait()].set()
                     except queue.Empty:
-                        return
+                        break
+                # Deferred indices were pulled but never ran: they own
+                # producer events too, so release them on the way out.
+                for i in deferred:
+                    events[i].set()
+
+            def failed():
+                with self.lock:
+                    return bool(errors)
 
             while True:
-                with self.lock:
-                    if errors:
-                        return stop()
+                if failed():
+                    return stop()
                 try:
                     i = feed.get_nowait()
                 except queue.Empty:
-                    return
-                try:
-                    # Producer events are waited on before _step_on so
-                    # the engine's step lock is never held while parked:
-                    # a static step on this engine needs that lock to
-                    # finish producing and would deadlock against it.
+                    if not deferred:
+                        return
+                    # Feed is drained: run the held-back items in pull
+                    # order, waiting on their producers' events - every
+                    # producer was pulled earlier, so the wait is only
+                    # for a call already in flight somewhere.
+                    i = deferred.pop(0)
                     for src in steps[i].get("inputs", {}).values():
                         if src in producers:
                             events[producers[src]].wait()
+                    if failed():
+                        events[i].set()
+                        return stop()
+                else:
+                    if any(src in producers
+                           and not events[producers[src]].is_set()
+                           for src in steps[i].get("inputs", {}).values()):
+                        # Not ready yet: hold it and pull the next one
+                        # so a consumer parked on a long producer does
+                        # not stall the independent jobs behind it.
+                        deferred.append(i)
+                        continue
+                try:
                     self._step_on(i, steps[i], engine_idx)
                 except Exception as exc:
                     with self.lock:

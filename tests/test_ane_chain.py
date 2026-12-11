@@ -327,6 +327,69 @@ def test_pool_consumer_parks_without_its_engine_lock(tmp_path):
     assert len(free) == 1
 
 
+def test_pool_runs_independents_while_a_consumer_parks(tmp_path):
+    """A consumer whose producers have not finished must not stall the
+    independent jobs behind it: the worker holds it back and pulls on.
+    Three workers each hold a parked consumer; the trailing
+    independents still run while the gated producer sits mid-call."""
+    gate = threading.Event()
+    marker = b"\x99" * 32
+    pack = _pack(tmp_path)
+    devs = {}
+
+    class GatedDev(FakeDev):
+        def ioctl(self, fd, req, buf):
+            super().ioctl(fd, req, buf)
+            ins = self.ioctls[-1][1]
+            if ins and ins[0][1] == marker:
+                gate.wait(30)
+
+    def opener(path):
+        devs[path] = GatedDev()
+        return Resident(path, devs[path])
+
+    spec = {
+        "engines": ["eng0", "eng1", "eng2"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"xg": {"hex": "99" * 32}, "x": {"hex": "11" * 32}},
+        "steps": [
+            {"engine": 0, "program": "p",
+             "inputs": {"5": "xg"}, "outputs": {"4": "a"}},
+        ] + [
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "a"}, "outputs": {"4": "b%d" % i}}
+            for i in range(3)
+        ] + [
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "c%d" % i}}
+            for i in range(3)
+        ],
+    }
+    runner = ChainRunner(spec, opener)
+    outcome = []
+
+    def go():
+        try:
+            runner.run()
+        except Exception as exc:
+            outcome.append(exc)
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    # the producer plus at least two independents land while the gate
+    # is still closed - the third may sit behind the producer's lock
+    deadline = time.monotonic() + 15
+    while sum(len(d.ioctls) for d in devs.values()) < 3:
+        assert time.monotonic() < deadline, "independents never ran"
+        time.sleep(0.02)
+    assert not any(k.startswith("b") for k in runner.surfaces)
+    gate.set()
+    t.join(15)
+    assert not t.is_alive(), "run() deadlocked behind a parked consumer"
+    assert outcome == []
+    assert {"b0", "b1", "b2", "c0", "c1", "c2"} <= set(runner.surfaces)
+
+
 def test_pool_steps_chain_through_produced_surfaces(tmp_path):
     """A pooled step's output feeds a later pooled step: producers are
     pulled first because the feed is index-ordered."""
