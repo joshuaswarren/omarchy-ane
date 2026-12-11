@@ -12,7 +12,7 @@ milestone one (`docs/lab-hardware/bare-metal-node-first-step.md` in
 omarchy-mplus-private): the GPU's power domain answers and one
 identity register reads back, with no operating system.
 
-Sequence: ps_pmp on (PMGR 0x3d8), ps_gfx on (PMGR 0x3f8), then seven
+Sequence: ps_pmp on (PMGR 0x3d8), ps_gfx on (PMGR 0x3f8), then six
 identity reads at SGX+0xd04000..0xd0401c and three core-mask words at
 SGX+0xe01500, all printed on the s5l debug uart.
 

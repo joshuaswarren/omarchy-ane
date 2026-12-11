@@ -457,6 +457,16 @@ int payload_main(void)
 		return -1;
 	}
 
+	/* 6b. release q4 — the tail ane_tm_execute runs on success */
+	{
+		uint32_t nid_word = mmio_r(ANE_TQ, TQ_NID1(QID));
+		if (((nid_word >> 8) & 0xff) != ANE_FIFO_NID)
+			puts_("nid mismatch on release\n");
+		mmio_w(ANE_TQ, TQ_NID1(QID), nid_word & ~1U);
+		dsb();
+		mmio_w(ANE_TQ, TQ_STATUS(QID), 0);
+	}
+
 	/* 7. read back the output tile */
 	dc_op_range(buf_out, sizeof buf_out, 0);
 	uint32_t bad = 0;

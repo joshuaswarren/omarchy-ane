@@ -48,6 +48,8 @@ quarter values per input tile, lanes at 64-byte planes, channels
 7. Poll: drain both IRQ event lines (info `0x05400000` for td_count 1),
    TM_IRQ_ACK|=2, until both lines finished and TM_STATUS&1 (IDLE).
    Bounded; DART error latch checked each pass.
+8. Release q4 (the `ane_tm_execute` success tail): TQ_NID1 &= ~1,
+   then TQ_STATUS=0.
 
 ## Pass criteria
 
@@ -81,8 +83,9 @@ Serial (s5l uart, build knob `UART_BASE`, default 0x235200000):
 - Whether m1n1's early `dapf_init_all` leaves the ANE DAPF windows
   open for our buffers (believed yes; first failure mode would be a
   DART fault at push).
-- Gen1 DART attach order vs upstream's (ttbr → tcr → streams →
-  invalidate is what this draft uses).
+- Gen1 DART attach order: desk-verified against upstream
+  `apple-dart.c` (set_ttbr → TCR → streams-enable → invalidate is
+  the upstream sequence); first-run evidence is still open.
 - s5l uart base on j274.
 
 Rollback: power-cycle; the chainload is RAM-only and the ESP loader

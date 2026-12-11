@@ -16,10 +16,14 @@
  *   STREAM_COMMAND 0x20. DART1 PTE: u64, pa[35:12] | SUBPAGE_END(0xfff
  *   at bits 51:40) | VALID bit0.
  *
- * HARD LIMIT (ane_tm.c bisect notes): the engine's own pmgr mirror
- * window (ane reg[1], PMGR + 0x8c000) is firmware-locked. A write
- * there external-aborts the SoC. This payload writes only the
- * power-controller words listed in PMGR_CHAIN below, never 0x8cxxx.
+ * WRITE SAFETY (ane_tm.c bisect notes + ane_drv.c qualification
+ * table): on T8103 the measured SET block sits at PMGR + 0xc000 —
+ * the same power-controller words PMGR_CHAIN drives. Raw writes
+ * external-abort the SoC (the T8103 kill was named at 0x23b70c000);
+ * the only safe write is the pmgr-pwrstate request protocol, which
+ * is what pmgr_on issues (T600x's locked ps window is PMGR + 0x8c000
+ * — this draft ran on T8103 values). The engine-side pmgr mirror
+ * (ane reg[1]) reads 0 and is never touched.
  */
 
 #ifndef ANE_ADD_REGS_H
