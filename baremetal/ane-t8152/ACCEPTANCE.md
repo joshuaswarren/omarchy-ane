@@ -12,17 +12,29 @@ with its channel rings live.
 
 ## Entry contract
 
-Two entry paths, one image:
+Two entry trampolines, one flat image (#717):
 
-- **KIS flat chainload** (same as baremetal/ane-add, baremetal/gpu-id):
-  image at `LOAD_ADDR` (default `0x830000000`), physical == virtual,
-  registers unspecified.
-- **Aura stage-2 kernel record**: `x0` = prepared FDT physical address,
-  entered at EL2 with MMU and caches off, interrupts masked
-  (`aura/src/kboot.c` `kboot_boot_t8152` + `main.c` handoff).
+- **offset `0x000` — aura stage-2 kernel record**: `x0` = prepared FDT
+  physical address, entered at EL2 with MMU and caches off, interrupts
+  masked (`aura/src/kboot.c` `kboot_boot_t8152` + `main.c` handoff).
+- **offset `0x800` — chainload stub entry** (KIS included): `x0` =
+  `BootArgs` physical address; the ADT/FDT pointer is
+  `boot_args.devtree` at `+0x60`. The stub copies the image to
+  `new_base` and branches to `new_base + 0x800`
+  (`docs/baremetal-ane-node-entry-contract.md`, aura `src/chainload.c`).
 
-`_start` saves `x0` before the bss clear; rung 0 parses the FDT only if
-it carries the `0xd00dfeed` magic.
+Each trampoline flags its mode in `x20` before falling into `_start`;
+`_start` saves `x0` and the mode before the bss clear and resolves the
+pointer: the kernel record (offset 0x000) hands an Apple FDT in `x0`;
+the chainload entry (offset 0x800) hands `boot_args.devtree`, which is
+the **ADT** — the ADT's binary node/property format has no `0xd00dfeed`
+header, so rung 0 does not parse it yet: the FDT walk is the
+kernel-record route's output only, and a chainload run prints
+`rung0: chainload ADT hand-off (no FDT parse) — constants fallback`
+every time. The kernel-record route prints `rung0: no FDT in x0 —
+constants fallback` when `x0` is null or fails the `0xd00dfeed`
+check. Nodes on the FDT route are named like `ane0`/`dart-ane0`, not
+Linux's `ane@419600000` unit-address form.
 
 ## Register program
 
@@ -31,7 +43,7 @@ it carries the `0xd00dfeed` magic.
 | rung 0 | print banner; if FDT: walk nodes, dump `ane*` `ane-type`, `reg`, power/psd props | x0 |
 | rung 1 | write PSD REQUEST = 0, poll VALID bit0 then STATUS[2:0]==0, 1000 ms per slot, slots 30 then 31 | `0x303a10000 + (slot<<8)`, REQUEST +0x90, STATUS +0x80, VALID +0xbc, DIAG +0xa0 |
 | rung 2 | read and print | CPU_STATUS `0x419600048`, IORVBAR `0x419050000`, SCRATCH0..7 `0x4198a0024+4i`, DOORBELL `0x4198a4000`, IPI_PENDING `0x4198ac000`, IPI_ACK `0x4198b0000`, POFF_STATUS `0x316010c20` |
-| rung 3 | DART probe: read PARAMS3/PARAMS4/ERROR/PROTECT/PROTECT_LOCK per instance; apply ADT tunables (RMW); clear all TCR/TTBR; ENABLE_STREAMS=`0xffffffff`; ERROR_MASK=0; TTBR0=VALID\|(pa>>14<<2); TCR0=TRANSLATE\|FOUR_LEVEL(4-lvl); TLB flush-all; re-protect; read-back verify. DAPF probe: dart0 UNPROTECT bit1, dump 5 record fields, restore PROTECT. Table build + buffer round-trip in payload RAM. | instances `0x419800000+i*0x20000` +0xc000: TLB_CMD +0x80, ERROR +0x100, ERROR_MASK +0x104, PROTECT +0x200, UNPROTECT +0x204, PROTECT_LOCK +0x208, ENABLE_STREAMS +0xc00, TCR +0x1000+4s, TTBR +0x1400+4s; DAPF window `0x419810000` (read only) |
+| rung 3 | DART probe: read PARAMS3/PARAMS4/ERROR/PROTECT/PROTECT_LOCK per instance; apply ADT tunables (RMW); clear all TCR/TTBR; ENABLE_STREAMS=`0xffffffff`; ERROR_MASK=0; TTBR0=VALID\|(pa>>14<<2); TCR0=TRANSLATE\|FOUR_LEVEL(4-lvl); TLB flush-all — gen3/SPTM flush, one 16-byte record per SID to the dart-tlbi-aperture (`0x200000000`, lo = VALID\|route\|sid, route read back from +0x4604) paired with a broadcast `tlbi vale1os`; the +0x80 register answers translation queries on gen3, it is not the flush; re-protect; read-back verify. DAPF probe: dart0 UNPROTECT bit1, dump 5 record fields, restore PROTECT. Table build + buffer round-trip in payload RAM. | instances `0x419800000+i*0x20000` +0xc000: ERROR +0x100, ERROR_MASK +0x104, PROTECT +0x200, UNPROTECT +0x204, PROTECT_LOCK +0x208, ENABLE_STREAMS +0xc00, TCR +0x1000+4s, TTBR +0x1400+4s, TLBI route +0x4604; TLBI aperture `0x200000000`; DAPF window `0x419810000` (read only) |
 
 | rung 4 | verify `IORVBAR` holds the staged preload IOVA; map the staged firmware TEXT+DATA segments at their ADT segment IOVAs in rung 3's tables + TLB flush; write `CPU_CONTROL \|= RUN`; then poll the Postoffice alias channel and run the RTKit management exchange: pop each 16-byte RX message with one `ldp`, decode type (bits 59:52) and endpoint (low byte of msg1), answer HELLO with version 12, answer EPMAP (base in bits 34:32, LAST flag bit 51) and STARTEP each announced system endpoint after the last map, answer IOP_PWR_ACK PWR_ON with AP_PWR PWR_ON, and on the AP ack STARTEP every announced application endpoint. Bound: 2000 ms handshake + 300 ms drain, ≤12 sends, every drain loop deadline-bounded. | `0x419600044` CPU_CONTROL, `0x316010c00` RX +0x00 / TX +0x10 / STATUS +0x20 (RX count bits 3:0, TX free bits 11:8) |
 | rung 5 | wait for AP power ON ack (≤1000 ms); read SCRATCH0..7, require SCRATCH7==READY `0x08042006` and SCRATCH0<`0x21`; carve + DART-map POOL 256 KiB / IPC (firmware-asked, ≤1 MiB) / MAL 4 MiB / HEAP (firmware-asked, ≤8 MiB carve) at fixed IOVAs in rung 3's tables + TLB flush; build the `0x174`-byte init block in POOL (the `ane_h18_handshake` field map, cfg `0x380000`); publish block addr in SCRATCH0:1, write SCRATCH7=`0xf7fbdff9`; poll ≤1000 ms for the firmware's table address (RTKit still answered); validate 8 table entries (type≤2, bit<32, ≤`0x400` slots, ring inside the table's surface, no overlaps); own every H2T slot header; write SCRATCH3=READY, wait ≤1000 ms for firmware to clear it; 100 ms settle answering SHAREDMALLOC MALLOC/FREE (doorbell `BIT(bit)` at `0x4198a4000`) + IPI ack. | SCRATCH0..7 `0x4198a0024+4i` writes 0/1/3/7; DOORBELL `0x4198a4000`; IPI_ACK `0x4198b0000` |
@@ -41,12 +53,13 @@ Writes this image performs: PSD REQUEST (slot 30), PSD REQUEST (slot
 31), uart UTXH if `UART_BASE` != 0, rung 3's DART program — the
 ADT tunable records (RMW on satisfied-mask misses only), TCR/TTBR
 clears, ENABLE_STREAMS, ERROR clear + ERROR_MASK, TTBR0, TCR0,
-TLB_CMD, and the dart0 UNPROTECT/PROTECT lock words — and rung 4's
-per-instance TLB_CMD flush after the firmware-segment mappings,
+the per-SID TLBI doorbell records at the dart-tlbi-aperture, and the
+dart0 UNPROTECT/PROTECT lock words — and rung 4's
+per-instance TLBI doorbell flush after the firmware-segment mappings,
 CPU_CONTROL word plus the Postoffice TX messages — and rung 5's
-SCRATCH0/1/3/7 handshake words, MBI doorbell + IPI ack, and the TLB_CMD
+SCRATCH0/1/3/7 handshake words, MBI doorbell + IPI ack, and the TLBI
 flush after the handshake-surface mappings — and rung 6's second
-DART-table program (TCR/TTBR/TLB_CMD on the same instances), the
+DART-table program (TCR/TTBR/TLBI doorbell on the same instances), the
 per-command IO-ring doorbell words, and the T2H slot-return doorbell
 words. Nothing else —
 the DAPF aperture itself is read-only. Every MMIO write is a
@@ -58,7 +71,10 @@ one paired 16-byte `stp` per mailbox.c on this SoC.
 - One line per rung over the console/log, and the rung halts visibly on
   failure (parks at `wfe`, never resets silently).
 - **rung 0 PASS**: banner + FDT walk output (or the explicit no-FDT
-  line under the KIS path).
+  / ADT-fallback line when the hand-off carries no parseable tree).
+  A valid FDT walked with no `ane*` node match prints
+  `rung0: FAIL (FDT present, no ane* node)` and fails the payload
+  result — the walk is the rung's job.
 - **rung 1 PASS**: both slots acknowledge state 0 within 1000 ms.
 - **rung 2 PASS**: all reads return; IORVBAR is expected to read
   `0x10000000001` and CPU_STATUS `0xa` on a cold boot (reported, not
@@ -108,7 +124,7 @@ Expected output (KIS path):
 ```
 ane-t8152 payload: BMN first step, rungs 0-6
 log @0x...
-rung0: no FDT in x0 (KIS path) — constants fallback
+rung0: chainload ADT hand-off (no FDT parse) — constants fallback
 rung0: PASS
 rung1: psd request slot 0x000000000000001e
   ack status 0x...
@@ -172,6 +188,22 @@ rung6: matvec digest matches the pinned output
 rung6: PASS
 ANE_T8152_RESULT PASS
 ```
+
+Under the kernel-record entry (offset `0x000`, `x0` = prepared FDT)
+rung 0 instead prints the FDT walk:
+
+```
+rung0: fdt @0x...
+rung0: ane node: ane0
+  ...(ane-type / reg / power-prop dumps; ane1 too on this chip)...
+rung0: dart node: dart-ane0
+  dapf prop dapf-instance-... len 0x...
+rung0: PASS
+```
+
+and `rung0: no FDT in x0 — constants fallback` when `x0` is null or
+not an FDT. When the walk runs but matches no `ane*` node the rung
+prints `rung0: FAIL (FDT present, no ane* node)` instead of PASS.
 
 ## Host checks (done now, no Mac)
 

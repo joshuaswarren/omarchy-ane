@@ -41,6 +41,7 @@
 #include "dart_tunables.h"
 
 uint64_t fdt_ptr;
+uint64_t entry_mode;	/* start.S: 0 = chainload (x0 = BootArgs), else kernel record (x0 = FDT) */
 
 /* ---------- mmio: non-posted device access ---------- */
 
@@ -194,16 +195,22 @@ static uint64_t be64(const void *p)
 	return ((uint64_t)be32(p) << 32) | be32((const uint8_t *)p + 4);
 }
 
+/* The handed-over FDT carries ADT node names verbatim: "ane0" (and
+ * "ane1" on dual-ANE parts), "dart-ane0" — not the Linux-style
+ * "ane@419600000" unit-address form. Accept a digit or '@' (or end)
+ * after the prefix; the earlier NUL/'@'-only matcher missed the real
+ * nodes and the walk found nothing (BMN-AUDIT-4). */
 static int name_is_ane(const char *n)
 {
-	return n[0] == 'a' && n[1] == 'n' && n[2] == 'e' && (n[3] == 0 || n[3] == '@');
+	return n[0] == 'a' && n[1] == 'n' && n[2] == 'e' &&
+	       (n[3] == 0 || n[3] == '@' || (n[3] >= '0' && n[3] <= '9'));
 }
 
 static int name_is_dartane(const char *n)
 {
 	return n[0] == 'd' && n[1] == 'a' && n[2] == 'r' && n[3] == 't' &&
 	       n[4] == '-' && n[5] == 'a' && n[6] == 'n' && n[7] == 'e' &&
-	       (n[8] == 0 || n[8] == '@');
+	       (n[8] == 0 || n[8] == '@' || (n[8] >= '0' && n[8] <= '9'));
 }
 
 static int name_has_prefix(const char *n, const char *pfx)
@@ -223,10 +230,12 @@ static int name_has_prefix(const char *n, const char *pfx)
 static uint8_t adt_dapf[DAPF_MAX_SLICES * DAPF_SLICE_BYTES];
 static unsigned int adt_dapf_slices;
 
-/* Minimal walker: find the first node named ane* and dump its props.
- * The handed-over DTB uses standard FDT layout (off_mem_rsvmap,
- * off_dt_struct, off_dt_strings from the header). */
-static void rung0_adt(void)
+/* Minimal walker: find every node named ane* and dump its props —
+ * T8152 ships ane0 and ane1, and the spec asks for `ane*` props, not
+ * the first match (BMN-AUDIT-4). The handed-over DTB uses standard
+ * FDT layout (off_mem_rsvmap, off_dt_struct, off_dt_strings from the
+ * header). */
+static int rung0_adt(void)
 {
 	uint8_t *fdt = (uint8_t *)fdt_ptr;
 	uint32_t *tok, *end;
@@ -234,8 +243,12 @@ static void rung0_adt(void)
 	int in_ane = 0, in_dart = 0, depth = 0, ane_depth = 0, dart_depth = 0, found = 0;
 
 	if (!fdt || be32(fdt) != FDT_MAGIC) {
-		puts_("rung0: no FDT in x0 (KIS path) — constants fallback\n");
-		return;
+		if (entry_mode)
+			puts_("rung0: no FDT in x0 — constants fallback\n");
+		else
+			puts_("rung0: chainload ADT hand-off (no FDT parse) —"
+			      " constants fallback\n");
+		return 1;	/* documented constants fallback: the rung is green */
 	}
 	put_hex("rung0: fdt @", fdt_ptr);
 	tok = (uint32_t *)(fdt + be32(fdt + 8));
@@ -251,11 +264,11 @@ static void rung0_adt(void)
 		if (t == FDT_BEGIN_NODE) {
 			const char *n = (const char *)tok;
 			depth++;
-			if (name_is_ane(n) && !found) {
+			if (name_is_ane(n) && !in_ane) {
 				found = 1; in_ane = 1; ane_depth = depth;
 				puts_("rung0: ane node: "); puts_(n); puts_("\n");
 			}
-			if (name_is_dartane(n)) {
+			if (name_is_dartane(n) && !in_dart) {
 				in_dart = 1; dart_depth = depth;
 				puts_("rung0: dart node: "); puts_(n); puts_("\n");
 			}
@@ -312,8 +325,11 @@ static void rung0_adt(void)
 		}
 		break;	/* unknown token: stop */
 	}
-	if (!found)
+	if (!found) {
 		puts_("rung0: no ane node in the handed-over FDT\n");
+		return 0;	/* a walked FDT with no ane* node fails the rung */
+	}
+	return 1;
 }
 
 /* ---------- rung 1: PSD power ---------- */
@@ -2074,8 +2090,12 @@ void payload_main(void)
 	puts_("\nane-t8152 payload: BMN first step, rungs 0-6\n");
 	put_hex("log @", (uint64_t)result_log);
 
-	rung0_adt();
-	puts_("rung0: PASS\n");
+	if (rung0_adt())
+		puts_("rung0: PASS\n");
+	else {
+		puts_("rung0: FAIL (FDT present, no ane* node)\n");
+		fail = 1;
+	}
 
 	if (psd_request(PSD_SLOT0, PSD_P0_RUN))
 		fail = 1;
