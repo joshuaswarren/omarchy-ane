@@ -24,8 +24,8 @@ total, 82 per engine, and fit fully resident:
 
 | rows/call | resident | streaming | p50 pass | tok/s |
 |---:|---:|---:|---:|---:|
-| S=1 | 41 | 0 | 820.4 ms | 20.01 |
-| S=8 | 41 | 0 | 58.0 ms | 111.27 |
+| S=1 | 41 | 0 | 49.98 ms | 20.01 |
+| S=8 | 41 | 0 | 71.89 ms | 111.27 |
 | S=1 | 36 | 5 | 4517.8 ms | 0.22 |
 | S=8 | 36 | 5 | 4585.4 ms | 1.74 |
 
