@@ -179,6 +179,54 @@ def test_bench_opens_engines_through_open_resident(monkeypatch):
     assert [s.path for s in sessions] == seen
 
 
+def test_bench_jobs_repeat_per_surface():
+    """--in-id/--in-len and --out-id/--out-len repeat per surface so a
+    multi-io program (e.g. parakeet-whole's mask+feat in, hid+mask out)
+    submits every surface it declares; mismatched counts refuse."""
+    import argparse
+
+    import ane_pool_bench
+
+    args = argparse.Namespace(in_id=[5, 6], in_len=[6000, 768000],
+                              out_id=[4, 7], out_len=[480000, 750],
+                              jobs=2)
+    jobs = ane_pool_bench._jobs(args)
+    assert len(jobs) == 2
+    assert [sid for sid, _ in jobs[0]["inputs"]] == [5, 6]
+    assert [len(data) for _, data in jobs[0]["inputs"]] == [6000, 768000]
+    assert jobs[0]["outputs"] == [(4, 480000), (7, 750)]
+
+    args.in_len = [6000]
+    with pytest.raises(ane_chain.ChainError, match="same number"):
+        ane_pool_bench._jobs(args)
+
+
+def test_bench_refuses_mismatched_pairs_before_opening_engines(monkeypatch):
+    """A malformed --in-id/--in-len pair must be refused before any
+    engine is opened: on hardware a silently zip-truncated warm call
+    can wedge a slot until reboot."""
+    import sys
+
+    import ane_pool_bench
+
+    opened = []
+    monkeypatch.setattr(
+        ane_pool_bench, "_open_sessions",
+        lambda paths: opened.append(paths))
+    monkeypatch.setattr(sys, "argv", [
+        "ane_pool_bench.py",
+        "--engine", "res0", "--engine", "res1",
+        "--fw", "prog.bin",
+        "--bufs", "0", "--text", "0",
+        "--in-id", "5", "--in-id", "6", "--in-len", "6000",
+        "--out-id", "4", "--out-len", "480000",
+        "--mode", "pool",
+    ])
+    with pytest.raises(ane_chain.ChainError, match="same number"):
+        ane_pool_bench.main()
+    assert opened == []
+
+
 def test_empty_job_list_and_empty_pool():
     pool = EnginePool([MockSession("e0")])
     result = pool.run([], _submit)

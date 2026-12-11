@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `tools`: `ane_pool_bench.py` accepts repeated
+  `--in-id/--in-len/--out-id/--out-len` pairs so a program that
+  declares several io surfaces (mask+feat in, hid+mask out on the
+  parakeet-whole encoder) submits every surface instead of only one.
 - `tools`: `ane_pool_bench.py` opens `--engine` paths through
   `ane_chain.open_resident`, so a `/dev/accel/accelN` node gets the
   binary-ioctl session instead of the debugfs ASCII one it cannot

@@ -18,7 +18,8 @@ pair makes the static-vs-pull delta visible on real firmware.
         --engine /sys/kernel/debug/ane1/resident \
         --pack /path/to/prog.anep \
         --fw ane_h18_prog-parakeet-whole.bin \
-        --in-id 5 --in-len 60000 --out-id 4 --out-len 96000 \
+        --in-id 5 --in-len 6000 --in-id 6 --in-len 768000 \
+        --out-id 4 --out-len 480000 --out-id 7 --out-len 750 \
         --jobs 400 --mode pool --reps 1
 
 Retain layout defaults follow ane_chain's emitter layout for the pack;
@@ -52,13 +53,25 @@ def _layout(args, secs, ios):
     return ane_chain._resolve_layout("pack", prog, secs, ios)
 
 
+def _io_pairs(args):
+    if len(args.in_id) != len(args.in_len):
+        raise ane_chain.ChainError(
+            "--in-id and --in-len must repeat the same number of times")
+    if len(args.out_id) != len(args.out_len):
+        raise ane_chain.ChainError(
+            "--out-id and --out-len must repeat the same number of times")
+    return (list(zip(args.in_id, args.in_len)),
+            list(zip(args.out_id, args.out_len)))
+
+
 def _jobs(args):
-    payload = bytes((i * 131 + 7) & 0xFF for i in range(args.in_len))
-    return [
-        {"inputs": [(args.in_id, payload)],
-         "outputs": [(args.out_id, args.out_len)]}
-        for _ in range(args.jobs)
+    ins, outs = _io_pairs(args)
+    inputs = [
+        (in_id, bytes((i * 131 + 7) & 0xFF for i in range(in_len)))
+        for in_id, in_len in ins
     ]
+    return [{"inputs": inputs, "outputs": outs}
+            for _ in range(args.jobs)]
 
 
 def _run_pool(sessions, jobs, submit):
@@ -117,16 +130,22 @@ def main():
     for key in ("bufs", "text", "text_const", "kern", "kern_slot"):
         ap.add_argument("--" + key.replace("_", "-"),
                         help="retain layout override")
-    ap.add_argument("--in-id", type=int, required=True)
-    ap.add_argument("--in-len", type=int, required=True)
-    ap.add_argument("--out-id", type=int, required=True)
-    ap.add_argument("--out-len", type=int, required=True)
+    ap.add_argument("--in-id", type=int, action="append", required=True,
+                    help="input surface id; repeat per input")
+    ap.add_argument("--in-len", type=int, action="append", required=True,
+                    help="input surface byte length; repeat per input")
+    ap.add_argument("--out-id", type=int, action="append", required=True,
+                    help="output surface id; repeat per output")
+    ap.add_argument("--out-len", type=int, action="append", required=True,
+                    help="output surface byte length; repeat per output")
     ap.add_argument("--jobs", type=int, default=400)
     ap.add_argument("--mode", choices=["static", "pool"], required=True)
     ap.add_argument("--reps", type=int, default=1)
     ap.add_argument("--warm", type=int, default=2,
                     help="warm jobs per engine, untimed")
     args = ap.parse_args()
+
+    ins, outs = _io_pairs(args)
 
     secs, ios = ([], [])
     if args.pack:
@@ -151,8 +170,9 @@ def main():
                 handles[engine_idx], job["inputs"], job["outputs"])
             return latency, digest
 
-        warm_job = {"inputs": [(args.in_id, b"\x00" * args.in_len)],
-                    "outputs": [(args.out_id, args.out_len)]}
+        warm_job = {"inputs": [(in_id, b"\x00" * in_len)
+                               for in_id, in_len in ins],
+                    "outputs": outs}
         for _rep in range(args.warm):
             for i, session in enumerate(sessions):
                 submit(session, i, warm_job)
