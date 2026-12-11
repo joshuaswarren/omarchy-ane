@@ -38,7 +38,7 @@ def _layout(args, secs, ios):
     for key in ("bufs", "text", "text_const", "kern", "kern_slot"):
         value = getattr(args, key)
         if value is not None:
-            prog[key] = str(value)
+            prog[key] = int(value) if key == "kern_slot" else str(value)
     return ane_chain._resolve_layout("pack", prog, secs, ios)
 
 
@@ -133,9 +133,11 @@ def main():
             handles[engine_idx], job["inputs"], job["outputs"])
         return latency, digest
 
-    for rep in range(max(1, args.warm) if args.warm else 0):
+    warm_job = {"inputs": [(args.in_id, b"\x00" * args.in_len)],
+                "outputs": [(args.out_id, args.out_len)]}
+    for _rep in range(args.warm):
         for i, session in enumerate(sessions):
-            submit(session, i, _jobs(args)[0])
+            submit(session, i, warm_job)
 
     jobs = _jobs(args)
     runner = _run_static if args.mode == "static" else _run_pool
