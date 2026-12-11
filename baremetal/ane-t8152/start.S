@@ -59,11 +59,14 @@ _start:
 2:
 	/* resolve the hand-off: the kernel-record route (mode != 0)
 	 * hands the FDT in x0. The chainload route leaves the ADT pointer
-	 * and devtree_size at ADT_PTR_OFF/+0x68 in the boot structure,
-	 * per the entry contract. */
+	 * (u64) and devtree_size (u32) at ADT_PTR_OFF/+0x68 in the boot
+	 * structure, per the entry contract. The size must load as a
+	 * 32-bit word — an ldp pair would put cmdline[0..3] in the high
+	 * half and inflate fdt_size past the walker's bounds. */
 	mov	x21, xzr			/* fdt_size = 0 on the FDT route */
 	cbnz	x20, 3f
-	ldp	x19, x21, [x19, #ADT_PTR_OFF]
+	ldr	w21, [x19, #ADT_PTR_OFF + 8]
+	ldr	x19, [x19, #ADT_PTR_OFF]
 3:
 	adrp	x1, fdt_ptr
 	add	x1, x1, :lo12:fdt_ptr
