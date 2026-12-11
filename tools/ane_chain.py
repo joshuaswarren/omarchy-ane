@@ -437,6 +437,12 @@ class ChainRunner:
         self._homes = {}
         self._class_engines = {}
         self._dead = set()
+        # A mixed spec runs two threads per engine (the static worker
+        # plus its pool feeder): retain-through-call must be serialized
+        # per engine or the slot table is mutated mid-call and the
+        # session's serial protocol interleaves.
+        self._step_locks = [threading.Lock()
+                            for _ in self.spec["engines"]]
 
     def _engine(self, index):
         with self.lock:
@@ -583,6 +589,10 @@ class ChainRunner:
         return self._step_on(index, step, self._step_engine(step))
 
     def _step_on(self, index, step, engine_idx):
+        with self._step_locks[engine_idx]:
+            return self._step_locked(index, step, engine_idx)
+
+    def _step_locked(self, index, step, engine_idx):
         if engine_idx in self._dead:
             raise ChainError(
                 "step %d: engine %d resident session is halted"

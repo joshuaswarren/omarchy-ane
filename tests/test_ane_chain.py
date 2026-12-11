@@ -11,6 +11,8 @@ import ctypes
 import errno
 import struct
 import sys
+import threading
+import time
 import zlib
 from pathlib import Path
 
@@ -254,6 +256,76 @@ def test_pool_step_consuming_a_produced_surface_is_refused(tmp_path):
     )
     with pytest.raises(ChainError, match='"pool" step'):
         runner.run()
+
+
+class GuardDev(FakeDev):
+    """FakeDev that counts protocol calls in flight: the per-engine
+    step lock must keep a shared engine single-threaded."""
+
+    def __init__(self):
+        super().__init__()
+        self.in_flight = 0
+        self.max_in_flight = 0
+        self._fl = threading.Lock()
+
+    def _enter(self):
+        with self._fl:
+            self.in_flight += 1
+            self.max_in_flight = max(self.max_in_flight, self.in_flight)
+
+    def _leave(self):
+        with self._fl:
+            self.in_flight -= 1
+
+    def write(self, fd, data):
+        self._enter()
+        try:
+            time.sleep(0.001)
+            return super().write(fd, data)
+        finally:
+            self._leave()
+
+    def ioctl(self, fd, req, buf):
+        self._enter()
+        try:
+            time.sleep(0.001)
+            return super().ioctl(fd, req, buf)
+        finally:
+            self._leave()
+
+
+def test_mixed_spec_serializes_each_engine(tmp_path):
+    """Static and pool workers share an engine on a mixed spec; the
+    per-engine lock must keep retain-through-call single-threaded -
+    a second protocol call in flight would corrupt the ASCII session
+    and the slot table."""
+    pack = _pack(tmp_path)
+    devs = {}
+
+    def opener(path):
+        devs[path] = GuardDev()
+        return Resident(path, devs[path])
+
+    spec = {
+        "engines": ["eng0", "eng1"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"x": {"hex": "11" * 32}},
+        "steps": [
+            {"engine": 0, "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "s"}},
+            {"engine": 0, "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "s2"}},
+        ] + [
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "q%d" % i}}
+            for i in range(6)
+        ],
+    }
+    runner = ChainRunner(spec, opener)
+    runner.run()
+    assert set(devs) == {"eng0", "eng1"}
+    for path, dev in devs.items():
+        assert dev.max_in_flight == 1, path
 
 
 def test_pool_step_output_feeds_a_later_static_step(tmp_path):
