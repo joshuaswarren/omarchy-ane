@@ -37,8 +37,8 @@ entry_bootargs:
 
 _start:
 	/* x0 (FDT or BootArgs) goes to x19, mode to x20, while the bss
-	 * clear clobbers x0/x1/x9; fdt_ptr and entry_mode sit in .bss,
-	 * so the stores must run after the clear. */
+	 * clear clobbers x0/x1/x9; fdt_ptr, entry_mode and fdt_size sit
+	 * in .bss, so the stores must run after the clear. */
 	mov	x19, x0
 
 	adrp	x0, stack_top
@@ -57,11 +57,13 @@ _start:
 	add	x9, x9, #8
 	b	1b
 2:
-	/* resolve the ADT pointer: the kernel-record route (mode != 0)
+	/* resolve the hand-off: the kernel-record route (mode != 0)
 	 * hands the FDT in x0. The chainload route leaves the ADT pointer
-	 * at ADT_PTR_OFF in the boot structure, per the entry contract. */
+	 * and devtree_size at ADT_PTR_OFF/+0x68 in the boot structure,
+	 * per the entry contract. */
+	mov	x21, xzr			/* fdt_size = 0 on the FDT route */
 	cbnz	x20, 3f
-	ldr	x19, [x19, #ADT_PTR_OFF]
+	ldp	x19, x21, [x19, #ADT_PTR_OFF]
 3:
 	adrp	x1, fdt_ptr
 	add	x1, x1, :lo12:fdt_ptr
@@ -69,6 +71,9 @@ _start:
 	adrp	x1, entry_mode
 	add	x1, x1, :lo12:entry_mode
 	str	x20, [x1, #0]
+	adrp	x1, fdt_size
+	add	x1, x1, :lo12:fdt_size
+	str	x21, [x1, #0]
 
 	bl	payload_main
 

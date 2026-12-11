@@ -42,6 +42,7 @@
 
 uint64_t fdt_ptr;
 uint64_t entry_mode;	/* start.S: 0 = chainload (x0 = BootArgs), else kernel record (x0 = FDT) */
+uint64_t fdt_size;	/* chainload: boot_args.devtree_size (+0x68); 0 = cap the walk */
 
 /* ---------- mmio: non-posted device access ---------- */
 
@@ -195,38 +196,8 @@ static uint64_t be64(const void *p)
 	return ((uint64_t)be32(p) << 32) | be32((const uint8_t *)p + 4);
 }
 
-/* The handed-over FDT carries ADT node names verbatim: "ane0" (and
- * "ane1" on dual-ANE parts), "dart-ane0" — not the Linux-style
- * "ane@419600000" unit-address form. Accept a digit or '@' (or end)
- * after the prefix; the earlier NUL/'@'-only matcher missed the real
- * nodes and the walk found nothing (BMN-AUDIT-4). */
-static int name_is_ane(const char *n)
-{
-	return n[0] == 'a' && n[1] == 'n' && n[2] == 'e' &&
-	       (n[3] == 0 || n[3] == '@' || (n[3] >= '0' && n[3] <= '9'));
-}
+#include "adt.h"
 
-static int name_is_dartane(const char *n)
-{
-	return n[0] == 'd' && n[1] == 'a' && n[2] == 'r' && n[3] == 't' &&
-	       n[4] == '-' && n[5] == 'a' && n[6] == 'n' && n[7] == 'e' &&
-	       (n[8] == 0 || n[8] == '@' || (n[8] >= '0' && n[8] <= '9'));
-}
-
-static int name_has_prefix(const char *n, const char *pfx)
-{
-	while (*pfx)
-		if (*n++ != *pfx++)
-			return 0;
-	return 1;
-}
-
-/* Captured from the dart-ane node's dapf-instance-* properties during
- * rung 0: raw 0x34-byte slices, as many as fit. T8152 record layout is
- * unconfirmed (the T6021 m1n1 order is the only one on file), so rung 3
- * dumps them for the receipt and writes nothing. */
-#define DAPF_SLICE_BYTES	52
-#define DAPF_MAX_SLICES		8
 static uint8_t adt_dapf[DAPF_MAX_SLICES * DAPF_SLICE_BYTES];
 static unsigned int adt_dapf_slices;
 
@@ -243,11 +214,16 @@ static int rung0_adt(void)
 	int in_ane = 0, in_dart = 0, depth = 0, ane_depth = 0, dart_depth = 0, found = 0;
 
 	if (!fdt || be32(fdt) != FDT_MAGIC) {
+		int adt_rc = -1;
 		if (entry_mode)
 			puts_("rung0: no FDT in x0 — constants fallback\n");
-		else
-			puts_("rung0: chainload ADT hand-off (no FDT parse) —"
+		else if (!fdt ||
+			 (adt_rc = adt_dump_nodes(fdt, fdt_size, adt_dapf,
+						  &adt_dapf_slices)) < 0)
+			puts_("rung0: chainload ADT hand-off (no ADT parse) —"
 			      " constants fallback\n");
+		else if (!adt_rc)
+			return 0;	/* walked ADT, no ane* node: same FAIL as FDT */
 		return 1;	/* documented constants fallback: the rung is green */
 	}
 	put_hex("rung0: fdt @", fdt_ptr);
@@ -2093,7 +2069,7 @@ void payload_main(void)
 	if (rung0_adt())
 		puts_("rung0: PASS\n");
 	else {
-		puts_("rung0: FAIL (FDT present, no ane* node)\n");
+		puts_("rung0: FAIL (devtree walked, no ane* node)\n");
 		fail = 1;
 	}
 
