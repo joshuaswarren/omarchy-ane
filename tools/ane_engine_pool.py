@@ -31,7 +31,7 @@ tests without hardware.
     # the per-engine job count and seconds.
 
 Errors: if any job raises, the pool stops feeding the queue, joins the
-engine threads, and raises PoolError naming the first failing job index.
+engine threads, and raises PoolError naming the first job to fail.
 """
 
 import queue
@@ -60,11 +60,22 @@ class EnginePool:
         self.sessions = list(sessions)
 
     def retain_all(self, name, bufs, text, text_const, kern, kern_slot):
-        """Retain the same program on every engine; return [handle]."""
-        return [
-            session.retain(name, bufs, text, text_const, kern, kern_slot)
-            for session in self.sessions
-        ]
+        """Retain the same program on every engine; return [handle]. If a
+        later retain fails, the handles already held are freed
+        best-effort before the error re-raises."""
+        handles = []
+        try:
+            for session in self.sessions:
+                handles.append(session.retain(name, bufs, text,
+                                              text_const, kern, kern_slot))
+        except Exception:
+            for session, handle in zip(self.sessions, handles):
+                try:
+                    session.free(handle)
+                except Exception:
+                    pass
+            raise
+        return handles
 
     def close(self):
         for session in self.sessions:

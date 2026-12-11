@@ -125,44 +125,48 @@ def main():
     layout = _layout(args, secs, ios)
 
     sessions = [ane_chain.Resident(path).open() for path in args.engine]
-    retain_s = []
-    handles = []
-    for session in sessions:
-        t0 = time.perf_counter()
-        handles.append(session.retain(args.fw, layout["bufs"],
-                                      layout["text"], layout["text_const"],
-                                      layout["kern"], layout["kern_slot"]))
-        retain_s.append(time.perf_counter() - t0)
+    try:
+        retain_s = []
+        handles = []
+        for session in sessions:
+            t0 = time.perf_counter()
+            handles.append(session.retain(args.fw, layout["bufs"],
+                                          layout["text"],
+                                          layout["text_const"],
+                                          layout["kern"],
+                                          layout["kern_slot"]))
+            retain_s.append(time.perf_counter() - t0)
 
-    def submit(session, engine_idx, job):
-        latency, digest, outs = session.call_multi(
-            handles[engine_idx], job["inputs"], job["outputs"])
-        return latency, digest
+        def submit(session, engine_idx, job):
+            latency, digest, outs = session.call_multi(
+                handles[engine_idx], job["inputs"], job["outputs"])
+            return latency, digest
 
-    warm_job = {"inputs": [(args.in_id, b"\x00" * args.in_len)],
-                "outputs": [(args.out_id, args.out_len)]}
-    for _rep in range(args.warm):
-        for i, session in enumerate(sessions):
-            submit(session, i, warm_job)
+        warm_job = {"inputs": [(args.in_id, b"\x00" * args.in_len)],
+                    "outputs": [(args.out_id, args.out_len)]}
+        for _rep in range(args.warm):
+            for i, session in enumerate(sessions):
+                submit(session, i, warm_job)
 
-    jobs = _jobs(args)
-    runner = _run_static if args.mode == "static" else _run_pool
-    rows = []
-    for _rep in range(max(1, args.reps)):
-        wall, calls = runner(sessions, jobs, submit)
-        rows.append({
-            "mode": args.mode,
-            "wall_s": round(wall, 3),
-            "jobs": args.jobs,
-            "jobs_per_s": round(args.jobs / wall, 3),
-            "engines": [
-                {"jobs": n, "seconds": round(s, 3),
-                 "avg_ms": round(1000 * s / n, 2) if n else None}
-                for n, s in calls
-            ],
-        })
-    for session in sessions:
-        session.close()
+        jobs = _jobs(args)
+        runner = _run_static if args.mode == "static" else _run_pool
+        rows = []
+        for _rep in range(max(1, args.reps)):
+            wall, calls = runner(sessions, jobs, submit)
+            rows.append({
+                "mode": args.mode,
+                "wall_s": round(wall, 3),
+                "jobs": args.jobs,
+                "jobs_per_s": round(args.jobs / wall, 3),
+                "engines": [
+                    {"jobs": n, "seconds": round(s, 3),
+                     "avg_ms": round(1000 * s / n, 2) if n else None}
+                    for n, s in calls
+                ],
+            })
+    finally:
+        for session in sessions:
+            session.close()
     print(json.dumps({
         "fw": args.fw, "mode": args.mode, "runs": rows,
         "retain_s": [round(r, 3) for r in retain_s],

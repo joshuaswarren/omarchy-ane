@@ -25,16 +25,23 @@ from ane_engine_pool import EnginePool, PoolError
 class MockSession:
     """A resident-shaped session with a fixed per-call latency."""
 
-    def __init__(self, name, latency_s=0.0):
+    def __init__(self, name, latency_s=0.0, retain_error=None):
         self.name = name
         self.latency_s = latency_s
+        self.retain_error = retain_error
         self.retains = []
+        self.frees = []
         self.calls = []
         self.closed = False
 
     def retain(self, name, bufs, text, text_const, kern, kern_slot):
         self.retains.append((name, bufs, text, text_const, kern, kern_slot))
+        if self.retain_error:
+            raise self.retain_error
         return (id(self) & 0xFFFF) * 0x100 + len(self.retains)
+
+    def free(self, handle):
+        self.frees.append(handle)
 
     def call_multi(self, handle, inputs, outputs):
         self.calls.append((handle, tuple(s for s, _d in inputs),
@@ -100,6 +107,15 @@ def test_retain_all_retains_once_per_engine():
     assert len(handles) == 3
     assert all(len(s.retains) == 1 for s in sessions)
     assert len(set(handles)) == 3
+
+
+def test_retain_all_frees_earlier_handles_when_a_later_retain_fails():
+    ok = MockSession("e0")
+    pool = EnginePool([ok, MockSession("e1", retain_error=OSError(22))])
+    with pytest.raises(OSError):
+        pool.retain_all("prog", 1, 2, 3, 4, 0)
+    held = (id(ok) & 0xFFFF) * 0x100 + 1
+    assert ok.frees == [held]
 
 
 def test_failing_job_stops_the_feed_and_names_its_index():
