@@ -1,9 +1,9 @@
 # t8152 dual-ANE: engine pool vs static dispatch A/B
 
 Date: 2026-12-11. Bench host: Mac mini M6 (T8152, H18, accel0 +
-accel1), kernel `7.3.0-m6-union+`, python 3.14.10, driver
-`ane_h18` (debugfs `ane`/`ane1` resident nodes + `/dev/accel`
-resident ioctls registered on the same minors).
+accel1), kernel `7.3.0-m6-union+`, boot id `dd949198`, python
+3.14.10, driver `ane_h18` (debugfs `ane`/`ane1` resident nodes +
+`/dev/accel` resident ioctls registered on the same minors).
 Driver: `tools/ane_pool_bench.py` (#721, #726, #729) over
 `tools/ane_chain.py` + `tools/ane_engine_pool.py`.
 Program: `ane_h18_prog-parakeet-whole.bin` retained once per
@@ -22,7 +22,11 @@ nodes, work-conserving pull queue vs the static alternating split:
 | pool   | 20.314 | 200/200 | 101.56 / 101.19 |
 | static | 20.663 | 200/200 | 103.31 / 102.99 |
 
-Means: static 20.52 s, pool 20.52 s.
+Means: static 20.52 s, pool 20.52 s. All four legs on boot
+`dd949198`; bench output `~/scratch/w91-pool-bench/abba2.log`
+on the host (one JSON line per leg; the earlier interrupted
+static leg is `ab-run1.log`, same boot: 400 jobs, 25.038 s,
+200/200 split).
 
 ## Results
 
@@ -30,17 +34,28 @@ Means: static 20.52 s, pool 20.52 s.
   ~0.2 % on this boot (~102 ms/job each), so the pull queue had
   nothing to absorb. pool > static is falsified under symmetric
   engines; the queue's value is absorbing per-call rate
-  asymmetry (a separate boot of the same module showed ~5 %,
-  105.9 vs 111.0 ms/chunk single-engine) and per-job cost
-  variance.
+  asymmetry (a separate boot of the same module, `28cb0ae9`,
+  showed ~5 %: 105.94 vs 110.99 avg ms/chunk single-engine on
+  ane0/ane1 — `~/scratch/w91-dual-ane-scaling/run.log` on the
+  host, SUMMARY_DUAL lines for the ane0 and ane1 legs) and
+  per-job cost variance.
 - **Dual-aggregate contention**: a solo soak on accel0 ran
   88-91 ms p50/call vs ~102 ms/job when both engines were loaded
   — the pair contends ~12 %, so dual aggregate is ~1.8x, not 2x.
+  Same boot `dd949198`; soak output
+  `~/scratch/w91-pool-bench/bg-soak-ane0.log` on the host.
 - **Resident sessions are exclusive per engine on both
   transports**: a second open of either the debugfs node or the
-  `/dev/accel` minor while a session lives returns EBUSY.
+  `/dev/accel` minor while a session lives returns EBUSY
+  (`~/scratch/w91-pool-bench/asym.log` on the host records the
+  OSError errno 16 probe, boot `dd949198`).
 - **Zero errors**: ~2900 CALL_MULTI_IO across ~12 retains on both
-  engines, matching digests, clean frees, no dmesg oops.
+  engines, matching digests, clean frees, no dmesg oops through
+  the bench legs (boot `dd949198`). A later probe on a different
+  code path — the embedded `call` opcode on an embedded-input
+  program — wedged engine 0 on the same boot; that is a separate
+  defect tracked as omarchy-ane#731, dmesg capture
+  `~/scratch/w91-h18-smoke/wedge-dmesg-dd949198.log` on the host.
 
 ## Reproduce
 
