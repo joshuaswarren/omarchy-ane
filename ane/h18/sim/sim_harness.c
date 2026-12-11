@@ -3373,6 +3373,54 @@ static void pos_residency(void)
 		chk(res_live_dma() == 0 && sim_owner_module.refs == 0, "RP4b zero DMA leak after close() teardown and rmmod");
 	}
 
+	/* RP4c-e: the max_resident module param sizes res_tab at probe — 0 falls back to the 16
+	 * default, a raised value admits more retains, and anything over the hard max clamps. */
+	{
+		struct file f;
+		char rep[96];
+		int i, ok;
+		ssize_t r_over;
+
+		res_boot_live();
+		max_resident = 0;
+		probe_now();
+		res_open(&f);
+		ok = 1;
+		for (i = 0; i < 16; i++) {
+			if (res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", rep, sizeof(rep)) != 17)
+				ok = 0;
+		}
+		r_over = res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", rep, sizeof(rep));
+		res_close(&f);
+		ane_h18_remove(&pdev);
+		chk(ok && r_over == -ENOSPC && max_resident == ANE_H18_RES_DEFAULT_MAX,
+		    "RP4c max_resident=0 falls back to the 16-slot default at probe, 17th retain -ENOSPC");
+
+		res_boot_live();
+		max_resident = 24;	/* the sim HEAP fits ~28 of this blob, so a raised 24 stays under it */
+		probe_now();
+		res_open(&f);
+		ok = 1;
+		for (i = 0; i < 24; i++) {
+			if (res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", rep, sizeof(rep)) != 17)
+				ok = 0;
+		}
+		r_over = res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", rep, sizeof(rep));
+		res_close(&f);
+		ane_h18_remove(&pdev);
+		chk(ok && r_over == -ENOSPC,
+		    "RP4d max_resident=24 admits 24 retains and the 25th fails -ENOSPC");
+
+		res_boot_live();
+		max_resident = 100;
+		probe_now();
+		chk(max_resident == ANE_H18_RES_HARD_MAX,
+		    "RP4e max_resident over the 64 hard max clamps at probe");
+		ane_h18_remove(&pdev);
+
+		max_resident = ANE_H18_RES_DEFAULT_MAX;
+	}
+
 	/* RP5: unload failure -> HELD slot retains surfaces + fixed ranges forever, pins module, NO out-of-band reset,
 	 * other LIVE slots keep working! */
 	{
