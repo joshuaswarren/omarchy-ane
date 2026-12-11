@@ -1,7 +1,7 @@
 /* Host harness for the chainload ADT walker (adt.h, used by
  * payload.c rung 0 under entry_mode == 0). Serializes a synthetic
  * flattened ADT shaped like the j613ap capture in
- * omarchy-mplus-private docs/research/ane-nodes-26A434.json
+ * omarchy-mplus-private docs/research's ane-nodes fixture
  * (ane-type 176, power/clock-gates 209,389, five interrupts, u64
  * reg pairs) plus a dart-ane0 carrying a 52-byte dapf-instance-1,
  * and asserts the walker's output lines and slice fill.

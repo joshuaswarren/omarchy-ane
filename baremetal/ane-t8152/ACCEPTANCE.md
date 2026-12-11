@@ -220,7 +220,8 @@ the same way.
 
 `make host-test`: `test_adt_walk` compiles the shipped walker from
 `adt.h` for the host and feeds it a synthetic ADT carrying the
-`ane-nodes-26A434.json` shape (ane0/ane1 + dart-ane0 with a 52-byte
+ane-nodes research fixture's shape in omarchy-mplus-private
+(ane0/ane1 + dart-ane0 with a 52-byte
 `dapf-instance-1`): the node dump, ane-type, reg pairs, gate lists,
 the slice fill, the truncated-blob refusal and the no-ane line all
 assert.
