@@ -98,6 +98,7 @@ jobs:
           python3 tools/test_mil_eval.py
           python3 tools/test_qwen_resident_ab.py
           python3 tools/test_ane_resident_sweep.py
+          python3 tools/test_ane_shexp_layer.py
           python3 tools/test_h13_qwen_decode.py
           python3 tools/test_ane_memory_budget.py
 
