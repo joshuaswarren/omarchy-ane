@@ -1,17 +1,42 @@
-/* ane-t8152 payload entry: stack, bss, keep x0 (FDT or 0), then payload_main().
- * Two entry contracts, one image:
- *   KIS chainload: flat at LOAD_ADDR, registers unspecified, x0 ignored.
- *   Aura stage-2 kernel record: x0 = prepared FDT (physical address),
- *   entered at EL2, MMU and caches off, interrupts masked (see
- *   docs/baremetal-ane-node-first-step.md and aura src/kboot.c
- *   kboot_boot_t8152: entry(kernel), args[0]=dt).
+/* ane-t8152 payload entry: stack, bss, resolve the ADT pointer, then
+ * payload_main(). Two documented loader entries, one flat image:
+ *
+ *   offset 0x000 — aura stage-2 kernel record: x0 = prepared FDT
+ *                  (physical address), EL2, MMU/caches off, DAIF masked.
+ *   offset 0x800 — aura chainload stub `br x4`: x0 = BootArgs phys;
+ *                  the ADT is at boot_args.devtree (+0x60), x1..x4
+ *                  are stub residue and are not read.
+ *
+ * The chainload route is the only documented bare-metal Stage-2 path
+ * (docs/baremetal-ane-node-entry-contract.md, aura src/chainload.c):
+ * the stub copies the staged image to new_base and jumps to
+ * new_base + 0x800, so this image places its second entry trampoline
+ * exactly there. The kernel-record arm stays reachable through the
+ * offset-0 entry for a packaged Image record.
+ * (see docs/baremetal-ane-node-first-step.md and aura src/kboot.c
+ * kboot_boot_t8152: entry(kernel), args[0]=dt for the kernel path.)
  */
 
 	.section .text._start
 	.globl _start
+
+	/* offset 0x0 — kernel-record entry: x0 = prepared FDT */
+	b	entry_fdt
+	.space	0x800 - 4, 0
+
+	/* offset 0x800 — chainload stub entry: x0 = BootArgs phys */
+	b	entry_bootargs
+
+entry_fdt:
+	mov	x20, #1			/* x0 is the FDT itself */
+	b	_start
+entry_bootargs:
+	mov	x20, #0			/* x0 is BootArgs; ADT at +0x60 */
+
 _start:
-	/* x0 (FDT or 0) goes to x19 while the bss clear clobbers x0/x1/x9;
-	 * fdt_ptr itself sits in .bss, so the store must run after the clear. */
+	/* x0 (FDT or BootArgs) goes to x19, mode to x20, while the bss
+	 * clear clobbers x0/x1/x9; fdt_ptr itself sits in .bss, so the
+	 * store must run after the clear. */
 	mov	x19, x0
 
 	adrp	x0, stack_top
@@ -30,14 +55,20 @@ _start:
 	add	x9, x9, #8
 	b	1b
 2:
+	/* resolve the ADT pointer: the kernel record hands the FDT in x0;
+	 * the chainload route hands BootArgs, whose devtree field (+0x60)
+	 * is the ADT physical address. */
+	cbnz	x20, 3f
+	ldr	x19, [x19, #0x60]
+3:
 	adrp	x1, fdt_ptr
 	add	x1, x1, :lo12:fdt_ptr
 	str	x19, [x1, #0]
 
 	bl	payload_main
 
-3:	wfe
-	b	3b
+4:	wfe
+	b	4b
 
 	.section .bss
 	.balign 16
