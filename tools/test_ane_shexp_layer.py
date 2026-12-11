@@ -6,6 +6,7 @@ against a composed reference over per-tile scalar "weights". Offline,
 no hardware, no pytest.
 """
 import json
+import re
 import struct
 import sys
 import tempfile
@@ -67,7 +68,8 @@ class FakeDev:
         sid, ilen, iaddr = struct.unpack_from("<IIQ", buf, IN_DESC)
         _osid, olen, oaddr = struct.unpack_from("<IIQ", buf, OUT_DESC)
         name = self.names[handle]
-        tile = name.split("q4sx8-l00-", 1)[-1].removesuffix(".anep")
+        tile = re.search(r"(gu|gate|up|down)-n\d+-k\d+",
+                         name).group(0)
         w = 1.0 + (abs(hash(tile)) % 7)         # per-tile scalar in [1,8)
         x = np.frombuffer(bytes(self.mem[iaddr][:ilen]), np.float16)
         # outputs can be wider than inputs (N > K); tile the input to
@@ -222,6 +224,87 @@ class TestWideTopology(unittest.TestCase):
                 hid, "down-n%d-k0" % nb, 1024)
         np.testing.assert_allclose(got, d, rtol=0, atol=0.5)
         self.assertEqual(len(dev.calls), 6)
+
+
+FUSED_TILES = {"gu": (1, 2, 1024, 1024), "down": (2, 1, 1024, 512)}
+
+
+class TestFusedTopology(unittest.TestCase):
+    def test_fused_is_4_tiles_2_per_engine(self):
+        names = L.names_of(FUSED_TILES)
+        self.assertEqual(len(names), 4)
+        self.assertEqual(
+            names, ["gu-n0-k0", "gu-n0-k1", "down-n0-k0", "down-n1-k0"])
+        self.assertEqual(sum(L.engine_of(n, 1) == 0 for n in names), 2)
+        self.assertEqual(sum(L.engine_of(n, 1) == 1 for n in names), 2)
+        # gu K-tiles must land on separate engines to parallelize
+        self.assertEqual(L.engine_of("gu-n0-k0", 1), 0)
+        self.assertEqual(L.engine_of("gu-n0-k1", 1), 1)
+
+    def test_fused_run_matches_composed_reference(self):
+        s = 8
+        dev, layer = make_layer(s, tiles=FUSED_TILES)
+        rng = np.random.default_rng(7)
+        x8 = (rng.standard_normal((s, 2048)) * 0.25).astype(np.float16)
+        got = layer.run(x8)
+
+        def tile_out(x, name, n):
+            xf = np.resize(x.astype(np.float16), s * n)
+            return ((xf * w_of(name)).astype(np.float16)
+                    .astype(np.float32).reshape(s, n))
+        gu = np.zeros((s, 1024))
+        for kb in range(2):
+            xs = x8[:, kb * 1024:(kb + 1) * 1024]
+            gu += tile_out(xs, "gu-n0-k%d" % kb, 1024)
+        hid = (L.silu(gu[:, :512]) * gu[:, 512:]).astype(np.float16)
+        d = np.zeros((s, 2048))
+        for nb in range(2):
+            d[:, nb * 1024:(nb + 1) * 1024] += tile_out(
+                hid, "down-n%d-k0" % nb, 1024)
+        np.testing.assert_allclose(got, d, rtol=0, atol=0.5)
+        self.assertEqual(len(dev.calls), 4)
+
+    def test_fused_tile_weights_concat(self):
+        with tempfile.TemporaryDirectory() as td:
+            wg = np.full((512, 2048), 2.0, np.float32)
+            wu = np.full((512, 2048), 3.0, np.float32)
+            np.save(Path(td) / "blk.0.ffn_gate_shexp.weight.npy", wg)
+            np.save(Path(td) / "blk.0.ffn_up_shexp.weight.npy", wu)
+            w0 = B.tile_weights(td, 0, "gu-n0-k0", FUSED_TILES)
+            w1 = B.tile_weights(td, 0, "gu-n0-k1", FUSED_TILES)
+            self.assertEqual(w0.shape, (1024, 1024))
+            np.testing.assert_array_equal(w0[:512], 2.0)
+            np.testing.assert_array_equal(w0[512:], 3.0)
+            np.testing.assert_array_equal(w1[:512], 2.0)
+
+
+class TestMultiLayer(unittest.TestCase):
+    def test_chained_pass_uses_each_layer_programs(self):
+        s = 8
+        dev = FakeDev()
+        nodes = [L.Node(ane_chain.Resident("dbg0", dev).open()),
+                 L.Node(ane_chain.Resident("dbg1", dev).open())]
+        with tempfile.TemporaryDirectory() as td:
+            specs = []
+            for li in range(3):
+                progs = {}
+                for i, n in enumerate(L.names_of(FUSED_TILES)):
+                    progs[n] = {"file": "q4sx8-l%02d-%s.anep" % (li, n),
+                                "bufs": hex(0x30000000 + i * 0x1000000),
+                                "text": hex(0x30040000 + i * 0x1000000),
+                                "text_const": "0x280",
+                                "kern": hex(0x30048000 + i * 0x1000000),
+                                "kern_slot": 1}
+                specs.append({"rows": s, "tiles": FUSED_TILES,
+                              "programs": progs})
+        layers = [L.Layer(nodes, sp, s) for sp in specs]
+        self.assertEqual(len(dev.retains), 12)
+        x = np.zeros((s, 2048), np.float16)
+        for layer in layers:
+            x = layer.run(x)
+        self.assertEqual(len(dev.calls), 12)
+        # every call hit a distinct resident program
+        self.assertEqual(len(set(dev.calls)), 12)
 
 
 class TestBuild(unittest.TestCase):

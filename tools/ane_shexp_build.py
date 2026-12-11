@@ -4,8 +4,16 @@ emit the spec file tools/ane_shexp_layer.py runs from.
 
     tools/ane_shexp_build.py --rows 8 --npy NPY_DIR --out OUT_DIR
         --milc PATH --hwx2anep PATH [--layer 0] [--prefix q4sx8]
+        [--iova 0x30000000] [--fused]
         [--tiles '{"gate":[1,2,512,1024],"up":[1,2,512,1024],
                    "down":[2,1,1024,512]}']
+
+--fused packs concat(W_gate, W_up) into one [2G, K] weight ("gu"
+tiles): 4 programs/layer instead of 6, and both gu K-tiles land on
+separate engines so the gate/up phase parallelizes. For multi-layer
+residency build one OUT_DIR per layer with a disjoint --iova base
+(layer L -> base + L*ntiles*16MiB); every program needs its own
+16 MiB window.
 
 Each tile is y[S,N] = x[S,K] @ W[N,K]^T compiled by mil-hwxc
 (--target H18, --format hwx) and folded to .anep by hwx2anep --h18g
@@ -35,11 +43,15 @@ WINDOW = 0x01000000  # 16 MiB per-program iova window
 # 48-tile 256x256 layout.
 DEFAULT_TILES = {"gate": (2, 8, 256, 256), "up": (2, 8, 256, 256),
                  "down": (8, 2, 256, 256)}
+# fused gate+up: one [1024, 2048] weight (concat of the two [512, 2048]),
+# 2 K-tiles; down unchanged. 4 programs/layer, 2 resident slots/engine.
+FUSED_TILES = {"gu": (1, 2, 1024, 1024), "down": (2, 1, 1024, 512)}
 
 
 def names_of(tiles):
+    mats = ("gu",) if "gu" in tiles else ("gate", "up")
     return (["%s-n%d-k%d" % (m, nb, kb)
-             for m in ("gate", "up")
+             for m in mats
              for nb in range(tiles[m][0]) for kb in range(tiles[m][1])]
             + ["down-n%d-k%d" % (nb, kb)
                for nb in range(tiles["down"][0])
@@ -65,8 +77,17 @@ RETAIN_RE = re.compile(
 
 def tile_weights(npy, layer, name, tiles):
     m = name.split("-")[0]
-    w = np.load(pathlib.Path(npy)
-                / ("blk.%d.ffn_%s_shexp.weight.npy" % (layer, m)))
+    if m == "gu":
+        # fused gate+up: one [2G, K] weight = concat(W_gate, W_up);
+        # the runner halves the [S, 2G] output back into gate and up
+        wg = np.load(pathlib.Path(npy)
+                     / ("blk.%d.ffn_gate_shexp.weight.npy" % layer))
+        wu = np.load(pathlib.Path(npy)
+                     / ("blk.%d.ffn_up_shexp.weight.npy" % layer))
+        w = np.concatenate([wg, wu], axis=0)
+    else:
+        w = np.load(pathlib.Path(npy)
+                    / ("blk.%d.ffn_%s_shexp.weight.npy" % (layer, m)))
     nb, kb = (int(x[1:]) for x in name.split("-")[1:])
     _nblocks, _kblocks, n_t, k_t = tiles[m]
     return w[nb * n_t:(nb + 1) * n_t, kb * k_t:(kb + 1) * k_t]
@@ -109,12 +130,21 @@ def main():
     ap.add_argument("--hwx2anep", required=True)
     ap.add_argument("--layer", type=int, default=0)
     ap.add_argument("--prefix")
+    ap.add_argument("--iova", type=lambda x: int(x, 0), default=0x30000000,
+                    help="iova window base for program 0 (each program "
+                         "gets +16MiB); give each layer a disjoint base "
+                         "for multi-layer residency")
+    ap.add_argument("--fused", action="store_true",
+                    help="fused gate+up: 4 tiles/layer "
+                         "(gu [1,2,1024,1024] + down [2,1,1024,512]); "
+                         "overrides --tiles")
     ap.add_argument("--tiles",
                     help="JSON {mat: [nb, kb, n_tile, k_tile]}; default "
                          "is the 48-tile 256x256 layout")
     args = ap.parse_args()
 
-    tiles = ({m: tuple(t) for m, t in json.loads(args.tiles).items()}
+    tiles = (FUSED_TILES if args.fused else
+             {m: tuple(t) for m, t in json.loads(args.tiles).items()}
              if args.tiles else DEFAULT_TILES)
 
     prefix = args.prefix or "q4sx%d" % args.rows
@@ -125,7 +155,7 @@ def main():
         pack = out / ("%s-l%02d-%s.anep" % (prefix, args.layer, name))
         d = out / ("work-%s" % name)
         wt = tile_weights(args.npy, args.layer, name, tiles)
-        base = 0x30000000 + i * WINDOW
+        base = args.iova + i * WINDOW
         build_one(args.milc, d, wt, args.rows)
         bufs, text, kern, slot = plan_opts(args.hwx2anep, d, base)
         subprocess.run(
