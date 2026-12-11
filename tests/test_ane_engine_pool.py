@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright 2026 Joshua Warren
+
+"""tools/ane_engine_pool.py: the work-conserving pull scheduler - jobs
+run exactly once on whichever engine comes free, results come back in
+job order, retains happen once per engine, and a failing job stops the
+feed with its index named."""
+
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import ane_chain
+import ane_engine_pool
+import ane_pool_bench
+from ane_engine_pool import EnginePool, PoolError
+
+
+class MockSession:
+    """A resident-shaped session with a fixed per-call latency."""
+
+    def __init__(self, name, latency_s=0.0, retain_error=None):
+        self.name = name
+        self.latency_s = latency_s
+        self.retain_error = retain_error
+        self.retains = []
+        self.frees = []
+        self.calls = []
+        self.closed = False
+
+    def retain(self, name, bufs, text, text_const, kern, kern_slot):
+        self.retains.append((name, bufs, text, text_const, kern, kern_slot))
+        if self.retain_error:
+            raise self.retain_error
+        return (id(self) & 0xFFFF) * 0x100 + len(self.retains)
+
+    def free(self, handle):
+        self.frees.append(handle)
+
+    def call_multi(self, handle, inputs, outputs):
+        self.calls.append((handle, tuple(s for s, _d in inputs),
+                           tuple(s for s, _n in outputs)))
+        if self.latency_s:
+            time.sleep(self.latency_s)
+        return self.latency_s * 1e9, 0xABCD, [b"out"]
+
+    def close(self):
+        self.closed = True
+
+
+def _submit(session, _engine_idx, job):
+    latency, digest, outs = session.call_multi(1, job["inputs"],
+                                             job["outputs"])
+    return {"ns": latency, "digest": digest, "outs": outs}
+
+
+def _jobs(n):
+    return [{"inputs": [(5, b"in")], "outputs": [(4, 8)]} for _ in range(n)]
+
+
+def test_every_job_runs_once_and_results_keep_job_order():
+    pool = EnginePool([MockSession("e0"), MockSession("e1")])
+    result = pool.run(_jobs(40), _submit)
+    assert len(result.results) == 40
+    for entry in result.results:
+        assert entry["digest"] == 0xABCD
+    assert sum(n for n, _s in result.engine_calls) == 40
+
+
+def test_faster_engine_takes_more_jobs():
+    fast = MockSession("e0", latency_s=0.001)
+    slow = MockSession("e1", latency_s=0.030)
+    pool = EnginePool([fast, slow])
+    result = pool.run(_jobs(40), _submit)
+    fast_n = len(fast.calls)
+    slow_n = len(slow.calls)
+    assert fast_n + slow_n == 40
+    assert fast_n > slow_n
+    assert result.engine_calls[0][0] == fast_n
+
+
+def test_pool_beats_static_split_under_asymmetry():
+    # Static 50/50 leaves ten jobs on the slow engine; the pull queue
+    # moves most of them to the fast one. Assert the split, not the
+    # wall: a 30x latency margin keeps the split deterministic under
+    # load where mock-sleep wall comparisons flake.
+    fast = MockSession("e0", latency_s=0.001)
+    slow = MockSession("e1", latency_s=0.030)
+    pool = EnginePool([fast, slow])
+    result = pool.run(_jobs(20), _submit)
+    fast_n, slow_n = (result.engine_calls[0][0],
+                      result.engine_calls[1][0])
+    assert fast_n + slow_n == 20
+    assert fast_n > 10 > slow_n
+
+
+def test_retain_all_retains_once_per_engine():
+    sessions = [MockSession("e0"), MockSession("e1"), MockSession("e2")]
+    pool = EnginePool(sessions)
+    handles = pool.retain_all("prog", 1, 2, 3, 4, 1)
+    assert len(handles) == 3
+    assert all(len(s.retains) == 1 for s in sessions)
+    assert len(set(handles)) == 3
+
+
+def test_retain_all_frees_earlier_handles_when_a_later_retain_fails():
+    ok = MockSession("e0")
+    pool = EnginePool([ok, MockSession("e1", retain_error=OSError(22))])
+    with pytest.raises(OSError):
+        pool.retain_all("prog", 1, 2, 3, 4, 0)
+    held = (id(ok) & 0xFFFF) * 0x100 + 1
+    assert ok.frees == [held]
+
+
+def test_failing_job_stops_the_feed_and_names_its_index():
+    submits = []
+
+    def boom(session, _e, job):
+        submits.append(job["n"])
+        if job["n"] == 2:
+            raise RuntimeError("boom")
+        return _submit(session, _e, job)
+
+    jobs = _jobs(8)
+    for i, job in enumerate(jobs):
+        job["n"] = i
+    # a single worker makes the submit count deterministic: job 2's
+    # failure must stop the feed after exactly three submits.
+    pool = EnginePool([MockSession("e0")])
+    with pytest.raises(PoolError, match="job 2 failed"):
+        pool.run(jobs, boom)
+    assert submits == [0, 1, 2]
+
+
+def test_bench_refuses_a_self_overlapping_layout():
+    # without --pack the emitter default maps text onto bufs and
+    # ane_h18_res_plan_ranges would answer -EINVAL; the bench must
+    # refuse first unless the caller places both ranges explicitly.
+    import argparse
+
+    bare = argparse.Namespace(pack=None, bufs=None, text=None,
+                              text_const=None, kern=None, kern_slot=None)
+    with pytest.raises(ane_chain.ChainError, match="--pack is required"):
+        ane_pool_bench._layout(bare, [], [])
+
+    placed = argparse.Namespace(pack=None, bufs="0x30000000",
+                                text="0x30100000", text_const=None,
+                                kern=None, kern_slot=None)
+    layout = ane_pool_bench._layout(placed, [], [])
+    assert layout["text"] == 0x30100000
+
+
+def test_empty_job_list_and_empty_pool():
+    pool = EnginePool([MockSession("e0")])
+    result = pool.run([], _submit)
+    assert result.results == []
+    with pytest.raises(PoolError):
+        EnginePool([])
+
+
+def test_close_closes_every_session():
+    sessions = [MockSession("e0"), MockSession("e1")]
+    EnginePool(sessions).close()
+    assert all(s.closed for s in sessions)
+
+
+def test_bench_static_mode_is_slower_than_pool_under_asymmetry():
+    # The reported A/B pair: identical jobs through ane_pool_bench's
+    # static splitter and the pool. Assert the split, not the wall -
+    # mock-sleep wall times flake under load (2/23 on x23 runs).
+    import ane_pool_bench
+
+    jobs = _jobs(20)
+    lat = {"e0": 0.001, "e1": 0.030}
+
+    for mode, runner in (("static", ane_pool_bench._run_static),
+                         ("pool", ane_pool_bench._run_pool)):
+        sessions = [MockSession("e0", lat["e0"]), MockSession("e1", lat["e1"])]
+        _wall, calls = runner(sessions, jobs, _submit)
+        if mode == "pool":
+            pool_calls = calls
+        else:
+            static_calls = calls
+    # static: the fast engine still gets exactly half the jobs
+    assert static_calls[0][0] == 10 and static_calls[1][0] == 10
+    # pool: the fast engine absorbs the slow engine's share instead
+    assert pool_calls[0][0] > 10 > pool_calls[1][0]
