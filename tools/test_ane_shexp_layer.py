@@ -70,7 +70,9 @@ class FakeDev:
         tile = name.split("q4sx8-l00-", 1)[-1].removesuffix(".anep")
         w = 1.0 + (abs(hash(tile)) % 7)         # per-tile scalar in [1,8)
         x = np.frombuffer(bytes(self.mem[iaddr][:ilen]), np.float16)
-        y = (x.reshape(-1, L.T) * w).astype(np.float16).tobytes()
+        # outputs can be wider than inputs (N > K); tile the input to
+        # the requested output length so the fake stays deterministic
+        y = (np.resize(x, olen // 2) * w).astype(np.float16).tobytes()
         self.mem[oaddr][:olen] = y[:olen]
         struct.pack_into("<QQ", buf, 280, 1000, 0xBEEF)
         self.calls.append(handle)
@@ -80,7 +82,7 @@ def w_of(name):
     return 1.0 + (abs(hash(name)) % 7)
 
 
-def spec(tmp, s, names):
+def spec(tmp, s, names, tiles=None):
     progs = {}
     for i, n in enumerate(names):
         progs[n] = {"file": "q4sx8-l00-%s.anep" % n,
@@ -90,31 +92,39 @@ def spec(tmp, s, names):
                     "kern": hex(0x30048000 + i * 0x01000000),
                     "kern_slot": 1}
     p = tmp / "spec.json"
-    p.write_text(json.dumps({"rows": s, "programs": progs}))
+    doc = {"rows": s, "programs": progs}
+    if tiles:
+        doc["tiles"] = tiles
+    p.write_text(json.dumps(doc))
     return p
 
 
-def make_layer(s=8, fail_on_call=None):
+def make_layer(s=8, fail_on_call=None, tiles=None):
     dev = FakeDev()
     dev.fail_on_call = fail_on_call
     nodes = [L.Node(ane_chain.Resident("dbg0", dev).open()),
              L.Node(ane_chain.Resident("dbg1", dev).open())]
     with tempfile.TemporaryDirectory() as td:
-        sp = json.loads(spec(Path(td), s, L.NAMES).read_text())
+        topo = ({m: tuple(t) for m, t in tiles.items()}
+                if tiles else L.DEFAULT_TILES)
+        sp = json.loads(spec(Path(td), s, L.names_of(topo), tiles).read_text())
     return dev, L.Layer(nodes, sp, s)
+
+
+NAMES48 = L.names_of(L.DEFAULT_TILES)
 
 
 class TestTopology(unittest.TestCase):
     def test_48_tiles_24_per_engine(self):
-        self.assertEqual(len(L.NAMES), 48)
-        self.assertEqual(sum(L.engine_of(n) == 0 for n in L.NAMES), 24)
-        self.assertEqual(sum(L.engine_of(n) == 1 for n in L.NAMES), 24)
+        self.assertEqual(len(NAMES48), 48)
+        self.assertEqual(sum(L.engine_of(n, 4) == 0 for n in NAMES48), 24)
+        self.assertEqual(sum(L.engine_of(n, 4) == 1 for n in NAMES48), 24)
 
     def test_engine_split(self):
-        self.assertEqual(L.engine_of("gate-n0-k0"), 0)
-        self.assertEqual(L.engine_of("up-n0-k0"), 1)
-        self.assertEqual(L.engine_of("down-n3-k1"), 0)
-        self.assertEqual(L.engine_of("down-n4-k0"), 1)
+        self.assertEqual(L.engine_of("gate-n0-k0", 4), 0)
+        self.assertEqual(L.engine_of("up-n0-k0", 4), 1)
+        self.assertEqual(L.engine_of("down-n3-k1", 4), 0)
+        self.assertEqual(L.engine_of("down-n4-k0", 4), 1)
 
 
 class TestOrchestration(unittest.TestCase):
@@ -177,10 +187,48 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(toks[6], "1")
 
 
+WIDE_TILES = {"gate": (1, 2, 512, 1024), "up": (1, 2, 512, 1024),
+              "down": (2, 1, 1024, 512)}
+
+
+class TestWideTopology(unittest.TestCase):
+    def test_wide_is_6_tiles_3_per_engine(self):
+        names = L.names_of(WIDE_TILES)
+        self.assertEqual(len(names), 6)
+        self.assertEqual(sum(L.engine_of(n, 1) == 0 for n in names), 3)
+        self.assertEqual(sum(L.engine_of(n, 1) == 1 for n in names), 3)
+
+    def test_wide_run_matches_composed_reference(self):
+        s = 8
+        dev, layer = make_layer(s, tiles=WIDE_TILES)
+        rng = np.random.default_rng(7)
+        x8 = (rng.standard_normal((s, 2048)) * 0.25).astype(np.float16)
+        got = layer.run(x8)
+
+        def tile_out(x, name, n):
+            # mirrors the fake: input tiled to s*n elements, then x*w
+            xf = np.resize(x.astype(np.float16), s * n)
+            return ((xf * w_of(name)).astype(np.float16)
+                    .astype(np.float32).reshape(s, n))
+        g = np.zeros((s, 512)); u = np.zeros((s, 512))
+        for kb in range(2):
+            xs = x8[:, kb * 1024:(kb + 1) * 1024]
+            g += tile_out(xs, "gate-n0-k%d" % kb, 512)
+            u += tile_out(xs, "up-n0-k%d" % kb, 512)
+        hid = (L.silu(g) * u).astype(np.float16)
+        d = np.zeros((s, 2048))
+        for nb in range(2):
+            d[:, nb * 1024:(nb + 1) * 1024] += tile_out(
+                hid, "down-n%d-k0" % nb, 1024)
+        np.testing.assert_allclose(got, d, rtol=0, atol=0.5)
+        self.assertEqual(len(dev.calls), 6)
+
+
 class TestBuild(unittest.TestCase):
     def test_mil_rows_substitution(self):
-        self.assertIn("[8, 256]", B.MIL.format(rows=8))
-        self.assertNotIn("{rows}", B.MIL.format(rows=8))
+        mil = B.MIL.format(rows=8, n=256, k=256)
+        self.assertIn("[8, 256]", mil)
+        self.assertNotIn("{rows}", mil)
 
     def test_retain_opts_regex(self):
         plan = ("retain opts    iova_bufs=0x30000000 iova_text=0x30040000"
@@ -194,9 +242,14 @@ class TestBuild(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             w = np.arange(512 * 2048, dtype=np.float32).reshape(512, 2048)
             np.save(Path(td) / "blk.0.ffn_gate_shexp.weight.npy", w)
-            wt = B.tile_weights(td, 0, "gate-n1-k3")
+            wt = B.tile_weights(td, 0, "gate-n1-k3", B.DEFAULT_TILES)
             np.testing.assert_array_equal(
                 wt, w[256:512, 768:1024])
+
+    def test_mil_dims_substitution(self):
+        mil = B.MIL.format(rows=8, n=512, k=1024)
+        self.assertIn("[8, 1024]", mil)
+        self.assertIn("[512, 1024]", mil)
 
     def test_rows_envelope(self):
         self.assertEqual(B.ROWS_OK, (1, 2, 8, 64))

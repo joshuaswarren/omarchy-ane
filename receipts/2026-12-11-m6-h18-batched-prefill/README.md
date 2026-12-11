@@ -19,6 +19,7 @@ end-to-end vs the fp64 numpy reference:
 | 1           | 8.571        | 2.92              | 0.23x          |
 | 2           | 8.528        | 5.86              | 0.46x          |
 | 8           | 8.466        | **23.6**          | **1.85x**      |
+| 8 (wide tiles, 6 calls) | 1.641-1.861 | **107-122** | **9.6x** |
 | 64          | ~700us/call, all-zero output | — | see below |
 
 - Layer time is **flat in S** (8.57 -> 8.47 ms): the ~300us/call
@@ -31,6 +32,28 @@ end-to-end vs the fp64 numpy reference:
   call 262us, digest `b93a0c83ce3b6325`).
 - Crossover vs SME2 sits at S ~4-5 (not in the envelope); S=8 is the
   smallest legal batch that wins.
+
+## Wide tiles: the envelope also covers K, N in {256, 512, 1024}
+
+mil-hwxc's parity envelope is not just rows — the reduction (K) and
+column (N) dims each admit 256, 512 or 1024. Verified per-geometry on
+eng1 (identity-W probes, output exact to 7.6e-6):
+
+- `[8,256] x [512,256]` -> y[8,512]: 319us
+- `[8,512] x [512,512]` -> y[8,512]: 414us
+- `[8,512] x [1024,512]` -> y[8,1024]: 520us
+- `[8,1024] x [512,1024]` -> y[8,512]: ~310us steady
+
+That folds the whole shexp layer into **6 PROCEDURE_CALLs** (gate/up:
+2 accumulating K-tiles each of `[8,1024]x[512,1024]`; down: 2 disjoint
+N-tiles of `[8,512]x[512,1024]`), spec-driven via the `tiles` map in
+`tools/ane_shexp_build.py`/`tools/ane_shexp_layer.py`:
+
+- Dual-ANE S=8 wide: **layer p50 = 1.641 ms -> 121.8 tok/s**
+  (re-run through the repo tool: 1.861 ms -> 107.5 tok/s;
+  `rel_l2 = 9.05e-4` vs fp64). Single-engine: 2.702 ms -> 74.0 tok/s.
+- 9.6x SME2's 12.72 tok/s. The ~300us ack floor is unchanged; each
+  doorbell now carries 16-32x the MACs.
 
 ## Environment
 
@@ -51,11 +74,19 @@ The S=64 pack retains, acks PROCEDURE_CALLs (~700us), and posts finishes
 — but writes **zero bytes anywhere in the 1 MiB output surface** under
 both dense and 16KiB-pitch-strided input layouts. Byte-diff vs the
 working S=8 stream (257 bytes, 49 clusters) shows only dim constants —
-except one structural change: the dispatch block emits opcode word
-`0x40920480` where S=2/S=8 use the `0x41120280` family (0x90/0x82
-fields differ too). The 64-row program is a different task class the
-resident path acks but does not execute. Fixing it would unlock ~90+
-tok/s aggregate prefill; deferred to stream forensics.
+except one structural change at the tail descriptor (stream offset
+0x4208): the 64-row stream emits a `0x8004xxxx`-family task descriptor
+(`0x80049240`, plus 0x90/0x82 fields upstream at 0x41e4-0x4204) where
+the 1/2/8-row streams emit `0x80021241` — the word `--h18g` retargets
+to `0x80021242` in the working packs. The 64-row program is a different
+task class the resident path acks but does not execute. Per the
+mil-hwxc CHANGELOG the stream is byte-parity with Apple's compiler
+output for M=64, so the encoding is correct-by-construction; driving it
+needs whatever submission path that descriptor class expects.
+(An earlier reading reported a `0x40920480` dispatch opcode — that was
+a nibble-aligned hex artifact, not a word-aligned dword; word-level
+search finds it nowhere.) Fixing it would unlock ~90+ tok/s aggregate
+prefill on top of the wide-tile topology; deferred to stream forensics.
 
 ## Prior context
 

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Batched shared-expert (shexp) layer bench for the H18 dual-ANE pool.
 
-Each retained program computes y[S,256] = x[S,256] @ W[256,256]^T; S is the
-per-call row batch (compiler envelope: 1, 2, 8, or 64). One layer pass =
-48 PROCEDURE_CALLs, 24 per engine. The ~300us firmware-ack floor is flat
-in S, so S rows amortize the doorbell: tok/s scales linearly in S at
-constant layer time.
+Each retained program computes y[S,N] = x[S,K] @ W[N,K]^T; S is the
+per-call row batch and (K, N) the tile shape (compiler envelope: rows
+in {1, 2, 8, 64}, K and N each in {256, 512, 1024}). The ~300us
+firmware-ack floor is flat in S and in tile size, so wide tiles put
+more MACs behind each doorbell: the wide topology runs 6 calls per
+layer (2 K-tiles each for gate/up, 2 disjoint N-tiles for down)
+against 48 for the 256x256 tiles.
 
     tools/ane_shexp_layer.py --spec spec-s8.json [--rounds 20]
         [--engines /sys/kernel/debug/ane/resident,/sys/kernel/debug/ane1/resident]
@@ -14,9 +16,14 @@ constant layer time.
 The spec (built by tools/ane_shexp_build.py) maps tile name -> retain
 layout, same shape as the resident-sweep specs:
 
-    {"rows": 8, "programs": {"gate-n0-k0": {"file": ..., "bufs": "0x..",
-     "text": "0x..", "text_const": "0x280", "kern": "0x..",
-     "kern_slot": 1}, ...}}
+    {"rows": 8, "tiles": {"gate": [nb, kb, n, k], "up": [...],
+     "down": [...]}, "programs": {"gate-n0-k0": {"file": ...,
+     "bufs": "0x..", "text": "0x..", "text_const": "0x280",
+     "kern": "0x..", "kern_slot": 1}, ...}}
+
+"tiles" gives each mat's (n-blocks, k-blocks, n-tile, k-tile); absent
+means the 48-tile 256x256 layout (gate/up 2x8 of [256,2048], down 8x2
+of [2048,512]).
 """
 import argparse
 import fcntl
@@ -36,20 +43,30 @@ import ane_chain  # noqa: E402
 
 T = 256
 IN_ID, OUT_ID = 5, 4
-GATE_UP_NB, GATE_UP_KB, DOWN_NB, DOWN_KB = 2, 8, 8, 2
-# gate/up: 2 N-blocks x 8 K-blocks of [256,2048]; down: 8 N-blocks x 2
-# K-blocks of [2048,512]. ane0 runs gate + down n<4, ane1 up + down n>=4.
-
-NAMES = (["%s-n%d-k%d" % (m, nb, kb)
-          for m in ("gate", "up") for nb in range(GATE_UP_NB)
-          for kb in range(GATE_UP_KB)]
-         + ["down-n%d-k%d" % (nb, kb) for nb in range(DOWN_NB)
-            for kb in range(DOWN_KB)])
+# Legacy 48-tile layout: gate/up 2 N-blocks x 8 K-blocks of [256,2048],
+# down 8 N-blocks x 2 K-blocks of [2048,512]. Each entry is
+# (n-blocks, k-blocks, n-tile, k-tile).
+DEFAULT_TILES = {"gate": (2, 8, 256, 256), "up": (2, 8, 256, 256),
+                 "down": (8, 2, 256, 256)}
 
 
-def engine_of(name):
+def topo_of(spec):
+    return {m: tuple(spec.get("tiles", {}).get(m, DEFAULT_TILES[m]))
+            for m in ("gate", "up", "down")}
+
+
+def names_of(topo):
+    return (["%s-n%d-k%d" % (m, nb, kb)
+             for m in ("gate", "up")
+             for nb in range(topo[m][0]) for kb in range(topo[m][1])]
+            + ["down-n%d-k%d" % (nb, kb)
+               for nb in range(topo["down"][0])
+               for kb in range(topo["down"][1])])
+
+
+def engine_of(name, down_half):
     m, nb = name.split("-")[0], int(name.split("-")[1][1:])
-    return 0 if m == "gate" or (m == "down" and nb < 4) else 1
+    return 0 if m == "gate" or (m == "down" and nb < down_half) else 1
 
 
 def silu(g):
@@ -79,31 +96,38 @@ class Node:
 
 
 class Layer:
-    """The 48-tile shexp matmul over a [S,2048] activation block."""
+    """The shexp matmul over a [S,2048] activation block, tiled per the
+    spec's "tiles" map (default: the 48-tile 256x256 layout)."""
 
     def __init__(self, nodes, spec, s):
         self.nodes, self.s = nodes, s
+        self.topo = topo_of(spec)
+        self.down_half = self.topo["down"][0] // 2
         self.h = {}
-        for name in NAMES:
-            e = engine_of(name)
+        for name in names_of(self.topo):
+            e = engine_of(name, self.down_half)
             self.h[name] = (e, nodes[e].retain(spec["programs"][name]))
 
-    def matvec(self, m, x8, nblocks, kblocks, eng, acc):
-        y_len = self.s * T * 2
+    def matvec(self, m, x8, eng, acc):
+        nblocks, kblocks, n_t, k_t = self.topo[m]
+        y_len = self.s * n_t * 2
         for nb in range(nblocks):
             if self.h["%s-n%d-k0" % (m, nb)][0] != eng:
                 continue
             for kb in range(kblocks):
                 e, handle = self.h["%s-n%d-k%d" % (m, nb, kb)]
-                x = np.ascontiguousarray(x8[:, kb * T:(kb + 1) * T])
+                x = np.ascontiguousarray(x8[:, kb * k_t:(kb + 1) * k_t])
                 yb = self.nodes[e].call(handle, x, y_len)
-                acc[:, nb * T:(nb + 1) * T] += np.frombuffer(
-                    yb, np.float16).reshape(self.s, T)
+                acc[:, nb * n_t:(nb + 1) * n_t] += np.frombuffer(
+                    yb, np.float16).reshape(self.s, n_t)
 
     def run(self, x8):
-        g = np.zeros((self.s, 512), np.float32)
-        u = np.zeros((self.s, 512), np.float32)
-        d = np.zeros((self.s, 2048), np.float32)
+        gu_out = self.topo["gate"][0] * self.topo["gate"][2]
+        d_in = self.topo["down"][1] * self.topo["down"][3]
+        d_out = self.topo["down"][0] * self.topo["down"][2]
+        g = np.zeros((self.s, gu_out), np.float32)
+        u = np.zeros((self.s, gu_out), np.float32)
+        d = np.zeros((self.s, d_out), np.float32)
         err = []
 
         def guard(fn, *a):
@@ -113,17 +137,17 @@ class Layer:
                 err.append(e)
 
         ts = [threading.Thread(
-                  target=guard, args=(self.matvec, m, x8, GATE_UP_NB,
-                                      GATE_UP_KB, eng, acc))
+                  target=guard, args=(self.matvec, m, x8, eng, acc))
               for m, eng, acc in (("gate", 0, g), ("up", 1, u))]
         [t.start() for t in ts]
         [t.join() for t in ts]
         if err:
             raise err[0]
         hid = (silu(g) * u).astype(np.float16)
+        assert hid.shape[1] == d_in
         ts = [threading.Thread(
                   target=guard,
-                  args=(self.matvec, "down", hid, DOWN_NB, DOWN_KB, e, d))
+                  args=(self.matvec, "down", hid, e, d))
               for e in (0, 1)]
         [t.start() for t in ts]
         [t.join() for t in ts]
