@@ -88,6 +88,9 @@ ANE_H18_RES_MAX_USER_IO = 8
 # Measured bound: an engine's resident IOVA window repeats every 16
 # retained programs, so residency is capped at 16 slots per engine.
 ANE_H18_RES_SLOTS = 16
+# ane_h18_main.c ANE_H18_RES_CALLM_MAX: the most distinct programs one
+# callm verb submits in one batch.
+ANE_H18_RES_CALLM_MAX = 16
 
 # DRM driver-private ioctls on /dev/accel/accelN (ioctl base 'd',
 # DRM_COMMAND_BASE + n): the same retain/call/free/call_io protocol the
@@ -207,6 +210,23 @@ class Resident:
         reply = self._cmd("call %016x" % handle)
         fields = dict(kv.split("=") for kv in reply.split())
         return int(fields["ns"]), int(fields["digest"], 16)
+
+    def callm(self, handles):
+        """One PROCEDURE_CALL per handle submitted back to back, all
+        finishes drained in one wait: the firmware queues the batch so
+        the per-call doorbell + wait drops out after the first submit.
+        Needs a kernel with the callm verb (ane_h18 75a4a40b); older
+        drivers fail the write with EINVAL. Calls run with each slot's
+        device-bound surfaces, so caller data flow rides LINK borrows,
+        not per-call buffers. Returns (ns, digest_xor, n_submitted)."""
+        if not 1 <= len(handles) <= ANE_H18_RES_CALLM_MAX:
+            raise ChainError("callm needs 1..%d handles"
+                             % ANE_H18_RES_CALLM_MAX)
+        reply = self._cmd("callm " + " ".join("%016x" % h
+                                              for h in handles))
+        fields = dict(kv.split("=") for kv in reply.split())
+        return (int(fields["ns"]), int(fields["digest"], 16),
+                int(fields["n"]))
 
     def free(self, handle):
         reply = self._cmd("free %016x" % handle)

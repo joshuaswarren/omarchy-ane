@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright 2026 Joshua Warren
+
+"""tools/ane_wavefront.py: callm batches submit in order, batching falls
+back to serial calls when the kernel lacks the verb, a partial burst
+re-runs the rest serially, and parallel_wavefront keeps one burst chain
+per engine on its own thread."""
+
+import errno
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import ane_wavefront
+from ane_chain import ChainError, Resident
+from ane_wavefront import plan_wavefront, parallel_wavefront, wavefront_calls
+
+
+class CallmDev:
+    """Debugfs dev that answers callm; records every verb written."""
+
+    def __init__(self, callm_error=None, callm_n=None):
+        self.writes = []
+        self.callm_error = callm_error
+        self.callm_n = callm_n
+        self.ns = 100
+
+    def open(self, path, flags):
+        return 7
+
+    def close(self, fd):
+        pass
+
+    def write(self, fd, data):
+        self.writes.append(data.decode().strip())
+        toks = data.decode().strip().split()
+        if toks[0] == "callm":
+            if self.callm_error is not None:
+                raise self.callm_error
+            n = self.callm_n if self.callm_n is not None \
+                else len(toks) - 1
+            self._reply = ("ns=%d digest=%016x n=%d\n"
+                           % (self.ns, 0xAB, n)).encode()
+        elif toks[0] == "call":
+            self._reply = b"ns=10 digest=00000000000000ab\n"
+
+    def read(self, fd, size):
+        reply, self._reply = self._reply, b""
+        return reply
+
+    def pin(self, mem):
+        return id(mem)
+
+
+def _res(dev):
+    return Resident("eng0", dev).open()
+
+
+def test_plan_wavefront_chunks_in_order():
+    hs = list(range(40))
+    bursts = plan_wavefront(hs)
+    assert [len(b) for b in bursts] == [16, 16, 8]
+    assert [h for b in bursts for h in b] == hs
+    assert plan_wavefront(hs, 4) == [hs[i:i + 4] for i in range(0, 40, 4)]
+    with pytest.raises(ChainError):
+        plan_wavefront(hs, 17)
+
+
+def test_callm_verb_roundtrip():
+    dev = CallmDev()
+    res = _res(dev)
+    ns, digest, n = res.callm([0x1111, 0x2222])
+    assert (n, digest) == (2, 0xAB)
+    assert dev.writes == ["callm 0000000000001111 0000000000002222"]
+    with pytest.raises(ChainError):
+        res.callm([])
+    with pytest.raises(ChainError):
+        res.callm(list(range(17)))
+
+
+def test_wavefront_uses_callm_bursts():
+    dev = CallmDev()
+    res = _res(dev)
+    out = wavefront_calls(res, list(range(1, 19)))
+    assert out.mode == "callm"
+    assert len(out.results) == 18
+    assert sum(1 for w in dev.writes if w.startswith("callm")) == 2
+
+
+def test_wavefront_serial_fallback_on_old_kernel():
+    dev = CallmDev(callm_error=OSError(errno.EINVAL, "unknown verb"))
+    res = _res(dev)
+    out = wavefront_calls(res, [1, 2, 3])
+    assert out.mode == "serial"
+    assert len(out.results) == 3
+    assert [w for w in dev.writes if w.startswith("call ")] == \
+        ["call %016x" % h for h in (1, 2, 3)]
+
+
+def test_wavefront_no_callm_attr_goes_serial():
+    class PlainSession:
+        def __init__(self):
+            self.calls = []
+
+        def call(self, h):
+            self.calls.append(h)
+            return (10, 0xAB)
+
+    s = PlainSession()
+    out = wavefront_calls(s, [1, 2])
+    assert out.mode == "serial" and s.calls == [1, 2]
+
+
+def test_wavefront_partial_burst_finishes_serially():
+    dev = CallmDev(callm_n=1)
+    res = _res(dev)
+    out = wavefront_calls(res, [1, 2, 3])
+    assert out.mode == "callm"
+    assert len(out.results) == 3
+    assert [w for w in dev.writes if w.startswith("call ")] == \
+        ["call %016x" % h for h in (2, 3)]
+
+
+def test_wavefront_mid_run_callm_failure_propagates():
+    class Flaky(CallmDev):
+        def write(self, fd, data):
+            if sum(1 for w in self.writes if w.startswith("callm")) == 1:
+                raise OSError(errno.EIO, "mid-run failure")
+            super().write(fd, data)
+
+    res = _res(Flaky())
+    with pytest.raises(OSError):
+        wavefront_calls(res, list(range(20)))
+
+
+def test_parallel_wavefront_one_thread_per_engine():
+    devs = [CallmDev(), CallmDev()]
+    res = [_res(d) for d in devs]
+    out = parallel_wavefront(res, [[1, 2], [3]])
+    assert [o.mode for o in out] == ["callm", "callm"]
+    assert devs[0].writes == ["callm 0000000000000001 0000000000000002"]
+    assert devs[1].writes == ["callm 0000000000000003"]
+    with pytest.raises(ChainError):
+        parallel_wavefront(res, [[1]])
