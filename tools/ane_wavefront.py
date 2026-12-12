@@ -68,27 +68,47 @@ def wavefront_calls(session, handles, max_batch=ANE_H18_RES_CALLM_MAX):
     The first burst doubles as the support probe: a kernel without the
     verb EINVALs the write and the whole run re-submits serially (the
     refused burst queued nothing - cmd_body reports the refusal per
-    submit, so a partial burst is not silently dropped)."""
+    submit, so a partial burst is not silently dropped). Any failure
+    after submissions have landed - mid-run callm, or a serial call on
+    a partial burst's suffix - is fatal rather than a re-run, so no
+    program executes twice."""
     results = []
     batches = plan_wavefront(handles, max_batch)
     for bi, batch in enumerate(batches):
         if hasattr(session, "callm"):
             try:
                 ns, digest, n = session.callm(batch)
-                results += [(ns, digest)] * n
-                if n < len(batch):
-                    # Partial batch: the rest never queued, run them
-                    # serially so every handle is accounted for.
-                    for h in batch[n:]:
-                        results.append(session.call(h))
-                continue
             except Exception as exc:
                 if bi != 0 or not _callm_unsupported(exc):
                     raise
+            else:
+                results += [(ns, digest)] * n
+                # Partial batch: only the suffix past n never queued -
+                # run exactly it serially. A failure here is
+                # post-submission and propagates.
+                for h in batch[n:]:
+                    results.append(session.call(h))
+                continue
         for h in batch:
             results.append(session.call(h))
         return WavefrontResult("serial", results, len(batches))
     return WavefrontResult("callm", results, len(batches))
+
+
+class WavefrontError(ChainError):
+    """parallel_wavefront failure. engine is the first failing index,
+    errors holds every (index, original_exception) pair, and results is
+    the per-engine outcome list: a WavefrontResult where an engine
+    finished, None where it failed. Callers can retry only the dead
+    side instead of blindly re-running every engine and duplicating the
+    completed engine's submissions."""
+
+    def __init__(self, errors, results):
+        self.errors = errors
+        self.results = results
+        self.engine = errors[0][0]
+        super().__init__("wavefront on engine %d failed: %s"
+                         % (self.engine, errors[0][1]))
 
 
 def parallel_wavefront(sessions, handles_per_engine,
@@ -96,7 +116,9 @@ def parallel_wavefront(sessions, handles_per_engine,
     """One wavefront per session on its own thread. Per-device
     engine_locks mean two minors really do submit and execute in
     parallel; the tail cost is the slower engine's burst chain.
-    handles_per_engine[e] may be empty. Returns [WavefrontResult]."""
+    handles_per_engine[e] may be empty. Returns [WavefrontResult].
+    On failure raises WavefrontError, whose .results shows which
+    engines completed."""
     if len(sessions) != len(handles_per_engine):
         raise ChainError("sessions and handle lists must line up")
     out = [None] * len(sessions)
@@ -116,6 +138,5 @@ def parallel_wavefront(sessions, handles_per_engine,
     for t in threads:
         t.join()
     if errors:
-        i, exc = errors[0]
-        raise ChainError("wavefront on engine %d failed: %s" % (i, exc))
+        raise WavefrontError(errors, out)
     return out

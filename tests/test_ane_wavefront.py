@@ -138,6 +138,52 @@ def test_wavefront_mid_run_callm_failure_propagates():
         wavefront_calls(res, list(range(20)))
 
 
+def test_wavefront_partial_then_serial_error_is_fatal():
+    """A serial EINVAL on a partial burst's suffix is post-submission:
+    it must propagate, not fall into the serial whole-batch re-run
+    (which would execute the burst's members a second time)."""
+
+    class PartialThenBadCall(CallmDev):
+        def __init__(self):
+            super().__init__(callm_n=1)
+            self.executed = []
+
+        def write(self, fd, data):
+            toks = data.decode().split()
+            if toks[0] == "callm":
+                self.executed += [int(t, 16)
+                                  for t in toks[1:1 + self.callm_n]]
+            elif toks[0] == "call":
+                self.executed.append(int(toks[1], 16))
+                raise OSError(errno.EINVAL, "serial call refused")
+            super().write(fd, data)
+
+    dev = PartialThenBadCall()
+    res = _res(dev)
+    with pytest.raises(OSError):
+        wavefront_calls(res, [1, 2, 3])
+    # Handle 1 submitted inside the burst; handle 2's serial attempt is
+    # the only serial submission - no member is executed twice.
+    assert dev.executed == [1, 2]
+
+
+def test_parallel_wavefront_reports_completed_engines():
+    """One engine's failure must not hide the other's completion:
+    WavefrontError names the dead engine and carries per-engine
+    results so a caller retries only the failed side."""
+    bad = CallmDev(callm_error=OSError(errno.EIO, "engine dead"))
+    good = CallmDev()
+    with pytest.raises(ane_wavefront.WavefrontError) as ei:
+        parallel_wavefront([_res(bad), _res(good)], [[1, 2], [3, 4]])
+    err = ei.value
+    assert isinstance(err, ChainError)
+    assert err.engine == 0
+    assert isinstance(err.errors[0][1], OSError)
+    assert err.results[0] is None
+    assert isinstance(err.results[1], ane_wavefront.WavefrontResult)
+    assert len(err.results[1].results) == 2
+
+
 def test_parallel_wavefront_one_thread_per_engine():
     devs = [CallmDev(), CallmDev()]
     res = [_res(d) for d in devs]
