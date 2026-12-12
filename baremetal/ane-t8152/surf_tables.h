@@ -85,3 +85,12 @@ static uint8_t *pg_alloc(uint64_t size)
 	pg_arena_off += size;
 	return p;
 }
+
+/* The channel-table ring descriptor, shared with the channel table
+ * (payload.c's ch[]) and the host harness's fake rings. */
+struct hs_ring {
+	uint64_t *base;		/* cpu pointer into a surface */
+	uint64_t iova, slots;
+	uint32_t bit, type;
+	char name[HS_CH_NAME_LEN];
+};
