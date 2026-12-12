@@ -260,6 +260,27 @@ int main(void)
 	fake_chip_family = ANE_CHIP_H13;
 	expect(ane_device_info_by_chip(ANE_DEV_ID_T6050, &info), -ENODEV,
 	       "by_chip T6050 refuses ABI 1 family 13");
+
+	/* 12. T8103 (13-inch M1) row matches ABI 1 family 13 too and refuses
+	 * ABI 3 or another family */
+	fake_abi_major = ANE_ABI_MAJOR;
+	fake_chip_family = ANE_CHIP_H13;
+	info.fd = -1;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8103, &info), 0,
+	       "by_chip T8103 on ABI 1 family 13");
+	if (info.chip_family != ANE_CHIP_H13 || info.abi_major != ANE_ABI_MAJOR) {
+		printf("FAIL T8103 info fields: family %u abi %d\n",
+		       info.chip_family, info.abi_major);
+		failures++;
+	}
+	close(info.fd);
+	fake_abi_major = ANE_ABI_V3_MAJOR;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8103, &info), -ENODEV,
+	       "by_chip T8103 refuses ABI 3 family 13");
+	fake_abi_major = ANE_ABI_MAJOR;
+	fake_chip_family = ANE_CHIP_H15;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8103, &info), -ENODEV,
+	       "by_chip T8103 refuses ABI 1 family 15");
 	fake_abi_major = ANE_ABI_V3_MAJOR;
 	fake_chip_family = ANE_CHIP_H16;
 
