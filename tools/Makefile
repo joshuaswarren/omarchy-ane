@@ -31,7 +31,7 @@ ane-run: ane-run.c ane_f16_add.h ane_check_band.h ane_input_magic.h ane_timing.h
 # strict port-table reader, so it rebuilds whenever ane-run.c changes.
 ane-session: ane-session.c ane-run.c ane_chain_plan.c ane_chain_plan.h ane_f16_add.h ane_check_band.h ane_timing.h ane_cpu_floor.h $(LIB) ../libane/ane.h \
 	../libane/ane_m2.h
-	$(CC) $(CFLAGS) -o $@ ane-session.c ane_chain_plan.c $(LIB) -lm
+	$(CC) $(CFLAGS) -pthread -o $@ ane-session.c ane_chain_plan.c $(LIB) -lm
 
 ane-selfcheck: ane-selfcheck.c ane_f16_add.h $(LIB) ../libane/ane.h \
 	../libane/ane_m2.h

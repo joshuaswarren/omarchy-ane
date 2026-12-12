@@ -2282,10 +2282,8 @@ int main(int argc, char **argv)
 						ret = 1;
 				if (ret)
 					fprintf(stderr, "a pipeline worker failed\n");
-				else if (lat && done) {
+				if (lat && done) {
 					double mean = ane_lat_mean(lat, done);
-					double wallms = (t1.tv_sec - t0.tv_sec) * 1e3 +
-							(t1.tv_nsec - t0.tv_nsec) / 1e6;
 
 					qsort(lat, done, sizeof(*lat), cmp_double);
 					printf("exec ms over %u calls (%u sample%s): min %.3f p10 %.3f p25 %.3f "
@@ -2295,6 +2293,11 @@ int main(int argc, char **argv)
 					       lat[done / 2], lat[done * 3 / 4],
 					       lat[done * 9 / 10], lat[done * 99 / 100],
 					       lat[done - 1], mean, pipeline);
+				}
+				{
+					double wallms = (t1.tv_sec - t0.tv_sec) * 1e3 +
+							(t1.tv_nsec - t0.tv_nsec) / 1e6;
+
 					printf("pipeline wall %.3f ms for %u calls = %.4f ms/call throughput (%.1f calls/s)\n",
 					       wallms, repeat, wallms / repeat,
 					       repeat * 1000.0 / wallms);
