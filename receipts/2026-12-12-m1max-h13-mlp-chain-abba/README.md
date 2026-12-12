@@ -66,3 +66,37 @@ Chain saves **53.7% wall** (2.16x throughput); bit-exact.
 Raw legs: /tmp/mlp_abba_b{1,8}_{A,B}.json + .out on the bench host;
 run receipt `~/scratch/w70-jw16/w70-mlp-chain-b8/ab.log` (idle-guard
 ticket sha256 3c8c4d94…, queue position 10 at append).
+
+## Device-floor decomposition (same session, 2026-12-12 ~09:40Z)
+
+Per-program submit overhead measured standalone via `ane-run --time`
+(/var/tmp/ane-run.lock held; same host):
+
+| program | median exec ms | meaning |
+|---|---:|---|
+| coreglass h13-anec `add` (trivial) | 0.039 | fixed submit-path floor: ioctl + GEM checks + TM enqueue + TM_PUSH + completion poll + return |
+| `mm_down` program-0 | 0.078 | ~40 us overhead + ~40 us exec |
+| `mm_gate` program-0 | 0.075 | ~37 us overhead + ~38 us exec |
+
+So ~38-40 us of every program's ioctl span is fixed submit overhead —
+33-50% of the chained per-program cost (117 us avg across the mixed
+gate/up/silu/down set). All of it is inside `DRM_IOCTL_ANE_SUBMIT`:
+the ioctl is synchronous under `engine_lock` (ane/src/ane_drv.c),
+so userspace cannot overlap program i+1's submit with program i's exec.
+
+Candidate paths for the next lane (both kernel-side):
+1. A multi-job submit ioctl (`DRM_ANE_SUBMIT` array): one syscall, the
+   kernel loops enqueue->push->wait per program, amortizing syscall +
+   validate + gem-put + boost + stats churn; est. save ~25-33 us/prog.
+2. The TQ's second entry slot (BAR2/NID2/SIZE2/ADDR2 @ TQ + 0x148 stride)
+   is never written anywhere; if firmware drains a queued second entry,
+   submitting program i+1 while i executes hides the whole inter-program
+   gap (est. ~38 us/prog).
+
+Blocked on jw16: the running kernel `7.3.0-6-2-egpu-ARCH` module is a
+hand-dropped build (`/lib/modules/.../ane.ko`, no package owner) and its
+build tree `/scratch/w7r-egpuxe-out` is deleted — no matching headers
+exist to rebuild `ane.ko`. Runtime param audit on the running build:
+`stats` is 0444 (no store), `dvfs_level`/`tm_timeout_ms` absent;
+`boost_idle_ms`, `map_mode`, `map_batch`, `dart_contain`, `tm_abort`
+are writable but do not touch the per-submit path.
