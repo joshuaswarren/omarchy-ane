@@ -1166,6 +1166,23 @@ void ane_bo_destroy(struct ane_nn *nn, uint32_t handle)
 	}
 }
 
+/* Fill one ABI-1 submit descriptor from an nn's channel handles. */
+void __ane_fill_submit(struct ane_nn *nn, struct drm_ane_submit *out)
+{
+	const struct anec *anec = to_anec(nn);
+	int bdx;
+
+	memset(out, 0, sizeof(*out));
+	out->tsk_size = anec->tsk_size;
+	out->td_count = anec->td_count;
+	out->td_size = anec->td_size;
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+		if (anec->tiles[bdx])
+			out->handles[bdx] = nn->chans[bdx].handle;
+	}
+	out->btsp_handle = nn->btsp_chan.handle;
+}
+
 /* Batched exec on the M1 (ABI 1) surface: `batch` copies of this
  * program's submit in one DRM_IOCTL_ANE_SUBMIT_BATCH. The kernel runs
  * them back to back under one engine hold, so the per-call syscall +
@@ -1176,27 +1193,18 @@ void ane_bo_destroy(struct ane_nn *nn, uint32_t handle)
  * back to per-call submits. */
 static int ane_v1_exec_batch(struct ane_nn *nn, uint32_t batch)
 {
-	const struct anec *anec = to_anec(nn);
 	struct drm_ane_submit_batch args;
 	struct drm_ane_submit *subs;
 	uint32_t b;
-	int bdx, ret;
+	int ret;
 
 	if (batch < 1 || batch > DRM_ANE_SUBMIT_BATCH_MAX)
 		return -EINVAL;
 	subs = calloc(batch, sizeof(*subs));
 	if (!subs)
 		return -ENOMEM;
-	for (b = 0; b < batch; b++) {
-		subs[b].tsk_size = anec->tsk_size;
-		subs[b].td_count = anec->td_count;
-		subs[b].td_size = anec->td_size;
-		for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
-			if (anec->tiles[bdx])
-				subs[b].handles[bdx] = nn->chans[bdx].handle;
-		}
-		subs[b].btsp_handle = nn->btsp_chan.handle;
-	}
+	for (b = 0; b < batch; b++)
+		__ane_fill_submit(nn, &subs[b]);
 	memset(&args, 0, sizeof(args));
 	args.submits_ptr = (uint64_t)(uintptr_t)subs;
 	args.count = batch;

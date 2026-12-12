@@ -201,6 +201,12 @@ int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
 int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
 		 uint64_t *out_bytes);
 int ane_exec_batch(struct ane_nn *nn, uint32_t batch);
+/* Fill one ABI-1 drm_ane_submit from an nn's channel handles. Lets
+ * callers compose arbitrary SUBMIT_BATCH arrays (mixed programs,
+ * deliberate bad entries for negative testing). drm_ane_submit is
+ * declared in <ane_accel.h>; included here only as an opaque type. */
+struct drm_ane_submit;
+void __ane_fill_submit(struct ane_nn *nn, struct drm_ane_submit *out);
 int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,
 		  uint32_t state_src_idx, uint32_t state_dst_idx);
 uint64_t ane_kernel_capacity(struct ane_nn *nn);

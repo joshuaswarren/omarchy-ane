@@ -13,7 +13,7 @@ ANE_STATS_CFLAGS = -I.. -Wall -Werror -Wextra -O2 -std=gnu11 -pthread
 
 .PHONY: tools check clean
 
-tools: ane-run ane-session ane-selfcheck ane-pingpong
+tools: ane-run ane-session ane-selfcheck ane-pingpong ane-mixbatch
 
 $(LIB):
 	$(MAKE) -C ../libane libane
@@ -36,6 +36,9 @@ ane-session: ane-session.c ane-run.c ane_chain_plan.c ane_chain_plan.h ane_f16_a
 ane-selfcheck: ane-selfcheck.c ane_f16_add.h $(LIB) ../libane/ane.h \
 	../libane/ane_m2.h
 	$(CC) $(CFLAGS) -o $@ ane-selfcheck.c $(LIB) -lm
+
+ane-mixbatch: ane-mixbatch.c ane_f16_add.h $(LIB) ../libane/ane.h
+	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -o $@ ane-mixbatch.c $(LIB) -lm
 
 # Lane acceptance of ane-run --check matvec and rms, host only (no device).
 test_check_band: test_check_band.c ane_check_band.h
