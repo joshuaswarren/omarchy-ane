@@ -34,6 +34,10 @@ extern "C" {
  * and DRM_ANE_H16_EXEC_IN_PLACE.
  */
 #define ANE_ABI_V3_MAJOR	3
+/* The aurora ane.ko on apple,t6000-ane (H13: T6000/T6001/T6002) also
+ * answers GET_CAPS on its ABI-1 node, with abi_version 1 and
+ * chip_family 13 (measured on the M1 Pro, MacLab m1-pro, 2026-12-12). */
+#define ANE_CHIP_H13		13
 #define ANE_CHIP_H15		15
 #define ANE_CHIP_H16		16
 #define ANE_CHIP_H17		17

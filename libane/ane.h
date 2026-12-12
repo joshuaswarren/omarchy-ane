@@ -131,8 +131,11 @@ struct ane_nn *__ane_init_on(const char *path, int fd);
  * must report. T8122 is the base M3 (ABI 3, family 15); T6041 (M4 Max)
  * and T8132 (M4, MacBook Air 13-inch, measured 2026-12-12) are H16
  * (ABI 3, family 16); T6050 (M5 Max, measured 2026-11-22) and T8142 (M5)
- * are H17 (ABI 3, family 17).
+ * are H17 (ABI 3, family 17); T6000 (M1 Pro) is H13 — its aurora node
+ * reports ABI 1 and answers GET_CAPS with chip_family 13 (measured
+ * 2026-12-12).
  */
+#define ANE_DEV_ID_T6000 0x6000
 #define ANE_DEV_ID_T6021 0x6021
 #define ANE_DEV_ID_T6041 0x6041
 #define ANE_DEV_ID_T8132 0x8132

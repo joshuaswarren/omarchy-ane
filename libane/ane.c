@@ -562,7 +562,10 @@ static inline void ane_device_close(struct ane_nn *nn)
  * family 17 (ANE_CHIP_H17); T6041 is measured on the M4 Max (abi 3,
  * family 16, aurora GET_CAPS, MacLab m4-max-16, 2026-12-11) and T8132 on
  * the M4 (MacBook Air 13-inch j713, abi 3, family 16, GET_CAPS +
- * mul/add-512x512 fp16 bit-exact, 2026-12-12). */
+ * mul/add-512x512 fp16 bit-exact, 2026-12-12). T6000 is measured on the
+ * M1 Pro (abi 1, family 13, aurora GET_CAPS + the H13 mul-512x512 fp16
+ * matvec gate bit-exact, MacLab m1-pro, 2026-12-12); the aurora ane.ko
+ * answers GET_CAPS on its ABI-1 node. */
 struct ane_dev_id_row {
 	uint32_t chip;
 	int abi_major;
@@ -570,6 +573,7 @@ struct ane_dev_id_row {
 };
 
 static const struct ane_dev_id_row ane_dev_id_table[] = {
+	{ ANE_DEV_ID_T6000, ANE_ABI_MAJOR, ANE_CHIP_H13 },
 	{ ANE_DEV_ID_T8122, ANE_ABI_V3_MAJOR, ANE_CHIP_H15 },
 	{ ANE_DEV_ID_T6041, ANE_ABI_V3_MAJOR, ANE_CHIP_H16 },
 	{ ANE_DEV_ID_T8132, ANE_ABI_V3_MAJOR, ANE_CHIP_H16 },
