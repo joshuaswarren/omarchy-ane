@@ -17,6 +17,8 @@
 #include <drm/drm_accel.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_gem.h>
+#include <drm/drm_prime.h>
+#include <linux/dma-buf.h>
 #include <drm/drm_ioctl.h>
 #include <drm/drm_prime.h>
 
@@ -112,6 +114,10 @@ struct ane_bo {
 	struct drm_mm_node *mm;
 	u32 npages;
 	struct page **pages;
+	/* prime-imported buffers: sgt from the exporter, mapped by this
+	 * device's DMA ops; no pages and no drm_mm node of our own */
+	struct sg_table *sgt;
+	struct dma_buf_attachment *import_attach;
 	dma_addr_t iova;
 };
 
@@ -454,7 +460,18 @@ static void ane_gem_free_object(struct drm_gem_object *gem)
 	struct ane_bo *bo = to_bo(gem);
 
 	mutex_lock(&ane->engine_lock);
-	if (bo->mm) {
+	if (gem->import_attach) {
+		/* prime-imported: drop this device's DART mapping of the
+		 * exporter's memory, then detach. No pages, no drm_mm node of
+		 * ours; the wedged-preserve branch does not apply because the
+		 * memory belongs to the exporter, which keeps its own mapping
+		 * until its own release. */
+		dma_buf_unmap_attachment(gem->import_attach, bo->sgt,
+					 DMA_BIDIRECTIONAL);
+		dma_buf_detach(gem->import_attach->dmabuf, gem->import_attach);
+		bo->sgt = NULL;
+		bo->iova = 0;
+	} else if (bo->mm) {
 		if (atomic_read(&ane->wedged)) {
 			/* Fail closed: keep the mapping and the pages so no
 			 * IOVA is torn down or page reused underneath active
@@ -480,13 +497,66 @@ static void ane_gem_free_object(struct drm_gem_object *gem)
 	kfree(bo);
 }
 
+
+static struct sg_table *ane_gem_get_sg_table(struct drm_gem_object *gem)
+{
+	struct ane_device *ane = gem->dev->dev_private;
+	struct ane_bo *bo = to_bo(gem);
+
+	if (!bo->pages)
+		return ERR_PTR(-ENODEV);
+	return drm_prime_pages_to_sg(&ane->drm, bo->pages, bo->npages);
+}
+
 static struct dma_buf *ane_gem_export(struct drm_gem_object *gem, int flags);
 
 static const struct drm_gem_object_funcs ane_gem_object_funcs = {
 	.free = ane_gem_free_object,
 	.vm_ops = &drm_gem_ane_vm_ops,
 	.export = ane_gem_export,
+	.get_sg_table = ane_gem_get_sg_table,
 };
+
+/*
+ * prime-import callback: allocates the wrapper, binds the exporter's
+ * single segment as our iova (the DART mapping created by this device's
+ * DMA ops in map_attachment), and records the attachment for the release
+ * path. Only single-segment tables are supported: the ANE descriptor
+ * carries one base address per surface. Scattered imports fail closed
+ * instead of silently clamping.
+ */
+static struct drm_gem_object *ane_gem_prime_import_sg_table(
+	struct drm_device *dev, struct dma_buf_attachment *attach,
+	struct sg_table *sgt)
+{
+	struct ane_device *ane = dev->dev_private;
+	struct ane_bo *bo = kzalloc(sizeof(struct ane_bo), GFP_KERNEL);
+	struct drm_gem_object *gem;
+
+	if (!bo)
+		return ERR_PTR(-ENOMEM);
+	INIT_LIST_HEAD(&bo->node);
+	gem = &bo->base;
+	gem->funcs = &ane_gem_object_funcs;
+	/* drm_gem_private_object_init() is void on this kernel: it cannot
+	 * fail, so there is no error path between alloc and the sgt check. */
+	drm_gem_private_object_init(dev, gem, (loff_t)attach->dmabuf->size);
+
+	if (sgt->nents != 1) {
+		dev_err_ratelimited(ane->dev,
+			"prime import: scattered sgt (%u ents) unsupported\n",
+			sgt->nents);
+		drm_gem_object_release(gem);
+		kfree(bo);
+		return ERR_PTR(-EOPNOTSUPP);
+	}
+
+	bo->sgt = sgt;
+	bo->import_attach = attach;
+	bo->iova = sg_dma_address(sgt->sgl);
+	return gem;
+}
+
 
 static int ane_bo_init(struct drm_device *drm, void *data,
 		       struct drm_file *file)
@@ -1261,6 +1331,8 @@ static const struct drm_driver ane_drm_driver = {
 	.num_ioctls = ARRAY_SIZE(ane_drm_ioctls),
 	.fops = &ane_drm_fops,
 	.prime_handle_to_fd = drm_gem_prime_handle_to_fd,
+	.gem_prime_import_sg_table = ane_gem_prime_import_sg_table,
+	.prime_fd_to_handle = drm_gem_prime_fd_to_handle,
 	.major = ANE_ABI_MAJOR,
 	/* minor 1: SUBMIT_SYNC + GEM PRIME dma-buf export (ABI 1 minor 1). */
 	.minor = 1,
