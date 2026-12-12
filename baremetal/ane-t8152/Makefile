@@ -28,16 +28,20 @@ ane-t8152-payload.bin: ane-t8152-payload.elf
 check: ane-t8152-payload.elf
 	python3 check_payload.py ane-t8152-payload.elf
 
-payload.o: adt.h
+payload.o: adt.h dart_tables.h
 
 HOSTCC ?= cc
 test_adt_walk: test_adt_walk.c adt.h
 	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_adt_walk.c
 
-host-test: test_adt_walk
+test_dart_tables: test_dart_tables.c dart_tables.h regs.h
+	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_dart_tables.c
+
+host-test: test_adt_walk test_dart_tables
 	./test_adt_walk
+	./test_dart_tables
 
 clean:
-	rm -f $(OBJS) ane-t8152-payload.elf ane-t8152-payload.bin ane-t8152-payload.map test_adt_walk
+	rm -f $(OBJS) ane-t8152-payload.elf ane-t8152-payload.bin ane-t8152-payload.map test_adt_walk test_dart_tables
 
 .PHONY: all check host-test clean
