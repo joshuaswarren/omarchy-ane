@@ -3,6 +3,7 @@
 
 #include <asm/types.h>
 #include <drm.h>
+#include "ane.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>

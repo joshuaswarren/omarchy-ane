@@ -17,6 +17,7 @@
 
 #include <ane_accel.h>
 #include "ane.h"
+#include "ane_m2.h"
 #include "ane_bind.h"
 #include "ane_m2.h"
 #include "ane_v3.h"
@@ -966,6 +967,59 @@ int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
 	if (out_fence_fd)
 		*out_fence_fd = ret ? -1 : args.out_fence_fd;
 	return ret;
+}
+
+int ane_chan_export_fd(struct ane_nn *nn, int bdx)
+{
+	struct drm_prime_handle ph;
+
+	if (!nn || bdx < 0 || bdx >= TILE_COUNT)
+		return -1;
+	memset(&ph, 0, sizeof(ph));
+	ph.handle = nn->chans[bdx].handle;
+	ph.fd = -1;
+	if (ioctl(nn->fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &ph) < 0)
+		return -1;
+	return ph.fd;
+}
+
+int ane_chan_import_fd(struct ane_nn *nn, int bdx, int dmabuf_fd)
+{
+	struct drm_prime_handle ph;
+	uint32_t saved;
+	off_t dsize;
+
+	if (!nn || bdx < 0 || bdx >= TILE_COUNT || dmabuf_fd < 0)
+		return -1;
+	/* Gemini/Kilo review on the dmabuf PR: the imported buffer must be
+	 * at least as large as the surface this channel feeds, or the ANE
+	 * DMAs past the end. dmabuf fds answer lseek(SEEK_END). */
+	dsize = lseek(dmabuf_fd, 0, SEEK_END);
+	if (dsize < 0 || (uint64_t)dsize < nn->chans[bdx].size) {
+		fprintf(stderr,
+			"ane_chan_import: dmabuf %lld B < surface %llu B refused\n",
+			(long long)(dsize < 0 ? -1 : dsize),
+			(unsigned long long)nn->chans[bdx].size);
+		return -1;
+	}
+	if (lseek(dmabuf_fd, 0, SEEK_SET) < 0)
+		return -1;
+
+	memset(&ph, 0, sizeof(ph));
+	ph.fd = dmabuf_fd;
+	if (ioctl(nn->fd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &ph) < 0)
+		return -1;
+	/* keep the old handle so a caller can restore private operation;
+	 * the CPU mmap/size of the replaced channel go stale here - the
+	 * importer must not touch chans[bdx].map after an import (the
+	 * imported memory is device-side; the CPU view belongs to the
+	 * exporter). */
+	saved = nn->chans[bdx].handle;
+	nn->chans[bdx].handle = ph.handle;
+	nn->chans[bdx].map = NULL;
+	nn->chans[bdx].size = 0;
+	nn->chans[bdx].offset = 0;
+	return (int)saved;
 }
 
 int ane_exec(struct ane_nn *nn)
