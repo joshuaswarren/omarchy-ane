@@ -236,6 +236,33 @@ int main(void)
 	       "by_chip T8132 refuses family 17");
 	fake_chip_family = ANE_CHIP_H16;
 
+	/* 11. T6000 (M1 Pro) row matches ABI 1 family 13 — the aurora ane.ko
+	 * answers GET_CAPS on the t6000 node — and refuses ABI 3 or another
+	 * family */
+	fake_abi_major = ANE_ABI_MAJOR;
+	fake_chip_family = ANE_CHIP_H13;
+	info.fd = -1;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T6000, &info), 0,
+	       "by_chip T6000 on ABI 1 family 13");
+	if (info.chip_family != ANE_CHIP_H13 || info.abi_major != ANE_ABI_MAJOR) {
+		printf("FAIL T6000 info fields: family %u abi %d\n",
+		       info.chip_family, info.abi_major);
+		failures++;
+	}
+	close(info.fd);
+	fake_abi_major = ANE_ABI_V3_MAJOR;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T6000, &info), -ENODEV,
+	       "by_chip T6000 refuses ABI 3 family 13");
+	fake_abi_major = ANE_ABI_MAJOR;
+	fake_chip_family = ANE_CHIP_H17;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T6000, &info), -ENODEV,
+	       "by_chip T6000 refuses ABI 1 family 17");
+	fake_chip_family = ANE_CHIP_H13;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T6050, &info), -ENODEV,
+	       "by_chip T6050 refuses ABI 1 family 13");
+	fake_abi_major = ANE_ABI_V3_MAJOR;
+	fake_chip_family = ANE_CHIP_H16;
+
 	if (failures) {
 		printf("%d failure(s)\n", failures);
 		return 1;
