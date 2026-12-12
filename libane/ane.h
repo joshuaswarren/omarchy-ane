@@ -131,7 +131,8 @@ struct ane_nn *__ane_init_on(const char *path, int fd);
  * must report. T8122 is the base M3 (ABI 3, family 15); T6041 (M4 Max)
  * and T8132 (M4, MacBook Air 13-inch, measured 2026-12-12) are H16
  * (ABI 3, family 16); T6050 (M5 Max, measured 2026-11-22) and T8142 (M5)
- * are H17 (ABI 3, family 17); T6000 (M1 Pro) and T8103 (13-inch M1) are
+ * are H17 (ABI 3, family 17); T8140 (A18 Pro, MacBook Neo, measured
+ * 2026-12-12) is H17 too; T6000 (M1 Pro) and T8103 (13-inch M1) are
  * H13 — their aurora nodes report ABI 1 and answer GET_CAPS with
  * chip_family 13 (measured 2026-12-12).
  */
@@ -143,6 +144,7 @@ struct ane_nn *__ane_init_on(const char *path, int fd);
 #define ANE_DEV_ID_T8122 0x8122
 #define ANE_DEV_ID_T6050 0x6050
 #define ANE_DEV_ID_T8142 0x8142
+#define ANE_DEV_ID_T8140 0x8140
 
 struct ane_dev_info {
 	int abi_major;        /* DRM_IOCTL_VERSION major of the open node */

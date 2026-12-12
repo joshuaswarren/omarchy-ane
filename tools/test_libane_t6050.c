@@ -281,8 +281,27 @@ int main(void)
 	fake_chip_family = ANE_CHIP_H15;
 	expect(ane_device_info_by_chip(ANE_DEV_ID_T8103, &info), -ENODEV,
 	       "by_chip T8103 refuses ABI 1 family 15");
+
+	/* 13. T8140 (A18 Pro, MacBook Neo) row matches ABI 3 family 17 and
+	 * refuses a legacy ABI or another family */
+	fake_abi_major = ANE_ABI_V3_MAJOR;
+	fake_chip_family = ANE_CHIP_H17;
+	info.fd = -1;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8140, &info), 0,
+	       "by_chip T8140 on ABI 3 family 17");
+	if (info.chip_family != ANE_CHIP_H17 || info.abi_major != ANE_ABI_V3_MAJOR) {
+		printf("FAIL T8140 info fields: family %u abi %d\n",
+		       info.chip_family, info.abi_major);
+		failures++;
+	}
+	close(info.fd);
+	fake_abi_major = ANE_ABI_MAJOR;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8140, &info), -ENODEV,
+	       "by_chip T8140 refuses ABI 1 family 17");
 	fake_abi_major = ANE_ABI_V3_MAJOR;
 	fake_chip_family = ANE_CHIP_H16;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8140, &info), -ENODEV,
+	       "by_chip T8140 refuses ABI 3 family 16");
 
 	if (failures) {
 		printf("%d failure(s)\n", failures);
