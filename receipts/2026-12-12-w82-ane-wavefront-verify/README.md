@@ -72,3 +72,23 @@ Wavefront pipelining is an H18-path optimization: it pays off where the
 per-PROCEDURE_CALL firmware ack is ~300us (t8152 receipt), not on ABI-1.
 The claim's correct scope is the h18 resident stack, which matches the
 tooling target (callm verb lives in ane_h18, not libane).
+
+## [LIVE] jw16 crossover sweep — batch penalty is a fixed tax, never crosses
+
+Same host/kernel. Real-workload parakeet island programs (~182KB,
+exec 0.6-1.2ms) vs the tiny add fixture (~40us):
+
+| program | serial per-call | SUBMIT_BATCH wall/K | batch penalty |
+|---------|-----------------|---------------------|---------------|
+| h13 add | 0.041 ms | 0.079-0.091 ms | ~+40-50us |
+| island-pv prog-0 | 0.620 ms | 0.688 ms | +68us |
+| island-attn-a-kt prog-0 | 1.185 ms | 1.274 ms | +89us |
+| island-attn-a-kt prog-1 | 0.634 ms | 0.706 ms | +72us |
+
+The batch penalty is a constant ~40-90us per submitted call at every
+exec scale - the t6021 batched exec serializes per submit (payload +
+syncpt reap) and does not pipeline the next submission against
+in-flight execution. There is no exec size at which SUBMIT_BATCH wins
+on this kernel/driver: wavefront pipelining is strictly an H18-path
+optimization (its ~300us PROCEDURE_CALL ack floor is the thing the
+callm burst drains in one wait).
