@@ -34,6 +34,12 @@ All ORACLE-OK (fp64 iterated reference, depth-scaled tolerance).
 jw16 GPUs were left untouched, so the CPU row is the honest host
 baseline; MLX-GPU numbers were not taken on this host.
 
+The S-ladder numbers come from a separate matched `--cpu` invocation
+and carry ~15% run-to-run spread against Table 1 (S=144 4-layer reads
+1.4 ms/layer above, 1.2 ms/layer here — thermal/jitter, not a
+different configuration). The ~350x headline deliberately uses Table
+1's slower 1.4 ms / ~99k tok/s figure.
+
 ## H14 cross-verify: compile-time negative
 
 H14's decoded matvec envelope is far narrower than H13's — the
