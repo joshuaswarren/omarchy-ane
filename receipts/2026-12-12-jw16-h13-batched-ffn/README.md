@@ -102,6 +102,24 @@ cost exactly N x one layer:
 CPU fp32 at S=256 was 59.0 ms/block in the same invocation (~29x).
 Stamps: /tmp/sp256_l16.json, /tmp/sp256_l24.json, /tmp/sp512_l16.json.
 
+### Tolerance basis (exact formula)
+
+Layer-1 gate is a fixed 0.03 absolute max-diff against the fp64
+oracle — the per-block correctness proof. At depth >1 the column
+labeled "depth-scaled tol" is `0.03 + 3.0 x spread16`, where
+`spread16 = max|oracle16 - oracle16b|`: the spread between two
+honest fp16 chain flavors (products-rounded vs additionally
+gate/up+bridge-rounded) on the same input. The renormed feedback
+chain amplifies rounding chaotically at depth, so no fixed bound
+discriminates implementations — the driver instead proves the
+device lands inside the fp16 family it belongs to, bounded by 3x
+that family's own intra-flavor spread. S=256 hits spread16 = 1.0
+at both 16 and 24 layers on this input (tol 3.03); S=512 at 16
+layers has spread16 ~ 921 -> tol 2764 (intended, not a decimal
+slip: the family itself diverges ~921 at that depth and the
+device's 301 sits inside it); S=1024 x 8: spread16 ~ 73 ->
+tol 219.
+
 ## Driver bug fixed en route (scratch driver, not in tree)
 
 `session_prefill.py`'s `guexec`/`dnexec` returned `Prog.exec_only()`
