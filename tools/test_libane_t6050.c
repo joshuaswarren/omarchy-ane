@@ -218,6 +218,22 @@ int main(void)
 	fake_chip_family = ANE_CHIP_H17;
 	expect(ane_device_info_by_chip(ANE_DEV_ID_T6041, &info), -ENODEV,
 	       "by_chip T6041 refuses family 17");
+
+	/* 10. T8132 (M4, MacBook Air 13-inch) row matches ABI 3 family 16
+	 * and refuses other families */
+	fake_chip_family = ANE_CHIP_H16;
+	info.fd = -1;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8132, &info), 0,
+	       "by_chip T8132 on V3 family 16");
+	if (info.chip_family != ANE_CHIP_H16 || info.abi_major != 3) {
+		printf("FAIL T8132 info fields: family %u abi %d\n",
+		       info.chip_family, info.abi_major);
+		failures++;
+	}
+	close(info.fd);
+	fake_chip_family = ANE_CHIP_H17;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8132, &info), -ENODEV,
+	       "by_chip T8132 refuses family 17");
 	fake_chip_family = ANE_CHIP_H16;
 
 	if (failures) {
