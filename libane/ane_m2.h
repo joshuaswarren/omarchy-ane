@@ -195,7 +195,11 @@ int ane_m2_read(struct ane_nn *nn, void *to, uint32_t idx);
 int ane_m2_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
 		    uint64_t *out_bytes);
 /* ABI-2 halves of ane_io_handle/ane_exec_map (struct ane_borrow is in
- * ane.h). */
+ * ane.h). Forward declaration so standalone inclusion (the overlay build
+ * includes ane_m2.h without ane.h) does not hide the parameter type
+ * behind a -Werror declaration-after-statement-class warning. */
+struct ane_borrow;
+
 int ane_m2_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
 		     uint32_t *handle);
 int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
