@@ -18,6 +18,32 @@ against the S=1 unchained `session_mlp.py --no-link` baseline.
 | **S=144 batched FFN, 8 layers** | **1.4 ms/layer** | **0.010 ms/tok (~104k tok/s)** | ORACLE-OK |
 | block_direct S=144 single block | 1.23 ms | 8.5 us/tok | PARITY-OK maxdiff 0.009 vs fp64 |
 
+## S-ladder vs CPU numpy fp32 (matched, same host/run)
+
+Envelope packs generated at S=144/256/512 (all 1-program
+`apple-parity-matvec`); each `--rows` ran 4-layer stacks with
+`--oracle` + `--cpu` in the same invocation:
+
+| S | ANE wall/layer | ANE tok/s | CPU fp32 block | ANE vs CPU |
+|---|---|---|---|---|
+| 144 | 1.2 ms | ~120k | 31.7 ms | ~26x |
+| 256 | 1.57 ms | ~163k | 32.8 ms | ~21x |
+| 512 | 1.76 ms | ~291k | 34.8 ms | ~20x |
+
+All ORACLE-OK (fp64 iterated reference, depth-scaled tolerance).
+jw16 GPUs were left untouched, so the CPU row is the honest host
+baseline; MLX-GPU numbers were not taken on this host.
+
+## H14 cross-verify: compile-time negative
+
+H14's decoded matvec envelope is far narrower than H13's — the
+compiler rejects the FFN geometries outright (`mil-hwxc --target H14`
+on the same MIL): rows {1,2,8,64} only, and (reduction, columns)
+admitted pairs exclude guN's (2048,1024) and downK's (512,2048) —
+only rows=64 at (2048,2048)/(4096,2048) is extra. The batched-FFN
+transfer target on H14 would need either a different kernel family
+or new envelope captures; measured, not assumed.
+
 Combined batch+resident-eval throughput is ~350x the S=1 unchained
 per-token baseline — far over the +15% bar. Per-layer wall is flat
 across layers (device ~1.0 ms evals dominate; the host silu*mul bridge
