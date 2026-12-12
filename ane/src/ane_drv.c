@@ -703,6 +703,15 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 			err = -EINVAL;
 			goto put;
 		}
+		/* Kilo CRITICAL on the dmabuf PR: an imported surface must be at
+		 * least as large as the tile's DMA footprint (the task
+		 * descriptor bytes are the driver-visible lower bound), or the
+		 * engine reads/writes past the exporter's buffer. */
+		if (gem[bdx]->import_attach &&
+		    gem[bdx]->size < args->td_size) {
+			err = -EINVAL;
+			goto put;
+		}
 		req.bar[bdx] = lower_32_bits(bo->iova);
 	}
 
