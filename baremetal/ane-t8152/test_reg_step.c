@@ -184,6 +184,23 @@ int main(void)
 	chk(dart_apply_tunables(3) == 0, "inst3 walk runs");
 	chk(writes_to(DART0_PA + dart_tun0[0].off) == 0,
 	    "inst3 never touches the inst0 table");
+	{
+		unsigned int i, expect = 0, got = 0;
+		uint64_t base = DART0_PA + 3 * DART_INST_STRIDE;
+		for (i = 0; i < DART_TUN3_N; i++) {
+			uint32_t want = dart_tun3[i].val;
+			if (want) {
+				expect++;
+				if (writes_to(base + dart_tun3[i].off) == 1 &&
+				    rd(base + dart_tun3[i].off) == want)
+					got++;
+			} else {
+				if (writes_to(base + dart_tun3[i].off))
+					chk(0, "zero-value tun3 field written anyway");
+			}
+		}
+		chk(got == expect, "inst3 writes exactly the non-default tun3 fields");
+	}
 
 	/* pre-set registers already matching: zero writes */
 	setup();
