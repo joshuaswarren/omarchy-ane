@@ -61,7 +61,10 @@ test_rtk_step: test_rtk_step.c rtk_step.h regs.h
 test_hs_chan: test_hs_chan.c hs_chan.h surf_tables.h mal_step.h prog_parse.h regs.h
 	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_hs_chan.c
 
-host-test: test_adt_walk test_dart_tables test_pg_parse test_surf_tables test_mal_step test_io_rings test_reg_step test_rung6_prog test_rtk_step test_hs_chan
+test_rung0_fdt: test_rung0_fdt.c rung0_fdt.h adt.h
+	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_rung0_fdt.c
+
+host-test: test_adt_walk test_dart_tables test_pg_parse test_surf_tables test_mal_step test_io_rings test_reg_step test_rung6_prog test_rtk_step test_hs_chan test_rung0_fdt
 	./test_adt_walk
 	./test_dart_tables
 	./test_pg_parse
@@ -72,6 +75,7 @@ host-test: test_adt_walk test_dart_tables test_pg_parse test_surf_tables test_ma
 	./test_rung6_prog
 	./test_rtk_step
 	./test_hs_chan
+	./test_rung0_fdt
 
 clean:
 	rm -f $(OBJS) ane-t8152-payload.elf ane-t8152-payload.bin ane-t8152-payload.map test_adt_walk test_dart_tables test_pg_parse test_surf_tables test_mal_step test_io_rings test_reg_step test_rung6_prog test_rtk_step test_hs_chan
