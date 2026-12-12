@@ -2,7 +2,7 @@
 
 Lane: w82. Date: 2026-12-12. Hosts: [UNIT] container pytest; [LIVE]
 16-inch M1 Max MacBook Pro (T6001, 7.3.0-6-2-egpu-ARCH); M6 boot-bench
-staged on m6/t8152 (see "M6 bench path").
+staged on the M6 host (t8152) (see "M6 bench path").
 
 ## What this adds
 
