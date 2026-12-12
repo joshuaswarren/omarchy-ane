@@ -1,7 +1,8 @@
 # Wavefront prefill submission + batch-K decode verify (runtime side)
 
-Lane: w82. Date: 2026-12-12. Hosts: [UNIT] container pytest; live
-hardware runs pending (jw14m2 offline; m6/t8152 is the bench target).
+Lane: w82. Date: 2026-12-12. Hosts: [UNIT] container pytest; [LIVE]
+16-inch M1 Max MacBook Pro (T6001, 7.3.0-6-2-egpu-ARCH); M6 boot-bench
+staged on the M6 host (t8152) (see "M6 bench path").
 
 ## What this adds
 
@@ -55,7 +56,7 @@ completion, mid-run failure propagation, per-engine parallelism, K
 bounds, pack/unpack, accept/bonus semantics. `pytest tests/` on the
 touched files: 76 prior tests still pass.
 
-## [LIVE] jw16 (T6001 M1 Max, 7.3.0-6-2-egpu-ARCH) — falsification on ABI-1
+## [LIVE] 16-inch M1 Max MacBook Pro (T6001, 7.3.0-6-2-egpu-ARCH) — falsification on ABI-1
 
 ane-run --anec h13-anec/add (+2 h13 rung6 programs), serial --repeat 8-16
 vs --batch K (t6021 batched exec / SUBMIT_BATCH, one 0x43 ioctl + K
@@ -72,3 +73,54 @@ Wavefront pipelining is an H18-path optimization: it pays off where the
 per-PROCEDURE_CALL firmware ack is ~300us (t8152 receipt), not on ABI-1.
 The claim's correct scope is the h18 resident stack, which matches the
 tooling target (callm verb lives in ane_h18, not libane).
+
+## [LIVE] M1 Max crossover sweep — batch penalty is a fixed tax, never crosses
+
+Host: 16-inch M1 Max MacBook Pro (T6001), kernel 7.3.0-6-2-egpu-ARCH,
+ane.ko loaded (ane 81920). Harness: in-tree tools/ane-run binary
+(prebuilt 2026-11-29) on h13 parakeet-1 island bundles, 182400 bytes
+each: island-pv/program-0.anec, island-attn-a-kt/program-0.anec,
+island-attn-a-kt/program-1.anec. Serial arm is --repeat 16 (16 timed
+exec calls); batch arm is one ane_exec_batch / SUBMIT_BATCH ioctl of
+K submits, reported as batch wall / K. Verified real batched ioctl by
+strace (one 0x43 request + K syncpt reaps).
+
+    $ ane-run --anec island-pv/program-0.anec --repeat 16 --time
+    exec ms over 16 calls (16 samples): min 0.609 p10 0.609 p25 0.610
+      median 0.611 p75 0.612 p90 0.612 p99 0.661 max 0.661 mean 0.6137
+    $ ane-run --anec island-pv/program-0.anec --batch 8 --time
+    exec ms over 1 calls: mean 0.6547  (batch wall 5.24ms / 8 submits)
+    $ ane-run --anec island-pv/program-0.anec --batch 16 --time
+    exec ms over 1 calls: mean 0.6555  (batch wall 10.49ms / 16)
+
+    $ ane-run --anec island-attn-a-kt/program-0.anec --repeat 16 --time
+    exec ms over 16 calls (16 samples): min 1.179 p10 1.181 p25 1.183
+      median 1.183 p75 1.187 p90 1.197 p99 1.229 max 1.229 mean 1.1870
+    $ ane-run --anec island-attn-a-kt/program-0.anec --batch 8 --time
+    exec ms over 1 calls: mean 1.2377  (batch wall 9.90ms / 8)
+    $ ane-run --anec island-attn-a-kt/program-0.anec --batch 16 --time
+    exec ms over 1 calls: mean 1.2290  (batch wall 19.66ms / 16)
+
+    $ ane-run --anec island-attn-a-kt/program-1.anec --repeat 16 --time
+    exec ms over 16 calls (16 samples): min 0.627 p10 0.629 p25 0.629
+      median 0.629 p75 0.629 p90 0.630 p99 0.677 max 0.677 mean 0.6319
+    $ ane-run --anec island-attn-a-kt/program-1.anec --batch 8 --time
+    exec ms over 1 calls: mean 0.7141  (batch wall 5.71ms / 8)
+    $ ane-run --anec island-attn-a-kt/program-1.anec --batch 16 --time
+    exec ms over 1 calls: mean 0.6811  (batch wall 10.90ms / 16)
+
+| program | serial mean/call (16 samples) | batch wall/K, K=8 | batch wall/K, K=16 | penalty/call |
+|---------|------------------------------|-------------------|--------------------|--------------|
+| island-pv prog-0      | 0.614 ms | 0.655 ms | 0.656 ms | +41us |
+| island-attn-a-kt p-0  | 1.187 ms | 1.238 ms | 1.229 ms | +42-51us |
+| island-attn-a-kt p-1  | 0.632 ms | 0.714 ms | 0.681 ms | +49-82us |
+| h13 add fixture       | ~0.041 ms | ~0.079 ms | ~0.091 ms | ~+40-50us |
+
+The batch penalty is a constant ~40-90us per submitted call across the
+tested 0.041-1.187 ms programs and both K values - the t6021 batched
+exec serializes per submit (payload + syncpt reap) and does not
+pipeline the next submission against in-flight execution. No crossover
+was observed in that tested range on this kernel/driver: wavefront
+pipelining is strictly an H18-path optimization (its ~300us
+PROCEDURE_CALL ack floor is the thing the callm burst drains in one
+wait).
