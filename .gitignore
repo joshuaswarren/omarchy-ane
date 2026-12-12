@@ -102,3 +102,5 @@ tools/test_ane_session_plan
 tools/test_libane_t6050
 baremetal/ane-t8152/test_mal_step
 baremetal/ane-t8152/test_io_rings
+test_io_rings
+test_reg_step
