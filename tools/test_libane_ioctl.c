@@ -259,10 +259,33 @@ static int fake_bo_free(const struct drm_ane_bo_free *a)
 	return 0;
 }
 
+static unsigned fake_submit_calls;
+static unsigned fake_batch_calls;
+static int fake_batch_errno;	/* non-zero: SUBMIT_BATCH fails with errno */
+static uint32_t fake_last_batch_count;
+
 static int fake_submit(const struct drm_ane_submit *a)
 {
 	if (a->pad) {
 		return refuse("drm_ane_submit.pad", a->pad);
+	}
+	fake_submit_calls++;
+	return 0;
+}
+
+static int fake_submit_batch(const struct drm_ane_submit_batch *a)
+{
+	if (a->flags) {
+		return refuse("drm_ane_submit_batch.flags", a->flags);
+	}
+	fake_batch_calls++;
+	fake_last_batch_count = a->count;
+	if (fake_batch_errno) {
+		errno = fake_batch_errno;
+		return -1;
+	}
+	if (!a->count || a->count > DRM_ANE_SUBMIT_BATCH_MAX) {
+		return refuse("drm_ane_submit_batch.count", a->count);
 	}
 	return 0;
 }
@@ -469,6 +492,9 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 	case DRM_IOCTL_ANE_SUBMIT:
 		return abi_major == ANE_ABI_MAJOR ? fake_submit(arg) :
 			refuse("SUBMIT on ABI 2", request);
+	case DRM_IOCTL_ANE_SUBMIT_BATCH:
+		return abi_major == ANE_ABI_MAJOR ? fake_submit_batch(arg) :
+			refuse("SUBMIT_BATCH on ABI 2", request);
 	case DRM_IOCTL_ANE_PROG_LOAD:
 		return fake_prog_load(arg);
 	case DRM_IOCTL_ANE_PROC_CREATE:
@@ -1398,6 +1424,64 @@ static void run_exec_batch(const char *path)
 	       failures == before ? "ok" : "FAIL");
 }
 
+/* ABI 1 ane_exec_batch: a kernel with DRM_ANE_SUBMIT_BATCH takes one
+ * ioctl for `batch` submits; a kernel without it (-EINVAL/-ENOTTY/
+ * -ENOSYS) must fall back to `batch` ordinary SUBMITs and still
+ * return success. */
+static void run_v1_submit_batch(const char *path)
+{
+	const int before = failures;
+	const int errs[3] = { EINVAL, ENOTTY, ENOSYS };
+	struct ane_nn *nn;
+	int i;
+
+	abi_major = ANE_ABI_MAJOR;
+	mmap_countdown = 0;
+	nn = ane_init(path);
+	if (!nn) {
+		printf("FAIL v1-submit-batch: init failed\n");
+		failures++;
+		return;
+	}
+
+	fake_submit_calls = 0;
+	fake_batch_calls = 0;
+	fake_batch_errno = 0;
+	if (ane_exec_batch(nn, 4)) {
+		printf("FAIL v1-submit-batch: batched exec refused\n");
+		failures++;
+	}
+	if (fake_batch_calls != 1 || fake_last_batch_count != 4 ||
+	    fake_submit_calls != 0) {
+		printf("FAIL v1-submit-batch: batch_calls=%u count=%u "
+		       "submit_calls=%u want 1/4/0\n",
+		       fake_batch_calls, fake_last_batch_count,
+		       fake_submit_calls);
+		failures++;
+	}
+
+	for (i = 0; i < 3; i++) {
+		fake_submit_calls = 0;
+		fake_batch_calls = 0;
+		fake_batch_errno = errs[i];
+		if (ane_exec_batch(nn, 4)) {
+			printf("FAIL v1-submit-batch(%d): fallback exec "
+			       "refused\n", errs[i]);
+			failures++;
+		}
+		if (fake_batch_calls != 1 || fake_submit_calls != 4) {
+			printf("FAIL v1-submit-batch(%d): batch_calls=%u "
+			       "submit_calls=%u want 1/4\n",
+			       errs[i], fake_batch_calls, fake_submit_calls);
+			failures++;
+		}
+	}
+	fake_batch_errno = 0;
+	ane_free(nn);
+	printf("  [%s] ABI 1: ane_exec_batch SUBMIT_BATCH + serial fallback\n",
+	       failures == before ? "ok" : "FAIL");
+}
+
 /* Older ABI-2 kernels (e.g. in-tree linux-aurora 7.3.0) predate
  * DRM_ANE_PROG_RELEASE and return -EINVAL or -ENOTTY; ane_close must stay
  * silent on those while still logging real errors such as -ENODEV. */
@@ -1804,6 +1888,7 @@ int main(int argc, char **argv)
 	run_sec_order(path);
 	run_prog_lookup(path);
 	run_exec_batch(path);
+	run_v1_submit_batch(path);
 	run_prog_release_compat(path);
 	run_m2_chan_map(path);
 	run_open_error_prog_release(path);
