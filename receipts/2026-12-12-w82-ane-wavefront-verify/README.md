@@ -1,7 +1,8 @@
 # Wavefront prefill submission + batch-K decode verify (runtime side)
 
-Lane: w82. Date: 2026-12-12. Hosts: [UNIT] container pytest; live
-hardware runs pending (jw14m2 offline; m6/t8152 is the bench target).
+Lane: w82. Date: 2026-12-12. Hosts: [UNIT] container pytest; [LIVE]
+16-inch M1 Max MacBook Pro (T6001, 7.3.0-6-2-egpu-ARCH); M6 boot-bench
+staged on m6/t8152 (see "M6 bench path").
 
 ## What this adds
 
@@ -115,10 +116,11 @@ strace (one 0x43 request + K syncpt reaps).
 | island-attn-a-kt p-1  | 0.632 ms | 0.714 ms | 0.681 ms | +49-82us |
 | h13 add fixture       | ~0.041 ms | ~0.079 ms | ~0.091 ms | ~+40-50us |
 
-The batch penalty is a constant ~40-90us per submitted call at every
-exec scale and both K values - the t6021 batched exec serializes per
-submit (payload + syncpt reap) and does not pipeline the next
-submission against in-flight execution. There is no exec size at which
-SUBMIT_BATCH wins on this kernel/driver: wavefront pipelining is
-strictly an H18-path optimization (its ~300us PROCEDURE_CALL ack floor
-is the thing the callm burst drains in one wait).
+The batch penalty is a constant ~40-90us per submitted call across the
+tested 0.041-1.187 ms programs and both K values - the t6021 batched
+exec serializes per submit (payload + syncpt reap) and does not
+pipeline the next submission against in-flight execution. No crossover
+was observed in that tested range on this kernel/driver: wavefront
+pipelining is strictly an H18-path optimization (its ~300us
+PROCEDURE_CALL ack floor is the thing the callm burst drains in one
+wait).
