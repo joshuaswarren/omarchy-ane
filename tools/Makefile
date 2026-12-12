@@ -13,7 +13,7 @@ ANE_STATS_CFLAGS = -I.. -Wall -Werror -Wextra -O2 -std=gnu11 -pthread
 
 .PHONY: tools check clean
 
-tools: ane-run ane-session ane-selfcheck
+tools: ane-run ane-session ane-selfcheck ane-pingpong
 
 $(LIB):
 	$(MAKE) -C ../libane libane
@@ -25,7 +25,7 @@ check-h15-firmware:
 	H15_FW_INPUT_DIR="$(H15_FW_INPUT_DIR)" H15_FW_ANE1_INPUT_DIR="$(H15_FW_ANE1_INPUT_DIR)" python3 test_h15_firmware.py -v
 
 ane-run: ane-run.c ane_f16_add.h ane_check_band.h ane_input_magic.h ane_timing.h ane_cpu_floor.h $(LIB) ../libane/ane.h ../libane/ane_m2.h
-	$(CC) $(CFLAGS) -o $@ ane-run.c $(LIB) -lm
+	$(CC) $(CFLAGS) -pthread -o $@ ane-run.c $(LIB) -lm
 
 # Resident session (qwen_m2_decode --resident): includes ane-run.c for the
 # strict port-table reader, so it rebuilds whenever ane-run.c changes.
@@ -380,3 +380,6 @@ install-smoke:
 uninstall-smoke:
 	rm -f $(SMOKE_BIN)/omarchy-ane-smoke $(SMOKE_BIN)/omarchy-ane-run
 	rm -f $(SMOKE_FIXTURES)/h13-anec/add/program-0.anec $(SMOKE_FIXTURES)/h14-anec/add/program-0.anec
+
+ane-pingpong: ane-pingpong.c ane_f16_add.h ane_check_band.h ane_timing.h ane_cpu_floor.h $(LIB) ../libane/ane.h
+	$(CC) $(CFLAGS) -pthread -o $@ ane-pingpong.c $(LIB) -lm
