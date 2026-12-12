@@ -21,6 +21,7 @@ void ane_set_oracle_nchw(struct ane_nn *nn, uint32_t ch,
 #include "ane_check_band.h"
 #include "ane_input_magic.h"
 #include "ane_timing.h"
+#include <pthread.h>
 
 /*
 // ane-run -- run one ANEC program through libane and save its outputs.
@@ -1898,6 +1899,48 @@ static void usage(void)
 		"  per-call latency; --time-raw writes one sample per batch.\n");
 }
 
+/* Pipeline worker: submit ane_exec calls back-to-back on the shared nn.
+ * The driver FIFO serializes firmware execution; N threads overlap the
+ * userspace submit gap so the pipe stays fed. Calls read fixed inputs and
+ * write the same output bytes, so concurrent completion is bit-identical to
+ * sequential execution. */
+struct ane_pipe_worker {
+	struct ane_nn *nn;
+	uint32_t calls;
+	double *lat;
+	uint64_t *ns;
+	uint32_t base;
+	uint32_t done;
+	int err;
+};
+
+static void *ane_pipe_worker(void *argp)
+{
+	struct ane_pipe_worker *w = argp;
+
+	for (uint32_t r = 0; r < w->calls; r++) {
+		struct timespec t0, t1;
+
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		if (ane_exec(w->nn) < 0) {
+			w->err = 1;
+			return NULL;
+		}
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		if (w->lat) {
+			w->lat[w->base + w->done] =
+				((t1.tv_sec - t0.tv_sec) * 1e3 +
+				 (t1.tv_nsec - t0.tv_nsec) / 1e6);
+			if (w->ns)
+				w->ns[w->base + w->done] =
+					(uint64_t)((long long)(t1.tv_sec - t0.tv_sec) * 1000000000LL +
+						   (t1.tv_nsec - t0.tv_nsec));
+			w->done++;
+		}
+	}
+	return NULL;
+}
+
 int main(int argc, char **argv)
 {
 	const char *anec = NULL;
@@ -1909,6 +1952,7 @@ int main(int argc, char **argv)
 	struct name_file nouts[IO_ARGS] = { 0 };
 	uint32_t repeat = 1;
 	uint32_t batch = 1;
+	uint32_t pipeline = 1;
 	int timing = 0;
 	const char *time_raw = NULL;
 	int check = -1;
@@ -2014,6 +2058,14 @@ int main(int argc, char **argv)
 			time_raw = argv[++i];
 		} else if (!strcmp(argv[i], "--repeat") && i + 1 < argc) {
 			repeat = (uint32_t)strtoul(argv[++i], NULL, 0);
+		} else if (!strcmp(argv[i], "--pipeline") && i + 1 < argc) {
+			pipeline = (uint32_t)strtoul(argv[++i], NULL, 0);
+			if (pipeline > 8) {
+				fprintf(stderr, "--pipeline must be 1..8\n");
+				return 2;
+			}
+			if (!pipeline)
+				pipeline = 1;
 		} else if (!strcmp(argv[i], "--batch") && i + 1 < argc) {
 			batch = (uint32_t)strtoul(argv[++i], NULL, 0);
 			if (batch > 16) {
@@ -2183,6 +2235,74 @@ int main(int argc, char **argv)
 			ret = 1;
 		}
 
+		if (pipeline > 1 && b > 1) {
+			fprintf(stderr, "--pipeline and --batch > 1 are mutually exclusive\n");
+			ret = 1;
+		}
+		if (pipeline > 1 && !ret) {
+			/* N submitter threads on the shared nn; the driver FIFO
+			 * serializes firmware execution, the threads overlap the
+			 * userspace submit gap. Wall/calls is the throughput number;
+			 * per-call lat[] keeps each call's blocking time for the
+			 * distribution. */
+			struct ane_pipe_worker *w = calloc(pipeline, sizeof(*w));
+			pthread_t *tid = calloc(pipeline - 1, sizeof(*tid));
+			struct timespec t0, t1;
+			uint32_t per = repeat / pipeline;
+			uint32_t extra = repeat % pipeline;
+
+			if (!w || !tid || !per) {
+				fprintf(stderr, "pipeline %u needs repeat >= %u\n",
+					pipeline, pipeline);
+				ret = 1;
+			}
+			if (!ret) {
+				uint32_t at = 0;
+				clock_gettime(CLOCK_MONOTONIC, &t0);
+				for (uint32_t t = 0; t < pipeline; t++) {
+					w[t].nn = nn;
+					w[t].calls = per + (t < extra ? 1 : 0);
+					w[t].lat = lat;
+					w[t].ns = ns;
+					w[t].base = at;
+					w[t].done = 0;
+					w[t].err = 0;
+					at += w[t].calls;
+					if (t)
+						pthread_create(&tid[t - 1], NULL,
+							       ane_pipe_worker, &w[t]);
+				}
+				ane_pipe_worker(&w[0]);
+				for (uint32_t t = 1; t < pipeline; t++)
+					pthread_join(tid[t - 1], NULL);
+				clock_gettime(CLOCK_MONOTONIC, &t1);
+				done = repeat;
+				for (uint32_t t = 0; t < pipeline; t++)
+					if (w[t].err)
+						ret = 1;
+				if (ret)
+					fprintf(stderr, "a pipeline worker failed\n");
+				else if (lat && done) {
+					double mean = ane_lat_mean(lat, done);
+					double wallms = (t1.tv_sec - t0.tv_sec) * 1e3 +
+							(t1.tv_nsec - t0.tv_nsec) / 1e6;
+
+					qsort(lat, done, sizeof(*lat), cmp_double);
+					printf("exec ms over %u calls (%u sample%s): min %.3f p10 %.3f p25 %.3f "
+					       "median %.3f p75 %.3f p90 %.3f p99 %.3f max %.3f mean %.4f (pipeline %u)\n",
+					       repeat, done, done == 1 ? "" : "s",
+					       lat[0], lat[done / 10], lat[done / 4],
+					       lat[done / 2], lat[done * 3 / 4],
+					       lat[done * 9 / 10], lat[done * 99 / 100],
+					       lat[done - 1], mean, pipeline);
+					printf("pipeline wall %.3f ms for %u calls = %.4f ms/call throughput (%.1f calls/s)\n",
+					       wallms, repeat, wallms / repeat,
+					       repeat * 1000.0 / wallms);
+				}
+			}
+			free(tid);
+			free(w);
+		} else if (!ret) {
 		for (uint32_t r = 0; r < repeat && !ret; r += b) {
 			struct timespec t0, t1;
 			uint32_t calls = repeat - r < b ? repeat - r : b;
@@ -2209,6 +2329,7 @@ int main(int argc, char **argv)
 				}
 				done++;
 			}
+		}
 		}
 		if (!ret && ns && ane_lat_write_raw(time_raw, ns, done) < 0) {
 			fprintf(stderr, "cannot write --time-raw %s\n", time_raw);
