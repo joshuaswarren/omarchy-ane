@@ -120,7 +120,9 @@ int main(void)
 	w32(blob + 8, PROG_MAX_SECS + 1); chk(refuse("over-limit sections", 0) == 0, "x"); w32(blob + 8, 2);
 	w32(blob + 12, PROG_MAX_IO + 1); chk(refuse("over-limit buffers", 0) == 0, "x"); w32(blob + 12, 1);
 	chk(pg_parse(blob, 0x10) == -1, "blob shorter than header refused");
+	w64(blob + 16, 0x30);	/* size field must match n or the size-field check fires first */
 	chk(refuse("record tables overrun blob", 0x30) == 0, "x");
+	w64(blob + 16, n);
 
 	/* section record refusals (record 0 at blob+0x20) */
 	w32(blob + 0x20, 0); chk(refuse("section id 0", 0) == 0, "x");
@@ -132,8 +134,9 @@ int main(void)
 	w64(blob + 0x30, (0x20 + 3 * 0x20) | 1); chk(refuse("misaligned section offset", 0) == 0, "x");
 	w64(blob + 0x30, 0x10); chk(refuse("section offset before tables end", 0) == 0, "x");
 	w64(blob + 0x30, n + 0x100); chk(refuse("section offset past blob", 0) == 0, "x");
-	w64(blob + 0x30, n - 0x08); chk(refuse("section span past blob end", 0) == 0, "x");
-	w64(blob + 0x30, 0x20 + 3 * 0x20);
+	w64(blob + 0x30, n - 0x10);	w64(blob + 0x28, 0x20);	/* off aligned, size > n - off */
+	chk(refuse("section span past blob end", 0) == 0, "x");
+	w64(blob + 0x28, 0x10);	w64(blob + 0x30, 0x20 + 3 * 0x20);
 	w32(blob + 0x40, 1); chk(refuse("duplicate section id", 0) == 0, "x"); w32(blob + 0x40, 2);
 
 	/* buffer record refusals (record at blob+0x60, nsec=2 nio=1) */
@@ -142,6 +145,7 @@ int main(void)
 	w64(blob + 0x68, PROG_MAX_BUF + 0x10); chk(refuse("buffer size over limit", 0) == 0, "x");
 	w64(blob + 0x68, 0x1000);
 	w64(blob + 0x78, 0x2000); chk(refuse("data span bigger than buffer", 0) == 0, "x");
+	w64(blob + 0x78, 0x10);	/* dsize <= size, else the span>size check masks the doff checks */
 	w64(blob + 0x70, n + 0x10); chk(refuse("buffer data offset past blob", 0) == 0, "x");
 	w64(blob + 0x70, n - 0x08); chk(refuse("buffer data span past blob end", 0) == 0, "x");
 	w64(blob + 0x70, 0); w64(blob + 0x78, 0);
