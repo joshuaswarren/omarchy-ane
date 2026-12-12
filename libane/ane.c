@@ -1202,6 +1202,13 @@ static int ane_v1_exec_batch(struct ane_nn *nn, uint32_t batch)
 	args.count = batch;
 	ret = ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT_BATCH, &args);
 	free(subs);
+	if (ret && (errno == EINVAL || errno == ENOTTY || errno == ENOSYS)) {
+		for (b = 0; b < batch; b++) {
+			ret = ane_exec_with_state_swap(nn, 0, 0, 0);
+			if (ret)
+				break;
+		}
+	}
 	return ret;
 }
 
