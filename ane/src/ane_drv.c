@@ -1213,7 +1213,8 @@ static long ane_drm_ioctl(struct file *file, unsigned int cmd,
 	/* Reject anything outside the drm type ('d') namespace outright, and
 	 * core ioctls that would read a DRM master the accel node does not
 	 * have (GET_UNIQUE, GET_MAP, ... dereference NULL); clients need
-	 * only VERSION from the core set.
+	 * VERSION plus the ABI-1-minor-1 PRIME sharing pair from the core
+	 * set.
 	 *
 	 * _IOC_TYPEMASK is the low 8 bits, which encode the *nr*, not the
 	 * *type*. The type byte lives at offset _IOC_TYPESHIFT (8). Use
@@ -1222,7 +1223,9 @@ static long ane_drm_ioctl(struct file *file, unsigned int cmd,
 	 * regression committed and reverted in the lifecycle-reset series. */
 	if (_IOC_TYPE(cmd) != DRM_IOCTL_BASE ||
 	    (_IOC_NR(cmd) < DRM_COMMAND_BASE &&
-	     _IOC_NR(cmd) != _IOC_NR(DRM_IOCTL_VERSION)) ||
+	     _IOC_NR(cmd) != _IOC_NR(DRM_IOCTL_VERSION) &&
+	     _IOC_NR(cmd) != _IOC_NR(DRM_IOCTL_PRIME_HANDLE_TO_FD) &&
+	     _IOC_NR(cmd) != _IOC_NR(DRM_IOCTL_PRIME_FD_TO_HANDLE)) ||
 	    _IOC_NR(cmd) >= DRM_COMMAND_END)
 		return -ENOTTY;
 

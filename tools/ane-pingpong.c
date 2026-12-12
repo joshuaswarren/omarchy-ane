@@ -123,6 +123,17 @@ int main(int argc, char **argv)
 		       "(saved handle %d)\n", in_saved);
 	}
 
+	/* Non-vacuous inputs: seed the constant (non-fed) sources so the
+	 * recurrence produces nonzero data -- the fed input starts zeroed
+	 * in both modes, which keeps the fed surface's pre-exec padding
+	 * bytes identical (zero) whether in0 aliases out or not. */
+	for (uint32_t s = 1; s < nn->anec.src_count; s++) {
+		uint8_t b = nn->bind.src[s];
+		uint8_t *sm = nn->chans[b].map;
+		for (size_t i = 0; i < nn->chans[b].size; i++)
+			sm[i] = (uint8_t)(i * 17 + s);
+	}
+
 	t0 = now_ms();
 	for (uint32_t h = 0; h < hops; h++) {
 		if (ane_exec(nn) < 0) {
