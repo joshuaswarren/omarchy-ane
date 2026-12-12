@@ -54,3 +54,21 @@ burst chunking/order, verb roundtrip, EINVAL fallback, partial-burst
 completion, mid-run failure propagation, per-engine parallelism, K
 bounds, pack/unpack, accept/bonus semantics. `pytest tests/` on the
 touched files: 76 prior tests still pass.
+
+## [LIVE] jw16 (T6001 M1 Max, 7.3.0-6-2-egpu-ARCH) — falsification on ABI-1
+
+ane-run --anec h13-anec/add (+2 h13 rung6 programs), serial --repeat 8-16
+vs --batch K (t6021 batched exec / SUBMIT_BATCH, one 0x43 ioctl + K
+syncpt reaps confirmed by strace):
+
+- serial: 38-46us/call (median ~41us)
+- batch K=1..16: flat ~78-91us per submitted call (batch wall/K)
+- => batching submissions is ~1.8-2.3x SLOWER per call on M1 for small
+  programs. The M1 per-call path is already ~40us — there is no
+  ~300us firmware-ack floor to hide, and the batch payload/syncpt
+  overhead is net-positive cost.
+
+Wavefront pipelining is an H18-path optimization: it pays off where the
+per-PROCEDURE_CALL firmware ack is ~300us (t8152 receipt), not on ABI-1.
+The claim's correct scope is the h18 resident stack, which matches the
+tooling target (callm verb lives in ane_h18, not libane).
