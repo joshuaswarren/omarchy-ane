@@ -98,6 +98,23 @@ static int refuse(const char *name, uint64_t n)
 	return 0;
 }
 
+static int refuse_msg(const char *name, uint64_t n, const char *want)
+{
+	outlen = 0;
+	pd.nsec = pd.nio = 0;
+	if (pg_parse(blob, n ? n : cur_n) == 0) {
+		fails++;
+		printf("FAIL %s (accepted)\n", name);
+		return 1;
+	}
+	if (!strstr(out, want)) {
+		fails++;
+		printf("FAIL %s (refused for the wrong reason)\n", name);
+		return 1;
+	}
+	return 0;
+}
+
 int main(void)
 {
 	uint64_t n = mk(2, 1);
@@ -121,7 +138,8 @@ int main(void)
 	w32(blob + 12, PROG_MAX_IO + 1); chk(refuse("over-limit buffers", 0) == 0, "x"); w32(blob + 12, 1);
 	chk(pg_parse(blob, 0x10) == -1, "blob shorter than header refused");
 	w64(blob + 16, 0x30);	/* size field must match n or the size-field check fires first */
-	chk(refuse("record tables overrun blob", 0x30) == 0, "x");
+	chk(refuse_msg("record tables overrun blob", 0x30,
+	    "record tables do not fit") == 0, "x");
 	w64(blob + 16, n);
 
 	/* section record refusals (record 0 at blob+0x20) */
