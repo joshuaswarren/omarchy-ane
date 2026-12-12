@@ -303,6 +303,27 @@ int main(void)
 	expect(ane_device_info_by_chip(ANE_DEV_ID_T8140, &info), -ENODEV,
 	       "by_chip T8140 refuses ABI 3 family 16");
 
+	/* 14. T8112 (M2, MacBook Air 15) row matches ABI 2 family 14 and
+	 * refuses a V3 ABI or another family */
+	fake_abi_major = ANE_ABI_M2_MAJOR;
+	fake_chip_family = ANE_CHIP_H14;
+	info.fd = -1;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8112, &info), 0,
+	       "by_chip T8112 on ABI 2 family 14");
+	if (info.chip_family != ANE_CHIP_H14 || info.abi_major != ANE_ABI_M2_MAJOR) {
+		printf("FAIL T8112 info fields: family %u abi %d\n",
+		       info.chip_family, info.abi_major);
+		failures++;
+	}
+	close(info.fd);
+	fake_abi_major = ANE_ABI_V3_MAJOR;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8112, &info), -ENODEV,
+	       "by_chip T8112 refuses ABI 3 family 14");
+	fake_abi_major = ANE_ABI_M2_MAJOR;
+	fake_chip_family = ANE_CHIP_H16;
+	expect(ane_device_info_by_chip(ANE_DEV_ID_T8112, &info), -ENODEV,
+	       "by_chip T8112 refuses ABI 2 family 16");
+
 	if (failures) {
 		printf("%d failure(s)\n", failures);
 		return 1;

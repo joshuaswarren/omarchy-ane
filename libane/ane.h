@@ -132,12 +132,15 @@ struct ane_nn *__ane_init_on(const char *path, int fd);
  * and T8132 (M4, MacBook Air 13-inch, measured 2026-12-12) are H16
  * (ABI 3, family 16); T6050 (M5 Max, measured 2026-11-22) and T8142 (M5)
  * are H17 (ABI 3, family 17); T8140 (A18 Pro, MacBook Neo, measured
- * 2026-12-12) is H17 too; T6000 (M1 Pro) and T8103 (13-inch M1) are
- * H13 — their aurora nodes report ABI 1 and answer GET_CAPS with
+ * 2026-12-12) is H17 too; T8112 (M2, MacBook Air 15, measured
+ * 2026-12-12) is H14 — its aurora node reports ABI 2 and answers
+ * GET_CAPS with chip_family 14; T6000 (M1 Pro) and T8103 (13-inch M1)
+ * are H13 — their aurora nodes report ABI 1 and answer GET_CAPS with
  * chip_family 13 (measured 2026-12-12).
  */
 #define ANE_DEV_ID_T6000 0x6000
 #define ANE_DEV_ID_T8103 0x8103
+#define ANE_DEV_ID_T8112 0x8112
 #define ANE_DEV_ID_T6021 0x6021
 #define ANE_DEV_ID_T6041 0x6041
 #define ANE_DEV_ID_T8132 0x8132

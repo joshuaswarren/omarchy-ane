@@ -569,7 +569,10 @@ static inline void ane_device_close(struct ane_nn *nn)
  * matvec gate bit-exact, MacLab m1-pro, 2026-12-12) and T8103 on the
  * 13-inch M1 (abi 1, family 13, aurora GET_CAPS + the H13 mul-512x512
  * fp16 matvec gate bit-exact, MacLab naeems-m1-air, 2026-12-12); the
- * aurora ane.ko answers GET_CAPS on its ABI-1 nodes. */
+ * aurora ane.ko answers GET_CAPS on its ABI-1 nodes. T8112 is measured
+ * on the M2 (MacBook Air 15-inch j415, abi 2, family 14, aurora
+ * GET_CAPS + firmware bring-up, MacLab m2air15, 2026-12-12) — the ABI-2
+ * node also answers GET_CAPS. */
 struct ane_dev_id_row {
 	uint32_t chip;
 	int abi_major;
@@ -579,6 +582,7 @@ struct ane_dev_id_row {
 static const struct ane_dev_id_row ane_dev_id_table[] = {
 	{ ANE_DEV_ID_T6000, ANE_ABI_MAJOR, ANE_CHIP_H13 },
 	{ ANE_DEV_ID_T8103, ANE_ABI_MAJOR, ANE_CHIP_H13 },
+	{ ANE_DEV_ID_T8112, ANE_ABI_M2_MAJOR, ANE_CHIP_H14 },
 	{ ANE_DEV_ID_T8122, ANE_ABI_V3_MAJOR, ANE_CHIP_H15 },
 	{ ANE_DEV_ID_T6041, ANE_ABI_V3_MAJOR, ANE_CHIP_H16 },
 	{ ANE_DEV_ID_T8132, ANE_ABI_V3_MAJOR, ANE_CHIP_H16 },
