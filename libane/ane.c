@@ -1166,8 +1166,48 @@ void ane_bo_destroy(struct ane_nn *nn, uint32_t handle)
 	}
 }
 
-/* Batched exec: `batch` calls per DRM_ANE_EXEC (t6021 only; the M1 and
- * ABI-3 paths have no batch and refuse batch > 1). */
+/* Batched exec on the M1 (ABI 1) surface: `batch` copies of this
+ * program's submit in one DRM_IOCTL_ANE_SUBMIT_BATCH. The kernel runs
+ * them back to back under one engine hold, so the per-call syscall +
+ * engine-acquire + inter-job idle tax drops out of every call after
+ * the first. Identical submits are exactly what --repeat produces.
+ * Needs a kernel with DRM_ANE_SUBMIT_BATCH (aurora-silicon/linux
+ * 0x0c); older kernels answer -EINVAL/-ENOTTY and the caller falls
+ * back to per-call submits. */
+static int ane_v1_exec_batch(struct ane_nn *nn, uint32_t batch)
+{
+	const struct anec *anec = to_anec(nn);
+	struct drm_ane_submit_batch args;
+	struct drm_ane_submit *subs;
+	uint32_t b;
+	int bdx, ret;
+
+	if (batch < 1 || batch > DRM_ANE_SUBMIT_BATCH_MAX)
+		return -EINVAL;
+	subs = calloc(batch, sizeof(*subs));
+	if (!subs)
+		return -ENOMEM;
+	for (b = 0; b < batch; b++) {
+		subs[b].tsk_size = anec->tsk_size;
+		subs[b].td_count = anec->td_count;
+		subs[b].td_size = anec->td_size;
+		for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+			if (anec->tiles[bdx])
+				subs[b].handles[bdx] = nn->chans[bdx].handle;
+		}
+		subs[b].btsp_handle = nn->btsp_chan.handle;
+	}
+	memset(&args, 0, sizeof(args));
+	args.submits_ptr = (uint64_t)(uintptr_t)subs;
+	args.count = batch;
+	ret = ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT_BATCH, &args);
+	free(subs);
+	return ret;
+}
+
+/* Batched exec: `batch` calls per ioctl -- the t6021 batched exec, or
+ * SUBMIT_BATCH on the M1 ABI-1 surface. The ABI-3 path has no batch
+ * and refuses batch > 1. */
 int ane_exec_batch(struct ane_nn *nn, uint32_t batch)
 {
 	uint64_t t = timing_start();
@@ -1175,6 +1215,8 @@ int ane_exec_batch(struct ane_nn *nn, uint32_t batch)
 
 	if (nn->m2)
 		ret = ane_m2_exec_batch(nn, batch);
+	else if (batch > 1 && !nn->v3)
+		ret = ane_v1_exec_batch(nn, batch);
 	else if (batch > 1)
 		ret = -ENOSYS;
 	else if (nn->v3)

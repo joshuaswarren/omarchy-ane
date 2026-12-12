@@ -210,6 +210,24 @@ struct drm_ane_submit_sync {
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_SUBMIT_SYNC, \
 		 struct drm_ane_submit_sync)
 
+/*
+ * ABI version 1 minor: batched submits (aurora-silicon/linux
+ * DRM_ANE_SUBMIT_BATCH at 0x0c; kept out of 0x0b here because
+ * SUBMIT_SYNC already owns that number in this header).
+ */
+#define DRM_ANE_SUBMIT_BATCH	0x0c
+#define DRM_ANE_SUBMIT_BATCH_MAX 64
+
+struct drm_ane_submit_batch {
+	__u64 submits_ptr;
+	__u32 count;
+	__u32 flags;
+};
+
+#define DRM_IOCTL_ANE_SUBMIT_BATCH \
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_SUBMIT_BATCH, \
+		 struct drm_ane_submit_batch)
+
 #define DRM_IOCTL_ANE_BO_INIT \
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_BO_INIT, struct drm_ane_bo_init)
 #define DRM_IOCTL_ANE_BO_FREE \
