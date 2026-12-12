@@ -459,35 +459,36 @@ static void ane_gem_free_object(struct drm_gem_object *gem)
 	struct ane_device *ane = gem->dev->dev_private;
 	struct ane_bo *bo = to_bo(gem);
 
-	mutex_lock(&ane->engine_lock);
-	if (gem->import_attach) {
-		/* prime-imported: drop this device's DART mapping of the
-		 * exporter's memory, then detach. No pages, no drm_mm node of
-		 * ours; the wedged-preserve branch does not apply because the
-		 * memory belongs to the exporter, which keeps its own mapping
-		 * until its own release. */
-		dma_buf_unmap_attachment(gem->import_attach, bo->sgt,
-					 DMA_BIDIRECTIONAL);
-		dma_buf_detach(gem->import_attach->dmabuf, gem->import_attach);
-		bo->sgt = NULL;
-		bo->iova = 0;
-	} else if (bo->mm) {
-		if (atomic_read(&ane->wedged)) {
-			/* Fail closed: keep the mapping and the pages so no
-			 * IOVA is torn down or page reused underneath active
-			 * DMA. The range's node stays reserved and tracked
-			 * until recovery quiesces the engine and reclaims
-			 * it, so no later BO_INIT can map over these PTEs
-			 * (a leaked-but-forgotten mapping is what turned
-			 * into dart_init_pte -EEXIST WARNs on m1-test-host). */
-			dev_err(ane->dev, "wedged: preserving bo mapping\n");
-			list_del_init(&bo->node);
-			ane_preserve_bo(ane, bo);
-		} else {
-			ane_iommu_unmap_pages(ane, bo);
+	/* prime-imported teardown runs OUTSIDE engine_lock: the dma_buf
+	 * helpers take the buffer's dma_resv, and holding our engine lock
+	 * across them inverts the lock order the exporter's release path
+	 * uses. drm_prime_gem_destroy does the unmap + detach + gem release
+	 * in one call. Imported buffers carry no pages and no drm_mm node
+	 * of ours, so the wedged-preserve branch does not apply to them:
+	 * the memory belongs to the exporter, which keeps its own mapping
+	 * until its own release. */
+	if (gem->import_attach)
+		drm_prime_gem_destroy(gem, bo->sgt);
+	else {
+		mutex_lock(&ane->engine_lock);
+		if (bo->mm) {
+			if (atomic_read(&ane->wedged)) {
+				/* Fail closed: keep the mapping and the pages so no
+				 * IOVA is torn down or page reused underneath active
+				 * DMA. The range's node stays reserved and tracked
+				 * until recovery quiesces the engine and reclaims
+				 * it, so no later BO_INIT can map over these PTEs
+				 * (a leaked-but-forgotten mapping is what turned
+				 * into dart_init_pte -EEXIST WARNs on m1-test-host). */
+				dev_err(ane->dev, "wedged: preserving bo mapping\n");
+				list_del_init(&bo->node);
+				ane_preserve_bo(ane, bo);
+			} else {
+				ane_iommu_unmap_pages(ane, bo);
+			}
 		}
+		mutex_unlock(&ane->engine_lock);
 	}
-	mutex_unlock(&ane->engine_lock);
 
 	if (bo->pages) {
 		drm_gem_put_pages(gem, bo->pages, true, true);
@@ -497,6 +498,7 @@ static void ane_gem_free_object(struct drm_gem_object *gem)
 	kfree(bo);
 }
 
+static struct dma_buf *ane_gem_export(struct drm_gem_object *gem, int flags);
 
 static struct sg_table *ane_gem_get_sg_table(struct drm_gem_object *gem)
 {
@@ -508,7 +510,6 @@ static struct sg_table *ane_gem_get_sg_table(struct drm_gem_object *gem)
 	return drm_prime_pages_to_sg(&ane->drm, bo->pages, bo->npages);
 }
 
-static struct dma_buf *ane_gem_export(struct drm_gem_object *gem, int flags);
 
 static const struct drm_gem_object_funcs ane_gem_object_funcs = {
 	.free = ane_gem_free_object,
@@ -518,13 +519,13 @@ static const struct drm_gem_object_funcs ane_gem_object_funcs = {
 };
 
 /*
- * prime-import callback: allocates the wrapper, binds the exporter's
- * single segment as our iova (the DART mapping created by this device's
- * DMA ops in map_attachment), and records the attachment for the release
- * path. Only single-segment tables are supported: the ANE descriptor
- * carries one base address per surface. Scattered imports fail closed
- * instead of silently clamping.
- */
+	 * prime-import callback: allocates the wrapper, binds the exporter's
+	 * single segment as our iova (the DART mapping created by this device's
+	 * DMA ops in map_attachment), and records the attachment for the release
+	 * path. Only single-segment tables are supported: the ANE descriptor
+	 * carries one base address per surface. Scattered imports fail closed
+	 * instead of silently clamping.
+	 */
 static struct drm_gem_object *ane_gem_prime_import_sg_table(
 	struct drm_device *dev, struct dma_buf_attachment *attach,
 	struct sg_table *sgt)
