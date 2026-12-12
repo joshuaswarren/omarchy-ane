@@ -25,6 +25,10 @@ extern "C" {
 #define ANE_ABI_M2_MAJOR 2
 #define ANE_M2_MAX_SECTIONS	16
 #define ANE_M2_MAX_BINDS	64
+/* ABI 2 nodes answer GET_CAPS too: T8112 (M2, MacBook Air 15) reports
+ * abi_version 2 and chip_family 14 (measured on MacLab m2air15,
+ * 2026-12-12: section=24 bind=24 exec_io=32). */
+#define ANE_CHIP_H14		14
 
 /*
  * ABI 3 (in-tree aurora ane_t6021 H15/H16/H17 line): the driver reports
