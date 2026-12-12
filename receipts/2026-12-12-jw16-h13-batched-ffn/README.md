@@ -1,0 +1,79 @@
+# H13 (T6001) batched multi-layer FFN: envelope packs at S=144
+
+jw16 `accel0`, H13 / T6001, `flock /var/tmp/ane-run.lock`. Combines the
+#749 multi-block chaining result with the #750/#752 S-batch idea one
+level up: whole-FFN envelope programs
+(`envpack_guN<S>` = x[S,2048] @ [gate;up][1024,2048]^T -> [S,1024],
+`envpack_downK<S>` = x[S,512] @ down[2048,512]^T -> [S,2048]), host
+fp32 silu*mul bridge, iterated over 4- and 8-layer stacks, measured
+against the S=1 unchained `session_mlp.py --no-link` baseline.
+
+## Result
+
+| run | wall | per-token | parity |
+|---|---|---|---|
+| baseline S=1 unchained, 4 blocks | 14.46 ms | ~3.6 ms/tok | (n/a — reference path) |
+| baseline S=1 unchained, 8 blocks | 40.52 ms | ~5.1 ms/tok | |
+| **S=144 batched FFN, 4 layers** | **1.4 ms/layer** | **0.010 ms/tok (~99k tok/s)** | ORACLE-OK (tol-scaled, 144 rows) |
+| **S=144 batched FFN, 8 layers** | **1.4 ms/layer** | **0.010 ms/tok (~104k tok/s)** | ORACLE-OK |
+| block_direct S=144 single block | 1.23 ms | 8.5 us/tok | PARITY-OK maxdiff 0.009 vs fp64 |
+
+Combined batch+resident-eval throughput is ~350x the S=1 unchained
+per-token baseline — far over the +15% bar. Per-layer wall is flat
+across layers (device ~1.0 ms evals dominate; the host silu*mul bridge
+hides inside the ~1.4 ms).
+
+## The S=8 row-batch FFN does NOT transfer — encoder floor
+
+The literal ask (S=8 batched multi-block FFN) cannot be built on H13
+with this compiler; measured, not assumed:
+
+- `guN`/`downK` envelope synthesis only engages `apple-parity-matvec`
+  (1 program) at **S>=144** — the smallest ENVELOPE_ROWS size. S=8/16/32
+  and S=64 all fall back to slicer output (448/896/1792 and
+  32/64/128-program packs respectively; a pack whose manifest lists
+  >1 program is rejected by the envelope driver by design).
+- On-device `silu` cannot batch at all: `h13.unary-outside-envelope` —
+  the captured LUT unary geometries are CHW (64,1,1)/(512,1,1) only, so
+  `[8,512]` is rejected at compile time. The envelope path does
+  silu*mul on the host anyway, so this is not a perf loss.
+- S=8 *per-row* chains (`session_prefill --rows 8 --no-envelope`,
+  160 PLAN-wired programs, byte-identical anec dedup) run ORACLE-OK
+  but rows serialize on the single queue: ~2.8 ms/token — no gain
+  over S=1 chained. Session-level row batching is not kernel-level
+  batching.
+
+So S=8's row-batching win (#752, ~8x on a single matvec) stays a
+single-op result; the FFN-level batched throughput lands at S>=144
+where the whole block collapses to two evals.
+
+## Driver bug fixed en route (scratch driver, not in tree)
+
+`session_prefill.py`'s `guexec`/`dnexec` returned `Prog.exec_only()`
+(None) in direct-surface mode and crashed `dev += None` on the first
+envelope layer. Patched locally to time the exec and return seconds.
+`block_direct.py` (same Prog class) was unaffected — it measures
+around the calls. The fix is in jw16 scratch; if session_prefill.py
+lands in-tree later the two-line hunk should go with it.
+
+## Envelope pack recipe (previously undocumented)
+
+`weights.bin`: 88-byte header, subheader `struct.pack_into("<IIQQ",
+h, 64, 0xDEADBEEF, 0, nbytes, 88)`, fp16 payload at 88; the MIL
+`BLOBFILE(offset=64)` points at the *subheader*, not the payload.
+One weights file per tensor (`wg.bin`/`wu.bin`/`wd.bin`) — the format
+has no multi-blob table. `gen.sh` emits and compiles both packs.
+
+## Provenance / environment
+
+- Host: jw16 T6001 (H13), `/dev/accel/accel0`, lock held per run;
+  B60/5060 Ti GPUs untouched, dmesg clean after all runs.
+- `mil-hwxc` w7W-par2-mhc build (`apple-parity-matvec` encoder).
+- `ane-session` w7z-plan build (PLAN verb), `libane` w7z-plan.
+- Weights: `~/qwen4-ane/{gate,up,down}.npy` fp32 reference;
+  oracle = iterated fp64 `Wd @ (silu(Wg x) * (Wu x))` per layer.
+- Deterministic inputs (`np.random.default_rng(5)`/`(11)`), warm
+  passes counted separately (stamps JSONs preserved under /tmp).
+
+Raw stdout excerpts: see stamps /tmp/sp144_l4.json,
+/tmp/sp144_l8.json, /tmp/sm1_nolink_b{4,8}.json on jw16.
