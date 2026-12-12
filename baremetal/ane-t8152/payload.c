@@ -786,8 +786,6 @@ static int rung4_rtkit(void)
 
 #include "mal_step.h"
 
-static struct hs_ring ch[HS_CH_COUNT];
-
 #include "prog_parse.h"
 
 static void hs_put(uint8_t *b, unsigned int off, unsigned int sz, uint64_t v)
@@ -798,14 +796,7 @@ static void hs_put(uint8_t *b, unsigned int off, unsigned int sz, uint64_t v)
 		b[off + i] = (uint8_t)(v >> (8 * i));
 }
 
-static int name_eq(const char *a, const char *b)
-{
-	while (*a && *a == *b) {
-		a++;
-		b++;
-	}
-	return *a == *b;
-}
+#include "hs_chan.h"
 
 static int dart_map_range(uint64_t iova, uint64_t pa, uint64_t size)
 {
@@ -819,12 +810,12 @@ static int dart_map_range(uint64_t iova, uint64_t pa, uint64_t size)
 
 static int rung5_handshake(void)
 {
-	uint64_t deadline, table, pub, off;
+	uint64_t deadline, table, pub;
 	uint32_t w[8], s0, s1, s7;
 	uint32_t last3[3] = { ~0u, ~0u, ~0u };
 	uint8_t *blk;
-	unsigned int i, k;
-	int inst, t_surf;
+	unsigned int i;
+	int inst;
 
 	/* The kernel handshakes only with AP power ON acknowledged —
 	 * rung 4's drain may end before the ack arrives. */
@@ -926,78 +917,8 @@ static int rung5_handshake(void)
 	}
 	put_hex("rung5: table iova ", table);
 
-	/* Check the table the way ane_h18_chan_step does before any
-	 * ring write: sane entries, rings inside the table's surface,
-	 * nothing overlapping the table or another ring. */
-	t_surf = surf_of(table, HS_CH_COUNT * HS_CH_ENTRY);
-	if (t_surf < 0) {
-		put_hex("rung5: table not in our surfaces ", table);
+	if (rung5_table_parse(table))
 		return -1;
-	}
-	for (i = 0; i < HS_CH_COUNT; i++) {
-		const uint8_t *e = surf_ptr(t_surf, table) + i * HS_CH_ENTRY;
-		uint64_t size, ring;
-		int r_surf;
-
-		dc_inval((void *)e, HS_CH_ENTRY);
-		for (k = 0; k < HS_CH_NAME_LEN; k++)
-			ch[i].name[k] = e[k];
-		ch[i].name[HS_CH_NAME_LEN - 1] = 0;
-		ch[i].type = le32(e + 0x40);
-		ch[i].bit = le32(e + 0x44);
-		size = le64(e + 0x48);
-		ring = le64(e + 0x50);
-		puts_("rung5: chan "); put_u64(i);
-		puts_(" name "); puts_(ch[i].name);
-		puts_(" type "); put_u64(ch[i].type);
-		put_hex(" bit ", ch[i].bit);
-		put_hex(" slots ", size);
-		put_hex(" ring ", ring);
-		r_surf = surf_of(ring, size * HS_CH_SLOT);
-		if (!ch[i].name[0] || ch[i].type > 2 || ch[i].bit >= 32 ||
-		    !size || size > HS_CH_MAX_SLOTS || ring % HS_CH_SLOT || r_surf != t_surf) {
-			put_hex("rung5: chan entry fails checks ", i);
-			return -1;
-		}
-		ch[i].iova = ring;
-		ch[i].slots = size;
-		ch[i].base = (uint64_t *)surf_ptr(r_surf, ring);
-	}
-	for (i = 0; i < HS_CH_COUNT; i++) {
-		uint64_t lo = ch[i].iova, hi = lo + ch[i].slots * HS_CH_SLOT;
-		for (k = 0; k < i; k++)
-			if (lo < ch[k].iova + ch[k].slots * HS_CH_SLOT && hi > ch[k].iova) {
-				put_hex("rung5: rings overlap ", i);
-				return -1;
-			}
-		if (lo < table + HS_CH_COUNT * HS_CH_ENTRY && hi > table) {
-			put_hex("rung5: ring overlaps table ", i);
-			return -1;
-		}
-	}
-	/* Own every H2T slot, then READY in SCRATCH3. */
-	for (i = 0; i < HS_CH_COUNT; i++) {
-		uint8_t *e;
-		if (ch[i].type)
-			continue;
-		e = (uint8_t *)ch[i].base;
-		for (k = 0; k < ch[i].slots; k++) {
-			uint8_t *s = e + k * HS_CH_SLOT;
-			for (off = 0; off < 24; off++)
-				s[off] = 0;
-			s[0] = 1;
-		}
-		dc_clean(e, ch[i].slots * HS_CH_SLOT);
-	}
-	for (i = 0; i < HS_CH_COUNT; i++)
-		if (ch[i].type == 1 && name_eq(ch[i].name, "SHAREDMALLOC")) {
-			mal_ring = ch[i].base;
-			mal_slots = ch[i].slots;
-			mal_bit = ch[i].bit;
-			mal_cursor = 0;
-		}
-	if (!mal_ring)
-		puts_("rung5: no SHAREDMALLOC ring; fw memory asks unanswered\n");
 	mmio_w32(MBI_SCRATCH(3), HS_READY);
 	deadline = cntpct() + (cntfreq() / 1000 + 1) * HS_WAIT_MS;
 	for (;;) {
