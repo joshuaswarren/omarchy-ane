@@ -2258,8 +2258,9 @@ int main(int argc, char **argv)
 			}
 			if (!ret) {
 				uint32_t at = 0;
+				uint32_t created = 0;
 				clock_gettime(CLOCK_MONOTONIC, &t0);
-				for (uint32_t t = 0; t < pipeline; t++) {
+				for (uint32_t t = 1; t < pipeline && !ret; t++) {
 					w[t].nn = nn;
 					w[t].calls = per + (t < extra ? 1 : 0);
 					w[t].lat = lat;
@@ -2268,15 +2269,22 @@ int main(int argc, char **argv)
 					w[t].done = 0;
 					w[t].err = 0;
 					at += w[t].calls;
-					if (t)
-						pthread_create(&tid[t - 1], NULL,
-							       ane_pipe_worker, &w[t]);
+					if (pthread_create(&tid[t - 1], NULL,
+							   ane_pipe_worker,
+							   &w[t]) != 0) {
+						fprintf(stderr,
+							"pthread_create %u failed\n", t);
+						ret = 1;
+					} else {
+						created++;
+					}
 				}
-				ane_pipe_worker(&w[0]);
-				for (uint32_t t = 1; t < pipeline; t++)
+				if (!ret)
+					ane_pipe_worker(&w[0]);
+				for (uint32_t t = 1; t <= created; t++)
 					pthread_join(tid[t - 1], NULL);
 				clock_gettime(CLOCK_MONOTONIC, &t1);
-				done = repeat;
+				done = ret ? w[0].done + w[1].done : repeat;
 				for (uint32_t t = 0; t < pipeline; t++)
 					if (w[t].err)
 						ret = 1;
@@ -2302,6 +2310,15 @@ int main(int argc, char **argv)
 					       wallms, repeat, wallms / repeat,
 					       repeat * 1000.0 / wallms);
 				}
+				printf("pipeline wall %.3f ms for %u calls = %.4f ms/call throughput (%.1f calls/s)\n",
+				       (t1.tv_sec - t0.tv_sec) * 1e3 +
+					       (t1.tv_nsec - t0.tv_nsec) / 1e6,
+				       repeat,
+				       ((t1.tv_sec - t0.tv_sec) * 1e3 +
+					(t1.tv_nsec - t0.tv_nsec) / 1e6) / repeat,
+				       repeat * 1000.0 /
+					       ((t1.tv_sec - t0.tv_sec) * 1e3 +
+						(t1.tv_nsec - t0.tv_nsec) / 1e6));
 			}
 			free(tid);
 			free(w);
@@ -2338,7 +2355,7 @@ int main(int argc, char **argv)
 			fprintf(stderr, "cannot write --time-raw %s\n", time_raw);
 			ret = 1;
 		}
-		if (!ret && lat && done) {
+		if (pipeline == 1 && !ret && lat && done) {
 			double mean = ane_lat_mean(lat, done);
 
 			qsort(lat, done, sizeof(*lat), cmp_double);
