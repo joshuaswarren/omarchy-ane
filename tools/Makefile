@@ -381,6 +381,5 @@ uninstall-smoke:
 	rm -f $(SMOKE_BIN)/omarchy-ane-smoke $(SMOKE_BIN)/omarchy-ane-run
 	rm -f $(SMOKE_FIXTURES)/h13-anec/add/program-0.anec $(SMOKE_FIXTURES)/h14-anec/add/program-0.anec
 
-=======
 ane-pingpong: ane-pingpong.c ane_f16_add.h ane_check_band.h ane_timing.h ane_cpu_floor.h $(LIB) ../libane/ane.h
 	$(CC) $(CFLAGS) -pthread -o $@ ane-pingpong.c $(LIB) -lm
