@@ -75,20 +75,50 @@ tooling target (callm verb lives in ane_h18, not libane).
 
 ## [LIVE] M1 Max crossover sweep — batch penalty is a fixed tax, never crosses
 
-Same host/kernel. Real-workload parakeet island programs (~182KB,
-exec 0.6-1.2ms) vs the tiny add fixture (~40us):
+Host: 16-inch M1 Max MacBook Pro (T6001), kernel 7.3.0-6-2-egpu-ARCH,
+ane.ko loaded (ane 81920). Harness: in-tree tools/ane-run binary
+(prebuilt 2026-11-29) on h13 parakeet-1 island bundles, 182400 bytes
+each: island-pv/program-0.anec, island-attn-a-kt/program-0.anec,
+island-attn-a-kt/program-1.anec. Serial arm is --repeat 16 (16 timed
+exec calls); batch arm is one ane_exec_batch / SUBMIT_BATCH ioctl of
+K submits, reported as batch wall / K. Verified real batched ioctl by
+strace (one 0x43 request + K syncpt reaps).
 
-| program | serial per-call | SUBMIT_BATCH wall/K | batch penalty |
-|---------|-----------------|---------------------|---------------|
-| h13 add | 0.041 ms | 0.079-0.091 ms | ~+40-50us |
-| island-pv prog-0 | 0.620 ms | 0.688 ms | +68us |
-| island-attn-a-kt prog-0 | 1.185 ms | 1.274 ms | +89us |
-| island-attn-a-kt prog-1 | 0.634 ms | 0.706 ms | +72us |
+    $ ane-run --anec island-pv/program-0.anec --repeat 16 --time
+    exec ms over 16 calls (16 samples): min 0.609 p10 0.609 p25 0.610
+      median 0.611 p75 0.612 p90 0.612 p99 0.661 max 0.661 mean 0.6137
+    $ ane-run --anec island-pv/program-0.anec --batch 8 --time
+    exec ms over 1 calls: mean 0.6547  (batch wall 5.24ms / 8 submits)
+    $ ane-run --anec island-pv/program-0.anec --batch 16 --time
+    exec ms over 1 calls: mean 0.6555  (batch wall 10.49ms / 16)
+
+    $ ane-run --anec island-attn-a-kt/program-0.anec --repeat 16 --time
+    exec ms over 16 calls (16 samples): min 1.179 p10 1.181 p25 1.183
+      median 1.183 p75 1.187 p90 1.197 p99 1.229 max 1.229 mean 1.1870
+    $ ane-run --anec island-attn-a-kt/program-0.anec --batch 8 --time
+    exec ms over 1 calls: mean 1.2377  (batch wall 9.90ms / 8)
+    $ ane-run --anec island-attn-a-kt/program-0.anec --batch 16 --time
+    exec ms over 1 calls: mean 1.2290  (batch wall 19.66ms / 16)
+
+    $ ane-run --anec island-attn-a-kt/program-1.anec --repeat 16 --time
+    exec ms over 16 calls (16 samples): min 0.627 p10 0.629 p25 0.629
+      median 0.629 p75 0.629 p90 0.630 p99 0.677 max 0.677 mean 0.6319
+    $ ane-run --anec island-attn-a-kt/program-1.anec --batch 8 --time
+    exec ms over 1 calls: mean 0.7141  (batch wall 5.71ms / 8)
+    $ ane-run --anec island-attn-a-kt/program-1.anec --batch 16 --time
+    exec ms over 1 calls: mean 0.6811  (batch wall 10.90ms / 16)
+
+| program | serial mean/call (16 samples) | batch wall/K, K=8 | batch wall/K, K=16 | penalty/call |
+|---------|------------------------------|-------------------|--------------------|--------------|
+| island-pv prog-0      | 0.614 ms | 0.655 ms | 0.656 ms | +41us |
+| island-attn-a-kt p-0  | 1.187 ms | 1.238 ms | 1.229 ms | +42-51us |
+| island-attn-a-kt p-1  | 0.632 ms | 0.714 ms | 0.681 ms | +49-82us |
+| h13 add fixture       | ~0.041 ms | ~0.079 ms | ~0.091 ms | ~+40-50us |
 
 The batch penalty is a constant ~40-90us per submitted call at every
-exec scale - the t6021 batched exec serializes per submit (payload +
-syncpt reap) and does not pipeline the next submission against
-in-flight execution. There is no exec size at which SUBMIT_BATCH wins
-on this kernel/driver: wavefront pipelining is strictly an H18-path
-optimization (its ~300us PROCEDURE_CALL ack floor is the thing the
-callm burst drains in one wait).
+exec scale and both K values - the t6021 batched exec serializes per
+submit (payload + syncpt reap) and does not pipeline the next
+submission against in-flight execution. There is no exec size at which
+SUBMIT_BATCH wins on this kernel/driver: wavefront pipelining is
+strictly an H18-path optimization (its ~300us PROCEDURE_CALL ack floor
+is the thing the callm burst drains in one wait).
