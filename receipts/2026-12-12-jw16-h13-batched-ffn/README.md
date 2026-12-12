@@ -79,6 +79,21 @@ So S=8's row-batching win (#752, ~8x on a single matvec) stays a
 single-op result; the FFN-level batched throughput lands at S>=144
 where the whole block collapses to two evals.
 
+## Deep-stack scaling (16 & 24 layers)
+
+The envelope fast path holds flat per-layer wall through transformer-scale
+depth — the resident program set does not grow (anec dedup), so N layers
+cost exactly N x one layer:
+
+| run | wall/layer | tok/s | parity |
+|---|---|---|---|
+| S=256 x 16 layers | ~2.0 ms | ~127k | ORACLE-OK (maxdiff 0.93, tol 3.03) |
+| S=256 x 24 layers | ~2.05 ms | ~125k | ORACLE-OK (maxdiff 0.88, tol 3.03) |
+| S=512 x 16 layers | ~1.8 ms | ~284k | ORACLE-OK (maxdiff 301, depth-scaled tol 2764) |
+
+CPU fp32 at S=256 was 59.0 ms/block in the same invocation (~29x).
+Stamps: /tmp/sp256_l16.json, /tmp/sp256_l24.json, /tmp/sp512_l16.json.
+
 ## Driver bug fixed en route (scratch driver, not in tree)
 
 `session_prefill.py`'s `guexec`/`dnexec` returned `Prog.exec_only()`
