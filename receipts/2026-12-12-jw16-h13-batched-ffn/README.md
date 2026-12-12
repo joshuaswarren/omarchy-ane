@@ -29,6 +29,14 @@ Envelope packs generated at S=144/256/512 (all 1-program
 | 144 | 1.2 ms | ~120k | 31.7 ms | ~26x |
 | 256 | 1.57 ms | ~163k | 32.8 ms | ~21x |
 | 512 | 1.76 ms | ~291k | 34.8 ms | ~20x |
+| 1024 | 4.2 ms/layer (8L) | ~245k | — | — |
+| 2048 | 8.7 ms/layer (8L) | ~235k | — | — |
+
+All six sizes (144/256/512/1024/2048 + the 144 pair) compile to
+1-program `apple-parity-matvec` packs and pass the fp64 oracle at
+8 layers (S=1024 maxdiff 38.9 / tol 219; S=2048 maxdiff 134.9 /
+tol 843). Throughput peaks near S=512: beyond it the host silu*mul
+bridge and surface traffic grow linearly while the evals saturate.
 
 All ORACLE-OK (fp64 iterated reference, depth-scaled tolerance).
 jw16 GPUs were left untouched, so the CPU row is the honest host
