@@ -55,7 +55,7 @@ completion, mid-run failure propagation, per-engine parallelism, K
 bounds, pack/unpack, accept/bonus semantics. `pytest tests/` on the
 touched files: 76 prior tests still pass.
 
-## [LIVE] jw16 (T6001 M1 Max, 7.3.0-6-2-egpu-ARCH) — falsification on ABI-1
+## [LIVE] 16-inch M1 Max MacBook Pro (T6001, 7.3.0-6-2-egpu-ARCH) — falsification on ABI-1
 
 ane-run --anec h13-anec/add (+2 h13 rung6 programs), serial --repeat 8-16
 vs --batch K (t6021 batched exec / SUBMIT_BATCH, one 0x43 ioctl + K
@@ -73,7 +73,7 @@ per-PROCEDURE_CALL firmware ack is ~300us (t8152 receipt), not on ABI-1.
 The claim's correct scope is the h18 resident stack, which matches the
 tooling target (callm verb lives in ane_h18, not libane).
 
-## [LIVE] jw16 crossover sweep — batch penalty is a fixed tax, never crosses
+## [LIVE] M1 Max crossover sweep — batch penalty is a fixed tax, never crosses
 
 Same host/kernel. Real-workload parakeet island programs (~182KB,
 exec 0.6-1.2ms) vs the tiny add fixture (~40us):
