@@ -1,0 +1,49 @@
+[ 3363.428753] OF: overlay: find target, node: /fragment@0, path '/soc/interrupt-controller@381180000' not found
+[ 3363.428761] OF: overlay: init_overlay_changeset() failed, ret = -22
+[ 3363.428762] ane_ovl_shim: apply ret=-22 id=1
+[ 3389.071275] OF: overlay: WARNING: memory leak will occur if overlay removed, property: /soc/ane@500000000/status
+[ 3389.071566] ane_ovl_shim: apply ret=0 id=2
+[ 3389.092593] ane_t6021 500000000.ane: H16 preload identity H16 T8132 26.6.2 25G83 J713 accepted
+[ 3389.093104] ane_t6021 500000000.ane: H16 stage program refused before RUN, error -22
+[ 3389.093223] ane_t6021 500000000.ane: H16 pre-RUN rollback complete; no CPU release
+[ 3418.354230] ane_h16 500000000.ane: stage=dt: soc=t8132 ane-type=0x100
+[ 3418.354239] ane_h16 500000000.ane: reg[0] pa=0x500000000 size=0x2000000 (engine)
+[ 3418.354241] ane_h16 500000000.ane: reg[1] pa=0x380700000 size=0x18000 (pmgr)
+[ 3418.354242] ane_h16 500000000.ane: ane_h16 dt irq cells=6 iommu cells=6
+[ 3418.354243] ane_h16 500000000.ane: ane_h16 group=pmgr tier=0 word=ANE_SYS off=0x570 (ps guard word)
+[ 3418.354243] ane_h16 500000000.ane: ane_h16 group=pmgr tier=0 word=ANE_MPM off=0xc000 (ps guard word)
+[ 3418.354244] ane_h16 500000000.ane: ane_h16 group=pmgr tier=0 word=ANE_CPU off=0xc008 (ps guard word)
+[ 3418.354244] ane_h16 500000000.ane: ane_h16 group=pmgr tier=0 word=ANE_TD off=0xc010 (ps guard word)
+[ 3418.354244] ane_h16 500000000.ane: ane_h16 group=pmgr tier=0 word=ANE_BASE off=0xc018 (ps guard word)
+[ 3418.354245] ane_h16 500000000.ane: ane_h16 group=engine-ro tier=0 word=RVBAR off=0x1050000
+[ 3418.354245] ane_h16 500000000.ane: ane_h16 group=engine-ro tier=0 word=CPU_STATUS off=0x1600048
+[ 3418.354245] ane_h16 500000000.ane: ane_h16 group=engine-ro tier=0 word=SCRATCH0 off=0x1880020 (+4n, n<8)
+[ 3418.354246] ane_h16 500000000.ane: ane_h16 group=engine-ro tier=0 word=MBOX off=0x1608000 (a2i/i2a ctrl +0x110/+0x114, send +0x800/+0x808, recv +0x830/+0x838)
+[ 3418.354246] ane_h16 500000000.ane: ane_h16 group=engine-boot tier=0 word=CPU_CONTROL off=0x1600044 (write 0 then 0x10, stage=boot only)
+[ 3418.354246] ane_h16 500000000.ane: ane_h16 group=engine-boot tier=0 word=SCRATCH7 off=0x188003c (cleared, then polled for 0x08042006 at stage=boot)
+[ 3418.354247] ane_h16 500000000.ane: ane_h16 group=forbidden tier=3 word=CORESIGHT off=0x1010000 (never touched)
+[ 3418.354247] ane_h16 500000000.ane: fw pin: name=apple/ane/h16_ane_fw_leto_j7x.macho size=0x17c000
+[ 3418.354376] ane_h16 500000000.ane: ADT: /reserved-memory/flash@100058f0000 at 0x100058f0000+0x84000
+[ 3418.355374] ane_h16 500000000.ane: adt seg0 phys=<redacted preload locator> size logged (iBoot preload present)
+[ 3418.355375] ane_h16 500000000.ane: adt seg1 phys=<redacted preload locator> size logged (iBoot preload present)
+[ 3418.355412] ane_h16 500000000.ane: ADT: /reserved-memory/flash@100058f0000 at 0x100058f0000+0x84000
+[ 3418.356403] ane_h16 500000000.ane: preload seg0 phys 0x0 size 0x0 is empty, wrapping or unaligned
+[ 3418.356404] ane_h16 500000000.ane: preload owned seg0 phys 0x0-0x0: refused (log-only; ram_disjoint=0)
+[ 3418.356404] ane_h16 500000000.ane: preload owned seg1 phys 0x0-0x0: refused (log-only; ram_disjoint=0)
+[ 3418.356405] ane_h16 500000000.ane: ane_h16 RESULT stage=0 soc=t8132 verdict=PASS reason=dt-parse-only
+[ 3425.844518] ane_h16 500000000.ane: attached 5 ANE power-domains
+[ 3425.844539] ane_h16 500000000.ane: engine powered via 5 domain links (get_sync -13 ignored)
+[ 3425.844543] ane_h16 500000000.ane: ane_h16 ps word=ANE_SYS off=0x570 value=0x23ff actual=0xf pass=true
+[ 3425.844546] ane_h16 500000000.ane: ane_h16 ps word=ANE_MPM off=0xc000 value=0x3ff actual=0xf pass=true
+[ 3425.844548] ane_h16 500000000.ane: ane_h16 ps word=ANE_CPU off=0xc008 value=0xf0003ff actual=0xf pass=true
+[ 3425.844550] ane_h16 500000000.ane: ane_h16 ps word=ANE_TD off=0xc010 value=0x3ff actual=0xf pass=true
+[ 3425.844552] ane_h16 500000000.ane: ane_h16 ps word=ANE_BASE off=0xc018 value=0x3ff actual=0xf pass=true
+[ 3425.844553] ane_h16 500000000.ane: ane_h16 reading RVBAR at engine+0x1050000
+[ 3425.844557] ane_h16 500000000.ane: RVBAR (0x1050000) = 0x10000000001 (latched)
+[ 3425.844558] ane_h16 500000000.ane: ane_h16 reading CPU_STATUS at engine+0x1600048
+[ 3425.844559] ane_h16 500000000.ane: CPU_STATUS (0x1600048) = 0x30006a
+[ 3425.844560] ane_h16 500000000.ane: ane_h16 reading mbox a2i_ctrl at engine+0x1608110
+[ 3425.844561] ane_h16 500000000.ane: mbox a2i_ctrl (0x1608110) = 0x20001
+[ 3425.844561] ane_h16 500000000.ane: ane_h16 reading mbox i2a_ctrl at engine+0x1608114
+[ 3425.844562] ane_h16 500000000.ane: mbox i2a_ctrl (0x1608114) = 0x20001
+[ 3425.844563] ane_h16 500000000.ane: ane_h16 RESULT stage=1 soc=t8132 verdict=PASS reason=ps-guard+reads
