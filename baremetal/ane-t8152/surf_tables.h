@@ -28,11 +28,14 @@ static unsigned int mal_buf_n;
  * table's own surface (the kernel's rule). */
 static int surf_of(uint64_t iova, uint64_t len)
 {
-	if (iova >= HS_POOL_IOVA && iova + len <= HS_POOL_IOVA + HS_POOL_SIZE)
+	if (iova >= HS_POOL_IOVA && len <= HS_POOL_SIZE &&
+	    iova - HS_POOL_IOVA <= HS_POOL_SIZE - len)
 		return 0;
-	if (iova >= HS_IPC_IOVA && iova + len <= HS_IPC_IOVA + hs_ipc_size)
+	if (iova >= HS_IPC_IOVA && len <= hs_ipc_size &&
+	    iova - HS_IPC_IOVA <= hs_ipc_size - len)
 		return 1;
-	if (iova >= HS_HEAP_IOVA && iova + len <= HS_HEAP_IOVA + hs_heap_size)
+	if (iova >= HS_HEAP_IOVA && len <= hs_heap_size &&
+	    iova - HS_HEAP_IOVA <= hs_heap_size - len)
 		return 2;
 	return -1;
 }
@@ -59,7 +62,8 @@ static uint8_t *fw_ptr(uint64_t iova, uint64_t len)
 		return surf_ptr(s, iova);
 	for (i = 0; i < mal_buf_n; i++)
 		if (mal_buf_iova[i] && iova >= mal_buf_iova[i] &&
-		    iova + len <= mal_buf_iova[i] + mal_buf_size[i])
+		    len <= mal_buf_size[i] &&
+		    iova - mal_buf_iova[i] <= mal_buf_size[i] - len)
 			return hs_mal_mem + (mal_buf_iova[i] - HS_MAL_IOVA) + (iova - mal_buf_iova[i]);
 	return 0;
 }
@@ -75,7 +79,7 @@ static uint8_t *pg_alloc(uint64_t size)
 {
 	uint8_t *p;
 
-	if (pg_arena_off + size > PG_ARENA)
+	if (size > PG_ARENA - pg_arena_off)
 		return 0;
 	p = pg_arena + pg_arena_off;
 	pg_arena_off += size;

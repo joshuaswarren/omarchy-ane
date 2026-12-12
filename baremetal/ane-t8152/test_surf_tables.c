@@ -55,6 +55,8 @@ int main(void)
 	chk(surf_of(HS_IPC_IOVA + hs_ipc_size, 0x10) == -1,
 	    "span past ipc live size refused (IPC_MAX reserve does not count)");
 	chk(surf_of(HS_IPC_IOVA - 0x10, 0x10) == 0, "ipc base - 0x10 is inside pool");
+	chk(surf_of(~0ULL - 0x10, 0x20) == -1, "iova+len wrap must not satisfy a surface bound");
+	chk(surf_of(~0ULL - HS_POOL_SIZE, HS_POOL_SIZE + 0x10) == -1, "len over the surface size refuses");
 	chk(surf_of(HS_IPC_IOVA + hs_ipc_size + 0x100, 0x10) == -1,
 	    "ipc-end to mal-base gap refused");
 	chk(surf_of(HS_HEAP_IOVA + hs_heap_size, 0x10) == -1, "span past heap live size refused");
@@ -70,6 +72,7 @@ int main(void)
 
 	/* fw_ptr: surfaces first, then SHAREDMALLOC carve answers */
 	chk(fw_ptr(HS_POOL_IOVA + 0x40, 0x40) == hs_pool_mem + 0x40, "fw_ptr inside pool");
+	chk(fw_ptr(~0ULL - 0x10, 0x20) == 0, "fw_ptr wrap must not answer from any region");
 	chk(fw_ptr(HS_MAL_IOVA, 0x100) == 0, "no malloc answers yet: carve misses");
 	mal_buf_iova[0] = HS_MAL_IOVA;
 	mal_buf_size[0] = 0x2000;
@@ -95,6 +98,7 @@ int main(void)
 	pg_arena_off = PG_ARENA - 0x100;
 	chk(pg_alloc(0x100) == pg_arena + PG_ARENA - 0x100, "last full slice");
 	chk(pg_alloc(0x100) == 0, "over-full arena refuses");
+	chk(pg_alloc(~0ULL) == 0, "size wrap must not satisfy the arena bound");
 	chk(pg_alloc(1) == 0, "even one byte refuses when full");
 
 	printf("test_surf_tables: %d failure(s)\n", fails);
