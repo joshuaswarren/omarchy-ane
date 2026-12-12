@@ -98,6 +98,12 @@ int main(int argc, char **argv)
 	printf("in bdx %u (%zu B), out bdx %u (%zu B), feed %zu B, hops %u, mode %s\n",
 	       in_bdx, in_size, out_bdx, out_size, feed_size, hops, mode);
 
+	if (!strcmp(mode, "dmabuf") && out_size < in_size) {
+		fprintf(stderr, "dmabuf mode needs out_size >= in_size "
+			"(%zu < %zu): the alias would read past the buffer\n",
+			out_size, in_size);
+		return 1;
+	}
 	if (!strcmp(mode, "dmabuf")) {
 		int fd = ane_chan_export_fd(nn, out_bdx);
 
@@ -136,8 +142,10 @@ int main(int argc, char **argv)
 		FILE *f = fopen(digest_file, "w");
 
 		if (f) {
-			fprintf(f, "%s %u %s\n", mode, hops,
-				strerror(0));
+			fprintf(f, "mode %s hops %u final-digest fnv64 %016llx\n",
+				mode, hops,
+				(unsigned long long)fnv1a(nn->chans[out_bdx].map,
+							   feed_size));
 			fclose(f);
 		}
 	}

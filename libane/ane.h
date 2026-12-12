@@ -84,11 +84,6 @@ struct ane_bind {
 
 struct ane_nn {
 	int fd; /* file descriptor to accel node (index dev_id) */
-	int fd_shared; /* 1 = fd lent by the caller (__ane_init_on /
-			* ane_m2_init_ports_on): freed by the caller, not
-			* here. Programs on one fd share a GEM handle
-			* namespace, which is what lets ane_exec_map borrow
-			* one program's BO into another's submit. */
 	void *data; /* anec content loaded from path */
 	struct anec anec; /* anec header loaded from path */
 	struct ane_bo chans[TILE_COUNT]; /* mmap-ed tile channels */
@@ -122,21 +117,17 @@ struct ane_nn {
 #endif /* LIBANE_CONFIG_NO_STATIC_ASSERT */
 
 struct ane_nn *__ane_init(const char *path, int dev_id);
-struct ane_nn *__ane_init_on(const char *path, int fd);
 #define ane_init(path) (__ane_init(path, 0))
 
 /*
  * The T6021-family chip table: one row per chip dev_id this libane
  * enumerates, with the (DRM version major, GET_CAPS chip_family) the node
- * must report. T8122 is the base M3 (ABI 3, family 15); T6041 (M4 Max,
- * measured 2026-12-11) is H16 (ABI 3, family 16); T6050 (M5 Max,
- * measured 2026-11-22) and T8142 (M5) are H17 (ABI 3, family 17).
+ * must report. T8122 is the base M3 (ABI 3, family 15); T6050 is the M5 Max
+ * (ABI 3, family 17, measured 2026-11-22).
  */
 #define ANE_DEV_ID_T6021 0x6021
-#define ANE_DEV_ID_T6041 0x6041
 #define ANE_DEV_ID_T8122 0x8122
 #define ANE_DEV_ID_T6050 0x6050
-#define ANE_DEV_ID_T8142 0x8142
 
 struct ane_dev_info {
 	int abi_major;        /* DRM_IOCTL_VERSION major of the open node */
@@ -156,39 +147,6 @@ void __ane_free(struct ane_nn *nn);
 #define ane_free(nn) (__ane_free(nn))
 
 int ane_exec(struct ane_nn *nn);
-/* A borrow pair for ane_exec_map: redirect the program's port at
- * direction `dir` (0 = input, 1 = output), dir-position `pos`, to a
- * foreign BO handle (taken through ane_io_handle or ane_bo_create).
- * Every ABI binds buffer handles per call, so the port reads or
- * writes whatever that BO last held -- a producer's output tile or a
- * shared input tile on dir 0, a private spill buffer on dir 1 -- with
- * no host copy on the edge and no change to either loaded program. */
-struct ane_borrow {
-	uint32_t dir;
-	uint32_t pos;
-	uint32_t bo_handle;
-};
-int ane_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
-		  uint32_t *handle);
-int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
-		 uint32_t nborrows);
-
-/* A bare BO in nn's GEM handle namespace, no CPU mapping: for exec_map
- * borrows only -- a buffer the device reads/writes but the host never
- * touches. The caller owns the handle; destroy frees it. */
-int ane_bo_create(struct ane_nn *nn, uint64_t size, uint32_t *handle);
-void ane_bo_destroy(struct ane_nn *nn, uint32_t handle);
-int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
-		  int *out_fence_fd);
-/* Zero-copy access to the device-mapped DMA channel for one io index.
- * dir 0 = input (src bind), 1 = output (dst bind). On success *out_ptr
- * is the mapped surface and *out_bytes its size; write inputs through
- * *out_ptr and read outputs from it without the __ane_send/__ane_read
- * host copies. The pointer stays valid for the nn's lifetime. Returns
- * 0, -EINVAL on a bad dir/index, or -EOPNOTSUPP on backends that do
- * not expose mapped surfaces. */
-int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
-		 uint64_t *out_bytes);
 int ane_exec_batch(struct ane_nn *nn, uint32_t batch);
 int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,
 		  uint32_t state_src_idx, uint32_t state_dst_idx);
@@ -238,10 +196,6 @@ void ane_untile(void *data, void *tile, const uint64_t N, const uint64_t C,
 		const uint64_t H, const uint64_t W, const uint64_t P,
 		const uint64_t R);
 
-#if defined(__cplusplus)
-}
-#endif
-
 /* Cross-instance surface sharing (GEM dmabuf): export a channel's backing
  * buffer as a dmabuf fd (caller closes it), and replace a channel's GEM
  * handle with one imported from a dmabuf fd so a second ane_nn can read or
@@ -250,5 +204,9 @@ void ane_untile(void *data, void *tile, const uint64_t N, const uint64_t C,
  * restoring the saved handle returns to private operation. */
 int ane_chan_export_fd(struct ane_nn *nn, int bdx);
 int ane_chan_import_fd(struct ane_nn *nn, int bdx, int dmabuf_fd);
+
+#if defined(__cplusplus)
+}
+#endif
 
 #endif /* __ANE_H__ */
