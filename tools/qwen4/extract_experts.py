@@ -36,12 +36,13 @@ def KINDS_GGUF_NAMES(layer):
 
 
 def expert_slice(tensor, e):
-    """Per-expert [in, out] slice of a stacked [in, out, n_experts] expert
-    tensor, transposed to the [out, in] convention the raws carry."""
+    """Per-expert [out, in] slice of a stacked [in, out, n_experts] expert
+    tensor. t.shape is in ggml order (ne0 first), so reshaping flat data to
+    shape[::-1] yields the logical [n_experts, out, in] view directly."""
     from gguf.quants import dequantize
 
-    w = dequantize(np.asarray(tensor.data), tensor.tensor_type).reshape(tensor.shape)
-    return w[:, :, e].T
+    w = dequantize(np.asarray(tensor.data), tensor.tensor_type).reshape(*tensor.shape[::-1])
+    return w[e]
 
 
 def main(argv=None):
@@ -72,7 +73,7 @@ def main(argv=None):
 
     if args.router:
         t = found[f"blk.{args.layer}.ffn_gate_inp.weight"]
-        w = np.asarray(t.data, dtype="<f4").reshape(t.shape).T
+        w = np.asarray(t.data, dtype="<f4").reshape(*t.shape[::-1])
         dest = out / f"model.language_model.layers.{args.layer}.mlp.gate.weight.raw"
         dest.write_bytes(w.tobytes(order="C"))
         print(f"{dest.name}: {w.shape[0]}x{w.shape[1]} f32 {dest.stat().st_size} B")
