@@ -86,7 +86,10 @@ def main(argv=None):
             sys.exit(f"extract_experts: {name} has {t.shape[2]} experts, asked for {max(args.experts)}")
         n_experts = t.shape[2]
         for e in args.experts:
-            w = expert_slice(t, e).astype("<f2")
+            f32 = expert_slice(t, e).astype(np.float32)
+            u32 = f32.view(np.uint32)
+            u32 += 0x7FFF + ((u32 >> 16) & 1)
+            w = (u32 >> 16).astype(np.uint16)
             dest = out / f"model.language_model.layers.{args.layer}.mlp.experts.{e}.{proj}.weight.raw"
             dest.write_bytes(w.tobytes(order="C"))
             print(f"{dest.name}: {w.shape[0]}x{w.shape[1]} bf16 {dest.stat().st_size} B")
