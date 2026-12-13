@@ -92,31 +92,42 @@ needs a fresh implementation (design already written down in the
 2026-12-12 w82 wavefront receipt: per-handle PROCEDURE_CALL submit
 front-loaded, one finish drain; ≤16 handles per burst).
 
-## Batch-K decode verify (blocked, named)
+## Batch-K decode verify (LIVE — real outputs, bit-exact)
 
 `ane_verify.py` + `test_ane_verify.py` are upstream (#755, 14 units).
-The live M6 bench (`w82-wave/w82_verify_bench.py`) retains
-`l00-gate0-h18g.anep`; main's `ane_h18_prog_parse` rejects that pack
-with EINVAL on the debugfs retain write (old-emitter fixture). Unblock:
-re-emit the gate0/verify fixture with the current toolchain, point the
-bench at it, run K serial vs one K-row call. The fixture's pinned
-bufs IOVA 0x30000000 also collides with main's owned_fw ladder aliases
-(this session moved it to 0x31000000 in the bench backup
-`w82_verify_bench.py.w91bak`).
+The live M6 number landed this session after w82's three-patch
+root-cause chain on the old fixture: (1) `hwx2anep` only retargets the
+PE-scatter word when the HWX subtype is H18G(11), and `build.py`
+compiles `--target H18` (subtype 10), so the gate never fires — the
+same defect poisons every w7r shexp tile (batch-patched on the M6,
+durable fixer `m6:~/scratch/w82-reemit/fix_pack.py`); (2) old-gen sec4
+BAR binds (1,2),(4,5),(5,4) instead of the current (6,io),(7,io),(8,sec2);
+(3) the stream's 0x80049240 NE record at 0x208 needs the +1 retarget to
+0x80049241 for word11=7 multi-task 64-row matvec — without it the call
+"returns success but the engine writes nothing" (observed: first fixed
+pack ran the full sweep with all-zero outputs; the intermediate
+0x80021242 guess produced the same silence). The final pack
+(`l00-gate0-h18g-fixed3.anep`, studio mil-hwxc 19697fc4 + all three
+patches, sha e3c56329…, deployed under that NEW name — the stale
+`l00-gate0-h18g.anep` symlink and the Dec-11 `l00-gate0.anep` are
+untouched) writes real data: 16384/16384 output fp16 lanes nonzero,
+and batch rows equal serial rows element-for-element (`numpy
+array_equal` true per row; identical input rows give the identical
+digest 0xe351d480e07eb69a).
 
-Follow-up within this session, still blocked: w82's re-emitted
-`l00-gate0.anep` (sha dde727c9ea3750a7) IS accepted — retain succeeds
-(handle `0000000900000000`, prog 0x8, proc 0x8) once `text_const` is
-raised above the pack's 0x264-byte const section (bench default 0x140
-violates `plan_ranges`; patched to 0x268, backup `.w91b2`). The
-program's calls then time out (resident call 5000 ms, unload probe 0x203
-unanswered → `live_broken`, slot HELD, module pinned) while the
-parakeet program's calls complete on the same boot — a
-program-vs-resident-ABI semantic gap in the gate0 pack, deeper than a
-fixture re-emit. Also flagged for driver hardening: a call timeout
-quarantines + pins the module until reboot; a cleaner failure (clean
-EBUSY release) is a follow-up PR alongside widening `res_check_overlap`
-to session hs surfaces.
+| K | serial (K calls) | batch (1 call) | per-token batch | speedup |
+|---:|---:|---:|---:|---:|
+| 4 | 2541.1 us | 353.6 us | 88.4 us | **7.19x** |
+| 6 | 3704.1 us | 351.1 us | 58.5 us | **10.55x** |
+| 8 | 5018.1 us | 362.1 us | 45.3 us | **13.86x** |
+
+Single-call cost is ~flat (~350-370 us regardless of K) — the ~300 us
+PROCEDURE_CALL firmware-ack floor amortized exactly as the wavefront
+analysis predicted, and real stores barely move it. `accept_prefix`
+exercised every rep; no oops or fault during any fixed3 call (the
+`-bigio` expansion pack stayed undeployed insurance). Bench:
+`m6:~/scratch/w82-wave/w82_verify_bench.py` (NAME `l00-gate0-h18g-fixed3`,
+backups `.w91b2`–`.w91b4`).
 
 ## Boot hygiene found on the way
 
