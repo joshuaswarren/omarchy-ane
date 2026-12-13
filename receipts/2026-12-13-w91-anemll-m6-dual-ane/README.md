@@ -1,4 +1,4 @@
-# anemll Dual-ANE on M6 — parakeet end-to-end + parallel dispatch receipt
+# anemll Dual-ANE on M6 — parakeet-program parallel dispatch receipt
 
 Lane: w91. Date: 2026-12-13. Host: Mac mini M6 (T8152, H18, accel0 + accel1).
 Boot `2a83914e`, kernel `7.3.0-11-1-ARCH` (UNMODIFIED stock boot — no
@@ -26,25 +26,32 @@ and dual legs either measured ane0 or died EBUSY; patched to honor argv
 | after | ane0+ane1 (201/200 split) | 26.83 | 120.10 | 132.5 | 131.3 / 131.6 |
 
 Dual is **1.45x over the faster single engine** (26.83 s vs 38.88 s;
-rtfx 82.9 -> 120.1). Both engines stay ~131 ms/chunk under pair load —
-the ~1.45x aggregate (not 2x) matches the 2026-12-11 pool-ABBA
-contention finding (~12% pair contention). `nan_chunks=0` everywhere,
+rtfx 82.9 -> 120.1). Arithmetic on the contention: the ideal two-engine
+wall is half the faster single leg, 19.44 s; the measured 26.83 s is
+**38.0% above that ideal**, and per-chunk p50 rises ~26.8% under pair
+load (104.5 -> 132.5 ms). That is a larger contention regime than the
+2026-12-11 pool-ABBA finding (~12%) — different shape, not a match;
+this test does not isolate the mechanism. `nan_chunks=0` everywhere,
 both workers `WORKER_DONE ... free_rc=0`.
 
 20-file spot check: single 1.41 s vs dual 0.99 s wall (1.43x).
 
-## Bit-exact parity (first-call output digest)
+## Same-call output digest (ane0 only — scoped)
 
 The worker protocol returns a 64-bit output digest per call. Same file,
 same program, same boot: single-engine ane0 first call digest
 `8e2112abb5acb103`; dual-mode ane0 first call digest
-`8e2112abb5acb103` — **identical**. (ane1's digest differs because the
-dual harness gives each engine different files, not because of drift.)
-`transcript_digest` is also identical across all legs; note honestly:
-the Parakeet text decode is currently empty on every leg (stale
-program blob vs the 7.3.0 firmware format, `empty_transcripts=400`,
-WER 1.0), so text-level parity is trivially equal — the load-bearing
-parity evidence is the per-call output digest above plus `nan_chunks=0`.
+`8e2112abb5acb103` — **identical**. That is the entire parity claim:
+one ane0 first-call digest, nothing wider. The dual harness partitions
+the corpus across engines, so no same-file ane1-versus-single digest
+was measured and none is claimed here. `transcript_digest` is also
+identical across all legs; note honestly: the Parakeet text decode is
+currently empty on every leg (stale program blob vs the 7.3.0 firmware
+format, `empty_transcripts=400`, WER 1.0), so text-level equality is
+trivial — the load-bearing evidence is the ane0 first-call output
+digest above plus `nan_chunks=0`. A same-file ane1 digest comparison
+(the `b-ane1` leg covers all 400 files) is a follow-up from the
+on-device artifacts, not this receipt.
 
 ## Wavefront prefill (blocked, named)
 
