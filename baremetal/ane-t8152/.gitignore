@@ -7,3 +7,4 @@ test_rung0_fdt
 test_rung3_dart
 test_rung4_rtkit
 test_rung5_handshake
+test_payload_main
