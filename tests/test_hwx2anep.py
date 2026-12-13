@@ -854,5 +854,56 @@ def test_h18g_pack_shas_are_stageable():
         assert sha in stage, name
 
 
+def test_h18_subtype_pack_warns_about_live_trap_words(tmp_path):
+    """An H18-subtype stream wrapped without --h18g must not ship silently.
+
+    The Dec-13 w7r shexp tiles went out this way: build.py compiled
+    --target H18 (subtype 10) so the retarget never ran, and the pack's
+    0x80021241 word trapped H18G silicon at state-3 - the procedure call
+    hung. The pack is still valid for H18 targets, so the gate is a
+    stderr warning, not a failure.
+    """
+    word = struct.pack("<I", 0x80021241)
+    text = bytearray(bytes([0x00]) * 0x200)
+    text[0x10:0x14] = word
+    hwx, manifest, _, _, _ = _build_synthetic_h18g_hwx(
+        subtype=10, text_bytes=bytes(text))
+    hwx_path = tmp_path / "h18.hwx"
+    man_path = tmp_path / "manifest.json"
+    out_path = tmp_path / "prog.bin"
+    hwx_path.write_bytes(hwx)
+    man_path.write_text(json.dumps(manifest))
+
+    plain = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path),
+         "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert plain.returncode == 0, plain.stdout + plain.stderr
+    assert "H18 PE-write record" in plain.stderr, \
+        "an unretargeted H18-subtype stream wrapped silently"
+
+    retargeted = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(hwx_path), "--manifest", str(man_path),
+         "--h18g", "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert retargeted.returncode == 0, \
+        retargeted.stdout + retargeted.stderr
+    assert "H18 PE-write record" not in retargeted.stderr
+    stream = _section(out_path.read_bytes(), 3)
+    assert stream[0x10:0x14] == struct.pack("<I", 0x80021242)
+
+    clean = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(FIXTURE / "program-0.hwx"),
+         "--manifest", str(FIXTURE / "manifest.json"),
+         "-o", str(out_path)],
+        capture_output=True, text=True)
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    assert "H18 PE-write record" not in clean.stderr, \
+        "the record-free mul stream must not warn"
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

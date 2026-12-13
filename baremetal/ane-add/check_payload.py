@@ -37,9 +37,11 @@ def ok(cond, msg):
 ok(Q3 == Q3_C, f"Q3 table drift: {Q3!r}")
 ok(Q6 == Q6_C, f"Q6 table drift: {Q6!r}")
 
-src = PAYLOAD_C.read_text()
-ok("0x3a00" in src and "0x4280" in src, "Q3 literals missing in payload.c")
-ok("0x4680" in src and "0x4440" in src, "Q6 literals missing in payload.c")
+SRC_FILES = [PAYLOAD_C, PAYLOAD_C.with_name("ane_add.h"),
+             PAYLOAD_C.with_name("ane_add_io.h")]
+src = "".join(p.read_text() for p in SRC_FILES)
+ok("0x3a00" in src and "0x4280" in src, "Q3 literals missing")
+ok("0x4680" in src and "0x4440" in src, "Q6 literals missing")
 
 d = ANEC.read_bytes()
 size, td_size, td_count, tsk_size, krn_size, src_cnt, dst_cnt = \
