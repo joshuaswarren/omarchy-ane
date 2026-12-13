@@ -27,8 +27,13 @@ staged on the M6 host (t8152) (see "M6 bench path").
 
 ## Design notes
 
-- The measured ~300us PROCEDURE_CALL firmware-ack floor is what
-  wavefront amortizes: submits queue while hardware still executes.
+- ~~The measured ~300us PROCEDURE_CALL firmware-ack floor is what
+  wavefront amortizes: submits queue while hardware still executes.~~
+  FALSIFIED on the M6 (see the H18 callm measurement below): the serial
+  ack path already overlaps submit with execution, so launch
+  front-loading buys nothing single-engine. The lever that pays is
+  row-batching inside one call (execution amortization), not submit
+  amortization.
 - callm runs each slot's device-bound surfaces; caller data flow rides
   LINK borrows, not per-call buffers — wavefront ordering is FIFO and
   never re-orders dependent programs.
@@ -124,3 +129,24 @@ was observed in that tested range on this kernel/driver: wavefront
 pipelining is strictly an H18-path optimization (its ~300us
 PROCEDURE_CALL ack floor is the thing the callm burst drains in one
 wait).
+
+## [LIVE] M6 (T8152, boot 961612f8) — single-engine callm falsified; row-batching is the H18 lever
+
+w91 measurement on a callm-capable ane_h18 (w91/h18-callm2, marker
+`w91_callm_build_marker`): serial vs `callm` burst at N=4/8/12/16 =
+**0.82x / 0.93x / 0.96x / 0.97x** — the burst never wins, converging to
+parity. The model's premise was wrong on H18: the serial ack path
+ALREADY overlaps the next submit with in-flight execution (each ~350us
+matvec covers the next submit), so front-loading adds only per-slot
+rebuild overhead at small N. The M1 Max crossover sweep's conclusion
+("no ~300us floor to hide on M1; the floor is an H18 property") is now
+itself corrected: the floor exists on H18 but is not launch-bound —
+the serial path already hides it.
+
+The measured H18 amortization lever is **row-batching**, not launch:
+K rows in one PROCEDURE_CALL = 13.86x at K=8 in the batch-K decode
+verify (5018.1us serial vs 362.1us batched, bit-exact real outputs,
+`l00-gate0-h18g-fixed3`) — it amortizes EXECUTION through the single
+~350us firmware-ack window, not submission. `parallel_wavefront`
+(dual-engine, one burst per session) is the remaining untested variant:
+cross-engine overlap may still pay where single-engine did not.
