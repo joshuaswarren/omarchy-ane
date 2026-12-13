@@ -10,7 +10,8 @@
    tunables) plus the DAPF aperture probe's UNPROTECT/PROTECT lock words
    on dart0, and — since rung 4 — the ASC CPU_CONTROL word and the
    Postoffice TX slot (the RTKit replies). The write-site audit greps
-   payload.c for mmio_w32 and po_store16 uses and asserts each first
+   the payload sources (payload.c and its extracted headers)
+   for mmio_w32 and po_store16 uses and asserts each first
    argument names a PSD, UART, DART, ASC or POFFICE target.
 3. The image links and is nonempty.
 """
@@ -23,7 +24,12 @@ def check(name, ok, detail=""):
     return ok
 
 ok = True
-src = (pathlib.Path(__file__).parent / "payload.c").read_text()
+here = pathlib.Path(__file__).parent
+src = here.joinpath("payload.c").read_text()
+# extracted headers hold write sites too (mal_step.h rings the MBI doorbell)
+for hdr in sorted(here.glob("*.h")):
+    if hdr.name != "regs.h":
+        src += "\n" + hdr.read_text()
 regs = (pathlib.Path(__file__).parent / "regs.h").read_text()
 
 soc = (ROOT / "ane/h18/ane_h18_soc.c").read_text()
