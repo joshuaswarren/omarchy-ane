@@ -99,7 +99,12 @@ The live M6 number landed this session after w82's root-cause chain on
 the old fixture: the deployed pack carried an H18 (subtype 10) state-3
 trap word the converter never retargets for H18G, old-gen sec4 BAR
 binds (1,2),(4,5),(5,4) instead of the current (6,io),(7,io),(8,sec2),
-and was stripped to secs {2,3}. The re-emitted pack (studio
+and was stripped to secs {2,3} — mechanism, per w82's forensics:
+`hwx2anep` only retargets the PE-scatter word when the HWX subtype is
+H18G(11), and `build.py` compiles `--target H18` (subtype 10), so the
+gate never fires; the same defect poisons every w7r shexp tile
+(batch-patched in place on the M6, fixer `m6:/tmp/fix_pack.py` —
+volatile path, copied to `~/scratch/w82-reemit/`). The re-emitted pack (studio
 mil-hwxc 19697fc4, `l00-gate0-h18g-fixed.anep`, sha 9d857694…, deployed
 under that NEW name on the M6 — the stale `l00-gate0-h18g.anep` symlink
 and the Dec-11 `l00-gate0.anep` are untouched) retains AND completes
