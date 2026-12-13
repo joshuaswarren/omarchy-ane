@@ -244,8 +244,6 @@ module_param(hs_irq_en, bool, 0444);
 MODULE_PARM_DESC(hs_irq_en, "(B1) inert - no handler registered");
 static unsigned int ane_irq_num;
 module_param(ane_irq_num, uint, 0444);
-static unsigned int max_resident;
-module_param(max_resident, uint, 0444);
 static char *fw_path;
 module_param(fw_path, charp, 0444);
 MODULE_PARM_DESC(fw_path, "owned_fw=1: firmware-loader file name without a path holding the exact pinned payload (1572864 bytes, sha256-pinned in ane_h18_fw_pins.h), or \"auto\" to select each engine's default path under apple/. Required for owned_fw=1; there is no fallback to the iBoot DRAM segments.");
