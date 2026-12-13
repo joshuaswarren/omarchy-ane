@@ -41,6 +41,7 @@
 #include <linux/interrupt.h>
 #if !defined(SIM)
 #include <linux/irq.h>
+#include <linux/irqdomain.h>
 #endif
 #include <linux/jiffies.h>
 #include <linux/ktime.h>
@@ -2362,12 +2363,15 @@ static unsigned int ane_h18_prog_t2h(struct ane_h18 *ane, unsigned int *cursor, 
  * IRQ_HANDLED: the line is shared with the ANE DART instances, whose fault
  * handler runs in its own driver.
  */
+static void ane_h18_call_peek(struct ane_h18 *ane);
+
 static irqreturn_t ane_h18_irq_rx(int irq, void *dev)
 {
 	struct ane_h18 *ane = dev;
 
 	if (!ane->live || ane->domain_down)
 		return IRQ_HANDLED;
+	ane_h18_call_peek(ane);	/* read-only t2h advance: the finish lands in call_t1 before the wake */
 	wake_up(&ane->hs_wq);
 	return IRQ_HANDLED;
 }
@@ -3980,7 +3984,7 @@ static int ane_h18_probe(struct platform_device *pdev)
 		int irq = -ENXIO;
 
 		if (aic) {
-			fwspec.fwnode = of_node_to_fwnode(aic);
+			fwspec.fwnode = of_fwnode_handle(aic);
 			irq = irq_create_fwspec_mapping(&fwspec);
 			of_node_put(aic);
 		}
@@ -4687,14 +4691,20 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 				break;
 		}
 		if (ane->irq_ok) {
-			/* The finish IRQ wakes this waiter as soon as the firmware advances
-			 * the ring; sleep instead of the CPU backoff that wedged the box
-			 * under a concurrent CPU load. */
-			slot_ms = hs_wait_ms * (long)submitted - (long)waited;
+			/* Stamp window first, then 1ms sleep-slices: the finish IRQ
+			 * returns us early, and every slice drains the rings here in
+			 * process context so the firmware keeps its acks. */
+			if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
+				cpu_relax();
+				cond_resched();
+				continue;
+			}
 			(void)wait_event_timeout(ane->hs_wq,
 						 ane->call_t1 || ane->call_bad_fin ||
 						 ane->call_fin_n >= submitted,
-						 msecs_to_jiffies(clamp(slot_ms, 1L, (long)hs_wait_ms)));
+						 msecs_to_jiffies(1));
+			ane_h18_chan_poll(ane, 1, &digest, &last_pend);
+			ane_h18_call_peek(ane);
 		} else if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
 			cpu_relax();
 			cond_resched();
@@ -4896,13 +4906,18 @@ static int ane_h18_res_callm_exec(struct ane_h18 *ane, const u64 *handles, unsig
 		if (ane->call_fin_n >= submitted)
 			break;
 		if (ane->irq_ok) {
-			/* The finish IRQ wakes this waiter as soon as the firmware advances
-			 * the ring; sleep instead of the CPU backoff that wedged the box
-			 * under a concurrent CPU load. */
-			slot_ms = hs_wait_ms * (long)submitted - (long)waited;
+			/* Stamp window first, then 1ms sleep-slices with the drain after
+			 * each slice; the finish IRQ returns us early. */
+			if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
+				cpu_relax();
+				cond_resched();
+				continue;
+			}
 			(void)wait_event_timeout(ane->hs_wq,
 						 ane->call_bad_fin || ane->call_fin_n >= submitted,
-						 msecs_to_jiffies(clamp(slot_ms, 1L, (long)hs_wait_ms)));
+						 msecs_to_jiffies(1));
+			ane_h18_chan_poll(ane, 1, &digest, &last_pend);
+			ane_h18_call_peek(ane);
 		} else if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
 			cpu_relax();
 			cond_resched();
