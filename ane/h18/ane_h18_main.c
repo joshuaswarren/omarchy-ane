@@ -239,8 +239,6 @@ static bool owned_fw;
 module_param(owned_fw, bool, 0444);
 MODULE_PARM_DESC(owned_fw, "Stage=boot with map_fw=1: stage the exact pinned payload from fw_path (or per-engine default when fw_path=auto) into Linux-owned coherent memory and DART-map those pages at the fixed TEXT/DATA IOVAs instead of the iBoot DRAM segments. Compatible with keep_alive=1 resident sessions; incompatible with one-shot hs_prog=1. Default off.");
 
-static bool w91_callm_build_marker;	/* build identity probe: /sys/module/ane_h18/parameters/w91_callm_build exists only in the callm build */
-module_param(w91_callm_build_marker, bool, 0444);
 static char *fw_path;
 module_param(fw_path, charp, 0444);
 MODULE_PARM_DESC(fw_path, "owned_fw=1: firmware-loader file name without a path holding the exact pinned payload (1572864 bytes, sha256-pinned in ane_h18_fw_pins.h), or \"auto\" to select each engine's default path under apple/. Required for owned_fw=1; there is no fallback to the iBoot DRAM segments.");
@@ -1858,7 +1856,7 @@ static void ane_h18_call_peek(struct ane_h18 *ane)
 		len = READ_ONCE(r->base[(size_t)c * 8 + 1]);
 		ev = len >= 0x20 && len <= 0x1000 ? ane_h18_prog_cpu(ane, hdr, len) : NULL;
 		if (ev && ane_h18_ev_fin(ane, ev)) {
-			ane->call_t1 = ktime_get_ns();
+			WRITE_ONCE(ane->call_t1, ktime_get_ns());
 			return;
 		}
 	}
@@ -5213,7 +5211,7 @@ static ssize_t ane_h18_res_read(struct file *file, char __user *ubuf, size_t cou
 static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, size_t count, loff_t *ppos)
 {
 	struct ane_h18 *ane = file ? file->private_data : NULL;
-	char buf[256], *p, *tok[8];
+	char buf[256], *p, *tok[1 + ANE_H18_CALLM_MAX];
 	unsigned int ntok = 0;
 	loff_t pos = 0;
 	ssize_t cp;
