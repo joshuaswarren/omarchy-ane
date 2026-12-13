@@ -92,35 +92,42 @@ needs a fresh implementation (design already written down in the
 2026-12-12 w82 wavefront receipt: per-handle PROCEDURE_CALL submit
 front-loaded, one finish drain; ≤16 handles per burst).
 
-## Batch-K decode verify (LIVE — blocker cleared)
+## Batch-K decode verify (LIVE — real outputs, bit-exact)
 
 `ane_verify.py` + `test_ane_verify.py` are upstream (#755, 14 units).
-The live M6 number landed this session after w82's root-cause chain on
-the old fixture: the deployed pack carried an H18 (subtype 10) state-3
-trap word the converter never retargets for H18G, old-gen sec4 BAR
-binds (1,2),(4,5),(5,4) instead of the current (6,io),(7,io),(8,sec2),
-and was stripped to secs {2,3} — mechanism, per w82's forensics:
-`hwx2anep` only retargets the PE-scatter word when the HWX subtype is
-H18G(11), and `build.py` compiles `--target H18` (subtype 10), so the
-gate never fires; the same defect poisons every w7r shexp tile
-(batch-patched in place on the M6, fixer `m6:/tmp/fix_pack.py` —
-volatile path, copied to `~/scratch/w82-reemit/`). The re-emitted pack (studio
-mil-hwxc 19697fc4, `l00-gate0-h18g-fixed.anep`, sha 9d857694…, deployed
-under that NEW name on the M6 — the stale `l00-gate0-h18g.anep` symlink
-and the Dec-11 `l00-gate0.anep` are untouched) retains AND completes
-calls on the main kmod:
+The live M6 number landed this session after w82's three-patch
+root-cause chain on the old fixture: (1) `hwx2anep` only retargets the
+PE-scatter word when the HWX subtype is H18G(11), and `build.py`
+compiles `--target H18` (subtype 10), so the gate never fires — the
+same defect poisons every w7r shexp tile (batch-patched on the M6,
+durable fixer `m6:~/scratch/w82-reemit/fix_pack.py`); (2) old-gen sec4
+BAR binds (1,2),(4,5),(5,4) instead of the current (6,io),(7,io),(8,sec2);
+(3) the stream's 0x80049240 NE record at 0x208 needs the +1 retarget to
+0x80049241 for word11=7 multi-task 64-row matvec — without it the call
+"returns success but the engine writes nothing" (observed: first fixed
+pack ran the full sweep with all-zero outputs; the intermediate
+0x80021242 guess produced the same silence). The final pack
+(`l00-gate0-h18g-fixed3.anep`, studio mil-hwxc 19697fc4 + all three
+patches, sha e3c56329…, deployed under that NEW name — the stale
+`l00-gate0-h18g.anep` symlink and the Dec-11 `l00-gate0.anep` are
+untouched) writes real data: 16384/16384 output fp16 lanes nonzero,
+and batch rows equal serial rows element-for-element (`numpy
+array_equal` true per row; identical input rows give the identical
+digest 0xe351d480e07eb69a).
 
 | K | serial (K calls) | batch (1 call) | per-token batch | speedup |
 |---:|---:|---:|---:|---:|
-| 4 | 2781.3 us | 345.6 us | 86.4 us | **8.05x** |
-| 6 | 4256.5 us | 368.0 us | 61.3 us | **11.57x** |
-| 8 | 5012.4 us | 353.2 us | 44.1 us | **14.19x** |
+| 4 | 2541.1 us | 353.6 us | 88.4 us | **7.19x** |
+| 6 | 3704.1 us | 351.1 us | 58.5 us | **10.55x** |
+| 8 | 5018.1 us | 362.1 us | 45.3 us | **13.86x** |
 
 Single-call cost is ~flat (~350-370 us regardless of K) — the ~300 us
 PROCEDURE_CALL firmware-ack floor amortized exactly as the wavefront
-analysis predicted. `accept_prefix` exercised every rep; clean FREE
-(0x203 answered). Bench: `m6:~/scratch/w82-wave/w82_verify_bench.py`
-(text_const 0x268 + NAME patches, backups `.w91b2`/`.w91b3`).
+analysis predicted, and real stores barely move it. `accept_prefix`
+exercised every rep; no oops or fault during any fixed3 call (the
+`-bigio` expansion pack stayed undeployed insurance). Bench:
+`m6:~/scratch/w82-wave/w82_verify_bench.py` (NAME `l00-gate0-h18g-fixed3`,
+backups `.w91b2`–`.w91b4`).
 
 ## Boot hygiene found on the way
 
