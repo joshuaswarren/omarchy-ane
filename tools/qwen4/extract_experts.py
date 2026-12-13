@@ -35,14 +35,13 @@ def KINDS_GGUF_NAMES(layer):
     return {f"blk.{layer}.{kind}.weight": proj for proj, kind in KINDS.items()}
 
 
-def expert_slice(tensor, e):
-    """Per-expert [out, in] slice of a stacked [in, out, n_experts] expert
-    tensor. t.shape is in ggml order (ne0 first), so reshaping flat data to
+def expert_stack(tensor):
+    """Dequantized [n_experts, out, in] view of a stacked expert tensor.
+    t.shape is in ggml order (ne0 first), so reshaping flat data to
     shape[::-1] yields the logical [n_experts, out, in] view directly."""
     from gguf.quants import dequantize
 
-    w = dequantize(np.asarray(tensor.data), tensor.tensor_type).reshape(*tensor.shape[::-1])
-    return w[e]
+    return dequantize(np.asarray(tensor.data), tensor.tensor_type).reshape(*tensor.shape[::-1])
 
 
 def main(argv=None):
@@ -85,8 +84,9 @@ def main(argv=None):
         if t.shape[2] <= max(args.experts):
             sys.exit(f"extract_experts: {name} has {t.shape[2]} experts, asked for {max(args.experts)}")
         n_experts = t.shape[2]
+        stack = expert_stack(t)
         for e in args.experts:
-            f32 = expert_slice(t, e).astype(np.float32)
+            f32 = stack[e].astype(np.float32)
             u32 = f32.view(np.uint32)
             u32 += 0x7FFF + ((u32 >> 16) & 1)
             w = (u32 >> 16).astype(np.uint16)
