@@ -239,6 +239,13 @@ MODULE_PARM_DESC(owned_fw, "Stage=boot with map_fw=1: stage the exact pinned pay
 
 static bool w91_callm_build_marker;	/* build identity probe: /sys/module/ane_h18/parameters/w91_callm_build exists only in the callm build */
 module_param(w91_callm_build_marker, bool, 0444);
+static bool hs_irq_en;
+module_param(hs_irq_en, bool, 0444);
+MODULE_PARM_DESC(hs_irq_en, "(B1) inert - no handler registered");
+static unsigned int ane_irq_num;
+module_param(ane_irq_num, uint, 0444);
+static unsigned int max_resident;
+module_param(max_resident, uint, 0444);
 static char *fw_path;
 module_param(fw_path, charp, 0444);
 MODULE_PARM_DESC(fw_path, "owned_fw=1: firmware-loader file name without a path holding the exact pinned payload (1572864 bytes, sha256-pinned in ane_h18_fw_pins.h), or \"auto\" to select each engine's default path under apple/. Required for owned_fw=1; there is no fallback to the iBoot DRAM segments.");
@@ -451,7 +458,11 @@ struct ane_h18 {
 	size_t hs_mal_bytes;
 	unsigned int ack_logs;	/* ack writes logged so far: the address is logged for the first few, then silently */
 	unsigned int snap_left;	/* change snapshots still allowed in the current wait */
-	int mal_err;		/* the first refusal of a firmware request: later polls return it without logging again */
+	int mal_err;
+	/* #777-bisect B1: fields only - exonerate or implicate the struct delta */
+	wait_queue_head_t hs_wq;
+	bool irq_ok;
+	int hs_irq;		/* the first refusal of a firmware request: later polls return it without logging again */
 	bool hs_cmd_in_pool;	/* hs_cmd points into hs_pool: never freed on its own */
 	u64 *mal_ring;		/* the SHAREDMALLOC ring of the published table, NULL until the channel step has checked the table */
 	char ch_names[8][0x40];
