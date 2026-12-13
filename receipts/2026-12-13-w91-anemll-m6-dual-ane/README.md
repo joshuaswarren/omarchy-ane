@@ -54,7 +54,13 @@ origin/main; no `w91/h18-callm` branch on the remote; no open PR).
 On the main-built kmod every wavefront run reports `mode="serial"`
 and single-vs-dual degenerates to the dispatch test above. Unblock:
 merge the `75a4a40b` callm kernel work, rebuild the m6 kmod, re-run
-`wavefront_calls` vs serial control.
+`wavefront_calls` vs serial control. Recovery note: the `75a4a40b`
+commit is unrecoverable from every reachable object DB this session
+(origin remote, omarchy-ane-h18fix, jwm1 and M6 checkouts, and a
+`git fsck --lost-found` scan of all 117 dangling commits) — the verb
+needs a fresh implementation (design already written down in the
+2026-12-12 w82 wavefront receipt: per-handle PROCEDURE_CALL submit
+front-loaded, one finish drain; ≤16 handles per burst).
 
 ## Batch-K decode verify (blocked, named)
 
@@ -67,6 +73,20 @@ bench at it, run K serial vs one K-row call. The fixture's pinned
 bufs IOVA 0x30000000 also collides with main's owned_fw ladder aliases
 (this session moved it to 0x31000000 in the bench backup
 `w82_verify_bench.py.w91bak`).
+
+Follow-up within this session, still blocked: w82's re-emitted
+`l00-gate0.anep` (sha dde727c9ea3750a7) IS accepted — retain succeeds
+(handle `0000000900000000`, prog 0x8, proc 0x8) once `text_const` is
+raised above the pack's 0x264-byte const section (bench default 0x140
+violates `plan_ranges`; patched to 0x268, backup `.w91b2`). The
+program's calls then time out (resident call 5000 ms, unload probe 0x203
+unanswered → `live_broken`, slot HELD, module pinned) while the
+parakeet program's calls complete on the same boot — a
+program-vs-resident-ABI semantic gap in the gate0 pack, deeper than a
+fixture re-emit. Also flagged for driver hardening: a call timeout
+quarantines + pins the module until reboot; a cleaner failure (clean
+EBUSY release) is a follow-up PR alongside widening `res_check_overlap`
+to session hs surfaces.
 
 ## Boot hygiene found on the way
 
