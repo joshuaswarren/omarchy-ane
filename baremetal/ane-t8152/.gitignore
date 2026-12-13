@@ -4,3 +4,4 @@ test_pg_parse
 test_surf_tables
 test_mal_step
 test_rung0_fdt
+test_rung3_dart

@@ -33,7 +33,7 @@ payload.o: adt.h dart_tables.h prog_parse.h surf_tables.h mal_step.h io_rings.h 
 HOSTCC ?= cc
 HOST_BINS = test_adt_walk test_dart_tables test_pg_parse test_surf_tables \
 	test_mal_step test_io_rings test_reg_step test_rung6_prog \
-	test_rtk_step test_hs_chan test_rung0_fdt
+	test_rtk_step test_hs_chan test_rung0_fdt test_rung3_dart
 test_adt_walk: test_adt_walk.c adt.h
 	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_adt_walk.c
 
@@ -67,7 +67,10 @@ test_hs_chan: test_hs_chan.c hs_chan.h surf_tables.h mal_step.h prog_parse.h reg
 test_rung0_fdt: test_rung0_fdt.c rung0_fdt.h adt.h
 	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_rung0_fdt.c
 
-host-test: test_adt_walk test_dart_tables test_pg_parse test_surf_tables test_mal_step test_io_rings test_reg_step test_rung6_prog test_rtk_step test_hs_chan test_rung0_fdt
+test_rung3_dart: test_rung3_dart.c rung3_dart.h rung0_fdt.h adt.h dart_tables.h reg_step.h dart_tunables.h regs.h
+	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_rung3_dart.c
+
+host-test: test_adt_walk test_dart_tables test_pg_parse test_surf_tables test_mal_step test_io_rings test_reg_step test_rung6_prog test_rtk_step test_hs_chan test_rung0_fdt test_rung3_dart
 	./test_adt_walk
 	./test_dart_tables
 	./test_pg_parse
@@ -79,8 +82,9 @@ host-test: test_adt_walk test_dart_tables test_pg_parse test_surf_tables test_ma
 	./test_rtk_step
 	./test_hs_chan
 	./test_rung0_fdt
+	./test_rung3_dart
 
 clean:
-	rm -f $(OBJS) ane-t8152-payload.elf ane-t8152-payload.bin $(HOST_BINS) ane-t8152-payload.map test_adt_walk test_dart_tables test_pg_parse test_surf_tables test_mal_step test_io_rings test_reg_step test_rung6_prog test_rtk_step test_hs_chan
+	rm -f $(OBJS) ane-t8152-payload.elf ane-t8152-payload.bin $(HOST_BINS) ane-t8152-payload.map
 
 .PHONY: all check host-test clean
