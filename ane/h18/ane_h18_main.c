@@ -2761,12 +2761,12 @@ call:
 		/* Tight poll so the stamp carries no sleep: the cursor is re-armed above because call_peek needs it, peek stamps call_t1, and the events are drained only
 		 * after the stamp, so the console cannot delay it. */
 		ane->call_t2h = t2h_cursor;
-		for (waited = 0; waited < hs_wait_ms && !ane->call_t1; waited = (unsigned int)((ktime_get_ns() - t0n) / NSEC_PER_MSEC)) {
+		for (waited = 0; waited < hs_wait_ms && !READ_ONCE(ane->call_t1); waited = (unsigned int)((ktime_get_ns() - t0n) / NSEC_PER_MSEC)) {
 			u64 el = ktime_get_ns() - t0n;
 
 			ane_h18_chan_poll(ane, 1, &digest, &last_pend);
 			ane_h18_call_peek(ane);
-			if (ane->call_t1)
+			if (READ_ONCE(ane->call_t1))
 				break;	/* the stamp landed: leave before the backoff sleep adds post-completion latency */
 			if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
 				cpu_relax();
@@ -2809,7 +2809,7 @@ call:
 	}
 	}
 	if (prog_out_words) {
-		if (ane->call_t1)
+		if (READ_ONCE(ane->call_t1))
 			dev_info(ane->dev, "ane_h18 prog: call %u/%u finished in %llu ns\n", pass, calls, ane->call_t1 - ane->call_t0);
 		else if (fin)
 			dev_info(ane->dev, "ane_h18 prog: call %u/%u finished, the finish event was not seen before the events were read: no latency\n", pass, calls);
@@ -4653,7 +4653,7 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 		ane_h18_chan_poll(ane, 1, &digest, &last_pend);
 		ane_h18_call_peek(ane);
 		if (submitted == 1) {
-			if (ane->call_t1)
+			if (READ_ONCE(ane->call_t1))
 				break;	/* the stamp landed: leave before the backoff sleep adds post-completion latency */
 		} else {
 			ane_h18_prog_t2h(ane, &ane->t2h_cursor, &fin);
@@ -5211,7 +5211,7 @@ static ssize_t ane_h18_res_read(struct file *file, char __user *ubuf, size_t cou
 static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, size_t count, loff_t *ppos)
 {
 	struct ane_h18 *ane = file ? file->private_data : NULL;
-	char buf[256], *p, *tok[1 + ANE_H18_CALLM_MAX];
+	char buf[512], *p, *tok[1 + ANE_H18_CALLM_MAX]; /* 512 covers 17 x 17-hex handles + separators */
 	unsigned int ntok = 0;
 	loff_t pos = 0;
 	ssize_t cp;
