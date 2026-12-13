@@ -92,31 +92,30 @@ needs a fresh implementation (design already written down in the
 2026-12-12 w82 wavefront receipt: per-handle PROCEDURE_CALL submit
 front-loaded, one finish drain; ≤16 handles per burst).
 
-## Batch-K decode verify (blocked, named)
+## Batch-K decode verify (LIVE — blocker cleared)
 
 `ane_verify.py` + `test_ane_verify.py` are upstream (#755, 14 units).
-The live M6 bench (`w82-wave/w82_verify_bench.py`) retains
-`l00-gate0-h18g.anep`; main's `ane_h18_prog_parse` rejects that pack
-with EINVAL on the debugfs retain write (old-emitter fixture). Unblock:
-re-emit the gate0/verify fixture with the current toolchain, point the
-bench at it, run K serial vs one K-row call. The fixture's pinned
-bufs IOVA 0x30000000 also collides with main's owned_fw ladder aliases
-(this session moved it to 0x31000000 in the bench backup
-`w82_verify_bench.py.w91bak`).
+The live M6 number landed this session after w82's root-cause chain on
+the old fixture: the deployed pack carried an H18 (subtype 10) state-3
+trap word the converter never retargets for H18G, old-gen sec4 BAR
+binds (1,2),(4,5),(5,4) instead of the current (6,io),(7,io),(8,sec2),
+and was stripped to secs {2,3}. The re-emitted pack (studio
+mil-hwxc 19697fc4, `l00-gate0-h18g-fixed.anep`, sha 9d857694…, deployed
+under that NEW name on the M6 — the stale `l00-gate0-h18g.anep` symlink
+and the Dec-11 `l00-gate0.anep` are untouched) retains AND completes
+calls on the main kmod:
 
-Follow-up within this session, still blocked: w82's re-emitted
-`l00-gate0.anep` (sha dde727c9ea3750a7) IS accepted — retain succeeds
-(handle `0000000900000000`, prog 0x8, proc 0x8) once `text_const` is
-raised above the pack's 0x264-byte const section (bench default 0x140
-violates `plan_ranges`; patched to 0x268, backup `.w91b2`). The
-program's calls then time out (resident call 5000 ms, unload probe 0x203
-unanswered → `live_broken`, slot HELD, module pinned) while the
-parakeet program's calls complete on the same boot — a
-program-vs-resident-ABI semantic gap in the gate0 pack, deeper than a
-fixture re-emit. Also flagged for driver hardening: a call timeout
-quarantines + pins the module until reboot; a cleaner failure (clean
-EBUSY release) is a follow-up PR alongside widening `res_check_overlap`
-to session hs surfaces.
+| K | serial (K calls) | batch (1 call) | per-token batch | speedup |
+|---:|---:|---:|---:|---:|
+| 4 | 2781.3 us | 345.6 us | 86.4 us | **8.05x** |
+| 6 | 4256.5 us | 368.0 us | 61.3 us | **11.57x** |
+| 8 | 5012.4 us | 353.2 us | 44.1 us | **14.19x** |
+
+Single-call cost is ~flat (~350-370 us regardless of K) — the ~300 us
+PROCEDURE_CALL firmware-ack floor amortized exactly as the wavefront
+analysis predicted. `accept_prefix` exercised every rep; clean FREE
+(0x203 answered). Bench: `m6:~/scratch/w82-wave/w82_verify_bench.py`
+(text_const 0x268 + NAME patches, backups `.w91b2`/`.w91b3`).
 
 ## Boot hygiene found on the way
 
