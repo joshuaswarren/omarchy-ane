@@ -1,5 +1,21 @@
 # G301: j613 (M3 Air, T8122) ANE mailbox + interrupt roles — facts for the first m3air run
 
+**Re-analyzed 2026-12-13 (w7W, Main's G301 row)**: the S8 community row's
+contents are now recoverable — it is `data/ane-soc/t8122.json` source S8
+(community-data worker record `3bec43ce…b20348`, deep Linux probe,
+2026-10-02) and is quoted at `docs/h15-volunteer.md` line 24. It confirms
+the running DT: model `Apple MacBook Air (13-inch, 2024)`, compatible
+`apple,j613`/`apple,t8122`, stub os-fw-version **14.7**, bootloader
+m1n1 v1.6.1-omarchy.aurora1, **`ane_node_present` = false**, no ANE
+module or log lines. So the running kernel DT carries no `ane` node at
+all — the generated overlay is the only DT path — and S8 contributes
+nothing about registers or interrupt names (record's scope: model,
+compatible, fw-version, node presence). Missing-fact #7 below is thereby
+RESOLVED in the negative: nothing about the four-interrupt block exists
+outside the ADT digest. The cross-SoC interrupt-structure comparison is
+new (confirmed fact #9); missing fact #1 is sharpened to a channel/direction
+question.
+
 Sources: the in-repo ADT digest under `receipts/2026-10-01-ane-every-soc/`
 (`arm-io,t8122`, j613 = "same as j433", lines 232-244), the in-repo firmware
 listing (j613ap runs the H15 "themis" firmware set, board-suffixed), the H15
@@ -41,13 +57,25 @@ ADT digest and logged runs.
    word (engine + 0x184c000) and acknowledges (engine + 0x1850000) —
    offsets follow macOS behaviour and are unmeasured on any H15 part.
 
+9. **The interrupt-block structure is identical across every ascwrap-v6
+   SoC in the digest** (new, 2026-12-13): t6030 lists
+   `559 558 561 560 576` + dart 577; t604x lists `965 964 967 966 983`
+   + dart 984; t8122 lists `507 506 509 508 524` + dart 525. In every
+   case the first four are two swapped adjacent pairs `(n, n-1,
+   n+3, n+2)` — consistent with two mailbox channels each carrying a
+   send/recv pair — the fifth is the engine block line, and `dart-ane`
+   always takes engine+1. So the roles to pin are channel/direction
+   within a known shape, not an unknown block.
+
 ## Missing facts the first m3air run must answer
 
-1. **The four-interrupt role map.** Which of 507/506/509/508 is the
-   mailbox recv, the send-empty, the engine done, and the error line —
-   and what 524 is. Answerable safely from `/proc/interrupts` counters
-   while servicing the pending/acknowledge pair in the existing poll
-   mode: no handler registration, no overlay IRQ entries.
+1. **The four-interrupt role map — now sharpened.** Which of the two
+   pairs (507/506 vs 509/508) is which mailbox channel, which member of
+   each pair is send vs recv (or the odd line vs even line convention),
+   and whether 524 is engine-done, error, or both. Answerable safely
+   from `/proc/interrupts` counters while servicing the
+   pending/acknowledge pair in the existing poll mode: no handler
+   registration, no overlay IRQ entries.
 2. **PWGATE semantics.** Does `0x3` (closed) block engine MMIO or only
    the coprocessor start path? The stage-2 write step (`fw_seg` +
    confirm-write) has never run on any M3; the 2026-11-03 read is the
@@ -67,7 +95,9 @@ ADT digest and logged runs.
    must come from the first run's identity registers.
 6. **The companion window's role** (`0x311050000+0x4000`): DAPF filter,
    mailbox second page, or engine scratch — no ADT name, no gate.
-7. **The community S8 running-DT row.** What the running DT showed for
-   the ane node at runtime (enabled status, any interrupt names) is not
-   in the repo; obtain it or treat the generated overlay as the only DT
+7. ~~**The community S8 running-DT row.**~~ RESOLVED 2026-12-13 in the
+   negative: S8's contents are now in the record — the running DT has no
+   `ane` node at all (`ane_node_present` = false, per
+   `docs/h15-volunteer.md`), so it yields no interrupt names or enabled
+   status to mine. The generated overlay is confirmed as the only DT
    path for the first run.
