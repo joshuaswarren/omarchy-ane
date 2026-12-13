@@ -2772,7 +2772,6 @@ call:
 		ane->call_t2h = t2h_cursor;
 		for (waited = 0; waited < hs_wait_ms && !ane->call_t1; waited = (unsigned int)((ktime_get_ns() - t0n) / NSEC_PER_MSEC)) {
 			u64 el = ktime_get_ns() - t0n;
-			long slot_ms;
 
 			ane_h18_chan_poll(ane, 1, &digest, &last_pend);
 			ane_h18_call_peek(ane);
@@ -2788,9 +2787,10 @@ call:
 					cond_resched();
 					continue;
 				}
-				slot_ms = (long)hs_wait_ms - (long)waited;
 				(void)wait_event_timeout(ane->hs_wq, ane->call_t1,
-							 msecs_to_jiffies(clamp(slot_ms, 1L, (long)hs_wait_ms)));
+							 msecs_to_jiffies(1));
+				ane_h18_chan_poll(ane, 1, &digest, &last_pend);
+				ane_h18_call_peek(ane);
 			} else if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
 				cpu_relax();
 				cond_resched();
@@ -5360,7 +5360,7 @@ static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, siz
 		unsigned int n = 0, done = 0;
 
 		ret = 0;	/* the parse loop below only assigns on failure; function-level ret is uninitialized garbage */
-		dev_info(ane->dev, "ane_h18 callm verb: ntok=%u\n", ntok);
+		dev_dbg(ane->dev, "ane_h18 callm verb: ntok=%u\n", ntok);
 		if (ntok < 2 || ntok > 1 + ANE_H18_CALLM_MAX) {
 			ret = -EINVAL;
 		} else {
