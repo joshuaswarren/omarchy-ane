@@ -34,13 +34,21 @@ gpu-id-payload.bin: gpu-id-payload.elf
 start.o: start.S
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-payload.o: payload.c regs.h
+payload.o: payload.c regs.h gpu_id.h gpu_id_io.h
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+HOSTCC	?= cc
+
+test_gpu_id: test_gpu_id.c gpu_id.h gpu_id_io.h regs.h
+	$(HOSTCC) -O0 -Wall -Wextra -I. -o $@ test_gpu_id.c
+
+host-test: test_gpu_id
+	./test_gpu_id
 
 check:
 	python3 check_payload.py
 
 clean:
-	rm -f gpu-id-payload.elf gpu-id-payload.bin $(OBJS)
+	rm -f gpu-id-payload.elf gpu-id-payload.bin $(OBJS) test_gpu_id
 
-.PHONY: all check clean
+.PHONY: all check host-test clean

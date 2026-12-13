@@ -13,7 +13,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 regs = (HERE / "regs.h").read_text()
-src = (HERE / "payload.c").read_text()
+src = "".join((HERE / f).read_text()
+              for f in ("payload.c", "gpu_id.h", "gpu_id_io.h"))
 
 fails = []
 
