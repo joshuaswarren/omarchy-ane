@@ -29,13 +29,13 @@ check: ane-t8152-payload.elf
 	python3 check_payload.py ane-t8152-payload.elf
 
 payload.o: regs.h dart_tunables.h dart_tables.h adt.h rung0_fdt.h reg_step.h \
-           rung3_dart.h rtk_step.h surf_tables.h mal_step.h prog_parse.h \
-           hs_chan.h io_rings.h rung6_prog.h
+           rung3_dart.h rung4_rtkit.h rtk_step.h surf_tables.h mal_step.h \
+           prog_parse.h hs_chan.h io_rings.h rung6_prog.h
 
 HOSTCC ?= cc
 HOST_BINS = test_adt_walk test_dart_tables test_pg_parse test_surf_tables \
 	test_mal_step test_io_rings test_reg_step test_rung6_prog \
-	test_rtk_step test_hs_chan test_rung0_fdt test_rung3_dart
+	test_rtk_step test_hs_chan test_rung0_fdt test_rung3_dart test_rung4_rtkit
 test_adt_walk: test_adt_walk.c adt.h
 	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_adt_walk.c
 
@@ -72,6 +72,9 @@ test_rung0_fdt: test_rung0_fdt.c rung0_fdt.h adt.h
 test_rung3_dart: test_rung3_dart.c rung3_dart.h rung0_fdt.h adt.h dart_tables.h reg_step.h dart_tunables.h regs.h
 	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_rung3_dart.c
 
+test_rung4_rtkit: test_rung4_rtkit.c rung4_rtkit.h rtk_step.h dart_tables.h reg_step.h dart_tunables.h regs.h
+	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_rung4_rtkit.c
+
 host-test: $(HOST_BINS)
 	./test_adt_walk
 	./test_dart_tables
@@ -85,6 +88,7 @@ host-test: $(HOST_BINS)
 	./test_hs_chan
 	./test_rung0_fdt
 	./test_rung3_dart
+	./test_rung4_rtkit
 
 clean:
 	rm -f $(OBJS) ane-t8152-payload.elf ane-t8152-payload.bin $(HOST_BINS) ane-t8152-payload.map
