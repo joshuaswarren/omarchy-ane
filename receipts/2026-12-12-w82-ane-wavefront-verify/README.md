@@ -149,12 +149,14 @@ verify (5018.1us serial vs 362.1us batched, bit-exact real outputs,
 `l00-gate0-h18g-fixed3`) — it amortizes EXECUTION through the single
 ~350us firmware-ack window, not submission. `parallel_wavefront`
 (dual-engine, one burst per session) is now measured too — and also
-falsified on the current driver (w91, same boot): a dual-ANE split at
-747us vs 341us ANE-alone is near-parity idle, but adding a concurrent
-2-thread OpenBLAS FFN arm collapses the ANE wall to 21.5ms (~29x
-worse). The host-poll-bound finish drain in `call_multi` starves under
-ANY CPU load; cross-unit wavefront needs the driver-side irq/waker
-finish path before it can win (evidence:
+falsified on the current driver (w91, same boot): with no
+contention, a dual-ANE split completes both engines' work in a 747us
+wall — near-parity with the ~682us the two engines' 341us arms cost
+serially — but adding a concurrent 2-thread OpenBLAS FFN arm collapses
+the ANE wall to 21.5ms (~29x the 341us single-engine arm). The
+host-poll-bound finish drain in `call_multi` starves under ANY CPU
+load; cross-unit wavefront needs the driver-side irq/waker finish path
+before it can win (evidence:
 `~/scratch/w91-anemll-m6/xunit-overlap.json` on the bench host). The
-1.04x parallel_wavefront near-null cited earlier is consistent — the
-same starvation at smaller magnitude.
+idle near-parity is the same starvation at smaller magnitude: even a
+2-thread host load erased every gain.
