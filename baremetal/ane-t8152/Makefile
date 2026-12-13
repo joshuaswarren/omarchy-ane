@@ -31,6 +31,9 @@ check: ane-t8152-payload.elf
 payload.o: adt.h dart_tables.h prog_parse.h surf_tables.h mal_step.h io_rings.h reg_step.h rung6_prog.h
 
 HOSTCC ?= cc
+HOST_BINS = test_adt_walk test_dart_tables test_pg_parse test_surf_tables \
+	test_mal_step test_io_rings test_reg_step test_rung6_prog \
+	test_rtk_step test_hs_chan test_rung0_fdt
 test_adt_walk: test_adt_walk.c adt.h
 	$(HOSTCC) -O0 -Wall -Wextra -o $@ test_adt_walk.c
 
@@ -78,6 +81,6 @@ host-test: test_adt_walk test_dart_tables test_pg_parse test_surf_tables test_ma
 	./test_rung0_fdt
 
 clean:
-	rm -f $(OBJS) ane-t8152-payload.elf ane-t8152-payload.bin ane-t8152-payload.map test_adt_walk test_dart_tables test_pg_parse test_surf_tables test_mal_step test_io_rings test_reg_step test_rung6_prog test_rtk_step test_hs_chan
+	rm -f $(OBJS) ane-t8152-payload.elf ane-t8152-payload.bin $(HOST_BINS) ane-t8152-payload.map test_adt_walk test_dart_tables test_pg_parse test_surf_tables test_mal_step test_io_rings test_reg_step test_rung6_prog test_rtk_step test_hs_chan
 
 .PHONY: all check host-test clean
