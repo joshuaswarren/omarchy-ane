@@ -39,6 +39,9 @@
 #include <linux/pm_runtime.h>
 #include <linux/ioport.h>
 #include <linux/interrupt.h>
+#if !defined(SIM)
+#include <linux/irq.h>
+#endif
 #include <linux/jiffies.h>
 #include <linux/ktime.h>
 #include <linux/minmax.h>
