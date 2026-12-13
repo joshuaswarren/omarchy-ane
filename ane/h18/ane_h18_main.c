@@ -237,6 +237,8 @@ static bool owned_fw;
 module_param(owned_fw, bool, 0444);
 MODULE_PARM_DESC(owned_fw, "Stage=boot with map_fw=1: stage the exact pinned payload from fw_path (or per-engine default when fw_path=auto) into Linux-owned coherent memory and DART-map those pages at the fixed TEXT/DATA IOVAs instead of the iBoot DRAM segments. Compatible with keep_alive=1 resident sessions; incompatible with one-shot hs_prog=1. Default off.");
 
+static bool w91_callm_build_marker;	/* build identity probe: /sys/module/ane_h18/parameters/w91_callm_build exists only in the callm build */
+module_param(w91_callm_build_marker, bool, 0444);
 static char *fw_path;
 module_param(fw_path, charp, 0444);
 MODULE_PARM_DESC(fw_path, "owned_fw=1: firmware-loader file name without a path holding the exact pinned payload (1572864 bytes, sha256-pinned in ane_h18_fw_pins.h), or \"auto\" to select each engine's default path under apple/. Required for owned_fw=1; there is no fallback to the iBoot DRAM segments.");
@@ -5240,6 +5242,8 @@ static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, siz
 		u64 ns = 0, digest = 0;
 		unsigned int n = 0, done = 0;
 
+		ret = 0;	/* the parse loop below only assigns on failure; function-level ret is uninitialized garbage */
+		dev_info(ane->dev, "ane_h18 callm verb: ntok=%u\n", ntok);
 		if (ntok < 2 || ntok > 1 + ANE_H18_CALLM_MAX) {
 			ret = -EINVAL;
 		} else {
