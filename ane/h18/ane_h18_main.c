@@ -3971,13 +3971,19 @@ static int ane_h18_probe(struct platform_device *pdev)
 	if (ane->hs_irq <= 0 && ane_irq_num > 0) {
 #ifndef SIM
 		/* DTBs that predate the interrupt spec leave platform_get_irq_optional
-		 * without an answer; the shared dart-ane AIC line is a lab-verified
-		 * number, so map it at runtime instead of falling back to polling. */
+		 * without an answer and the ane node carries no irq domain, so map the
+		 * lab-verified shared dart-ane AIC line through the AIC controller's
+		 * own fwnode instead of falling back to polling. */
+		struct device_node *aic = of_find_node_by_path("/soc/interrupt-controller@301000000");
 		struct irq_fwspec fwspec = { .param_count = 3,
-					     .param = { 0, ane_irq_num, 4 },
-					     .fwnode = pdev->dev.fwnode };
-		int irq = irq_create_fwspec_mapping(&fwspec);
+					     .param = { 0, ane_irq_num, 4 } };
+		int irq = -ENXIO;
 
+		if (aic) {
+			fwspec.fwnode = of_node_to_fwnode(aic);
+			irq = irq_create_fwspec_mapping(&fwspec);
+			of_node_put(aic);
+		}
 		if (irq > 0)
 			ane->hs_irq = irq;
 #endif
