@@ -36,22 +36,45 @@ both workers `WORKER_DONE ... free_rc=0`.
 
 20-file spot check: single 1.41 s vs dual 0.99 s wall (1.43x).
 
-## Same-call output digest (ane0 only — scoped)
+Concurrent-with-GPU datapoint (added after the receipt run): with the
+RX 7600 simultaneously running Qwen4-35B-A3B llama.cpp/Vulkan prefill
+(pp512 120.95 ± 2.66 t/s, GPU busy 58-72%), the same dual ANE harness
+ran FASTER (20.49 s / 20.62 s, rtfx 156.3-157.2, two consecutive
+runs) — consistent with cpufreq boost lifting the CPU-side TDT stage
+during GPU load; mechanism noted, not proven. Artifacts
+`m6:~/scratch/w91-anemll-m6/concurrent{2,3,4}` + `/tmp/w91-q4-gpu-bench*.log`.
 
-The worker protocol returns a 64-bit output digest per call. Same file,
-same program, same boot: single-engine ane0 first call digest
-`8e2112abb5acb103`; dual-mode ane0 first call digest
-`8e2112abb5acb103` — **identical**. That is the entire parity claim:
-one ane0 first-call digest, nothing wider. The dual harness partitions
-the corpus across engines, so no same-file ane1-versus-single digest
-was measured and none is claimed here. `transcript_digest` is also
-identical across all legs; note honestly: the Parakeet text decode is
-currently empty on every leg (stale program blob vs the 7.3.0 firmware
-format, `empty_transcripts=400`, WER 1.0), so text-level equality is
-trivial — the load-bearing evidence is the ane0 first-call output
-digest above plus `nan_chunks=0`. A same-file ane1 digest comparison
-(the `b-ane1` leg covers all 400 files) is a follow-up from the
-on-device artifacts, not this receipt.
+## Same-clip output digest (both engines, single vs dual)
+
+The earlier scoped claim (ane0 first-call digest only) is superseded by
+a direct measurement: the worker protocol returns a 64-bit output
+digest per call, and a `CALLDIGEST <engine> <digest>` line now logs
+every call. Six-clip A/B, same boot, same program, same corpus order —
+one ane1-only run (clips processed 1..6 on ane1) against one dual run
+(clips round-robined: odd -> ane0, even -> ane1):
+
+| clip | ane1-only run | dual run |
+|---|---|---|
+| 1 | `8e2112abb5acb103` (ane1) | `8e2112abb5acb103` (ane0) |
+| 2 | `caafcbb889c3af9a` (ane1) | `caafcbb889c3af9a` (ane1) |
+| 3 | `a1a083141fe7c1d1` (ane1) | `a1a083141fe7c1d1` (ane0) |
+| 4 | `1226ba3b0cdeb398` (ane1) | `1226ba3b0cdeb398` (ane1) |
+| 5 | `6f071616cb01b19b` (ane1) | `6f071616cb01b19b` (ane0) |
+| 6 | `cb28ec4c74bd8619` (ane1) | `cb28ec4c74bd8619` (ane1) |
+
+Every clip's digest is identical across single-engine and dual-engine
+modes and across both engines — including the odd clips where the dual
+run's ane0 output must equal the single run's ane1 output for the same
+file. `nan_chunks=0` everywhere; `transcript_digest` identical across
+all legs.
+
+Scope note (honest): the Parakeet text decode is currently EMPTY on
+every leg — the retained program blob predates the 7.3.0 firmware
+format, so decoded text is empty and text-level WER is 1.0 by
+construction. The measured claim is therefore ANE-resident encode
+throughput and output-digest parity at the ANE surface, NOT
+end-to-end ASR accuracy. End-to-end text numbers land when the blob
+is rebuilt for the 7.3.0 format (separate task, Main-tracked).
 
 ## Wavefront prefill (blocked, named)
 
