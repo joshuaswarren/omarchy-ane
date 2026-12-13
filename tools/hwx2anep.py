@@ -292,34 +292,42 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
     # Section 3: the task stream.
     sec3 = bytearray(hwx[text["offset"]:text["offset"] + text["size"]])
     retargeted = 0
-    if h18g or subtype == H18G_SUBTYPE:
-        patched = 0
-        multitask = len(sec3) >= 48 and \
-            struct.unpack_from("<I", sec3, 44)[0] > 1
-        for off in range(0, len(sec3) - 3, 4):
-            word, = struct.unpack_from("<I", sec3, off)
-            if multitask and word == H18_MT_STORE_WORD:
+    retarget = h18g or subtype == H18G_SUBTYPE
+    multitask = len(sec3) >= 48 and \
+        struct.unpack_from("<I", sec3, 44)[0] > 1
+    found = 0
+    for off in range(0, len(sec3) - 3, 4):
+        word, = struct.unpack_from("<I", sec3, off)
+        if multitask and word == H18_MT_STORE_WORD:
+            found += 1
+            if retarget:
                 struct.pack_into("<I", sec3, off, H18G_MT_STORE_WORD)
-                patched += 1
                 retargeted += 1
-                continue
-            if word & 0xffff0000 != 0x80020000:
-                continue
-            reg = (word & 0xffff) * 4
-            if reg == 0x4904:
+            continue
+        if word & 0xffff0000 != 0x80020000:
+            continue
+        reg = (word & 0xffff) * 4
+        if reg == 0x4904 or reg == 0x4910:
+            found += 1
+            if retarget:
                 struct.pack_into("<I", sec3, off, word + 1)
-                patched += 1
                 retargeted += 1
-            elif reg == 0x4910:
-                struct.pack_into("<I", sec3, off, word + 1)
-                patched += 1
-                retargeted += 1
-        if not patched:
-            # mul/add-shaped streams carry no scatter write at all and run
-            # unpatched; only warn, do not fail the conversion.
-            print("hwx2anep: --h18g: no H18 PE-write records "
-                  "(0x4904/0x4910) in the task stream, left as is",
-                  file=sys.stderr)
+    if retarget and not found:
+        # mul/add-shaped streams carry no scatter write at all and run
+        # unpatched; only warn, do not fail the conversion.
+        print("hwx2anep: --h18g: no H18 PE-write records "
+              "(0x4904/0x4910) in the task stream, left as is",
+              file=sys.stderr)
+    elif not retarget and found and subtype == H18_SUBTYPE:
+        # An H18-subtype stream wrapped without --h18g keeps the
+        # 0x80021241-class PE-write words that trap H18G silicon at
+        # state-3 (the procedure call hangs) and, in a multi-task
+        # stream, the 0x80049240 store that returns success with no
+        # writes. The pack is still correct for H18 silicon - warn,
+        # do not fail.
+        print("hwx2anep: %d H18 PE-write record(s) in an H18-subtype "
+              "stream; pass --h18g for M6 (H18G) targets" % found,
+              file=sys.stderr)
     # retargeted counts every H18 reg-write site this pass flipped to its
     # H18G word (0x80021241 -> 0x80021242 at 0x4904-class records;
     # 0x80021244 -> 0x80021245 at 0x4910-class records). Both mv18 trap
