@@ -37,13 +37,36 @@ ane-add-payload.bin: ane-add-payload.elf
 start.o: start.S
 	$(CC) $(CFLAGS) $(ASFLAGS) -c -o $@ $<
 
-payload.o: payload.c regs.h
+payload.o: payload.c regs.h ane_add.h ane_add_io.h
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+HOSTCC	?= cc
+HOST_BINS := test_ane_add test_ane_add_geofail
+
+test_ane_add: test_ane_add.c ane_add.h ane_add_io.h regs.h anec_blob.o
+	$(HOSTCC) -O0 -Wall -Wextra -I. -o $@ test_ane_add.c anec_blob.o
+
+test_ane_add_geofail: test_ane_add.c ane_add.h ane_add_io.h regs.h anec_blob_geofail.o
+	$(HOSTCC) -O0 -Wall -Wextra -DGEOFAIL -I. -o $@ test_ane_add.c anec_blob_geofail.o
+
+anec_blob.o: anec_blob.S
+	$(HOSTCC) -c -DANEC_PATH='"$(CURDIR)/../../fixtures/h13-anec/add/program-0.anec"' -o $@ $<
+
+geofail_blob.bin: ../../fixtures/h13-anec/add/program-0.anec
+	head -c 100 $< > $@
+
+anec_blob_geofail.o: anec_blob.S geofail_blob.bin
+	$(HOSTCC) -c -DANEC_PATH='"$(CURDIR)/geofail_blob.bin"' -o $@ $<
+
+host-test: $(HOST_BINS)
+	./test_ane_add
+	./test_ane_add_geofail
 
 check:
 	python3 check_payload.py
 
 clean:
-	rm -f ane-add-payload.elf ane-add-payload.bin $(OBJS)
+	rm -f ane-add-payload.elf ane-add-payload.bin $(OBJS) $(HOST_BINS) \
+		anec_blob.o anec_blob_geofail.o geofail_blob.bin
 
-.PHONY: all check clean
+.PHONY: all check host-test clean
