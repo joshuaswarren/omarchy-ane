@@ -325,6 +325,10 @@ static bool hs_irq_en = true;
 module_param(hs_irq_en, bool, 0444);
 MODULE_PARM_DESC(hs_irq_en, "finish-event wait: request the ANE node's interrupts property and sleep on the IRQ-side ring drain instead of polling (0 = poll loops only, the diagnostic fallback)");
 
+static unsigned int ane_irq_num;
+module_param(ane_irq_num, uint, 0444);
+MODULE_PARM_DESC(ane_irq_num, "finish-event wait: AIC IRQ number used when the live device tree's ane node carries no interrupts property (0 = require the DT spec); set to the shared dart-ane line number for runtime mapping on DTBs that predate the interrupt spec");
+
 enum { ANE_H18_STAGE_DT, ANE_H18_STAGE_PSD, ANE_H18_STAGE_POWER, ANE_H18_STAGE_BOOT, ANE_H18_STAGE_READS };
 
 static bool allow_reads;
@@ -3961,6 +3965,20 @@ static int ane_h18_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	init_waitqueue_head(&ane->hs_wq);
 	ane->hs_irq = platform_get_irq_optional(pdev, 0);
+	if (ane->hs_irq <= 0 && ane_irq_num > 0) {
+#ifndef SIM
+		/* DTBs that predate the interrupt spec leave platform_get_irq_optional
+		 * without an answer; the shared dart-ane AIC line is a lab-verified
+		 * number, so map it at runtime instead of falling back to polling. */
+		struct irq_fwspec fwspec = { .param_count = 3,
+					     .param = { 0, ane_irq_num, 4 },
+					     .fwnode = pdev->dev.fwnode };
+		int irq = irq_create_fwspec_mapping(&fwspec);
+
+		if (irq > 0)
+			ane->hs_irq = irq;
+#endif
+	}
 	if (hs_irq_en && ane->hs_irq > 0) {
 		ret = devm_request_irq(&pdev->dev, ane->hs_irq, ane_h18_irq_rx, IRQF_SHARED,
 				       "ane_h18-finish", ane);
