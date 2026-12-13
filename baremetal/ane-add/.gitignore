@@ -1,0 +1,4 @@
+test_ane_add
+test_ane_add_geofail
+*.o
+geofail_blob.bin
