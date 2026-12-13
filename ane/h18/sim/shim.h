@@ -55,6 +55,7 @@ static inline void rec_log(const char *fmt, ...)
 #define dev_info(d, ...)  do { (void)(d); rec_log(__VA_ARGS__); } while (0)
 #define dev_err(d, ...)   do { (void)(d); rec_log("ERR: " __VA_ARGS__); } while (0)
 #define dev_warn(d, ...)  do { (void)(d); rec_log("WARN: " __VA_ARGS__); } while (0)
+#define dev_dbg(d, ...)   do { (void)(d); } while (0)  /* the sim never asserts on debug lines */
 #define dev_crit(d, ...)  do { (void)(d); rec_log("CRIT: " __VA_ARGS__); } while (0)
 #define dev_emerg(d, ...) do { (void)(d); rec_log("EMERG: " __VA_ARGS__); } while (0)
 
