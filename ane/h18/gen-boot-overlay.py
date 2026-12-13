@@ -84,6 +84,8 @@ def validate(blob):
         raise ValueError("the DART interrupt-parent must be the verified AIC phandle 1")
     if cells(tree, DART, "interrupts") != [0, 789, 4]:
         raise ValueError("the DART interrupt must be ADT 789, LEVEL_HIGH, three-cell encoded")
+    if cells(tree, NODE, "interrupt-parent") != [1] or cells(tree, NODE, "interrupts") != [0, 789, 4]:
+        raise ValueError("the ANE node must carry the shared ANE-block interrupt 789 LEVEL_HIGH for the finish-path IRQ")
     if cells(tree, DART, "power-domains") != [psd_ph]:
         raise ValueError("the DART must hang off the overlay PSD group")
     if tree.strings(NODE, "compatible") != ["apple,t8152-ane"] or tree.strings(NODE, "status") != ["okay"]:

@@ -213,6 +213,12 @@
 				msgbox-mailbox-num = <12>;
 				msgbox-using-postoffice;
 				power-domains = <&psd_ane0>;
+				/* The ANE block's shared AIC line (ADT 789, LEVEL_HIGH): the same line the
+				 * DART instances carry; the driver's finish path requests it and drains
+				 * the IO_T2H ring from the handler so a concurrent CPU load cannot wedge
+				 * the poll loops. */
+				interrupt-parent = <0x1>;
+				interrupts = <0x0 0x315 0x4>;
 				/* ADT /arm-io/dart-ane/mapper-ane reg 0 on all four instances: the engine's
 				 * reads and writes go through the BRD and BWR instances at stream 0 */
 				iommus = <&dart_ane0 0>, <&dart_ane1 0>, <&dart_ane2 0>, <&dart_ane3 0>;
