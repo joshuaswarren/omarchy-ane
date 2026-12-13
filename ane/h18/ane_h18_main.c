@@ -5149,7 +5149,7 @@ static ssize_t ane_h18_res_read(struct file *file, char __user *ubuf, size_t cou
 static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, size_t count, loff_t *ppos)
 {
 	struct ane_h18 *ane = file ? file->private_data : NULL;
-	char buf[256], *p, *tok[8];
+	char buf[512], *p, *tok[24];	/* callm: verb + 16 handles needs 17 tokens */
 	unsigned int ntok = 0;
 	loff_t pos = 0;
 	ssize_t cp;
