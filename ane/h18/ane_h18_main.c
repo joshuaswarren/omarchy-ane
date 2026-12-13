@@ -4600,6 +4600,21 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 	u32 last_pend = 0;
 	int ret;
 
+	/* Embedded-input programs (ANEP io table carries the data in-band,
+	 * dir 0 with dsize > 0) wedge the engine on the resident call path:
+	 * the td chain's embedded-io DMA lane is undriven by this submission
+	 * contract, the call times out, and the recovery unload goes
+	 * unanswered (issue #731). Refuse before any td is built so a bad
+	 * program costs an ioctl error, not the engine. */
+	for (i = 0; i < p->nio; i++) {
+		if (p->io[i].dir == 0 && p->io[i].dsize) {
+			dev_err_ratelimited(ane->dev,
+				"ane_h18 resident call refused: prog %#x embeds input %u (dsize %llu) - the embedded-call DMA path is unwitnessed, see issue #731\n",
+				slot->prog_id, i, p->io[i].dsize);
+			return -EOPNOTSUPP;
+		}
+	}
+
 	if (io) {
 		for (j = 0; j < io->in_count; j++) {
 			unsigned int idx = io->in_idx[j];
