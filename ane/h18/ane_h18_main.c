@@ -325,7 +325,7 @@ MODULE_PARM_DESC(hs_irq_en, "finish-event wait: IRQ-side ring-drain sleep is wit
 
 static unsigned int ane_irq_num;
 module_param(ane_irq_num, uint, 0444);
-MODULE_PARM_DESC(ane_irq_num, "finish-event wait: AIC IRQ number used when the live ane node carries no interrupts property (0 = require the DT spec)");
+MODULE_PARM_DESC(ane_irq_num, "finish-event wait: withdrawn at this head - IRQ registration is dead code kept for standalone validation and every wait polls (any value = DT spec ignored)");
 
 enum { ANE_H18_STAGE_DT, ANE_H18_STAGE_PSD, ANE_H18_STAGE_POWER, ANE_H18_STAGE_BOOT, ANE_H18_STAGE_READS };
 
