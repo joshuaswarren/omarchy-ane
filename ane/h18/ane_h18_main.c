@@ -5213,9 +5213,13 @@ static int ane_h18_res_claim(struct ane_h18 *ane)
 	int ret = 0;
 
 	mutex_lock(&ane->res_lock);
-	if (!ane->live || ane->live_broken)
+	if (!ane->live || ane->live_broken) {
+		dev_err_ratelimited(ane->dev,
+			"ane_h18 resident open refused: %s (last prog=%#x proc=%#x)\n",
+			ane->live_broken ? "engine broken until reboot" : "engine not live",
+			ane->call_prog_id, ane->call_proc_id);
 		ret = -ESHUTDOWN;
-	else if (ane->res_open)
+	} else if (ane->res_open)
 		ret = -EBUSY;
 	else {
 		ane->res_open = true;
@@ -5899,9 +5903,10 @@ static ssize_t ane_stats_show(struct device *dev, struct device_attribute *attr,
 {
 	struct ane_h18 *ane = dev_get_drvdata(dev);
 
-	return sysfs_emit(buf, "busy_ns %llu\njobs %llu\n",
+	return sysfs_emit(buf, "busy_ns %llu\njobs %llu\nbroken %u\n",
 			  (unsigned long long)ane->stats_busy_ns,
-			  (unsigned long long)ane->stats_jobs);
+			  (unsigned long long)ane->stats_jobs,
+			  ane->live_broken ? 1u : 0u);
 }
 static DEVICE_ATTR_RO(ane_stats);
 
