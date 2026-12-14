@@ -4381,6 +4381,14 @@ static bool ane_h18_res_valid_name(const char *s)
 	return true;
 }
 
+/* Open refusal prints call_prog_id and call_proc_id. Record the pair that
+ * broke the engine so that print is not the last single-call pair. */
+static void ane_h18_note_break_ids(struct ane_h18 *ane, u32 prog, u32 proc)
+{
+	ane->call_prog_id = prog;
+	ane->call_proc_id = proc;
+}
+
 static int ane_h18_res_retain_buf(struct ane_h18 *ane, const char *tag,
 				  const u8 *data, size_t size,
 				  const struct ane_h18_res_opts *opts, u64 *handle_out)
@@ -4486,6 +4494,7 @@ static int ane_h18_res_retain_buf(struct ane_h18 *ane, const char *tag,
 		ane_h18_res_mark_held(slot, ranges, nranges);
 		ane_h18_pin_module(ane);
 		ane->live_broken = true;
+		ane_h18_note_break_ids(ane, prog, proc);
 		return -EIO;
 	}
 	memcpy(&prog, (u8 *)ane->hs_cmd.va + 0x1b8, 4);
@@ -4494,6 +4503,7 @@ static int ane_h18_res_retain_buf(struct ane_h18 *ane, const char *tag,
 		ane_h18_res_mark_held(slot, ranges, nranges);
 		ane_h18_pin_module(ane);
 		ane->live_broken = true;
+		ane_h18_note_break_ids(ane, prog, proc);
 		return -EIO;
 	}
 	slot->prog_id = prog;
@@ -4517,6 +4527,7 @@ static int ane_h18_res_retain_buf(struct ane_h18 *ane, const char *tag,
 		ane_h18_res_mark_held(slot, ranges, nranges);
 		ane_h18_pin_module(ane);
 		ane->live_broken = true;
+		ane_h18_note_break_ids(ane, prog, proc);
 		return -EIO;
 	}
 	memcpy(&proc, (u8 *)ane->hs_cmd.va + 0xc, 4);
@@ -4525,6 +4536,7 @@ static int ane_h18_res_retain_buf(struct ane_h18 *ane, const char *tag,
 		ane_h18_res_mark_held(slot, ranges, nranges);
 		ane_h18_pin_module(ane);
 		ane->live_broken = true;
+		ane_h18_note_break_ids(ane, prog, proc);
 		return -EIO;
 	}
 
@@ -4960,6 +4972,7 @@ static int ane_h18_res_callm_exec(struct ane_h18 *ane, const u64 *handles, unsig
 			}
 			ane_h18_pin_module(ane);
 			ane->live_broken = true;
+			ane_h18_note_break_ids(ane, slots[0]->prog_id, slots[0]->proc_id);
 			return -EIO;
 		}
 		/* probe the engine once with the first slot's unload: an answer means only this burst's
@@ -4986,6 +4999,7 @@ static int ane_h18_res_callm_exec(struct ane_h18 *ane, const u64 *handles, unsig
 			}
 			ane_h18_pin_module(ane);
 			ane->live_broken = true;
+			ane_h18_note_break_ids(ane, slots[0]->prog_id, slots[0]->proc_id);
 			dev_err(ane->dev, "ane_h18 resident callm recovery failed: slots HELD, engine broken until reboot\n");
 			return -EIO;
 		}
@@ -5085,8 +5099,10 @@ static int ane_h18_res_free_one(struct ane_h18 *ane, u64 handle)
 	if (unload_err) {
 		ane_h18_res_mark_held(slot, NULL, 0);
 		ane_h18_pin_module(ane);
-		if (timed_out)
+		if (timed_out) {
 			ane->live_broken = true;
+			ane_h18_note_break_ids(ane, slot->prog_id, slot->proc_id);
+		}
 		dev_err(ane->dev, "ane_h18 resident free handle=%016llx failed (term=%d destroy=%d): slot HELD, buffers retained\n",
 			handle, t_ret, d_ret);
 		return -EIO;
@@ -5213,9 +5229,13 @@ static int ane_h18_res_claim(struct ane_h18 *ane)
 	int ret = 0;
 
 	mutex_lock(&ane->res_lock);
-	if (!ane->live || ane->live_broken)
+	if (!ane->live || ane->live_broken) {
+		dev_err_ratelimited(ane->dev,
+			"ane_h18 resident open refused: %s (last prog=%#x proc=%#x)\n",
+			ane->live_broken ? "engine broken until reboot" : "engine not live",
+			ane->call_prog_id, ane->call_proc_id);
 		ret = -ESHUTDOWN;
-	else if (ane->res_open)
+	} else if (ane->res_open)
 		ret = -EBUSY;
 	else {
 		ane->res_open = true;
@@ -5899,9 +5919,10 @@ static ssize_t ane_stats_show(struct device *dev, struct device_attribute *attr,
 {
 	struct ane_h18 *ane = dev_get_drvdata(dev);
 
-	return sysfs_emit(buf, "busy_ns %llu\njobs %llu\n",
+	return sysfs_emit(buf, "busy_ns %llu\njobs %llu\nbroken %u\n",
 			  (unsigned long long)ane->stats_busy_ns,
-			  (unsigned long long)ane->stats_jobs);
+			  (unsigned long long)ane->stats_jobs,
+			  ane->live_broken ? 1u : 0u);
 }
 static DEVICE_ATTR_RO(ane_stats);
 
