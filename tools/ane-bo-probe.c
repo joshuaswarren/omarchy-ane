@@ -95,10 +95,46 @@ static uint64_t pow2_mib(uint64_t mib)
 {
 	uint64_t c = 1;
 
-	while (c < mib) {
+	while (c < mib && c <= (UINT64_MAX >> 1)) {
 		c <<= 1;
 	}
 	return c;
+}
+
+static int parse_mib_token(const char *tok, uint64_t *out_mib)
+{
+	unsigned long long v;
+	char *end = NULL;
+
+	if (!tok || tok[0] < '0' || tok[0] > '9') {
+		return -1;
+	}
+	errno = 0;
+	v = strtoull(tok, &end, 10);
+	if (errno == ERANGE || end == tok || *end != '\0' || v == 0 ||
+	    v > (1ULL << 42)) {
+		return -1;
+	}
+	*out_mib = (uint64_t)v;
+	return 0;
+}
+
+static int parse_nonneg_int(const char *s, int *out)
+{
+	long v;
+	char *end = NULL;
+
+	if (!s || s[0] < '0' || s[0] > '9') {
+		return -1;
+	}
+	errno = 0;
+	v = strtol(s, &end, 10);
+	if (errno == ERANGE || end == s || *end != '\0' || v < 0 ||
+	    v > 1000000L) {
+		return -1;
+	}
+	*out = (int)v;
+	return 0;
 }
 
 #ifdef ANE_BO_PROBE_TEST
@@ -109,28 +145,59 @@ int main(int argc, char **argv)
 {
 	const char *sizes_arg = "256,240,224,208,192,176,160,144,128,112,96,"
 				"80,64,48,40,32,24,16,12,8,4,2,1";
-	uint64_t before, after, pool_before, pool_after, size, offset;
+	uint64_t before, after, pool_before, pool_after, mib, size, offset;
+	uint64_t largest = 0;
 	long long delta_total, delta_pool;
 	uint32_t handle;
 	char path[64];
-	char *tok, *end, *sizes, *save;
-	int repeat = 1, dev = 0, largest = 0, r;
+	char *tok, *sizes = NULL, *save;
+	int repeat = 1, dev = 0, r, i, ret = 0, seen = 0;
 	drm_version_t ver = { 0 };
 	char name[8] = { 0 };
 
-	for (int i = 1; i < argc; i++) {
+	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--dev") && i + 1 < argc) {
-			dev = atoi(argv[++i]);
+			if (parse_nonneg_int(argv[++i], &dev) < 0) {
+				fprintf(stderr, "invalid --dev '%s'\n",
+					argv[i]);
+				return 2;
+			}
 		} else if (!strcmp(argv[i], "--sizes") && i + 1 < argc) {
 			sizes_arg = argv[++i];
 		} else if (!strcmp(argv[i], "--repeat") && i + 1 < argc) {
-			repeat = atoi(argv[++i]);
+			if (parse_nonneg_int(argv[++i], &repeat) < 0 ||
+			    repeat == 0) {
+				fprintf(stderr, "invalid --repeat '%s'\n",
+					argv[i]);
+				return 2;
+			}
 		} else {
 			fprintf(stderr,
 				"usage: ane-bo-probe [--dev N] "
 				"[--sizes MiB,...] [--repeat N]\n");
 			return 2;
 		}
+	}
+	/* Validate --sizes upfront before opening the device node. */
+	sizes = strdup(sizes_arg);
+	if (!sizes) {
+		fprintf(stderr, "out of memory\n");
+		return 2;
+	}
+	for (tok = strtok_r(sizes, ",", &save); tok;
+	     tok = strtok_r(NULL, ",", &save)) {
+		if (parse_mib_token(tok, &mib) < 0) {
+			fprintf(stderr, "invalid --sizes token '%s'\n", tok);
+			free(sizes);
+			return 2;
+		}
+		seen++;
+	}
+	free(sizes);
+	sizes = NULL;
+	if (!seen) {
+		fprintf(stderr, "empty --sizes list\n");
+		return 2;
 	}
 	snprintf(path, sizeof(path), PROBE_NODE_FMT, dev);
 	fd = open(path, O_RDWR | O_CLOEXEC);
@@ -142,7 +209,8 @@ int main(int argc, char **argv)
 	ver.name_len = sizeof(name) - 1;
 	if (ioctl(fd, DRM_IOCTL_VERSION, &ver) < 0 || strcmp(name, "ane")) {
 		fprintf(stderr, "%s is not an ane device\n", path);
-		return 2;
+		ret = 2;
+		goto out;
 	}
 
 	before = bo_total();
@@ -152,39 +220,46 @@ int main(int argc, char **argv)
 		sizes = strdup(sizes_arg);
 		if (!sizes) {
 			fprintf(stderr, "out of memory\n");
-			return 2;
+			ret = 2;
+			goto out;
 		}
 		for (tok = strtok_r(sizes, ",", &save); tok;
 		     tok = strtok_r(NULL, ",", &save)) {
-			size = (uint64_t)strtoul(tok, &end, 10) << 20;
-			if (!size) {
-				continue;
+			if (parse_mib_token(tok, &mib) < 0) {
+				fprintf(stderr, "invalid --sizes token '%s'\n",
+					tok);
+				ret = 2;
+				goto out;
 			}
+			size = mib << 20;
 			if (!bo_init(size, &handle, &offset)) {
-				if ((int)(size >> 20) > largest) {
-					largest = (int)(size >> 20);
+				if (mib > largest) {
+					largest = mib;
 				}
 				if (bo_free(handle)) {
 					printf("LEAK size %llu MiB: "
 					       "BO_FREE failed: %s\n",
-					       (unsigned long long)(size >> 20),
+					       (unsigned long long)mib,
 					       strerror(errno));
-					return 1;
+					ret = 1;
+					goto out;
 				}
 				printf("r%d %4llu MiB (iova class %3llu MiB)"
 				       " ok\n", r,
-				       (unsigned long long)(size >> 20),
-				       (unsigned long long)pow2_mib(size >> 20));
+				       (unsigned long long)mib,
+				       (unsigned long long)pow2_mib(mib));
 			} else {
 				printf("r%d %4llu MiB (iova class %3llu MiB)"
 				       " fail (%s)\n", r,
-				       (unsigned long long)(size >> 20),
-				       (unsigned long long)pow2_mib(size >> 20),
+				       (unsigned long long)mib,
+				       (unsigned long long)pow2_mib(mib),
 				       strerror(errno));
 			}
 		}
 		free(sizes);
-		printf("r%d largest=%d MiB\n", r, largest);
+		sizes = NULL;
+		printf("r%d largest=%llu MiB\n", r,
+		       (unsigned long long)largest);
 	}
 	pool_after = bo_pool();
 	after = bo_total();
@@ -198,16 +273,26 @@ int main(int argc, char **argv)
 	delta_total = (long long)(after - before);
 	delta_pool = (long long)(pool_after - pool_before);
 	if (delta_total == 0 && delta_pool == 0) {
-		printf("PROBE DONE largest=%d MiB net-delta=0\n", largest);
-		return 0;
+		printf("PROBE DONE largest=%llu MiB net-delta=0\n",
+		       (unsigned long long)largest);
+		ret = 0;
+		goto out;
 	}
 	if (delta_total == delta_pool) {
 		printf("PARKED net-delta=%lld (bo_pool_bytes moved by the "
 		       "same amount; drain with bo_pool_max_mb=0 to "
 		       "release)\n", delta_pool);
-		return 0;
+		ret = 0;
+		goto out;
 	}
 	printf("LEAK net bo_total delta %lld with pool delta %lld\n",
 	       delta_total, delta_pool);
-	return 1;
+	ret = 1;
+out:
+	free(sizes);
+	if (fd >= 0) {
+		close(fd);
+		fd = -1;
+	}
+	return ret;
 }

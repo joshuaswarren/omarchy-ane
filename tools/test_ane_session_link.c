@@ -686,6 +686,73 @@ int main(void)
 		free(cmds);
 	}
 
+	/* Scenario 10: LOADIDX with a non-identity input order (`1,0`) must
+	 * map LINK's CSV port positions through `buffer_id` for both
+	 * ane_io_handle() (dir=in source) and ane_exec_map() borrows
+	 * (consumer input), rather than addressing hardware channel 0. */
+	{
+		const char *mul2 = "../fixtures/h14-anec/mul/program-0.anec";
+		char *p;
+		uint32_t a_ch5, a_ch6, priv_out;
+
+		n_bo_inits = 0;
+		n_bo_frees = 0;
+		n_execs = 0;
+		memset(exec_handles, 0, sizeof(exec_handles));
+		clen = strlen(add) + 2 * strlen(mul2) + 512 + 6 * a_in + 1;
+		cmds = malloc(clen);
+		p = cmds;
+		/* Distinct anec binaries ensure a and b/c do not share a
+		 * cached session_key, so their default input BOs differ. */
+		p += sprintf(p, "LOADIDX a %s 1,0 0\n", add);
+		p += sprintf(p, "LOADIDX b %s 1,0 0\n", mul2);
+		p += sprintf(p, "LOADIDX c %s 1,0 0\n", mul2);
+		p += sprintf(p, "CALL a\n");
+		memset(p, 0x11, (size_t)(2 * a_in));
+		p += 2 * a_in;
+		p += sprintf(p, "LINK b 0 a in 0\n");
+		p += sprintf(p, "CALL b\n");
+		memset(p, 0x22, (size_t)a_in);
+		p += a_in;
+		p += sprintf(p, "LINK c 0 a out 0\n");
+		p += sprintf(p, "CALL a\n");
+		memset(p, 0x33, (size_t)(2 * a_in));
+		p += 2 * a_in;
+		p += sprintf(p, "CALL c\n");
+		memset(p, 0x44, (size_t)a_in);
+		p += a_in;
+		p += sprintf(p, "QUIT\n");
+		clen = (size_t)(p - cmds);
+		rc = run_session(lockpath, cmds, clen, cmdpath, outpath, &out,
+				 &out_len);
+		check(rc == 0,
+		      "scenario 10: LOADIDX 1,0 + LINK session exits 0");
+		check(!count_sub(out, out_len, "ERR"),
+		      "scenario 10: no ERR replies");
+		check(n_execs == 4, "scenario 10: four execs");
+		/* H14 add fixture binds src 0 -> tile slot 5 and src 1 -> slot 6
+		 * (dst 0 -> slot 4). With `1,0`, CSV pos 0 is src 1 (slot 6). */
+		a_ch5 = exec_handles[0][5];
+		a_ch6 = exec_handles[0][6];
+		check(a_ch5 != 0 && a_ch6 != 0 && a_ch5 != a_ch6,
+		      "scenario 10: a has distinct src handles on slots 5 and 6");
+		check(exec_handles[1][6] == a_ch6,
+		      "scenario 10: LINK b 0 a in 0 borrows a's slot 6 onto b's slot 6");
+		check(exec_handles[1][5] != a_ch5 && exec_handles[1][5] != a_ch6,
+		      "scenario 10: b's unlinked CSV pos 1 (slot 5) keeps its own BO");
+		priv_out = exec_handles[2][4];
+		check(priv_out != 0,
+		      "scenario 10: a's linked output uses a private BO on slot 4");
+		check(exec_handles[3][6] == priv_out,
+		      "scenario 10: LINK c 0 a out 0 lands on c's CSV pos 0 (slot 6)");
+		check(exec_handles[3][5] != priv_out,
+		      "scenario 10: c's unlinked CSV pos 1 (slot 5) untouched");
+		check(n_bo_frees == n_bo_inits,
+		      "scenario 10: every BO freed once");
+		free(out);
+		free(cmds);
+	}
+
 	unlink(cmdpath);
 	unlink(outpath);
 	unlink(lockpath);
