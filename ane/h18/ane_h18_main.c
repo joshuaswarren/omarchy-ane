@@ -3946,6 +3946,10 @@ static int ane_h18_probe(struct platform_device *pdev)
 	ane = devm_kzalloc(&pdev->dev, sizeof(*ane), GFP_KERNEL);
 	if (!ane)
 		return -ENOMEM;
+	/* The retained irq_rx handler wakes this wq; it stays initialized even
+	 * while nothing registers the handler, so any future standalone wiring
+	 * cannot wake_up through uninitialized memory. */
+	init_waitqueue_head(&ane->hs_wq);
 	ane->dev = &pdev->dev;
 	ane->soc = soc_sel;
 	if (!max_resident)
