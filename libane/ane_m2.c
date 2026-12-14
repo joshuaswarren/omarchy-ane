@@ -2,6 +2,7 @@
 /* Copyright 2026 Joshua Warren */
 
 #include <asm/types.h>
+#include <ctype.h>
 #include <drm.h>
 #include "ane.h"
 #include <errno.h>
@@ -209,7 +210,7 @@ static int pick_smallest_fit_channel(const struct ane_m2_model *m,
 		if (s < reach) {
 			continue;
 		}
-		if (s < best_size ||
+		if (best == 0xffffffffu || s < best_size ||
 		    (s == best_size && m->io[n].buffer_id < best)) {
 			best = m->io[n].buffer_id;
 			best_size = s;
@@ -222,106 +223,105 @@ static int pick_smallest_fit_channel(const struct ane_m2_model *m,
 	return 0;
 }
 
+/* Return 0 and set *out_tag iff exactly one bound channel of direction `dir`
+ * has alloc >= reach. Used by the uneven-tile pure-read fallback so we never
+ * guess between multiple candidate input channels. */
+static int pick_unique_fit_channel(const struct ane_m2_model *m,
+				   uint32_t dir, uint64_t reach,
+				   uint32_t *out_tag)
+{
+	uint32_t found = 0xffffffffu;
+	uint32_t matches = 0;
+	uint32_t n;
+
+	for (n = 0; n < m->io_count; n++) {
+		if (m->io[n].dir != dir) {
+			continue;
+		}
+		if (m->io[n].size < reach) {
+			continue;
+		}
+		found = m->io[n].buffer_id;
+		matches++;
+	}
+	if (matches != 1) {
+		return -1;
+	}
+	*out_tag = found;
+	return 0;
+}
+
+static int input_channel_covers_offset(const struct ane_m2_model *m,
+				       uint32_t bufid, uint32_t max_offset)
+{
+	uint32_t n;
+
+	for (n = 0; n < m->io_count; n++) {
+		if (m->io[n].dir == 0 && m->io[n].buffer_id == bufid) {
+			return (uint64_t)max_offset < m->io[n].size;
+		}
+	}
+	return 0;
+}
+
 /* Extents-fit BAR-ref role rule (the default; what the Parakeet
- * islands need). Picks each slot's tag by the smallest bound channel
- * whose alloc covers the slot's offset+extent across every ref
- * occurring at that slot:
+ * islands and H14 chains need). Picks each slot's tag from its
+ * maximum observed offset across every task at that slot:
  *   - kdma refs at any slot: tag 2 (kernel base); the scratch merge
  *     later retags the slot to scratch_bufid when cross-task conflicts
- *     span only scratch-eligible registers (TileDMA dst + KernelDMA).
- *   - TileDMA dst refs: smallest output channel with alloc >= reach.
+ *     span only scratch-eligible registers (TileDMA dst + KernelDMA)
+ *     and a prior task initialized the slot via TileDMA dst.
+ *   - TileDMA dst refs: smallest output channel with
+ *     alloc > max_offset_dst (strictly covering max_offset_dst); falls
+ *     back to scratch_bufid only when scratch is enabled and a later
+ *     task reads the slot (slot_scratch_init).
  *   - TileDMA srcA / srcB refs at slot <= 1: tag 2 (kernel base -- the
  *     real-div-scalar and rms fixtures encode constants in the kernel
  *     section via src slot 1; keeping the legacy rule here makes stages
- * 1-4 + rms-c2048-gamma byte-identical).
- *   - TileDMA srcA / srcB refs at slot >= 2: smallest input channel
- *     whose alloc covers the slot's reach across every task at that
- *     slot. The reach is the max payload[0] across refs at this slot
- *     plus the per-slot chunk extent; the chunk extent is the min
- * positive gap between sorted unique payloads when more than one ref
- *     exists at this slot, otherwise it is the LARGEST bound input
- * channel's alloc (single-ref slot reads the whole surface -- this is
- * the only consistent default when no chunk signal is present and the
- * pair reaches are tied). The check uses each channel's alloc against
- * the reach; ch4 (output) is never picked for a src ref (its dir is
- * output). Preferred-fit (alloc == reach) breaks ties by the smallest
- * channel id. */
+ *     1-4 + rms-c2048-gamma byte-identical).
+ *   - TileDMA srcA / srcB refs at slot >= 2:
+ *     - multi-srcA matmul slots map by ascending srcA rank to
+ *       ch(5 + rank) with strict max_offset_src < alloc checks;
+ *     - pure-read slots (!slot_is_dst) require a UNIQUE bound input
+ *       channel strictly covering max_offset_src (never scratch);
+ *     - read-after-write slots (slot_is_dst) pick the smallest bound
+ *       input channel strictly covering max_offset_src, or merge to
+ *       scratch_bufid when enabled and write-before-read holds. */
 static int bar_ref_tag_extents(uint32_t addr, uint32_t slot,
 			       uint32_t max_offset_dst,
 			       uint32_t max_offset_src,
-			       uint32_t slot_chunk_dst,
-			       uint32_t slot_chunk_src,
-			       uint32_t slot_max_in_alloc_src,
-			       uint32_t slot_max_out_alloc_dst,
 			       int is_matmul,
+			       uint32_t srcA_count,
 			       uint32_t srcA_rank,
+			       int slot_is_dst,
+			       int slot_scratch_init,
 			       uint32_t scratch_bufid,
 			       const struct ane_m2_model *m, uint32_t *tag)
 {
-	uint32_t n;
-	(void)slot_max_out_alloc_dst;
-
 	if (addr >= TD_KDMA_LO && addr < TD_KDMA_HI) {
 		*tag = 2;
 		return 0;
 	}
 	if (addr == TD_DST) {
-		uint64_t reach = (uint64_t)max_offset_dst +
-				 (uint64_t)slot_chunk_dst;
-
-		if (slot_chunk_dst == 0) {
-			/* Single-ref dst slot: pick the smallest output
-			 * channel with alloc > 0 (any output). */
-			uint64_t best = UINT64_MAX;
-			uint32_t best_bufid = 0xffffffffu;
-
-			for (n = 0; n < m->io_count; n++) {
-				if (m->io[n].dir != 1) {
-					continue;
-				}
-				if (m->io[n].size < best) {
-					best = m->io[n].size;
-					best_bufid = m->io[n].buffer_id;
-				}
+		/* Output binding: require an output channel that strictly
+		 * covers max_offset_dst (max_offset_dst < output_size). If
+		 * none covers it, fall back to scratch only when scratch is
+		 * enabled and a later task reads this slot as an intermediate
+		 * surface (slot_scratch_init); a dst-only final output slot
+		 * fails closed rather than silently discarding into scratch. */
+		if (pick_smallest_fit_channel(m, 1,
+					      (uint64_t)max_offset_dst + 1ull,
+					      tag) < 0) {
+			if (scratch_bufid != 0 && slot_scratch_init) {
+				*tag = scratch_bufid;
+				return 0;
 			}
-			if (best_bufid == 0xffffffffu) {
-				return fail("BAR-ref dst slot has no bound "
-					    "output channel");
-			}
-			*tag = best_bufid;
-			return 0;
-		}
-		if (pick_smallest_fit_channel(m, 1, reach, tag) < 0) {
-			/* Multi-ref dst slot: the chunk-based reach
-			 * over-counts when the BAR pattern is one dst
-			 * write per task at different offsets (the
-			 * select-runtime slot-3 case: TD_DST in tasks
-			 * 0..3 at offsets 0/0x226c80/0x226c80/0x459480
-			 * with TD_SRC_A reads elsewhere). The dst is a
-			 * one-shot write per task; the channel alloc
-			 * only needs to cover max_offset_dst, not
-			 * max_offset+chunk. Retry with reach =
-			 * max_offset_dst; if that still overflows, the
-			 * slot merges to scratch at the cross-task
-			 * union (when scratch_bufid is enabled). */
-			if (pick_smallest_fit_channel(m, 1,
-						      (uint64_t)max_offset_dst,
-						      tag) < 0) {
-				if (scratch_bufid != 0) {
-					*tag = scratch_bufid;
-					return 0;
-				}
-				return fail("BAR-ref dst register has no "
-					    "bound output channel that "
-					    "covers the slot's offset+"
-					    "extent");
-			}
+			return fail("BAR-ref dst slot has no bound output "
+				    "channel covering its offset");
 		}
 		return 0;
 	}
 	if (addr == TD_SRC_A || addr == TD_SRC_B) {
-		uint64_t reach;
-
 		if (slot <= 1) {
 			*tag = 2;
 			return 0;
@@ -335,43 +335,68 @@ static int bar_ref_tag_extents(uint32_t addr, uint32_t slot,
 		 * broadcast binary programs (srcA {4,6} -> rank 0,1 ->
 		 * ch5,ch6 instead of misrouting slot 4 to output ch4). A
 		 * srcA slot that also carries a TD_DST ref has srcA_rank ==
-		 * UINT32_MAX and falls through to extents-fit / scratch. */
+		 * UINT32_MAX and falls through to the scratch check below. */
 		if (is_matmul) {
-			if (addr == TD_SRC_A && srcA_rank != UINT32_MAX) {
-				*tag = 5u + srcA_rank;
+			if (srcA_rank != UINT32_MAX) {
+				uint32_t candidate = 5u + srcA_rank;
+
+				if (!input_channel_covers_offset(
+					    m, candidate, max_offset_src)) {
+					return fail("BAR-ref ranked src "
+						    "register's offset "
+						    "overflows its bound "
+						    "input channel");
+				}
+				*tag = candidate;
 				return 0;
 			}
-			if (addr == TD_SRC_B) {
+			if (addr == TD_SRC_B && !slot_is_dst) {
+				if ((uint32_t)slot < 5u + srcA_count) {
+					return fail("BAR-ref matmul srcB "
+						    "slot aliases a ranked "
+						    "srcA input channel");
+				}
+				if (!input_channel_covers_offset(
+					    m, (uint32_t)slot,
+					    max_offset_src)) {
+					return fail("BAR-ref matmul srcB "
+						    "register's offset "
+						    "overflows its bound "
+						    "input channel");
+				}
 				*tag = (uint32_t)slot;
 				return 0;
 			}
 		}
-		/* Elementwise (single-srcA and/or single-srcB): the slot's
-		 * reach = max_offset_src + chunk_extent (per-task uniform
-		 * chunk). For single-ref slots, the chunk defaults to the
-		 * largest bound input alloc (whole-buffer read). Pick the
-		 * smallest input channel whose alloc covers the reach. */
-		reach = (uint64_t)max_offset_src +
-			(uint64_t)slot_chunk_src;
-		if (slot_chunk_src == 0) {
-			reach = (uint64_t)max_offset_src +
-				(uint64_t)slot_max_in_alloc_src;
-		}
-		if (pick_smallest_fit_channel(m, 0, reach, tag) < 0) {
-			/* No bound input channel covers the slot's reach:
-			 * the surface is cross-task scratch (conv chains
-			 * keep per-layer activations there), the same shape
-			 * as the dst fallback above. Merge to scratch when
-			 * enabled; the union step sizes the BO from the
-			 * BAR-ref extents at this slot. */
-			if (scratch_bufid != 0) {
-				*tag = scratch_bufid;
+		/* Pure-read slot (!slot_is_dst): never written by any task
+		 * and cannot live in scratch. Accept only when a unique bound
+		 * input channel strictly covers max_offset_src (handles both
+		 * single-offset and unevenly tiled multi-task reads such as
+		 * H14 layer_norm->matmul), failing closed if zero or multiple
+		 * channels qualify. */
+		if (!slot_is_dst) {
+			if (pick_unique_fit_channel(
+				    m, 0, (uint64_t)max_offset_src + 1ull,
+				    tag) == 0) {
 				return 0;
 			}
-			return fail("BAR-ref src register's slot reach "
-				    "overflows every bound input channel");
+			return fail("BAR-ref pure-read src register has no "
+				    "unique bound input channel covering "
+				    "its offset");
 		}
-		return 0;
+		/* Read-after-write slot (written via TD_DST in an earlier
+		 * task before the first src read): the surface is cross-task
+		 * scratch (conv chains and multi-task islands keep per-layer
+		 * activations there). Merge to scratch when enabled; the
+		 * union step sizes the BO from the BAR-ref extents at this
+		 * slot. */
+		if (slot_scratch_init && scratch_bufid != 0) {
+			*tag = scratch_bufid;
+			return 0;
+		}
+		return fail("BAR-ref src register's slot requires scratch "
+			    "merge (read-after-write) which is disabled or "
+			    "uninitialized");
 	}
 	if (addr == 0x1120 || addr == 0x1124 || addr == 0x112c) {
 		return fail("BAR-ref record sits between the two known source "
@@ -417,6 +442,34 @@ static int bar_ref_tag_legacy(uint32_t addr, uint32_t slot, uint32_t *tag)
 		    "0x1900..0x19ff)");
 }
 
+/* A BAR ref is "scratch-eligible" when its register is the TileDMA dst
+ * base (the head task writes scratch here) or any KernelDMA register
+ * (later tasks read scratch here). TileDMA srcA/srcB refs (0x1110/0x1128)
+ * at the same slot are also scratch-eligible when the slot's HEAD-task
+ * ref names the dst or kdma register: the head task establishes the
+ * channel IOVA via its BAR ref, and the later tasks' src reads at the
+ * same slot read from that same channel. The single-record BAR walk
+ * writes the slot's IOVA once; all tasks at the slot see it.
+ *
+ * The Parakeet select-runtime fixture's slot 3 is the canonical case:
+ * task 0's TD_DST establishes the slot, task 1/3/4's TD_SRC_A +
+ * TD_SRC_B and task 1/3's TD_DST read from it. Without the
+ * TileDMA-src carve-out the merge refused and select-runtime could
+ * not build. */
+static int scratch_eligible_addr(uint32_t addr)
+{
+	if (addr == TD_DST) {
+		return 1;
+	}
+	if (addr >= TD_KDMA_LO && addr < TD_KDMA_HI) {
+		return 1;
+	}
+	if (addr == TD_SRC_A || addr == TD_SRC_B) {
+		return 1;
+	}
+	return 0;
+}
+
 /* Walk the dense BAR-ref records of one task and return the {slot, tag}
  * pairs (deduped within the task; same {slot, tag} emitted by the
  * clip-low/clip-high constant-row pattern collapses to one entry). The
@@ -439,12 +492,12 @@ static int refs_of_task(const uint8_t *tp, uint32_t words,
 			int legacy, const struct ane_m2_model *m,
 			const uint32_t slot_max_offset_dst[0x40],
 			const uint32_t slot_max_offset_src[0x40],
-			const uint32_t slot_chunk_dst[0x40],
-			const uint32_t slot_chunk_src[0x40],
-			uint32_t slot_max_in_alloc_src,
-			uint32_t slot_max_out_alloc_dst,
 			const uint32_t slot_rank_srcA[0x40],
 			const uint32_t slot_rank_blend[0x40],
+			const uint8_t slot_has_dst[0x40],
+			const uint8_t slot_scratch_init[0x40],
+			uint32_t in_channels,
+			uint32_t srcA_count,
 			int blend_mode,
 			int is_matmul,
 			uint32_t scratch_bufid)
@@ -490,45 +543,69 @@ static int refs_of_task(const uint8_t *tp, uint32_t words,
 			    slot > 1 &&
 			    slot_rank_blend[slot] != UINT32_MAX) {
 				/* Pure input slots take the blend rank. */
+				if (!input_channel_covers_offset(
+					    m, slot_rank_blend[slot],
+					    slot_max_offset_src[slot])) {
+					return fail("BAR-ref blend src "
+						    "register's offset "
+						    "overflows its bound "
+						    "input channel");
+				}
 				tag = slot_rank_blend[slot];
 				err = 0;
 			} else if (!legacy && blend_mode &&
 				   (addr == TD_SRC_A || addr == TD_SRC_B) &&
 				   slot > 1) {
 				/* The only unmapped src slots in a blend
-				 * program are those that also carry a
-				 * TileDMA dst ref (select-runtime slot
+				 * program are those written via TileDMA dst
+				 * in an earlier task (select-runtime slot
 				 * 3): the scratch surface. The dst refs
 				 * already resolved the slot to scratch
 				 * via the extents rule; the src reads
 				 * name the same buffer. */
-				if (scratch_bufid == 0) {
+				if (!slot_scratch_init[slot] ||
+				    scratch_bufid == 0) {
 					return fail("blend-program scratch "
-						    "slot read with scratch "
+						    "slot read without prior "
+						    "write or with scratch "
 						    "disabled");
 				}
 				tag = scratch_bufid;
 				err = 0;
 			} else if (!legacy &&
 				   (is_matmul || blend_mode ||
+				    addr == TD_DST ||
 				    ((addr == TD_SRC_A || addr == TD_SRC_B) &&
-				     (slot == 2 || slot == 3)))) {
+				     (((slot == 2 || slot == 3) &&
+				       slot_has_dst[slot]) ||
+				      (slot > 1 && !slot_has_dst[slot] &&
+				       in_channels == 1))))) {
 				/* Conv chains bind srcA slots 2/3 (MobileNet
-				 * H14 linked and ring), which the legacy rule
-				 * refuses ("BAR slot 2/3 ... collides with the
-				 * section-tag namespace"). The extents rule
-				 * takes exactly those refs; every other
-				 * add/mul-class ref keeps its legacy tag, so
-				 * the stage 1-4 fixtures stay byte-identical. */
+				 * H14 linked and ring: single input or
+				 * read-after-write scratch), which the legacy
+				 * rule refuses ("BAR slot 2/3 ... collides
+				 * with the section-tag namespace"). Single-
+				 * input multi-task chains (e.g. H14
+				 * layer_norm->matmul) also reuse their sole
+				 * input BAR slot across TD_SRC_A and TD_SRC_B
+				 * (or read via TD_SRC_B alone), where the
+				 * legacy rule would emit tag 6 for TD_SRC_B.
+				 * Routing TD_DST here on all non-legacy
+				 * programs also enforces max_offset_dst <
+				 * output_size uniformly. Restricting pure-read
+				 * src routing here to in_channels == 1
+				 * prevents multi-input programs from aliasing
+				 * pure-read slot 2/3 onto another input
+				 * channel while keeping stage 1-4 fixtures
+				 * byte-identical. */
 				err = bar_ref_tag_extents(addr, slot,
 						slot_max_offset_dst[slot],
 						slot_max_offset_src[slot],
-						slot_chunk_dst[slot],
-						slot_chunk_src[slot],
-						slot_max_in_alloc_src,
-						slot_max_out_alloc_dst,
 						is_matmul,
+						srcA_count,
 						slot_rank_srcA[slot],
+						slot_has_dst[slot],
+						slot_scratch_init[slot],
 						scratch_bufid, m, &tag);
 			} else {
 				err = bar_ref_tag_legacy(addr, slot, &tag);
@@ -538,16 +615,20 @@ static int refs_of_task(const uint8_t *tp, uint32_t words,
 			}
 			for (i = 0; i < n; i++) {
 				if (out[i].slot == slot) {
-					/* Same slot, same or different
-					 * tag: the BAR walk writes the
-					 * slot's IOVA once per call; both
-					 * register classes (TD_DST and
-					 * TD_SRC_A at the same slot) read
-					 * the same channel. Take the first
-					 * tag and dedupe. The cross-task
-					 * union in derive_refs handles the
-					 * genuine cross-task conflict. */
-					break;
+					if (out[i].tag == tag) {
+						break;
+					}
+					if (scratch_bufid != 0 &&
+					    slot_scratch_init[slot] &&
+					    scratch_eligible_addr(out[i].addr) &&
+					    scratch_eligible_addr(addr)) {
+						out[i].tag = scratch_bufid;
+						break;
+					}
+					return fail("same-task BAR slot "
+						    "conflict across "
+						    "incompatible register "
+						    "tags");
 				}
 			}
 			if (i == n) {
@@ -566,34 +647,6 @@ static int refs_of_task(const uint8_t *tp, uint32_t words,
 		idx += 1 + rec_count;
 	}
 	*count = n;
-	return 0;
-}
-
-/* A BAR ref is "scratch-eligible" when its register is the TileDMA dst
- * base (the head task writes scratch here) or any KernelDMA register
- * (later tasks read scratch here). TileDMA srcA/srcB refs (0x1110/0x1128)
- * at the same slot are also scratch-eligible when the slot's HEAD-task
- * ref names the dst or kdma register: the head task establishes the
- * channel IOVA via its BAR ref, and the later tasks' src reads at the
- * same slot read from that same channel. The single-record BAR walk
- * writes the slot's IOVA once; all tasks at the slot see it.
- *
- * The Parakeet select-runtime fixture's slot 3 is the canonical case:
- * task 0's TD_DST establishes the slot, task 1/3/4's TD_SRC_A +
- * TD_SRC_B and task 1/3's TD_DST read from it. Without the
- * TileDMA-src carve-out the merge refused and select-runtime could
- * not build. */
-static int scratch_eligible_addr(uint32_t addr)
-{
-	if (addr == TD_DST) {
-		return 1;
-	}
-	if (addr >= TD_KDMA_LO && addr < TD_KDMA_HI) {
-		return 1;
-	}
-	if (addr == TD_SRC_A || addr == TD_SRC_B) {
-		return 1;
-	}
 	return 0;
 }
 
@@ -629,6 +682,9 @@ static int scratch_eligible_addr(uint32_t addr)
  * *scratch_used_out is set to 1 when at least one cross-task conflict
  * was merged to scratch_bufid, 0 otherwise. The caller reads this to
  * decide whether to add a scratch BO and generic entry. */
+/* Collect distinct per-slot BAR-ref offsets and compute the minimum positive
+ * gap between sorted unique payloads. Handles duplicates and non-monotonic
+ * task offset orderings cleanly. */
 static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 		       uint32_t ntasks, struct ane_m2_model *m, int legacy,
 		       uint32_t scratch_bufid, int *scratch_used_out)
@@ -639,28 +695,19 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 	uint32_t union_count = 0;
 	uint32_t slot_max_offset_dst[0x40];
 	uint32_t slot_max_offset_src[0x40];
-	uint32_t slot_chunk_dst[0x40]; /* per-slot min positive offset gap */
-	uint32_t slot_chunk_src[0x40];
-	/* Offsets seen per (slot, register-class): first two are enough to
-	 * derive the uniform chunk extent; larger sets are tolerated but
-	 * the chunk default only fits programs with uniform chunking. */
-	uint32_t slot_off_dst_a[0x40];
-	uint32_t slot_off_dst_b[0x40];
-	uint8_t slot_off_dst_n[0x40];
-	uint32_t slot_off_src_a[0x40];
-	uint32_t slot_off_src_b[0x40];
-	uint8_t slot_off_src_n[0x40];
 	uint8_t slot_has_dst[0x40];
+	uint8_t slot_scratch_init[0x40];
+	uint32_t slot_first_dst_task[0x40];
+	uint32_t slot_first_src_task[0x40];
 	uint8_t slot_seen_srcA[0x40];
 	uint8_t slot_seen_srcB[0x40];
-	uint32_t slot_max_in_alloc_src = 0;
-	uint32_t slot_max_out_alloc_dst = 0;
+	uint32_t in_channels = 0;
 	uint32_t slot_rank_srcA[0x40];
 	uint32_t slot_rank_blend[0x40];
 	uint32_t srcA_slots[0x40];
-	uint32_t srcB_slots[0x40];
+	uint32_t srcB_only_slots[0x40];
 	uint32_t srcA_count;
-	uint32_t srcB_count;
+	uint32_t srcB_only_count;
 	uint32_t n_unique;
 	uint32_t t;
 	uint32_t i;
@@ -673,38 +720,18 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 		union_tag[i] = 0xffffffffu;
 		slot_max_offset_dst[i] = 0;
 		slot_max_offset_src[i] = 0;
-		slot_chunk_dst[i] = 0;
-		slot_chunk_src[i] = 0;
-		slot_off_dst_a[i] = 0;
-		slot_off_dst_b[i] = 0;
-		slot_off_dst_n[i] = 0;
-		slot_off_src_a[i] = 0;
-		slot_off_src_b[i] = 0;
-		slot_off_src_n[i] = 0;
 		slot_has_dst[i] = 0;
+		slot_scratch_init[i] = 0;
+		slot_first_dst_task[i] = UINT32_MAX;
+		slot_first_src_task[i] = UINT32_MAX;
 		slot_seen_srcA[i] = 0;
 		slot_seen_srcB[i] = 0;
 		slot_rank_srcA[i] = UINT32_MAX;
 		slot_rank_blend[i] = UINT32_MAX;
 	}
-	/* Compute the max in/out alloc once so the single-ref slot fallback
-	 * (whole-surface read) can reach the largest bound channel. The
-	 * rule that the smallest-fitting channel with alloc >= offset+chunk
-	 * wins falls back, on chunk == 0, to a reach of offset +
-	 * largest_alloc; this discriminates a-kt's slot 6 (reach = 0 +
-	 * 770048 → ch6 smallest fits exactly) from slot 5 (reach = 0 +
-	 * 1572864 → ch5 smallest fits, ch6 overflows). */
 	for (i = 0; i < m->io_count; i++) {
-		uint32_t s = (uint32_t)m->io[i].size;
-
 		if (m->io[i].dir == 0) {
-			if (s > slot_max_in_alloc_src) {
-				slot_max_in_alloc_src = s;
-			}
-		} else if (m->io[i].dir == 1) {
-			if (s > slot_max_out_alloc_dst) {
-				slot_max_out_alloc_dst = s;
-			}
+			in_channels++;
 		}
 	}
 	/* Pass 1: scan BAR-ref records (without deciding tags) and
@@ -718,7 +745,7 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 	 * H14 channel contract places at ch(5+r) for non-matmul and
 	 * at ch(5+(n-1-r)) for the matmul encoders that swap. */
 	srcA_count = 0;
-	srcB_count = 0;
+	srcB_only_count = 0;
 	for (t = 0; t < ntasks; t++) {
 		const uint8_t *tp = stream + tasks[t].off;
 		uint32_t words = tasks[t].words;
@@ -758,132 +785,70 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 				p0 = le32(tp + (idx + 1) * 4);
 				if (addr == TD_DST) {
 					slot_has_dst[slot] = 1;
+					if (slot_first_dst_task[slot] ==
+					    UINT32_MAX) {
+						slot_first_dst_task[slot] = t;
+					}
 					if (p0 >
 					    slot_max_offset_dst[slot]) {
 						slot_max_offset_dst[slot] = p0;
 					}
-					if (slot_off_dst_n[slot] == 0) {
-						slot_off_dst_a[slot] = p0;
-						slot_off_dst_n[slot] = 1;
-					} else if (slot_off_dst_n[slot] == 1) {
-						uint32_t diff;
-
-						if (p0 > slot_off_dst_a[slot]) {
-							diff = p0 -
-							       slot_off_dst_a[slot];
-						} else {
-							diff = slot_off_dst_a[slot] -
-							       p0;
-						}
-						slot_off_dst_b[slot] = p0;
-						slot_chunk_dst[slot] = diff;
-						slot_off_dst_n[slot] = 2;
-					} else {
-						uint32_t diff;
-
-						if (p0 > slot_off_dst_b[slot]) {
-							diff = p0 -
-							       slot_off_dst_b[slot];
-						} else {
-							diff = slot_off_dst_b[slot] -
-							       p0;
-						}
-						if (diff < slot_chunk_dst[slot]) {
-							slot_chunk_dst[slot] = diff;
-						}
-						slot_off_dst_b[slot] = p0;
-					}
 				} else if (addr == TD_SRC_A) {
+					if (slot_first_src_task[slot] ==
+					    UINT32_MAX) {
+						slot_first_src_task[slot] = t;
+					}
 					if (p0 >
 					    slot_max_offset_src[slot]) {
 						slot_max_offset_src[slot] = p0;
-					}
-					if (slot_off_src_n[slot] == 0) {
-						slot_off_src_a[slot] = p0;
-						slot_off_src_n[slot] = 1;
-					} else if (slot_off_src_n[slot] == 1) {
-						uint32_t diff;
-
-						if (p0 > slot_off_src_a[slot]) {
-							diff = p0 -
-							       slot_off_src_a[slot];
-						} else {
-							diff = slot_off_src_a[slot] -
-							       p0;
-						}
-						slot_off_src_b[slot] = p0;
-						slot_chunk_src[slot] = diff;
-						slot_off_src_n[slot] = 2;
-					} else {
-						uint32_t diff;
-
-						if (p0 > slot_off_src_b[slot]) {
-							diff = p0 -
-							       slot_off_src_b[slot];
-						} else {
-							diff = slot_off_src_b[slot] -
-							       p0;
-						}
-						if (diff < slot_chunk_src[slot]) {
-							slot_chunk_src[slot] = diff;
-						}
-						slot_off_src_b[slot] = p0;
 					}
 					slot_seen_srcA[slot] = 1;
 				} else if (addr == TD_SRC_B) {
+					if (slot_first_src_task[slot] ==
+					    UINT32_MAX) {
+						slot_first_src_task[slot] = t;
+					}
 					if (p0 >
 					    slot_max_offset_src[slot]) {
 						slot_max_offset_src[slot] = p0;
 					}
-					if (slot_off_src_n[slot] == 0) {
-						slot_off_src_a[slot] = p0;
-						slot_off_src_n[slot] = 1;
-					} else if (slot_off_src_n[slot] == 1) {
-						uint32_t diff;
-
-						if (p0 > slot_off_src_a[slot]) {
-							diff = p0 -
-							       slot_off_src_a[slot];
-						} else {
-							diff = slot_off_src_a[slot] -
-							       p0;
-						}
-						slot_off_src_b[slot] = p0;
-						slot_chunk_src[slot] = diff;
-						slot_off_src_n[slot] = 2;
-					} else {
-						uint32_t diff;
-
-						if (p0 > slot_off_src_b[slot]) {
-							diff = p0 -
-							       slot_off_src_b[slot];
-						} else {
-							diff = slot_off_src_b[slot] -
-							       p0;
-						}
-						if (diff < slot_chunk_src[slot]) {
-							slot_chunk_src[slot] = diff;
-						}
-						slot_off_src_b[slot] = p0;
-					}
 					slot_seen_srcB[slot] = 1;
+				} else if (addr >= TD_KDMA_LO &&
+					   addr < TD_KDMA_HI) {
+					if (slot_first_src_task[slot] ==
+					    UINT32_MAX) {
+						slot_first_src_task[slot] = t;
+					}
 				}
 			}
 			idx += 1 + rec_count;
 		}
 	}
-	/* Collect pure-input srcA and srcB slots (> 1, never written via
-	 * TileDMA dst in any task) in ascending slot order and assign
+	for (i = 0; i < 0x40; i++) {
+		if (slot_first_dst_task[i] != UINT32_MAX &&
+		    slot_first_src_task[i] != UINT32_MAX &&
+		    slot_first_dst_task[i] < slot_first_src_task[i]) {
+			slot_scratch_init[i] = 1;
+		}
+	}
+	/* Collect pure-input srcA and srcB-only slots (> 1, never written
+	 * via TileDMA dst in any task) in ascending slot order and assign
 	 * srcA ranks 0, 1, ... */
 	for (i = 2; i < 0x40; i++) {
 		if (slot_seen_srcA[i] && !slot_has_dst[i]) {
 			slot_rank_srcA[i] = srcA_count;
 			srcA_slots[srcA_count++] = i;
 		}
-		if (slot_seen_srcB[i] && !slot_has_dst[i]) {
-			srcB_slots[srcB_count++] = i;
+		if (slot_seen_srcB[i] && !slot_seen_srcA[i] &&
+		    !slot_has_dst[i]) {
+			srcB_only_slots[srcB_only_count++] = i;
 		}
 	}
+	/* Matmul detection: a program is matmul if it uses >= 2 pure srcA
+	 * slots (the bmm islands: srcA {5,6}). Evaluated before blend
+	 * detection so multi-srcA matmul programs with a srcB-only slot
+	 * numbered below the highest srcA slot stay on the matmul path. */
+	is_matmul = (srcA_count >= 2) ? 1 : 0;
 	/* Blend-pipeline detection + input rank. The H14 select lowering
 	 * (proven structurally on island-b-select-runtime and
 	 * island-b-select-constfill, whose 5-task shapes are identical)
@@ -896,29 +861,32 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 	 * (runtime slot 5 -> ch5), t3-srcB = operand b (runtime slot 4
 	 * -> ch6), t0-solo-srcA = cond (runtime slot 6 -> ch7).
 	 *
-	 * Observable structural signature: some srcB slot numbers sit
-	 * BELOW some srcA slot number (the mask expansion slot is
-	 * emitted after the operand slots). Everything proven so far
-	 * has the opposite arrangement -- add/mul emit srcA slot 4 below
-	 * srcB slot 6, the bmm islands use srcA slots {5,6} only -- so
-	 * this branch leaves them (and their bytes) untouched. Slots <= 1
-	 * are the kernel-base convention (tag 2), never inputs, and are
-	 * excluded from the rank.
+	 * Observable structural signature: non-matmul (solo srcA slot) with
+	 * some srcB-only slot numbers sitting BELOW that srcA slot number
+	 * (the mask expansion slot is emitted after the operand slots).
+	 * Gating on !is_matmul and excluding slots shared with srcA ensures
+	 * multi-srcA matmul programs stay on the matmul path and never
+	 * double-rank a slot. Everything proven so far has the opposite
+	 * arrangement -- add/mul emit srcA slot 4 below srcB slot 6, the
+	 * bmm islands use srcA slots {5,6} only -- so this branch leaves
+	 * them (and their bytes) untouched. Slots <= 1 are the kernel-base
+	 * convention (tag 2), never inputs, and are excluded from the rank.
 	 *
-	 * Rank: srcB slots DESCENDING take ch5, ch6, ...; srcA slots
+	 * Rank: srcB-only slots DESCENDING take ch5, ch6, ...; srcA slots
 	 * ascending continue from there. For select-runtime
 	 * (srcB {4,5}, srcA {6}): slot5 -> ch5(a), slot4 -> ch6(b),
 	 * slot6 -> ch7(cond). For constfill (srcB {4}, srcA {5}):
 	 * slot4 -> ch5(b), slot5 -> ch6(cond). */
 	blend_mode = 0;
-	{
+	if (!is_matmul) {
 		uint32_t srcB_lo = UINT32_MAX;
 		uint32_t srcA_hi = 0;
 		uint32_t rank;
 
-		for (i = 0; i < srcB_count; i++) {
-			if (srcB_slots[i] > 1 && srcB_slots[i] < srcB_lo) {
-				srcB_lo = srcB_slots[i];
+		for (i = 0; i < srcB_only_count; i++) {
+			if (srcB_only_slots[i] > 1 &&
+			    srcB_only_slots[i] < srcB_lo) {
+				srcB_lo = srcB_only_slots[i];
 			}
 		}
 		for (i = 0; i < srcA_count; i++) {
@@ -929,9 +897,10 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 		if (srcB_lo != UINT32_MAX && srcA_hi != 0 && srcB_lo < srcA_hi) {
 			blend_mode = 1;
 			rank = 0;
-			for (i = srcB_count; i-- > 0;) {
-				if (srcB_slots[i] > 1) {
-					slot_rank_blend[srcB_slots[i]] = 5 + rank;
+			for (i = srcB_only_count; i-- > 0;) {
+				if (srcB_only_slots[i] > 1) {
+					slot_rank_blend[srcB_only_slots[i]] =
+						5 + rank;
 					rank++;
 				}
 			}
@@ -941,16 +910,6 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 			}
 		}
 	}
-	/* Matmul detection: a program is matmul if it uses >= 2 srcA
- * slots (the bmm islands: srcA {5,6}). The extents-fit rule is used only for
- * matmul programs (where multiple src slots read inputs of different
- * allocs); elementwise programs (single-srcA and single-srcA +
- * single-srcB) keep the legacy register-based wiring so stages 1-4
- * remain byte-identical. rms-c2048-gamma has single-srcA slot 1 +
- * single-srcB slot 1 at the legacy tag-2 convention; the same path
- * preserves its byte-identity. Multi-srcB select programs take the
- * blend-pipeline branch above instead. */
-	is_matmul = (srcA_count >= 2) ? 1 : 0;
 	/* Pass 2: per task, derive refs using the rule chosen by
 	 * `legacy`. legacy=1 calls bar_ref_tag_legacy; legacy=0 calls
 	 * bar_ref_tag_extents with slot_max_offset[] already known.
@@ -964,9 +923,9 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 
 		err = refs_of_task(tp, tasks[t].words, task_refs, &n, legacy, m,
 				  slot_max_offset_dst, slot_max_offset_src,
-				  slot_chunk_dst, slot_chunk_src,
-				  slot_max_in_alloc_src, slot_max_out_alloc_dst,
-				  slot_rank_srcA, slot_rank_blend, blend_mode,
+				  slot_rank_srcA, slot_rank_blend,
+				  slot_has_dst, slot_scratch_init,
+				  in_channels, srcA_count, blend_mode,
 				  is_matmul, scratch_bufid);
 		if (err) {
 			return err;
@@ -985,11 +944,16 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 				continue;
 			}
 			/* Cross-task conflict: try scratch merge when
-			 * scratch_bufid is enabled. */
+			 * scratch_bufid is enabled and the slot is written
+			 * by a TD_DST ref in a task strictly earlier than
+			 * any TD_SRC_A/B read of that slot. A pure-read or
+			 * read-before-write slot cannot safely be retagged
+			 * to an uninitialized scratch buffer. */
 			if (scratch_bufid != 0) {
 				uint32_t prev_addr = union_addr_any[s];
 				uint32_t cur_addr = task_refs[i].addr;
-				if (!scratch_eligible_addr(prev_addr) ||
+				if (!slot_scratch_init[s] ||
+				    !scratch_eligible_addr(prev_addr) ||
 				    !scratch_eligible_addr(cur_addr)) {
 					/* The mixed ref is a non-scratch
 					 * channel base; cannot merge to
@@ -1071,6 +1035,7 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 	{
 		uint32_t n = m->call_ref_count[0];
 		struct ane_m2_ref *r = m->call_refs[0];
+		uint32_t scratch_slots = 0;
 
 		for (i = 0; i < n; i++) {
 			int known = r[i].tag == 2;
@@ -1078,6 +1043,15 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 
 			if (scratch_bufid != 0 && r[i].tag == scratch_bufid) {
 				known = 1;
+				scratch_used = 1;
+				scratch_slots++;
+				if (scratch_slots > 1) {
+					return fail("multiple BAR slots "
+						    "resolved to "
+						    "scratch_bufid; only one "
+						    "scratch slot is "
+						    "supported");
+				}
 			}
 			for (s = 0; s < m->io_count && !known; s++) {
 				known = m->io[s].buffer_id == r[i].tag;
@@ -1177,7 +1151,10 @@ static uint32_t scratch_bufid_from_env(void)
 	if (!e) {
 		return ANE_M2_SCRATCH_BUFID;
 	}
-	if (e[0] == '-' || strtoull(e, NULL, 0) == 0) {
+	while (*e && isspace((unsigned char)*e)) {
+		e++;
+	}
+	if (*e == '\0' || *e == '-' || strtoull(e, NULL, 0) == 0) {
 		return 0;
 	}
 	return ANE_M2_SCRATCH_BUFID;
@@ -1889,16 +1866,20 @@ static int program_build(const void *anec, uint64_t anec_size,
 	}
 	{
 		uint32_t i;
-		int has_scratch = 0;
+		uint32_t scratch_refs = 0;
+
 		for (i = 0; i < model->call_ref_count[0]; i++) {
 			if (model->call_refs[0][i].tag == ANE_M2_SCRATCH_BUFID) {
-				has_scratch = 1;
-				break;
+				scratch_refs++;
 			}
 		}
-		if (has_scratch && model->scratch_io_index == UINT32_MAX) {
-			model->scratch_io_index = (uint32_t)model->io_count;
+		if (scratch_refs > 1) {
+			return fail("multiple BAR slots resolve to "
+				    "scratch_bufid 0x40; only a single "
+				    "scratch buffer is supported");
 		}
+		model->scratch_io_index = scratch_refs
+			? (uint32_t)model->io_count : UINT32_MAX;
 	}
 
 	/* If the scratch merge fired (either by derive_refs OR by
@@ -1947,13 +1928,31 @@ static int program_build(const void *anec, uint64_t anec_size,
 		if (declared_scratch > scratch_bytes) {
 			scratch_bytes = declared_scratch;
 		}
-		if (env && env[0] != '-') {
-			env_bytes = strtoull(env, NULL, 0);
+		if (env && env[0] != '\0') {
+			const char *p = env;
+			char *end = NULL;
+
+			while (*p && isspace((unsigned char)*p)) {
+				p++;
+			}
+			if (*p == '\0' || *p == '-' || *p == '+') {
+				return fail("ANE_M2_SCRATCH must be a "
+					    "non-negative integer");
+			}
+			errno = 0;
+			env_bytes = strtoull(p, &end, 0);
+			if (errno == ERANGE || end == p || *end != '\0') {
+				return fail("ANE_M2_SCRATCH parse failed or "
+					    "overflowed");
+			}
 		}
 		if (env_bytes > scratch_bytes) {
 			scratch_bytes = env_bytes;
 		}
 		/* Add guard page for kernel reads past end. */
+		if (scratch_bytes > UINT64_MAX - 0x4000ull) {
+			return fail("scratch buffer size overflows uint64");
+		}
 		scratch_bytes += 0x4000ull;
 		if (model->io_count >= ANE_M2_MAX_BINDS) {
 			return fail("io table full; cannot add scratch entry");
