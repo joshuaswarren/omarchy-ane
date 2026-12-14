@@ -322,7 +322,7 @@ MODULE_PARM_DESC(call_sleep_hi_us, "finish-event wait: usleep_range high bound p
 
 static bool hs_irq_en;
 module_param(hs_irq_en, bool, 0444);
-MODULE_PARM_DESC(hs_irq_en, "finish-event wait: request the ANE interrupts and sleep on the IRQ-side ring advance instead of polling (0 = poll loops only)");
+MODULE_PARM_DESC(hs_irq_en, "finish-event wait: IRQ-side ring-drain sleep is withdrawn at this head - the handler is guarded dead code kept for standalone validation and every wait polls (any value = poll loops)");
 
 static unsigned int ane_irq_num;
 module_param(ane_irq_num, uint, 0444);
@@ -4839,7 +4839,10 @@ static int ane_h18_res_callm_exec(struct ane_h18 *ane, const u64 *handles, unsig
 	/* #777 note: the slice-drain conversion (1ms sleeps between ring
 	 * services) widened the shared-transport MALLOC race to fatal under
 	 * dual-engine concurrency - reverted to the packaged tight cadence
-	 * here; the IRQ wake registers but the union DTB line never fires. */
+	 * here; the IRQ wake path is withdrawn - probe performs no
+	 * registration, the handler is guarded dead code kept for
+	 * standalone validation, and the union DTB line never fired
+	 * when it was wired. */
 	ane->call_t2h = NULL;
 	ane_h18_prog_t2h(ane, &ane->t2h_cursor, &fin);
 	t1n = ktime_get_ns();
