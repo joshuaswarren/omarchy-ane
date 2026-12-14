@@ -1,0 +1,45 @@
+{
+ "label": "m6-t8152-h18",
+ "model": "Apple Mac mini (M6)",
+ "ane": {
+  "node": "soc/ane@419600000",
+  "compatible": "apple,t8152-ane",
+  "status": "okay",
+  "dart": {
+   "soc/iommu@419800000": {
+    "node": "soc/iommu@419800000",
+    "compatible": "apple,t8152-dart",
+    "reg_windows": 2
+   },
+   "soc/iommu@419820000": {
+    "node": "soc/iommu@419820000",
+    "compatible": "apple,t8152-dart",
+    "reg_windows": 2
+   },
+   "soc/iommu@419840000": {
+    "node": "soc/iommu@419840000",
+    "compatible": "apple,t8152-dart",
+    "reg_windows": 2
+   },
+   "soc/iommu@419860000": {
+    "node": "soc/iommu@419860000",
+    "compatible": "apple,t8152-dart",
+    "reg_windows": 2
+   }
+  },
+  "reserved_carves": []
+ },
+ "driver": {
+  "machine": "aarch64",
+  "kernel": "7.3.0-m6-union+",
+  "accel_devices": [
+   "accel0",
+   "accel1"
+  ],
+  "driver": "ane_h18"
+ },
+ "selfcheck": {
+  "ran": false,
+  "reason": "ane-selfcheck not built on this host"
+ }
+}

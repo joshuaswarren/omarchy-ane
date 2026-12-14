@@ -15,6 +15,7 @@ binary SHA256 and the kernel log lines written during the ladder.
 |---|---|---:|---|---|
 | MacBook Pro 13-inch M1 2020 (16 GB) | T8103 (H13) | **3580 MiB** | 3590 MiB, ENOSPC | `m1-13inch.json`, `m1-13inch-bisect.json` |
 | MacBook Pro 16-inch M1 Max 2021 (64 GB) | T6001 (H13, DT compatible `apple,t6000-ane`) | **4095 MiB** | 4096 MiB, E2BIG | `m1max-16inch.json` |
+| Mac mini M6 (Apple Mac mini (M6)) | T8152 (H18, dual `apple,t8152-ane`) | **no BO ABI** — resident-program workspace: <=640 MiB/program, <=160 MiB/buffer, 144 programs/engine x 2 | n/a | `m6-t8152-h18.json`, `m6-t8152-h18.txt` |
 
 13-inch, 2026-12-02 16:53Z, kernel `7.3.0-2-20261110.1-lab-ARCH`, ane
 0.5.13, probe SHA256 `2844ad9f...d861dd`:
@@ -66,8 +67,19 @@ parameter, so the probe's closing `net-delta=0` line reads two zero
 counters on these machines. It shows that BO_FREE succeeded at every step,
 not that a pool counter returned to zero.
 
+## H18 (M6) — different workspace model
+
+The M6's `ane_h18` driver has no `DRM_IOCTL_ANE_BO_INIT`, so the BO
+ladder does not apply; its workspace is a resident-program table. The
+2026-12-14 receipt (`m6-t8152-h18.txt`) records the DT/driver facts and
+the effective bounds: 640 MiB total buffers per program
+(`ANE_H18_PROG_MAX_BYTES`), 160 MiB per buffer (`ANE_H18_PROG_MAX_BUF`),
+144 resident programs per engine at the firmware bound (145th retain
+fails `-EIO`; host cap 160), two engines, and a proven 428 MiB resident
+program. The practical ceiling is DRAM, not a fixed carve.
+
 ## Not measured in this receipt
 
 - **The 14-inch M2 Max (T6021)**: its guard accepts literal read probes
   only; a BO ladder needs a matching guard entry.
-- **The M6 (T8152, H18)**: `ane_h18` binds no device on the current boot.
+- **The M5 (T6050)**: same guard restriction as the M2.

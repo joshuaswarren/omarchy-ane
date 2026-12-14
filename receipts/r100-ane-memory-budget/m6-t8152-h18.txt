@@ -1,0 +1,82 @@
+R100 m6-t8152-h18 — ANE memory budget probe, H18 generation
+================================================================
+
+Date (UTC):        2026-12-14T21:33Z
+Host label:        m6-host (Apple Mac mini (M6), T8152 / j873)
+Kernel:            7.3.0-m6-union+ (boot 2026-12-13 19:51 local, uptime
+                   1 day 1:39 at measurement)
+Accel driver:      ane_h18 (loaded; no module version file —
+                   vermagic 7.3.0-m6-union+ SMP preempt mod_unload aarch64)
+
+Why no BO ladder on this machine
+--------------------------------
+The H18 uapi (ane/h18/ane_h18_res_uapi.h @ branch head) exposes
+DRM_IOCTL_ANE_H18_ACCEL_CALL_IO / CALL_MULTI_IO / CALL_RETAIN /
+CALL_ONE / FREE / RETAIN_MEM. There is no DRM_IOCTL_ANE_BO_INIT /
+BO_FREE, so tools/ane-bo-probe cannot run and the 4 GiB DART-window
+ladder used on the H13 machines does not transfer. The H18 "workspace"
+is a resident-program table, not a BO arena; the budget question becomes
+program-count x program-size x buffer-size, bounded by the constants
+below and by DRAM.
+
+Command run (userspace, no firmware command, no root):
+
+    python3 tools/ane_memory_budget.py --label m6-t8152-h18 \
+        --out ane-budget-m6-t8152-h18.json
+    (script sha256 prefix 58cfc36f54ce593f; --bo-probe omitted: no
+    BO_INIT exists on this driver)
+
+Output: m6-t8152-h18.json (this directory).
+
+Session observations (same boot, 2026-12-14 ~21:32Z)
+---------------------------------------------------
+- /sys/bus/platform/devices/{419600000,481600000}.ane both bound to
+  ane_h18, OF compatible apple,t8152-ane; /dev/accel/accel0 and
+  accel1 present (render 261:0, 261:1).
+- The DT walk found four apple,t8152-dart IOMMU nodes under the first
+  ANE node's iommus list (iommu@419800000/419820000/419840000/419860000,
+  2 reg windows each = MMIO blocks, not the aperture size).
+- reserved_carves is empty: no firmware-carved ANE workspace in DT.
+- Read of /sys/kernel/debug/ane/resident and ane1/resident returned
+  ENOTCONN this session; per receipts/2026-12-14-m6-h18-residency-offload
+  (same boot id c2ed7c3e-2957-4c7b-8cb1-efc7be05b299) engine 1
+  (481600000.ane) was ESHUTDOWN and all fresh numbers there are
+  engine-0 only.
+
+Effective bounds (source constants + already-merged receipts)
+--------------------------------------------------------------
+- Per-program total buffers: 640 MiB — ANE_H18_PROG_MAX_BYTES
+  0x28000000 (ane/h18/ane_h18.h:132).
+- Per-buffer: 160 MiB — ANE_H18_PROG_MAX_BUF 0xa000000
+  (ane/h18/ane_h18.h:131).
+- Resident programs: 144 per engine firmware bound (145th retain ->
+  -EIO); host-side cap ANE_H18_RES_HARD_MAX = 160
+  (ane/h18/ane_h18_progtab.h:43). Evidence:
+  receipts/2026-12-11-m6-h18-res160-ceiling.
+- Engines: 2 (dual H18). Structural ceiling 288 resident programs,
+  ~180 GiB of program payload — far above usable DRAM, so the real
+  bound is memory, not the table.
+- Largest proven single resident program: 448,727,408 B (~428 MiB),
+  retained and executed 20/20 calls — receipts/2026-12-11-m6-h18-ane-qual.
+- Caller-built programs (ANE_H18_ACCEL_RETAIN_MEM) require
+  CAP_SYS_ADMIN; the blob is kvmalloc'd, so prog_size is also bounded
+  by host RAM (ane/h18/ane_h18_main.c ane_h18_accel_retain_mem).
+- Oversize programs are refused -EINVAL at parse before any firmware
+  contact (ane_h18_main.c prog-table checks ~line 2222).
+
+Answer for this Mac
+-------------------
+There is no single "max model size" carve. A model is partitioned into
+resident programs of <=640 MiB total buffer bytes (each buffer <=160
+MiB), up to 144 per engine x 2 engines, limited in practice by DRAM.
+The measured per-program ceiling stands at >=428 MiB proven; the
+640 MiB cap is the driver bound, unprobed to failure because reaching
+it needs a valid ~640 MiB ANEP blob and RETAIN_MEM is root-only.
+
+Not measured here
+-----------------
+- Exact largest retainable program between 428 MiB and 640 MiB
+  (needs a generated valid ANEP blob at that size; RETAIN_MEM is
+  CAP_SYS_ADMIN-only).
+- m2-host (T6021) and m5-host (T6050) BO ladders: still blocked on the
+  ssh-guard words noted in the README's "Not measured" section.
