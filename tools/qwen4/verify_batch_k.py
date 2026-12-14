@@ -5,8 +5,12 @@ shared-expert MLP as ONE envelope-block pass vs K serial strided passes.
 Arms:
   serial : K x (strided {512}-tile 12-program chained block), per-candidate
            cost = median block wall (measured externally via session_mlp.py).
-  batched: rows packed into S=16 envelope programs (gate16/up16/down16),
-           3 CALLs total -> per-candidate = wall/K.
+  batched: rows packed into S-row envelope programs (envpack_*{S},
+           default S=16, 4th positional arg selects the envelope row
+           count), 3 CALLs total -> per-candidate = wall/K.
+           Verified envelope ceiling on T6001 ABI-1: S <= 128; the
+           S >= 256 packs produce wrong outputs (falsified packs, not a
+           batching error — K=1 already diverges at maxdiff ~0.92).
 
 Parity: both arms vs the same fp64 oracle (gate.npy/up.npy/down.npy).
 """
@@ -32,9 +36,11 @@ def dense(v):
 
 
 def main():
+    global S
     K = int(sys.argv[1]) if len(sys.argv) > 1 else 8
     base = Path(sys.argv[2]) if len(sys.argv) > 2 else QA
     wdir = Path(sys.argv[3]) if len(sys.argv) > 3 else QA
+    S = int(sys.argv[4]) if len(sys.argv) > 4 else 16
 
     wg = np.load(wdir / "gate.npy").astype(np.float64)
     wu = np.load(wdir / "up.npy").astype(np.float64)
@@ -54,9 +60,9 @@ def main():
                                  stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE)
     sess.lock()
-    packs = {"gate": base / "envpack_gate16",
-             "up": base / "envpack_up16",
-             "down": base / "envpack_down16"}
+    packs = {"gate": base / f"envpack_gate{S}",
+             "up": base / f"envpack_up{S}",
+             "down": base / f"envpack_down{S}"}
     for nm, d in packs.items():
         r = sess.cmd(f"LOADIDX {nm} {d}/out/program-0.anec 0 0")
         if not r.startswith("OK LOADIDX"):
@@ -100,7 +106,7 @@ def main():
         "parity": "PARITY-OK" if dK < 0.05 else "PARITY-FAIL",
     }
     print(json.dumps(out, indent=2))
-    out_path = Path(f"/tmp/rsi1-batched-K{K}.json")
+    out_path = Path(f"/tmp/rsi1-batched-S{S}-K{K}.json")
     out_path.write_text(json.dumps(out) + "\n")
     if out["parity"] != "PARITY-OK":
         sys.exit(1)
