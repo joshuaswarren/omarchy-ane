@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 /* Copyright 2026 Joshua Warren */
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -830,6 +831,1037 @@ static int check_multi_srca_rank(const char *dir)
 	return good;
 }
 
+struct synth_bar_ref {
+	uint32_t slot;
+	uint32_t addr;
+	uint32_t p0;
+};
+
+struct synth_task_spec {
+	const struct synth_bar_ref *refs;
+	uint32_t nrefs;
+};
+
+/* Assemble a minimal valid H14 ANEC with the given input/output tile counts
+ * (16 KiB units) and task BAR-ref sequences, for testing derive_refs() and
+ * bar_ref_tag_extents() without mutating on-disk fixtures. */
+static uint8_t *build_synthetic_anec(uint32_t input_count,
+				     const uint32_t *in_tiles,
+				     uint32_t out_tiles,
+				     const struct synth_task_spec *specs,
+				     uint32_t ntasks, uint64_t *size_out)
+{
+	uint32_t total_bytes = 16; /* 16-byte leading zero frame */
+	uint32_t first_task_bytes = 0;
+	uint64_t tsk_size;
+	uint64_t const_off;
+	uint64_t krn_size = 0x80;
+	uint64_t payload;
+	uint64_t total_size;
+	uint8_t *buf;
+	uint32_t off;
+	uint32_t t;
+	uint32_t i;
+
+	for (t = 0; t < ntasks; t++) {
+		uint32_t words = 8 + specs[t].nrefs * 3;
+		uint32_t task_bytes = words * 4;
+
+		if (t == 0) {
+			first_task_bytes = task_bytes;
+		}
+		total_bytes += (task_bytes + 15u) & ~15u;
+	}
+	tsk_size = (uint64_t)total_bytes;
+	const_off = (tsk_size + 63ull) & ~63ull;
+	payload = const_off + krn_size;
+	total_size = 0x1000ull + payload;
+	buf = calloc(1, (size_t)total_size);
+	if (!buf) {
+		return NULL;
+	}
+	/* ANEC v1 header. */
+	memcpy(buf + 0x00, &payload, sizeof(payload));
+	memcpy(buf + 0x08, &first_task_bytes, sizeof(first_task_bytes));
+	memcpy(buf + 0x0c, &ntasks, sizeof(ntasks));
+	memcpy(buf + 0x10, &tsk_size, sizeof(tsk_size));
+	memcpy(buf + 0x18, &krn_size, sizeof(krn_size));
+	memcpy(buf + 0x20, &input_count, sizeof(input_count));
+	{
+		uint32_t ver = 1;
+
+		memcpy(buf + 0x24, &ver, sizeof(ver));
+	}
+	memcpy(buf + 0x28 + 4 * 4, &out_tiles, sizeof(out_tiles));
+	for (i = 0; i < input_count; i++) {
+		uint32_t b = 5 + i;
+
+		memcpy(buf + 0x28 + b * 4, &in_tiles[i], sizeof(in_tiles[i]));
+	}
+	/* Emit tasks after the 16-byte zero frame, 16-byte aligned. */
+	off = 0x1000 + 16;
+	for (t = 0; t < ntasks; t++) {
+		uint32_t words = 8 + specs[t].nrefs * 3;
+		uint32_t task_bytes = words * 4;
+		uint32_t w0 = (words & 0x7ffu) << 16;
+		uint32_t r;
+		uint32_t cur = off;
+
+		memcpy(buf + cur, &w0, sizeof(w0));
+		cur += 8 * 4;
+		for (r = 0; r < specs[t].nrefs; r++) {
+			uint32_t hdr = 0x20000000u |
+				       ((specs[t].refs[r].slot & 0x3fu) << 23) |
+				       (1u << 15) | /* rec_count = 2 words */
+				       ((specs[t].refs[r].addr / 4u) & 0x7fffu);
+			uint32_t p0 = specs[t].refs[r].p0;
+
+			memcpy(buf + cur, &hdr, sizeof(hdr));
+			memcpy(buf + cur + 4, &p0, sizeof(p0));
+			cur += 12;
+		}
+		off += (task_bytes + 15u) & ~15u;
+	}
+	*size_out = total_size;
+	return buf;
+}
+
+static int check_pure_read_uneven_tiles(void)
+{
+	int good = 1;
+
+	/* 1. Shared TD_SRC_A + TD_SRC_B unevenly tiled pure-read input slot
+	 * (exact chain_lnproj_d512_s256 pattern: ch5 = 0x40000, tiles at
+	 * 0x30000 and 0x00000 with repeated 0x00000 offsets). Slot 5 must
+	 * bind to ch5 with no scratch BO, never retagged to 0x40. */
+	{
+		static const struct synth_bar_ref t0[] = { { 5, 0x1110, 0x30000 } };
+		static const struct synth_bar_ref t1[] = { { 5, 0x1110, 0x00000 } };
+		static const struct synth_bar_ref t2[] = { { 5, 0x1128, 0x00000 } };
+		static const struct synth_bar_ref t3[] = { { 5, 0x1128, 0x30000 } };
+		static const struct synth_bar_ref t4[] = { { 5, 0x1110, 0x00000 } };
+		static const struct synth_bar_ref t5[] = {
+			{ 1, 0x1908, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 1 }, { t1, 1 }, { t2, 1 },
+			{ t3, 1 }, { t4, 1 }, { t5, 2 },
+		};
+		uint32_t in_tiles[1] = { 16 }; /* 0x40000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(1, in_tiles, 16,
+						     tasks, 6, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : -ENOMEM;
+		int ok = err == 0 && model.scratch_io_index == UINT32_MAX &&
+			 model.call_ref_count[0] == 3 &&
+			 model.call_refs[0][0].slot == 1 &&
+			 model.call_refs[0][0].tag == 2 &&
+			 model.call_refs[0][1].slot == 4 &&
+			 model.call_refs[0][1].tag == 4 &&
+			 model.call_refs[0][2].slot == 5 &&
+			 model.call_refs[0][2].tag == 5;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] uneven-tile shared srcA/srcB pure-read: "
+		       "slot 5 -> ch5, no scratch\n", ok ? "ok" : "FAIL");
+	}
+
+	/* 2. Single-input uneven-tile pure-read on slot 3 (bar_ref_tag_extents
+	 * directly: reach = 0x30000 + 0x30000 = 0x60000 > 0x40000, but
+	 * max_offset_src = 0x30000 < 0x40000 and !slot_has_dst[3]). Must
+	 * bind ch5 via the unique-fit fallback with no scratch. */
+	{
+		static const struct synth_bar_ref t0[] = { { 3, 0x1110, 0x00000 } };
+		static const struct synth_bar_ref t1[] = {
+			{ 3, 0x1110, 0x30000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 1 }, { t1, 2 },
+		};
+		uint32_t in_tiles[1] = { 16 }; /* ch5=0x40000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(1, in_tiles, 16,
+						     tasks, 2, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : -ENOMEM;
+		int ok = err == 0 && model.scratch_io_index == UINT32_MAX &&
+			 model.call_ref_count[0] == 2 &&
+			 model.call_refs[0][0].slot == 3 &&
+			 model.call_refs[0][0].tag == 5 &&
+			 model.call_refs[0][1].slot == 4 &&
+			 model.call_refs[0][1].tag == 4;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] uneven-tile slot-3 pure-read: binds ch5 "
+		       "(0x40000), no scratch\n", ok ? "ok" : "FAIL");
+	}
+
+	/* 3. Out-of-bounds pure-read offset (max_offset_src == alloc) must
+	 * fail closed rather than silently routing to scratch 0x40. */
+	{
+		static const struct synth_bar_ref t0[] = { { 3, 0x1110, 0x00000 } };
+		static const struct synth_bar_ref t1[] = {
+			{ 3, 0x1110, 0x40000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 1 }, { t1, 2 },
+		};
+		uint32_t in_tiles[1] = { 16 }; /* 0x40000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(1, in_tiles, 16,
+						     tasks, 2, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : 0;
+		int ok = anec != NULL && err != 0;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] out-of-bounds pure-read slot-3 offset: refused "
+		       "(err %d)\n", ok ? "ok" : "FAIL", err);
+	}
+
+	/* 4. Read-write slot (write-before-read: TD_DST in t0, then
+	 * overflowing TD_SRC_A in t1/t2 on slot 3) merges to scratch 0x40. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 3, 0x1508, 0x00000 },
+		};
+		static const struct synth_bar_ref t1[] = {
+			{ 3, 0x1110, 0x00000 },
+			{ 3, 0x1508, 0x30000 },
+		};
+		static const struct synth_bar_ref t2[] = {
+			{ 3, 0x1110, 0x30000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 2 }, { t1, 2 }, { t2, 2 },
+		};
+		uint32_t in_tiles[1] = { 16 }; /* 0x40000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(1, in_tiles, 16,
+						     tasks, 3, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : -ENOMEM;
+		int ok = err == 0 && model.scratch_io_index != UINT32_MAX &&
+			 model.call_ref_count[0] == 3 &&
+			 model.call_refs[0][0].slot == 3 &&
+			 model.call_refs[0][0].tag == 0x40 &&
+			 model.call_refs[0][1].slot == 4 &&
+			 model.call_refs[0][1].tag == 4 &&
+			 model.call_refs[0][2].slot == 5 &&
+			 model.call_refs[0][2].tag == 5;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] write-before-read slot-3 (TD_DST->TD_SRC_A): "
+		       "merges to scratch 0x40\n", ok ? "ok" : "FAIL");
+	}
+
+	/* 4b. Multiple distinct BAR slots resolving to scratch_bufid (slot 3
+	 * and slot 7 both write-before-read with different offsets) must fail
+	 * closed because the builder allocates a single scratch BO. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 3, 0x1508, 0x00000 },
+			{ 7, 0x1508, 0x00000 },
+		};
+		static const struct synth_bar_ref t1[] = {
+			{ 3, 0x1110, 0x00000 },
+			{ 7, 0x1110, 0x30000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 3 }, { t1, 3 },
+		};
+		uint32_t in_tiles[1] = { 16 }; /* 0x40000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(1, in_tiles, 16,
+						     tasks, 2, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : 0;
+		int ok = anec != NULL && err != 0;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] multiple scratch BAR slots (3 and 7): "
+		       "refused (err %d)\n", ok ? "ok" : "FAIL", err);
+	}
+
+	/* 5. Single-input program reading via TD_SRC_B alone on slot 5 must
+	 * bind to ch5 instead of non-existent ch6. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 5, 0x1128, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = { { t0, 2 } };
+		uint32_t in_tiles[1] = { 2 }; /* 0x8000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(1, in_tiles, 2,
+						     tasks, 1, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : -ENOMEM;
+		int ok = err == 0 && model.scratch_io_index == UINT32_MAX &&
+			 model.call_ref_count[0] == 2 &&
+			 model.call_refs[0][0].slot == 4 &&
+			 model.call_refs[0][0].tag == 4 &&
+			 model.call_refs[0][1].slot == 5 &&
+			 model.call_refs[0][1].tag == 5;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] single-input TD_SRC_B-only slot 5: binds to ch5\n",
+		       ok ? "ok" : "FAIL");
+	}
+
+	/* 6. Multi-input shared A/B slot 5 + B-only slot 6 (ch5 < ch6) must
+	 * fail closed rather than aliasing both slots onto ch6. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 6, 0x1128, 0x00000 },
+		};
+		static const struct synth_bar_ref t1[] = {
+			{ 5, 0x1128, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 2 }, { t1, 2 },
+		};
+		uint32_t in_tiles[2] = { 8, 16 }; /* ch5=0x20000, ch6=0x40000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(2, in_tiles, 16,
+						     tasks, 2, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : 0;
+		int ok = anec != NULL && err != 0;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] multi-input shared A/B slot 5 + B-only slot 6: "
+		       "refused (err %d)\n", ok ? "ok" : "FAIL", err);
+	}
+
+	/* 6b. Multi-input shared A/B slot 3 + B-only slot 6 (ch5 < ch6) must
+	 * fail closed rather than routing slot 3 through extents-fit and
+	 * aliasing both slots onto ch6. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 3, 0x1110, 0x00000 },
+			{ 6, 0x1128, 0x00000 },
+		};
+		static const struct synth_bar_ref t1[] = {
+			{ 3, 0x1128, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 2 }, { t1, 2 },
+		};
+		uint32_t in_tiles[2] = { 8, 16 }; /* ch5=0x20000, ch6=0x40000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(2, in_tiles, 16,
+						     tasks, 2, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : 0;
+		int ok = anec != NULL && err != 0;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] multi-input shared A/B slot 3 + B-only slot 6: "
+		       "refused (err %d)\n", ok ? "ok" : "FAIL", err);
+	}
+
+	/* 6c. Multi-input same-task A/B conflict on slot 5 must fail closed
+	 * rather than silently deduplicating the second register's tag. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 5, 0x1128, 0x00000 },
+			{ 6, 0x1128, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = { { t0, 4 } };
+		uint32_t in_tiles[2] = { 8, 16 }; /* ch5=0x20000, ch6=0x40000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(2, in_tiles, 16,
+						     tasks, 1, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : 0;
+		int ok = anec != NULL && err != 0;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] multi-input same-task A/B conflict on slot 5: "
+		       "refused (err %d)\n", ok ? "ok" : "FAIL", err);
+	}
+
+	/* 7. Multi-input pure-read slot 3 (both ch5 and ch6 cover offset)
+	 * must fail closed instead of guessing or aliasing. */
+	{
+		static const struct synth_bar_ref t0[] = { { 3, 0x1110, 0x00000 } };
+		static const struct synth_bar_ref t1[] = {
+			{ 3, 0x1110, 0x30000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 1 }, { t1, 2 },
+		};
+		uint32_t in_tiles[2] = { 16, 20 }; /* ch5=0x40000, ch6=0x50000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(2, in_tiles, 16,
+						     tasks, 2, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : 0;
+		int ok = anec != NULL && err != 0;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] ambiguous uneven-tile fallback (ch5 & ch6 fit): "
+		       "refused (err %d)\n", ok ? "ok" : "FAIL", err);
+	}
+
+	/* 8. Read-before-write on slot 5 (TD_SRC_B in t0 before TD_DST in t1)
+	 * must fail closed rather than retagging t0's input to scratch. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 5, 0x1128, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_bar_ref t1[] = {
+			{ 5, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 2 }, { t1, 1 },
+		};
+		uint32_t in_tiles[2] = { 8, 8 }; /* ch5=0x20000, ch6=0x20000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(2, in_tiles, 8,
+						     tasks, 2, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : 0;
+		int ok = anec != NULL && err != 0;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] read-before-write slot 5 (TD_SRC_B->TD_DST): "
+		       "refused (err %d)\n", ok ? "ok" : "FAIL", err);
+	}
+
+	/* 8b. KernelDMA read-before-write on slot 3 (KDMA in t0 before TD_DST
+	 * in t1) must fail closed rather than retagging t0's KDMA read to an
+	 * uninitialized scratch buffer. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 3, 0x1900, 0x00000 },
+			{ 5, 0x1110, 0x00000 },
+		};
+		static const struct synth_bar_ref t1[] = {
+			{ 3, 0x1508, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 2 }, { t1, 2 },
+		};
+		uint32_t in_tiles[1] = { 8 }; /* ch5=0x20000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(1, in_tiles, 8,
+						     tasks, 2, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : 0;
+		int ok = anec != NULL && err != 0;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] KernelDMA read-before-write slot 3 "
+		       "(KDMA->TD_DST): refused (err %d)\n",
+		       ok ? "ok" : "FAIL", err);
+	}
+
+	/* 9. Multi-srcA matmul with shared srcB on the low slot (srcA={5,6},
+	 * srcB={5}) must stay on the matmul rank path (not trigger blend
+	 * double-ranking) and bind slot 5 -> ch5, slot 6 -> ch6. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 6, 0x1110, 0x00000 },
+		};
+		static const struct synth_bar_ref t1[] = {
+			{ 5, 0x1128, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 2 }, { t1, 2 },
+		};
+		uint32_t in_tiles[2] = { 8, 8 };
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(2, in_tiles, 8,
+						     tasks, 2, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : -ENOMEM;
+		int ok = err == 0 && model.scratch_io_index == UINT32_MAX &&
+			 model.call_ref_count[0] == 3 &&
+			 model.call_refs[0][0].slot == 4 &&
+			 model.call_refs[0][0].tag == 4 &&
+			 model.call_refs[0][1].slot == 5 &&
+			 model.call_refs[0][1].tag == 5 &&
+			 model.call_refs[0][2].slot == 6 &&
+			 model.call_refs[0][2].tag == 6;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] matmul srcA={5,6} + shared low srcB={5}: "
+		       "5->ch5, 6->ch6\n", ok ? "ok" : "FAIL");
+	}
+
+	/* 10. Multi-srcA matmul with shared srcB on the high slot (srcA={5,6},
+	 * srcB={6}) binds slot 5 -> ch5, slot 6 -> ch6. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 6, 0x1110, 0x00000 },
+		};
+		static const struct synth_bar_ref t1[] = {
+			{ 6, 0x1128, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 2 }, { t1, 2 },
+		};
+		uint32_t in_tiles[2] = { 8, 8 };
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(2, in_tiles, 8,
+						     tasks, 2, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : -ENOMEM;
+		int ok = err == 0 && model.scratch_io_index == UINT32_MAX &&
+			 model.call_ref_count[0] == 3 &&
+			 model.call_refs[0][0].slot == 4 &&
+			 model.call_refs[0][0].tag == 4 &&
+			 model.call_refs[0][1].slot == 5 &&
+			 model.call_refs[0][1].tag == 5 &&
+			 model.call_refs[0][2].slot == 6 &&
+			 model.call_refs[0][2].tag == 6;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] matmul srcA={5,6} + shared high srcB={6}: "
+		       "5->ch5, 6->ch6\n", ok ? "ok" : "FAIL");
+	}
+
+	/* 10b. Multi-srcA matmul {5,8} + disjoint srcB-only {7} (where
+	 * srcB_lo 7 < srcA_hi 8) must stay on the matmul path and map
+	 * (5,8,7) -> (ch5,ch6,ch7), never overridden by blend mode. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 8, 0x1110, 0x00000 },
+		};
+		static const struct synth_bar_ref t1[] = {
+			{ 7, 0x1128, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 2 }, { t1, 2 },
+		};
+		uint32_t in_tiles[3] = { 8, 8, 8 }; /* ch5, ch6, ch7 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(3, in_tiles, 8,
+						     tasks, 2, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : -ENOMEM;
+		int ok = err == 0 && model.scratch_io_index == UINT32_MAX &&
+			 model.call_ref_count[0] == 4 &&
+			 model.call_refs[0][0].slot == 4 &&
+			 model.call_refs[0][0].tag == 4 &&
+			 model.call_refs[0][1].slot == 5 &&
+			 model.call_refs[0][1].tag == 5 &&
+			 model.call_refs[0][2].slot == 7 &&
+			 model.call_refs[0][2].tag == 7 &&
+			 model.call_refs[0][3].slot == 8 &&
+			 model.call_refs[0][3].tag == 6;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] matmul srcA={5,8} + srcB-only={7} beats blend: "
+		       "5->ch5, 8->ch6, 7->ch7\n", ok ? "ok" : "FAIL");
+	}
+
+	/* 11. Ranked matmul slot with an offset outside its ranked input
+	 * channel must fail closed. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 5, 0x1110, 0x20000 },
+			{ 6, 0x1110, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = { { t0, 3 } };
+		uint32_t in_tiles[2] = { 8, 16 }; /* ch5=0x20000, ch6=0x40000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(2, in_tiles, 8,
+						     tasks, 1, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : 0;
+		int ok = anec != NULL && err != 0;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] ranked matmul out-of-bounds offset: refused "
+		       "(err %d)\n", ok ? "ok" : "FAIL", err);
+	}
+
+	/* 11b. Ranked blend slot (srcB-only={4} -> ch5, srcA={5} -> ch6):
+	 * in-bounds offset succeeds with blend ranks, while an offset at or
+	 * past its ranked input channel alloc fails closed. */
+	{
+		static const struct synth_bar_ref t0_ok[] = {
+			{ 5, 0x1110, 0x00000 },
+		};
+		static const struct synth_bar_ref t1_ok[] = {
+			{ 4, 0x1128, 0x10000 },
+			{ 7, 0x1508, 0x00000 },
+		};
+		static const struct synth_bar_ref t1_oob[] = {
+			{ 4, 0x1128, 0x20000 },
+			{ 7, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks_ok[] = {
+			{ t0_ok, 1 }, { t1_ok, 2 },
+		};
+		static const struct synth_task_spec tasks_oob[] = {
+			{ t0_ok, 1 }, { t1_oob, 2 },
+		};
+		uint32_t in_tiles[2] = { 8, 16 }; /* ch5=0x20000, ch6=0x40000 */
+		uint64_t sz_ok = 0;
+		uint8_t *anec_ok = build_synthetic_anec(2, in_tiles, 8,
+							tasks_ok, 2, &sz_ok);
+		struct ane_m2_model model_ok = { 0 };
+		struct ane_m2_sections secs_ok = { 0 };
+		int err_ok = anec_ok
+			? ane_m2_program_build(anec_ok, sz_ok,
+					       &model_ok, &secs_ok)
+			: -ENOMEM;
+		uint64_t sz_oob = 0;
+		uint8_t *anec_oob = build_synthetic_anec(2, in_tiles, 8,
+							 tasks_oob, 2, &sz_oob);
+		struct ane_m2_model model_oob = { 0 };
+		struct ane_m2_sections secs_oob = { 0 };
+		int err_oob = anec_oob
+			? ane_m2_program_build(anec_oob, sz_oob,
+					       &model_oob, &secs_oob)
+			: 0;
+		int ok = err_ok == 0 &&
+			 model_ok.scratch_io_index == UINT32_MAX &&
+			 model_ok.call_ref_count[0] == 3 &&
+			 model_ok.call_refs[0][0].slot == 4 &&
+			 model_ok.call_refs[0][0].tag == 5 &&
+			 model_ok.call_refs[0][1].slot == 5 &&
+			 model_ok.call_refs[0][1].tag == 6 &&
+			 model_ok.call_refs[0][2].slot == 7 &&
+			 model_ok.call_refs[0][2].tag == 4 &&
+			 anec_oob != NULL && err_oob != 0;
+
+		ane_m2_sections_free(&secs_ok);
+		free(anec_ok);
+		ane_m2_sections_free(&secs_oob);
+		free(anec_oob);
+		good &= ok;
+		printf("  [%s] ranked blend bounds: in-bounds 4->ch5/5->ch6, "
+		       "out-of-bounds refused (err %d)\n",
+		       ok ? "ok" : "FAIL", err_oob);
+	}
+
+	/* 12. Repeated-offset gap retention: ch5=0x20000, slot 3 reads
+	 * 0x00000, 0x10000, 0x10000. Retaining chunk=0x10000 yields
+	 * reach=0x20000 -> exact fit on ch5, no scratch. */
+	{
+		static const struct synth_bar_ref t0[] = { { 3, 0x1110, 0x00000 } };
+		static const struct synth_bar_ref t1[] = { { 3, 0x1110, 0x10000 } };
+		static const struct synth_bar_ref t2[] = {
+			{ 3, 0x1110, 0x10000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 1 }, { t1, 1 }, { t2, 2 },
+		};
+		uint32_t in_tiles[1] = { 8 }; /* ch5=0x20000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(1, in_tiles, 8,
+						     tasks, 3, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : -ENOMEM;
+		int ok = err == 0 && model.scratch_io_index == UINT32_MAX &&
+			 model.call_ref_count[0] == 2 &&
+			 model.call_refs[0][0].slot == 3 &&
+			 model.call_refs[0][0].tag == 5;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] repeated offset retains gap (0,0x10000,0x10000): "
+		       "binds ch5\n", ok ? "ok" : "FAIL");
+	}
+
+	/* 13. Non-monotonic offset permutation: ch5=0x50000, slot 3 reads
+	 * 0x00000, 0x30000, 0x10000, 0x40000. Sorted min gap is 0x10000 ->
+	 * reach=0x50000 -> exact fit on ch5, no scratch. */
+	{
+		static const struct synth_bar_ref t0[] = { { 3, 0x1110, 0x00000 } };
+		static const struct synth_bar_ref t1[] = { { 3, 0x1110, 0x30000 } };
+		static const struct synth_bar_ref t2[] = { { 3, 0x1110, 0x10000 } };
+		static const struct synth_bar_ref t3[] = {
+			{ 3, 0x1110, 0x40000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = {
+			{ t0, 1 }, { t1, 1 }, { t2, 1 }, { t3, 2 },
+		};
+		uint32_t in_tiles[1] = { 20 }; /* ch5=0x50000 */
+		uint64_t sz = 0;
+		uint8_t *anec = build_synthetic_anec(1, in_tiles, 20,
+						     tasks, 4, &sz);
+		struct ane_m2_model model = { 0 };
+		struct ane_m2_sections secs = { 0 };
+		int err = anec ? ane_m2_program_build(anec, sz, &model, &secs)
+			       : -ENOMEM;
+		int ok = err == 0 && model.scratch_io_index == UINT32_MAX &&
+			 model.call_ref_count[0] == 2 &&
+			 model.call_refs[0][0].slot == 3 &&
+			 model.call_refs[0][0].tag == 5;
+
+		ane_m2_sections_free(&secs);
+		free(anec);
+		good &= ok;
+		printf("  [%s] non-monotonic offsets (0,0x30000,0x10000,0x40000): "
+		       "sorted gap binds ch5\n", ok ? "ok" : "FAIL");
+	}
+
+	/* 14. Single nonzero offset fits sole input; UINT32_MAX offset is
+	 * refused on sub-4 GiB allocs (0x20000 and 0xffffc000), while an
+	 * allocation above UINT32_MAX (0x100004000 = 0x40001 tiles) covers
+	 * UINT32_MAX without 32-bit truncation (and exact 4 GiB 0x40000 tiles
+	 * with low 32 bits == 0 binds ch5 cleanly). */
+	{
+		static const struct synth_bar_ref t_ok[] = {
+			{ 3, 0x1110, 0x10000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_bar_ref t_max[] = {
+			{ 3, 0x1110, UINT32_MAX },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_bar_ref t_zero[] = {
+			{ 3, 0x1110, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks_ok[] = { { t_ok, 2 } };
+		static const struct synth_task_spec tasks_max[] = { { t_max, 2 } };
+		static const struct synth_task_spec tasks_zero[] = { { t_zero, 2 } };
+		uint32_t in_small[1] = { 8 };       /* 0x20000 */
+		uint32_t in_sub4g[1] = { 0x3ffff }; /* 0xffffc000 (< 4 GiB) */
+		uint32_t in_4g[1] = { 0x40000 };    /* 0x100000000 (low32 == 0) */
+		uint32_t in_gt4g[1] = { 0x40001 };  /* 0x100004000 (> UINT32_MAX) */
+		uint64_t sz = 0;
+		uint8_t *anec_ok = build_synthetic_anec(1, in_small, 8,
+							tasks_ok, 1, &sz);
+		struct ane_m2_model model_ok = { 0 };
+		struct ane_m2_sections secs_ok = { 0 };
+		int err_ok = anec_ok
+			? ane_m2_program_build(anec_ok, sz, &model_ok, &secs_ok)
+			: -ENOMEM;
+		uint64_t sz_max = 0;
+		uint8_t *anec_max = build_synthetic_anec(1, in_small, 8,
+							 tasks_max, 1, &sz_max);
+		struct ane_m2_model model_max = { 0 };
+		struct ane_m2_sections secs_max = { 0 };
+		int err_max = anec_max
+			? ane_m2_program_build(anec_max, sz_max,
+					       &model_max, &secs_max)
+			: 0;
+		uint64_t sz_sub = 0;
+		uint8_t *anec_sub = build_synthetic_anec(1, in_sub4g, 8,
+							 tasks_max, 1, &sz_sub);
+		struct ane_m2_model model_sub = { 0 };
+		struct ane_m2_sections secs_sub = { 0 };
+		int err_sub = anec_sub
+			? ane_m2_program_build(anec_sub, sz_sub,
+					       &model_sub, &secs_sub)
+			: 0;
+		uint64_t sz_gt = 0;
+		uint8_t *anec_gt = build_synthetic_anec(1, in_gt4g, 8,
+							tasks_max, 1, &sz_gt);
+		struct ane_m2_model model_gt = { 0 };
+		struct ane_m2_sections secs_gt = { 0 };
+		int err_gt = anec_gt
+			? ane_m2_program_build(anec_gt, sz_gt,
+					       &model_gt, &secs_gt)
+			: -ENOMEM;
+		uint64_t sz_4g = 0;
+		uint8_t *anec_4g = build_synthetic_anec(1, in_4g, 8,
+							tasks_zero, 1, &sz_4g);
+		struct ane_m2_model model_4g = { 0 };
+		struct ane_m2_sections secs_4g = { 0 };
+		int err_4g = anec_4g
+			? ane_m2_program_build(anec_4g, sz_4g,
+					       &model_4g, &secs_4g)
+			: -ENOMEM;
+		int ok = err_ok == 0 &&
+			 model_ok.scratch_io_index == UINT32_MAX &&
+			 model_ok.call_refs[0][0].slot == 3 &&
+			 model_ok.call_refs[0][0].tag == 5 &&
+			 anec_max != NULL && err_max != 0 &&
+			 anec_sub != NULL && err_sub != 0 &&
+			 err_gt == 0 &&
+			 model_gt.io[0].size == 0x100004000ull &&
+			 model_gt.scratch_io_index == UINT32_MAX &&
+			 model_gt.call_refs[0][0].slot == 3 &&
+			 model_gt.call_refs[0][0].tag == 5 &&
+			 err_4g == 0 &&
+			 model_4g.io[0].size == 0x100000000ull &&
+			 model_4g.scratch_io_index == UINT32_MAX &&
+			 model_4g.call_refs[0][0].slot == 3 &&
+			 model_4g.call_refs[0][0].tag == 5;
+
+		ane_m2_sections_free(&secs_ok);
+		free(anec_ok);
+		ane_m2_sections_free(&secs_max);
+		free(anec_max);
+		ane_m2_sections_free(&secs_sub);
+		free(anec_sub);
+		ane_m2_sections_free(&secs_gt);
+		free(anec_gt);
+		ane_m2_sections_free(&secs_4g);
+		free(anec_4g);
+		good &= ok;
+		printf("  [%s] 64-bit alloc > UINT32_MAX (0x100004000 covers "
+		       "UINT32_MAX, 0xffffc000 refused %d)\n",
+		       ok ? "ok" : "FAIL", err_sub);
+	}
+
+	/* 15. Pure-read input offset == input_size must be refused (strict
+	 * max_offset_src < input_size bound). */
+	{
+		static const struct synth_bar_ref ta0[] = { { 5, 0x1110, 0x00000 } };
+		static const struct synth_bar_ref ta1[] = {
+			{ 5, 0x1110, 0x40000 }, /* == ch5 (16 tiles) */
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks_oob[] = {
+			{ ta0, 1 }, { ta1, 2 },
+		};
+		uint32_t in_tiles[1] = { 16 }; /* ch5=0x40000 */
+		uint64_t sz_oob = 0;
+		uint8_t *anec_oob = build_synthetic_anec(1, in_tiles, 8,
+							 tasks_oob, 2, &sz_oob);
+		struct ane_m2_model mod_oob = { 0 };
+		struct ane_m2_sections sec_oob = { 0 };
+		int err_oob = anec_oob ? ane_m2_program_build(anec_oob, sz_oob,
+							      &mod_oob, &sec_oob)
+				       : 0;
+		int ok = anec_oob != NULL && err_oob != 0;
+
+		ane_m2_sections_free(&sec_oob);
+		free(anec_oob);
+		good &= ok;
+		printf("  [%s] pure-read offset == input_size refused (err %d)\n",
+		       ok ? "ok" : "FAIL", err_oob);
+	}
+
+	/* 16. Destination offset must stay strictly below output_size on both
+	 * single-input non-blend AND multi-input matmul programs, for both
+	 * single-offset and multi-offset dst refs when scratch is disabled. */
+	{
+		static const struct synth_bar_ref t1_s[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 4, 0x1508, 0x20000 }, /* == output_size (8 tiles) */
+		};
+		static const struct synth_task_spec tasks_1in[] = {
+			{ t1_s, 2 },
+		};
+		static const struct synth_bar_ref ts0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 6, 0x1110, 0x00000 },
+			{ 4, 0x1508, 0x20000 }, /* == output_size (8 tiles) */
+		};
+		static const struct synth_task_spec tasks_s[] = {
+			{ ts0, 3 },
+		};
+		static const struct synth_bar_ref tm0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 6, 0x1110, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_bar_ref tm1[] = {
+			{ 4, 0x1508, 0x20000 }, /* == output_size (8 tiles) */
+		};
+		static const struct synth_task_spec tasks_m[] = {
+			{ tm0, 3 }, { tm1, 1 },
+		};
+		uint32_t in1[1] = { 8 };
+		uint32_t in_tiles[2] = { 8, 8 };
+		uint64_t sz_1 = 0, sz_s = 0, sz_m = 0;
+		uint8_t *anec_1 = build_synthetic_anec(1, in1, 8,
+						       tasks_1in, 1, &sz_1);
+		uint8_t *anec_s = build_synthetic_anec(2, in_tiles, 8,
+						       tasks_s, 1, &sz_s);
+		uint8_t *anec_m = build_synthetic_anec(2, in_tiles, 8,
+						       tasks_m, 2, &sz_m);
+		struct ane_m2_model mod_1 = { 0 }, mod_s = { 0 }, mod_m = { 0 };
+		struct ane_m2_sections sec_1 = { 0 }, sec_s = { 0 }, sec_m = { 0 };
+		int err_1, err_s, err_m;
+		int ok;
+
+		setenv("ANE_M2_SCRATCH", "0", 1);
+		err_1 = anec_1 ? ane_m2_program_build(anec_1, sz_1,
+						      &mod_1, &sec_1)
+			       : 0;
+		err_s = anec_s ? ane_m2_program_build(anec_s, sz_s,
+						      &mod_s, &sec_s)
+			       : 0;
+		err_m = anec_m ? ane_m2_program_build(anec_m, sz_m,
+						      &mod_m, &sec_m)
+			       : 0;
+		unsetenv("ANE_M2_SCRATCH");
+		ok = anec_1 != NULL && err_1 != 0 &&
+		     anec_s != NULL && err_s != 0 &&
+		     anec_m != NULL && err_m != 0;
+		ane_m2_sections_free(&sec_1);
+		free(anec_1);
+		ane_m2_sections_free(&sec_s);
+		free(anec_s);
+		ane_m2_sections_free(&sec_m);
+		free(anec_m);
+		good &= ok;
+		printf("  [%s] dst offset == output_size refused (1in %d, "
+		       "single %d, multi %d)\n",
+		       ok ? "ok" : "FAIL", err_1, err_s, err_m);
+	}
+
+	/* 17. Post-OPREFS multiple scratch slots, ANE_M2_SCRATCH overflow,
+	 * whitespace-prefixed negative ANE_M2_SCRATCH, and matmul srcB-only
+	 * collision with ranked srcA channel must all be refused cleanly. */
+	{
+		static const struct synth_bar_ref t0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks[] = { { t0, 2 } };
+		static const struct synth_bar_ref tc0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 8, 0x1110, 0x00000 },
+		};
+		static const struct synth_bar_ref tc1[] = {
+			{ 6, 0x1128, 0x00000 }, /* collides with slot 8 -> ch6 */
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks_col[] = {
+			{ tc0, 2 }, { tc1, 2 },
+		};
+		uint32_t in_tiles[1] = { 8 };
+		uint32_t in_col[3] = { 8, 8, 8 };
+		uint64_t sz = 0, sz_col = 0;
+		uint8_t *anec = build_synthetic_anec(1, in_tiles, 8,
+						     tasks, 1, &sz);
+		uint8_t *anec_col = build_synthetic_anec(3, in_col, 8,
+							 tasks_col, 2, &sz_col);
+		struct ane_m2_model m1 = { 0 }, m2 = { 0 }, m3 = { 0 }, m4 = { 0 };
+		struct ane_m2_sections s1 = { 0 }, s2 = { 0 }, s3 = { 0 }, s4 = { 0 };
+		int err_multi_scr, err_ovf, err_wsneg, err_col;
+		int ok;
+
+		setenv("ANE_M2_OPREFS", "4:64,5:64", 1);
+		err_multi_scr = anec ? ane_m2_program_build(anec, sz, &m1, &s1)
+				     : 0;
+		unsetenv("ANE_M2_OPREFS");
+
+		setenv("ANE_M2_OPREFS", "4:64,5:5", 1);
+		setenv("ANE_M2_SCRATCH", "0xfffffffffffff000", 1);
+		err_ovf = anec ? ane_m2_program_build(anec, sz, &m2, &s2) : 0;
+		setenv("ANE_M2_SCRATCH", " -32768", 1);
+		err_wsneg = anec ? ane_m2_program_build(anec, sz, &m3, &s3) : 0;
+		unsetenv("ANE_M2_SCRATCH");
+		unsetenv("ANE_M2_OPREFS");
+
+		err_col = anec_col ? ane_m2_program_build(anec_col, sz_col,
+							  &m4, &s4)
+				   : 0;
+
+		ok = anec != NULL && err_multi_scr != 0 && err_ovf != 0 &&
+		     err_wsneg != 0 && anec_col != NULL && err_col != 0;
+		ane_m2_sections_free(&s1);
+		ane_m2_sections_free(&s2);
+		ane_m2_sections_free(&s3);
+		ane_m2_sections_free(&s4);
+		free(anec);
+		free(anec_col);
+		good &= ok;
+		printf("  [%s] post-OPREFS multi-scratch (%d), scratch ovf (%d), "
+		       "ws-neg (%d), matmul srcB alias (%d) refused\n",
+		       ok ? "ok" : "FAIL", err_multi_scr, err_ovf, err_wsneg,
+		       err_col);
+	}
+
+	return good;
+}
+
 /* A build that fails after allocating a section must free it and leave
  * secs empty ("fills nothing", ane_m2.h): the task frame check runs after
  * the descriptor section exists, so a nonzero frame byte reaches it. */
@@ -921,6 +1953,7 @@ int main(int argc, char **argv)
 	ok = check_f16_add() && ok;
 	ok = check_build_error_fills_nothing(dir) && ok;
 	ok = check_multi_srca_rank(dir) && ok;
+	ok = check_pure_read_uneven_tiles() && ok;
 
 	printf("island scratch merge (single-record op section, slot retagged "
 	       "to scratch 0x40):\n");
