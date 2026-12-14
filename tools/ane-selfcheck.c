@@ -1527,9 +1527,9 @@ static int check_pure_read_uneven_tiles(void)
 		       ok ? "ok" : "FAIL", err_oob);
 	}
 
-	/* 12. Repeated-offset gap retention: ch5=0x20000, slot 3 reads
-	 * 0x00000, 0x10000, 0x10000. Retaining chunk=0x10000 yields
-	 * reach=0x20000 -> exact fit on ch5, no scratch. */
+	/* 12. Repeated pure-read offsets: ch5=0x20000, slot 3 reads
+	 * 0x00000, 0x10000, 0x10000. max_offset_src=0x10000 < 0x20000 so
+	 * unique-fit binds cleanly to ch5 with no scratch. */
 	{
 		static const struct synth_bar_ref t0[] = { { 3, 0x1110, 0x00000 } };
 		static const struct synth_bar_ref t1[] = { { 3, 0x1110, 0x10000 } };
@@ -1556,13 +1556,14 @@ static int check_pure_read_uneven_tiles(void)
 		ane_m2_sections_free(&secs);
 		free(anec);
 		good &= ok;
-		printf("  [%s] repeated offset retains gap (0,0x10000,0x10000): "
-		       "binds ch5\n", ok ? "ok" : "FAIL");
+		printf("  [%s] repeated pure-read offsets (0,0x10000,0x10000): "
+		       "max-offset unique-fit binds ch5\n",
+		       ok ? "ok" : "FAIL");
 	}
 
-	/* 13. Non-monotonic offset permutation: ch5=0x50000, slot 3 reads
-	 * 0x00000, 0x30000, 0x10000, 0x40000. Sorted min gap is 0x10000 ->
-	 * reach=0x50000 -> exact fit on ch5, no scratch. */
+	/* 13. Non-monotonic pure-read offsets: ch5=0x50000, slot 3 reads
+	 * 0x00000, 0x30000, 0x10000, 0x40000. max_offset_src=0x40000 < 0x50000
+	 * so unique-fit binds cleanly to ch5 with no scratch. */
 	{
 		static const struct synth_bar_ref t0[] = { { 3, 0x1110, 0x00000 } };
 		static const struct synth_bar_ref t1[] = { { 3, 0x1110, 0x30000 } };
@@ -1590,8 +1591,9 @@ static int check_pure_read_uneven_tiles(void)
 		ane_m2_sections_free(&secs);
 		free(anec);
 		good &= ok;
-		printf("  [%s] non-monotonic offsets (0,0x30000,0x10000,0x40000): "
-		       "sorted gap binds ch5\n", ok ? "ok" : "FAIL");
+		printf("  [%s] non-monotonic pure-read offsets "
+		       "(0,0x30000,0x10000,0x40000): max-offset unique-fit "
+		       "binds ch5\n", ok ? "ok" : "FAIL");
 	}
 
 	/* 14. Single nonzero offset fits sole input; UINT32_MAX offset is
@@ -1725,9 +1727,12 @@ static int check_pure_read_uneven_tiles(void)
 		       ok ? "ok" : "FAIL", err_oob);
 	}
 
-	/* 16. Destination offset must stay strictly below output_size on both
-	 * single-input non-blend AND multi-input matmul programs, for both
-	 * single-offset and multi-offset dst refs when scratch is disabled. */
+	/* 16. Dst-only (final-output) offset == output_size must fail closed
+	 * EVEN WITH default scratch enabled (never silently redirecting final
+	 * output into host-internal scratch), across single-input non-blend
+	 * and multi-input matmul programs, single- and multi-offset dst refs.
+	 * Meanwhile an intermediate read-after-write slot (slot_scratch_init)
+	 * whose dst offset exceeds output_size still binds cleanly to scratch. */
 	{
 		static const struct synth_bar_ref t1_s[] = {
 			{ 5, 0x1110, 0x00000 },
@@ -1755,21 +1760,36 @@ static int check_pure_read_uneven_tiles(void)
 		static const struct synth_task_spec tasks_m[] = {
 			{ tm0, 3 }, { tm1, 1 },
 		};
+		static const struct synth_bar_ref ti0[] = {
+			{ 5, 0x1110, 0x00000 },
+			{ 3, 0x1508, 0x20000 }, /* intermediate > output_size */
+		};
+		static const struct synth_bar_ref ti1[] = {
+			{ 3, 0x1110, 0x20000 }, /* read back in later task */
+			{ 4, 0x1508, 0x00000 },
+		};
+		static const struct synth_task_spec tasks_inter[] = {
+			{ ti0, 2 }, { ti1, 2 },
+		};
 		uint32_t in1[1] = { 8 };
 		uint32_t in_tiles[2] = { 8, 8 };
-		uint64_t sz_1 = 0, sz_s = 0, sz_m = 0;
+		uint64_t sz_1 = 0, sz_s = 0, sz_m = 0, sz_i = 0;
 		uint8_t *anec_1 = build_synthetic_anec(1, in1, 8,
 						       tasks_1in, 1, &sz_1);
 		uint8_t *anec_s = build_synthetic_anec(2, in_tiles, 8,
 						       tasks_s, 1, &sz_s);
 		uint8_t *anec_m = build_synthetic_anec(2, in_tiles, 8,
 						       tasks_m, 2, &sz_m);
+		uint8_t *anec_i = build_synthetic_anec(1, in1, 8,
+						       tasks_inter, 2, &sz_i);
 		struct ane_m2_model mod_1 = { 0 }, mod_s = { 0 }, mod_m = { 0 };
-		struct ane_m2_sections sec_1 = { 0 }, sec_s = { 0 }, sec_m = { 0 };
-		int err_1, err_s, err_m;
+		struct ane_m2_model mod_i = { 0 };
+		struct ane_m2_sections sec_1 = { 0 }, sec_s = { 0 };
+		struct ane_m2_sections sec_m = { 0 }, sec_i = { 0 };
+		int err_1, err_s, err_m, err_i;
 		int ok;
 
-		setenv("ANE_M2_SCRATCH", "0", 1);
+		unsetenv("ANE_M2_SCRATCH");
 		err_1 = anec_1 ? ane_m2_program_build(anec_1, sz_1,
 						      &mod_1, &sec_1)
 			       : 0;
@@ -1779,20 +1799,26 @@ static int check_pure_read_uneven_tiles(void)
 		err_m = anec_m ? ane_m2_program_build(anec_m, sz_m,
 						      &mod_m, &sec_m)
 			       : 0;
-		unsetenv("ANE_M2_SCRATCH");
+		err_i = anec_i ? ane_m2_program_build(anec_i, sz_i,
+						      &mod_i, &sec_i)
+			       : -ENOMEM;
 		ok = anec_1 != NULL && err_1 != 0 &&
 		     anec_s != NULL && err_s != 0 &&
-		     anec_m != NULL && err_m != 0;
+		     anec_m != NULL && err_m != 0 &&
+		     err_i == 0 && mod_i.scratch_io_index != UINT32_MAX;
 		ane_m2_sections_free(&sec_1);
 		free(anec_1);
 		ane_m2_sections_free(&sec_s);
 		free(anec_s);
 		ane_m2_sections_free(&sec_m);
 		free(anec_m);
+		ane_m2_sections_free(&sec_i);
+		free(anec_i);
 		good &= ok;
-		printf("  [%s] dst offset == output_size refused (1in %d, "
-		       "single %d, multi %d)\n",
-		       ok ? "ok" : "FAIL", err_1, err_s, err_m);
+		printf("  [%s] dst-only offset == output_size refused even "
+		       "with scratch enabled (1in %d, single %d, multi %d); "
+		       "read-after-write intermediate merges to scratch (%d)\n",
+		       ok ? "ok" : "FAIL", err_1, err_s, err_m, err_i);
 	}
 
 	/* 17. Post-OPREFS multiple scratch slots, ANE_M2_SCRATCH overflow,

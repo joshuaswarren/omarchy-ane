@@ -265,29 +265,28 @@ static int input_channel_covers_offset(const struct ane_m2_model *m,
 }
 
 /* Extents-fit BAR-ref role rule (the default; what the Parakeet
- * islands need). Picks each slot's tag by the smallest bound channel
- * whose alloc covers the slot's offset+extent across every ref
- * occurring at that slot:
+ * islands and H14 chains need). Picks each slot's tag from its
+ * maximum observed offset across every task at that slot:
  *   - kdma refs at any slot: tag 2 (kernel base); the scratch merge
  *     later retags the slot to scratch_bufid when cross-task conflicts
- *     span only scratch-eligible registers (TileDMA dst + KernelDMA).
- *   - TileDMA dst refs: smallest output channel with alloc >= reach.
+ *     span only scratch-eligible registers (TileDMA dst + KernelDMA)
+ *     and a prior task initialized the slot via TileDMA dst.
+ *   - TileDMA dst refs: smallest output channel with
+ *     alloc > max_offset_dst (strictly covering max_offset_dst); falls
+ *     back to scratch_bufid only when scratch is enabled and a later
+ *     task reads the slot (slot_scratch_init).
  *   - TileDMA srcA / srcB refs at slot <= 1: tag 2 (kernel base -- the
  *     real-div-scalar and rms fixtures encode constants in the kernel
  *     section via src slot 1; keeping the legacy rule here makes stages
- * 1-4 + rms-c2048-gamma byte-identical).
- *   - TileDMA srcA / srcB refs at slot >= 2: smallest input channel
- *     whose alloc covers the slot's reach across every task at that
- *     slot. The reach is the max payload[0] across refs at this slot
- *     plus the per-slot chunk extent; the chunk extent is the min
- * positive gap between sorted unique payloads when more than one ref
- *     exists at this slot, otherwise it is the LARGEST bound input
- * channel's alloc (single-ref slot reads the whole surface -- this is
- * the only consistent default when no chunk signal is present and the
- * pair reaches are tied). The check uses each channel's alloc against
- * the reach; ch4 (output) is never picked for a src ref (its dir is
- * output). Preferred-fit (alloc == reach) breaks ties by the smallest
- * channel id. */
+ *     1-4 + rms-c2048-gamma byte-identical).
+ *   - TileDMA srcA / srcB refs at slot >= 2:
+ *     - multi-srcA matmul slots map by ascending srcA rank to
+ *       ch(5 + rank) with strict max_offset_src < alloc checks;
+ *     - pure-read slots (!slot_is_dst) require a UNIQUE bound input
+ *       channel strictly covering max_offset_src (never scratch);
+ *     - read-after-write slots (slot_is_dst) pick the smallest bound
+ *       input channel strictly covering max_offset_src, or merge to
+ *       scratch_bufid when enabled and write-before-read holds. */
 static int bar_ref_tag_extents(uint32_t addr, uint32_t slot,
 			       uint32_t max_offset_dst,
 			       uint32_t max_offset_src,
@@ -306,11 +305,14 @@ static int bar_ref_tag_extents(uint32_t addr, uint32_t slot,
 	if (addr == TD_DST) {
 		/* Output binding: require an output channel that strictly
 		 * covers max_offset_dst (max_offset_dst < output_size). If
-		 * none covers it, merge to scratch when enabled. */
+		 * none covers it, fall back to scratch only when scratch is
+		 * enabled and a later task reads this slot as an intermediate
+		 * surface (slot_scratch_init); a dst-only final output slot
+		 * fails closed rather than silently discarding into scratch. */
 		if (pick_smallest_fit_channel(m, 1,
 					      (uint64_t)max_offset_dst + 1ull,
 					      tag) < 0) {
-			if (scratch_bufid != 0) {
+			if (scratch_bufid != 0 && slot_scratch_init) {
 				*tag = scratch_bufid;
 				return 0;
 			}
@@ -824,6 +826,7 @@ static int derive_refs(const uint8_t *stream, const struct ane_task *tasks,
 	}
 	for (i = 0; i < 0x40; i++) {
 		if (slot_first_dst_task[i] != UINT32_MAX &&
+		    slot_first_src_task[i] != UINT32_MAX &&
 		    slot_first_dst_task[i] < slot_first_src_task[i]) {
 			slot_scratch_init[i] = 1;
 		}
