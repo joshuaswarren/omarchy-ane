@@ -38,12 +38,8 @@
 #include <linux/iommu.h>
 #include <linux/pm_runtime.h>
 #include <linux/ioport.h>
-#include <linux/interrupt.h>
-#if !defined(SIM)
-#include <linux/irq.h>
-#include <linux/irqdomain.h>
-#endif
 #include <linux/jiffies.h>
+#include <linux/interrupt.h>
 #include <linux/ktime.h>
 #include <linux/minmax.h>
 #include <linux/mod_devicetable.h>
@@ -323,13 +319,13 @@ static unsigned int call_sleep_hi_us = 8;
 module_param(call_sleep_hi_us, uint, 0644);
 MODULE_PARM_DESC(call_sleep_hi_us, "finish-event wait: usleep_range high bound per iteration after the spin phase (clamped up to call_sleep_lo_us when written lower). Default 8.");
 
-static bool hs_irq_en = true;
+static bool hs_irq_en;
 module_param(hs_irq_en, bool, 0444);
-MODULE_PARM_DESC(hs_irq_en, "finish-event wait: request the ANE node's interrupts property and sleep on the IRQ-side ring drain instead of polling (0 = poll loops only, the diagnostic fallback)");
+MODULE_PARM_DESC(hs_irq_en, "finish-event wait: IRQ-side ring-drain sleep is withdrawn at this head - the handler is guarded dead code kept for standalone validation and every wait polls (any value = poll loops)");
 
 static unsigned int ane_irq_num;
 module_param(ane_irq_num, uint, 0444);
-MODULE_PARM_DESC(ane_irq_num, "finish-event wait: AIC IRQ number used when the live device tree's ane node carries no interrupts property (0 = require the DT spec); set to the shared dart-ane line number for runtime mapping on DTBs that predate the interrupt spec");
+MODULE_PARM_DESC(ane_irq_num, "finish-event wait: withdrawn at this head - IRQ registration is dead code kept for standalone validation and every wait polls (any value = DT spec ignored)");
 
 enum { ANE_H18_STAGE_DT, ANE_H18_STAGE_PSD, ANE_H18_STAGE_POWER, ANE_H18_STAGE_BOOT, ANE_H18_STAGE_READS };
 
@@ -463,9 +459,9 @@ struct ane_h18 {
 	unsigned int ack_logs;	/* ack writes logged so far: the address is logged for the first few, then silently */
 	unsigned int snap_left;	/* change snapshots still allowed in the current wait */
 	int mal_err;		/* the first refusal of a firmware request: later polls return it without logging again */
-	wait_queue_head_t hs_wq;	/* finish-path IRQ waiters: the handler wakes them, each waiter drains */
-	bool irq_ok;			/* the finish IRQ is requested; false = the wait loops poll as before */
-	int hs_irq;			/* the mapped IRQ number, only for the release diagnostics */
+	wait_queue_head_t hs_wq;
+	bool irq_ok;
+	int hs_irq;
 	bool hs_cmd_in_pool;	/* hs_cmd points into hs_pool: never freed on its own */
 	u64 *mal_ring;		/* the SHAREDMALLOC ring of the published table, NULL until the channel step has checked the table */
 	char ch_names[8][0x40];
@@ -1859,7 +1855,7 @@ static void ane_h18_call_peek(struct ane_h18 *ane)
 		len = READ_ONCE(r->base[(size_t)c * 8 + 1]);
 		ev = len >= 0x20 && len <= 0x1000 ? ane_h18_prog_cpu(ane, hdr, len) : NULL;
 		if (ev && ane_h18_ev_fin(ane, ev)) {
-			ane->call_t1 = ktime_get_ns();
+			WRITE_ONCE(ane->call_t1, ktime_get_ns());
 			return;
 		}
 	}
@@ -2353,23 +2349,21 @@ static unsigned int ane_h18_prog_t2h(struct ane_h18 *ane, unsigned int *cursor, 
 	return n;
 }
 
-/*
- * Finish-path IRQ: the ANE block's shared AIC line fired, so wake the
- * finish-drain waiters; each waiter drains the rings in process context on
- * return (the SHAREDMALLOC service there can allocate, so the handler itself
- * touches no shared ring state and only runs the waitqueue wake). Always
- * IRQ_HANDLED: the line is shared with the ANE DART instances, whose fault
- * handler runs in its own driver.
- */
-static void ane_h18_call_peek(struct ane_h18 *ane);
 
-static irqreturn_t ane_h18_irq_rx(int irq, void *dev)
+__maybe_unused static irqreturn_t ane_h18_irq_rx(int irq, void *dev)
 {
 	struct ane_h18 *ane = dev;
 
 	if (!ane->live || ane->domain_down)
 		return IRQ_HANDLED;
-	ane_h18_call_peek(ane);	/* read-only t2h advance: the finish lands in call_t1 before the wake */
+	/* Stamp-only probe, not an ACK. call_peek is read-only: it never
+	 * writes slot[0] = hdr|1, never rings the doorbell, and never
+	 * advances *call_t2h, so it does not clear a level-triggered finish
+	 * line. The process-context poller (prog_t2h / the IO give-back)
+	 * is what returns the slot. This handler, if registered, only
+	 * stamps call_t1 and wakes hs_wq; at this head it is never
+	 * registered (__maybe_unused, no request_irq in probe). */
+	ane_h18_call_peek(ane);
 	wake_up(&ane->hs_wq);
 	return IRQ_HANDLED;
 }
@@ -2768,28 +2762,14 @@ call:
 		/* Tight poll so the stamp carries no sleep: the cursor is re-armed above because call_peek needs it, peek stamps call_t1, and the events are drained only
 		 * after the stamp, so the console cannot delay it. */
 		ane->call_t2h = t2h_cursor;
-		for (waited = 0; waited < hs_wait_ms && !ane->call_t1; waited = (unsigned int)((ktime_get_ns() - t0n) / NSEC_PER_MSEC)) {
+		for (waited = 0; waited < hs_wait_ms && !READ_ONCE(ane->call_t1); waited = (unsigned int)((ktime_get_ns() - t0n) / NSEC_PER_MSEC)) {
 			u64 el = ktime_get_ns() - t0n;
 
 			ane_h18_chan_poll(ane, 1, &digest, &last_pend);
 			ane_h18_call_peek(ane);
-			if (ane->call_t1)
+			if (READ_ONCE(ane->call_t1))
 				break;	/* the stamp landed: leave before the backoff sleep adds post-completion latency */
-			if (ane->irq_ok) {
-				/* The finish IRQ wakes this waiter on the ring advance; sleep
-				 * instead of the CPU backoff that wedged the box under a
-				 * concurrent CPU load. The first spin window keeps the
-				 * no-sleep stamp property for sub-spin completions. */
-				if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
-					cpu_relax();
-					cond_resched();
-					continue;
-				}
-				(void)wait_event_timeout(ane->hs_wq, ane->call_t1,
-							 msecs_to_jiffies(1));
-				ane_h18_chan_poll(ane, 1, &digest, &last_pend);
-				ane_h18_call_peek(ane);
-			} else if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
+			if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
 				cpu_relax();
 				cond_resched();
 			} else {
@@ -2830,7 +2810,7 @@ call:
 	}
 	}
 	if (prog_out_words) {
-		if (ane->call_t1)
+		if (READ_ONCE(ane->call_t1))
 			dev_info(ane->dev, "ane_h18 prog: call %u/%u finished in %llu ns\n", pass, calls, ane->call_t1 - ane->call_t0);
 		else if (fin)
 			dev_info(ane->dev, "ane_h18 prog: call %u/%u finished, the finish event was not seen before the events were read: no latency\n", pass, calls);
@@ -3968,42 +3948,10 @@ static int ane_h18_probe(struct platform_device *pdev)
 	ane = devm_kzalloc(&pdev->dev, sizeof(*ane), GFP_KERNEL);
 	if (!ane)
 		return -ENOMEM;
+	/* The retained irq_rx handler wakes this wq; it stays initialized even
+	 * while nothing registers the handler, so any future standalone wiring
+	 * cannot wake_up through uninitialized memory. */
 	init_waitqueue_head(&ane->hs_wq);
-	ane->hs_irq = platform_get_irq_optional(pdev, 0);
-	if (ane->hs_irq <= 0 && ane_irq_num > 0) {
-#ifndef SIM
-		/* DTBs that predate the interrupt spec leave platform_get_irq_optional
-		 * without an answer and the ane node carries no irq domain, so map the
-		 * lab-verified shared dart-ane AIC line through the AIC controller's
-		 * own fwnode instead of falling back to polling. */
-		struct device_node *aic = of_find_node_by_path("/soc/interrupt-controller@301000000");
-		struct irq_fwspec fwspec = { .param_count = 3,
-					     .param = { 0, ane_irq_num, 4 } };
-		int irq = -ENXIO;
-
-		if (aic) {
-			fwspec.fwnode = of_fwnode_handle(aic);
-			irq = irq_create_fwspec_mapping(&fwspec);
-			of_node_put(aic);
-		}
-		if (irq > 0)
-			ane->hs_irq = irq;
-#endif
-	}
-	if (hs_irq_en && ane->hs_irq > 0) {
-		ret = devm_request_irq(&pdev->dev, ane->hs_irq, ane_h18_irq_rx, IRQF_SHARED,
-				       "ane_h18-finish", ane);
-		if (!ret) {
-			ane->irq_ok = true;
-			dev_info(&pdev->dev, "ane_h18 finish IRQ %d ok: waits sleep on the ring advance instead of the CPU backoff\n",
-				 ane->hs_irq);
-		} else {
-			dev_warn(&pdev->dev, "ane_h18 finish IRQ request failed (%d): poll waits stay on the usleep backoff\n",
-				 ret);
-		}
-	} else if (!hs_irq_en) {
-		dev_info(&pdev->dev, "ane_h18 hs_irq_en=0: poll waits stay on the usleep backoff\n");
-	}
 	ane->dev = &pdev->dev;
 	ane->soc = soc_sel;
 	if (!max_resident)
@@ -4703,34 +4651,18 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 	for (waited = 0; waited < hs_wait_ms * submitted && ane->call_fin_n < submitted;
 	     waited = (unsigned int)((ktime_get_ns() - t0n) / NSEC_PER_MSEC)) {
 		u64 el = ktime_get_ns() - t0n;
-		long slot_ms;
 
 		ane_h18_chan_poll(ane, 1, &digest, &last_pend);
 		ane_h18_call_peek(ane);
 		if (submitted == 1) {
-			if (ane->call_t1)
+			if (READ_ONCE(ane->call_t1))
 				break;	/* the stamp landed: leave before the backoff sleep adds post-completion latency */
 		} else {
 			ane_h18_prog_t2h(ane, &ane->t2h_cursor, &fin);
 			if (ane->call_fin_n >= submitted)
 				break;
 		}
-		if (ane->irq_ok) {
-			/* Stamp window first, then 1ms sleep-slices: the finish IRQ
-			 * returns us early, and every slice drains the rings here in
-			 * process context so the firmware keeps its acks. */
-			if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
-				cpu_relax();
-				cond_resched();
-				continue;
-			}
-			(void)wait_event_timeout(ane->hs_wq,
-						 ane->call_t1 || ane->call_bad_fin ||
-						 ane->call_fin_n >= submitted,
-						 msecs_to_jiffies(1));
-			ane_h18_chan_poll(ane, 1, &digest, &last_pend);
-			ane_h18_call_peek(ane);
-		} else if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
+		if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
 			cpu_relax();
 			cond_resched();
 		} else {
@@ -4923,33 +4855,26 @@ static int ane_h18_res_callm_exec(struct ane_h18 *ane, const u64 *handles, unsig
 	for (waited = 0; waited < hs_wait_ms * submitted && ane->call_fin_n < submitted;
 	     waited = (unsigned int)((ktime_get_ns() - t0n) / NSEC_PER_MSEC)) {
 		u64 el = ktime_get_ns() - t0n;
-		long slot_ms;
 
 		ane_h18_chan_poll(ane, 1, &digest, &last_pend);
 		ane_h18_call_peek(ane);
 		ane_h18_prog_t2h(ane, &ane->t2h_cursor, &fin);
 		if (ane->call_fin_n >= submitted)
 			break;
-		if (ane->irq_ok) {
-			/* Stamp window first, then 1ms sleep-slices with the drain after
-			 * each slice; the finish IRQ returns us early. */
-			if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
-				cpu_relax();
-				cond_resched();
-				continue;
-			}
-			(void)wait_event_timeout(ane->hs_wq,
-						 ane->call_bad_fin || ane->call_fin_n >= submitted,
-						 msecs_to_jiffies(1));
-			ane_h18_chan_poll(ane, 1, &digest, &last_pend);
-			ane_h18_call_peek(ane);
-		} else if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
+		if (el < (u64)min(call_spin_us, 2000u) * NSEC_PER_USEC) {
 			cpu_relax();
 			cond_resched();
 		} else {
 			usleep_range(call_sleep_lo_us, max(call_sleep_lo_us, call_sleep_hi_us));
 		}
 	}
+	/* #777 note: the slice-drain conversion (1ms sleeps between ring
+	 * services) widened the shared-transport MALLOC race to fatal under
+	 * dual-engine concurrency - reverted to the packaged tight cadence
+	 * here; the IRQ wake path is withdrawn - probe performs no
+	 * registration, the handler is guarded dead code kept for
+	 * standalone validation, and the union DTB line never fired
+	 * when it was wired. */
 	ane->call_t2h = NULL;
 	ane_h18_prog_t2h(ane, &ane->t2h_cursor, &fin);
 	t1n = ktime_get_ns();
@@ -5299,7 +5224,7 @@ static ssize_t ane_h18_res_read(struct file *file, char __user *ubuf, size_t cou
 static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, size_t count, loff_t *ppos)
 {
 	struct ane_h18 *ane = file ? file->private_data : NULL;
-	char buf[512], *p, *tok[24];	/* callm: verb + 16 handles needs 17 tokens */
+	char buf[512], *p, *tok[1 + ANE_H18_CALLM_MAX]; /* 512 covers 17 x 17-hex handles + separators */
 	unsigned int ntok = 0;
 	loff_t pos = 0;
 	ssize_t cp;
