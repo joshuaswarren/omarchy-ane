@@ -70,9 +70,13 @@ int __real_ioctl(int fd, unsigned long request, ...);
 void *__real_mmap(void *addr, size_t len, int prot, int flags, int fd,
 		  off_t off);
 
+static int fail_bo_free;
+static unsigned n_opens;
+
 int __wrap_open(const char *path, int flags, ...)
 {
 	if (!strcmp(path, FAKE_NODE)) {
+		n_opens++;
 		fake_fd = __real_open("/dev/null", O_RDWR | O_CLOEXEC);
 		return fake_fd;
 	}
@@ -116,6 +120,10 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 		struct drm_ane_bo_free *a = arg;
 		uint64_t pg = handle_size[a->handle];
 
+		if (fail_bo_free) {
+			errno = EIO;
+			return -1;
+		}
 		if (!strcmp(fake_mode, "park")) {
 			/* The driver parks: bytes stay counted, the pool
 			 * grows by the same amount. */
@@ -147,9 +155,8 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 	return ret;
 }
 
-static int run_probe(char **out_p)
+static int run_probe_args(int argc, char **argv, char **out_p)
 {
-	char *argv[5];
 	int save_out = dup(1);
 	int rc;
 	FILE *fp = fopen("/tmp/test_probe_out", "w");
@@ -162,10 +169,7 @@ static int run_probe(char **out_p)
 	fflush(stdout);
 	dup2(fileno(fp), 1);
 	fclose(fp);
-	argv[0] = (char *)"ane-bo-probe";
-	argv[1] = (char *)"--sizes";
-	argv[2] = (char *)"16";
-	rc = ane_bo_probe_main(3, argv);
+	rc = ane_bo_probe_main(argc, argv);
 	fflush(stdout);
 	dup2(save_out, 1);
 	close(save_out);
@@ -181,6 +185,17 @@ static int run_probe(char **out_p)
 	return rc;
 }
 
+static int run_probe(char **out_p)
+{
+	char *argv[4];
+
+	argv[0] = (char *)"ane-bo-probe";
+	argv[1] = (char *)"--sizes";
+	argv[2] = (char *)"16";
+	argv[3] = NULL;
+	return run_probe_args(3, argv, out_p);
+}
+
 static int failures;
 
 static void scenario(const char *name, const char *mode, int want_rc,
@@ -190,6 +205,8 @@ static void scenario(const char *name, const char *mode, int want_rc,
 	int rc;
 
 	fake_mode = mode;
+	fail_bo_free = 0;
+	fake_fd = -1;
 	alloc_total = 0;
 	pool_bytes = 0;
 	sysfs_set("bo_total_bytes", 0);
@@ -198,6 +215,25 @@ static void scenario(const char *name, const char *mode, int want_rc,
 	check(rc == want_rc, name);
 	check(out && strstr(out, want_word), name);
 	check(out && strstr(out, "bo_pool_bytes"), name);
+	check(fake_fd >= 0 && fcntl(fake_fd, F_GETFD) == -1 && errno == EBADF,
+	      "probe closes device fd on exit");
+	free(out);
+}
+
+static void reject_case(const char *name, const char *flag, const char *val)
+{
+	char *argv[4];
+	char *out = NULL;
+	unsigned opens_before = n_opens;
+	int rc;
+
+	argv[0] = (char *)"ane-bo-probe";
+	argv[1] = (char *)flag;
+	argv[2] = (char *)val;
+	argv[3] = NULL;
+	rc = run_probe_args(3, argv, &out);
+	check(rc == 2, name);
+	check(n_opens == opens_before, "rejected CLI flag does not open device");
 	free(out);
 }
 
@@ -214,6 +250,35 @@ int main(void)
 		 "free", 0, "net-delta=0");
 	scenario("leak mode: unmatched bo_total move is a LEAK, rc 1",
 		 "leak", 1, "LEAK");
+	{
+		char *out = NULL;
+		int rc;
+
+		fake_mode = "free";
+		fail_bo_free = 1;
+		fake_fd = -1;
+		rc = run_probe(&out);
+		fail_bo_free = 0;
+		check(rc == 1, "BO_FREE error returns 1");
+		check(out && strstr(out, "BO_FREE failed"),
+		      "BO_FREE error reported");
+		check(fake_fd >= 0 && fcntl(fake_fd, F_GETFD) == -1 &&
+			      errno == EBADF,
+		      "BO_FREE error still closes device fd");
+		free(out);
+	}
+	reject_case("invalid --sizes alpha", "--sizes", "abc");
+	reject_case("invalid --sizes negative", "--sizes", "-4");
+	reject_case("invalid --sizes zero", "--sizes", "0");
+	reject_case("invalid --sizes empty", "--sizes", "");
+	reject_case("invalid --sizes overflow u64", "--sizes",
+		    "18446744073709551616");
+	reject_case("invalid --sizes shift overflow", "--sizes",
+		    "17592186044416");
+	reject_case("invalid --dev negative", "--dev", "-1");
+	reject_case("invalid --repeat zero", "--repeat", "0");
+	reject_case("invalid --repeat alpha", "--repeat", "xyz");
+	unlink("/tmp/test_probe_out");
 	printf(failures ? "PROBE-NET FAIL\n" : "PROBE-NET PASS\n");
 	return failures != 0;
 }

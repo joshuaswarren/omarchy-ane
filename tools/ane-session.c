@@ -1017,6 +1017,27 @@ static int cmd_state(struct session *s, const char *name, uint64_t in_idx,
 	return 0;
 }
 
+/* Map a protocol port position (0-based within `dir`) to libane's io
+ * position: LOADIDX stores the CSV channel index in
+ * `pr.ports[idx].buffer_id`, while named-port LOAD keeps libane's io
+ * order identical to `pr.ports`. */
+static int io_pos_for_port(const struct session_key *k, uint32_t dir,
+			   uint32_t pos, uint32_t *out)
+{
+	int idx;
+
+	if (!k->idx_mode) {
+		*out = pos;
+		return 0;
+	}
+	idx = port_at(&k->pr, dir, pos);
+	if (idx < 0) {
+		return -1;
+	}
+	*out = k->pr.ports[idx].buffer_id;
+	return 0;
+}
+
 /* Validate and record one borrow: the consumer's input <in_pos> binds
  * the BO handle of the src port (dir 0 = src's input <src_pos>, 1 =
  * its output <src_pos>) at exec time, so exec reads what the src port
@@ -1117,8 +1138,13 @@ static const char *link_edge(struct session_prog *cons, uint32_t in_pos,
 				 &handle)) {
 			return "link-failed";
 		}
-	} else if (ane_io_handle(src->key->nn, dir, src_pos, &handle)) {
-		return "link-failed";
+	} else {
+		uint32_t io_src_pos;
+
+		if (io_pos_for_port(src->key, dir, src_pos, &io_src_pos) ||
+		    ane_io_handle(src->key->nn, dir, io_src_pos, &handle)) {
+			return "link-failed";
+		}
 	}
 	cons->link_in[cons->nlink_in] = in_pos;
 	cons->link_handle[cons->nlink_in] = handle;
@@ -1512,14 +1538,31 @@ static int call_one(struct session *s, struct session_prog *p,
 		uint32_t b;
 
 		for (b = 0; b < p->nlink_in; b++) {
+			uint32_t io_pos;
+
+			if (io_pos_for_port(k, 0, p->link_in[b], &io_pos)) {
+				free(scratch);
+				replyf("ERR CALL %s exec-failed\n", p->name);
+				s->failed = 1;
+				return -1;
+			}
 			borrows[nb].dir = 0;
-			borrows[nb].pos = p->link_in[b];
+			borrows[nb].pos = io_pos;
 			borrows[nb].bo_handle = p->link_handle[b];
 			nb++;
 		}
 		for (b = 0; b < p->npriv_out; b++) {
+			uint32_t io_pos;
+
+			if (io_pos_for_port(k, 1, p->priv_out[b].pos,
+					    &io_pos)) {
+				free(scratch);
+				replyf("ERR CALL %s exec-failed\n", p->name);
+				s->failed = 1;
+				return -1;
+			}
 			borrows[nb].dir = 1;
-			borrows[nb].pos = p->priv_out[b].pos;
+			borrows[nb].pos = io_pos;
 			borrows[nb].bo_handle = p->priv_out[b].handle;
 			nb++;
 		}

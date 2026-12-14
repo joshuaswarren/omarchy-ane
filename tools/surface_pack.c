@@ -22,8 +22,8 @@
 
 // Byte offset of row (in, ic, ih) of a surface, or SIZE_MAX when the arithmetic overflows or the row of w fp16 values would end beyond `size`.
 static inline size_t row_offset(size_t in, size_t ic, size_t ih, size_t c, size_t plane, size_t row, size_t w, size_t size) {
-    size_t a, b, d, off;
-    if (__builtin_mul_overflow(in * c + ic, plane, &a) || __builtin_mul_overflow(ih, row, &b) || __builtin_add_overflow(a, b, &off) || __builtin_mul_overflow(w, (size_t)2, &d)) return SIZE_MAX;
+    size_t nc, idx, a, b, d, off;
+    if (__builtin_mul_overflow(in, c, &nc) || __builtin_add_overflow(nc, ic, &idx) || __builtin_mul_overflow(idx, plane, &a) || __builtin_mul_overflow(ih, row, &b) || __builtin_add_overflow(a, b, &off) || __builtin_mul_overflow(w, (size_t)2, &d)) return SIZE_MAX;
     if (off > size || d > size - off) return SIZE_MAX;
     return off;
 }
@@ -44,15 +44,20 @@ int surface_pack_f32(uint8_t *dst, size_t dst_size, const float *dense, size_t n
                 const size_t off = row_offset(in, ic, ih, c, plane, row, w, dst_size);
                 if (off == SIZE_MAX) return -1;
                 const float *s = dense + ((in * c + ic) * h + ih) * w;
-                uint16_t *d = (uint16_t *)(void *)(dst + off);
+                uint8_t *d = dst + off;
                 size_t x = 0;
 #if defined(__aarch64__)
                 for (; x + 8 <= w; x += 8) {
                     const float16x8_t v = vcombine_f16(vcvt_f16_f32(vld1q_f32(s + x)), vcvt_f16_f32(vld1q_f32(s + x + 4)));
-                    vst1q_u16(d + x, vreinterpretq_u16_f16(v));
+                    uint16_t tmp[8];
+                    vst1q_u16(tmp, vreinterpretq_u16_f16(v));
+                    memcpy(d + x * 2, tmp, sizeof tmp);
                 }
 #endif
-                for (; x < w; x++) d[x] = f32_to_f16_bits(s[x]);
+                for (; x < w; x++) {
+                    const uint16_t bits = f32_to_f16_bits(s[x]);
+                    memcpy(d + x * 2, &bits, sizeof bits);
+                }
             }
     return 0;
 }

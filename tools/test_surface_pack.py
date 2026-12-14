@@ -70,6 +70,14 @@ with tempfile.TemporaryDirectory() as tmp:
     # bytearray stays writable through the function (writes land in it)
     check("bytearray written", any(b != 0 for b in buf32), True)
 
+    # odd-aligned byte strides in fp32 pack (exercises both NEON 8-wide and scalar tail)
+    odd_shape = (1, 2, 2, 10)
+    odd_port = {"shape": odd_shape, "strides": [0, 45, 21, 2]}
+    odd_dense = np.linspace(-3.5, 4.25, 40, dtype=np.float16).reshape(odd_shape)
+    odd_buf = bytearray(128)
+    sp.pack_into(odd_buf, odd_dense.astype(np.float32), odd_port)
+    check("odd-aligned fp32 pack round-trip", sp.unpack(bytes(odd_buf), odd_port), odd_dense)
+
     # refusals
     try:
         sp.pack_into(bytearray(256), np.zeros(10, dtype=np.float16), port)

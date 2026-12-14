@@ -186,6 +186,7 @@ void q6k_matvec_f32(const uint8_t *w, size_t rows, size_t k, const float *x, flo
     if ((size_t)nthreads > rows) nthreads = (int)(rows ? rows : 1);
     struct job jobs[64];
     pthread_t threads[64];
+    int created[64] = {0};
     if (nthreads > 64) nthreads = 64;
     for (int t = 0; t < nthreads; t++) {
         jobs[t].w = w;
@@ -195,9 +196,17 @@ void q6k_matvec_f32(const uint8_t *w, size_t rows, size_t k, const float *x, flo
         jobs[t].row0 = rows * (size_t)t / (size_t)nthreads;
         jobs[t].row1 = rows * (size_t)(t + 1) / (size_t)nthreads;
     }
-    for (int t = 1; t < nthreads; t++) pthread_create(&threads[t], NULL, run_job, &jobs[t]);
+    for (int t = 1; t < nthreads; t++) {
+        if (pthread_create(&threads[t], NULL, run_job, &jobs[t]) == 0) {
+            created[t] = 1;
+        } else {
+            run_job(&jobs[t]);
+        }
+    }
     run_job(&jobs[0]);
-    for (int t = 1; t < nthreads; t++) pthread_join(threads[t], NULL);
+    for (int t = 1; t < nthreads; t++) {
+        if (created[t]) pthread_join(threads[t], NULL);
+    }
 }
 
 #if Q6K_NEON && defined(__ARM_FEATURE_FP16_FML)
@@ -270,14 +279,23 @@ static void matvec_fp16(const uint8_t *w, size_t rows, size_t k, const float16_t
     const size_t nb = k / QK_K;
     struct jobh jobs[64];
     pthread_t threads[64];
+    int created[64] = {0};
     for (int t = 0; t < nthreads; t++) {
         jobs[t].w = w; jobs[t].nb = nb; jobs[t].x = xh; jobs[t].y = y;
         jobs[t].row0 = rows * (size_t)t / (size_t)nthreads;
         jobs[t].row1 = rows * (size_t)(t + 1) / (size_t)nthreads;
     }
-    for (int t = 1; t < nthreads; t++) pthread_create(&threads[t], NULL, run_job_h, &jobs[t]);
+    for (int t = 1; t < nthreads; t++) {
+        if (pthread_create(&threads[t], NULL, run_job_h, &jobs[t]) == 0) {
+            created[t] = 1;
+        } else {
+            run_job_h(&jobs[t]);
+        }
+    }
     run_job_h(&jobs[0]);
-    for (int t = 1; t < nthreads; t++) pthread_join(threads[t], NULL);
+    for (int t = 1; t < nthreads; t++) {
+        if (created[t]) pthread_join(threads[t], NULL);
+    }
 }
 
 // Same contract as q6k_matvec_f32; x must be exactly representable in fp16 for the result to equal q6k_matvec_f32 bit for bit.
