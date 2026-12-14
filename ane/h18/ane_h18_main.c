@@ -40,7 +40,6 @@
 #include <linux/ioport.h>
 #include <linux/jiffies.h>
 #include <linux/interrupt.h>
-#include <linux/irqdomain.h>
 #include <linux/ktime.h>
 #include <linux/minmax.h>
 #include <linux/mod_devicetable.h>
@@ -5278,7 +5277,7 @@ static ssize_t ane_h18_res_write(struct file *file, const char __user *ubuf, siz
 		unsigned int n = 0, done = 0;
 
 		ret = 0;	/* the parse loop below only assigns on failure; function-level ret is uninitialized garbage */
-		dev_info(ane->dev, "ane_h18 callm verb: ntok=%u\n", ntok);
+		dev_dbg(ane->dev, "ane_h18 callm verb: ntok=%u\n", ntok);
 		if (ntok < 2 || ntok > 1 + ANE_H18_CALLM_MAX) {
 			ret = -EINVAL;
 		} else {

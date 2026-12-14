@@ -47,4 +47,10 @@ static inline int devm_request_irq(void *dev, int irq, irq_handler_t h, unsigned
 #define init_waitqueue_head(wq) do { (void)(wq); } while (0)
 #define wake_up(wq) do { (void)(wq); } while (0)
 
+/* kernel-side this arrives via linux/compiler_attributes.h; the sim needs
+ * it for the guarded dead-code IRQ handler kept for standalone validation */
+#ifndef __maybe_unused
+#define __maybe_unused __attribute__((unused))
+#endif
+
 #endif /* ANE_H18_SIM_INTERRUPT_H */
