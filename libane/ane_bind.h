@@ -275,32 +275,27 @@ static inline uint64_t ane_bind_tile_span(const uint64_t nchw[6])
 {
 	const uint64_t n = nchw[0], c = nchw[1], h = nchw[2], w = nchw[3];
 	const uint64_t plane = nchw[4], row = nchw[5];
-	uint64_t w_bytes, rows, cols, nc, total_plane;
+	uint64_t w_bytes, min_plane, nc, total_plane;
 	uint64_t dense_elems, dense_bytes;
-	uint64_t plane_elems, tail_elems, row_off, last_elems, last;
+	uint64_t tail_plane, row_off, last;
 
 	if (!n || !c || !h || !w || !row)
 		return UINT64_MAX;
 	if (__builtin_mul_overflow(w, (uint64_t)sizeof(uint16_t), &w_bytes) ||
 	    row < w_bytes)
 		return UINT64_MAX;
-	rows = plane / row;
-	if (rows < h)
+	if (__builtin_mul_overflow(h, row, &min_plane) || plane < min_plane)
 		return UINT64_MAX;
-	cols = row / sizeof(uint16_t);
 	if (__builtin_mul_overflow(n, c, &nc) ||
 	    __builtin_mul_overflow(nc, plane, &total_plane) ||
 	    __builtin_mul_overflow(nc, h, &dense_elems) ||
 	    __builtin_mul_overflow(dense_elems, w, &dense_elems) ||
 	    __builtin_mul_overflow(dense_elems, (uint64_t)sizeof(uint16_t),
 				   &dense_bytes) ||
-	    __builtin_mul_overflow(rows, cols, &plane_elems) ||
-	    __builtin_mul_overflow(nc - 1, plane_elems, &tail_elems) ||
-	    __builtin_mul_overflow(h - 1, cols, &row_off) ||
-	    __builtin_add_overflow(tail_elems, row_off, &last_elems) ||
-	    __builtin_add_overflow(last_elems, w, &last_elems) ||
-	    __builtin_mul_overflow(last_elems, (uint64_t)sizeof(uint16_t),
-				   &last))
+	    __builtin_mul_overflow(nc - 1, plane, &tail_plane) ||
+	    __builtin_mul_overflow(h - 1, row, &row_off) ||
+	    __builtin_add_overflow(tail_plane, row_off, &last) ||
+	    __builtin_add_overflow(last, w_bytes, &last))
 		return UINT64_MAX;
 	(void)dense_bytes;
 	return last > total_plane ? last : total_plane;

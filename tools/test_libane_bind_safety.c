@@ -46,6 +46,7 @@
 static int fake_fd = -1;
 static unsigned n_bo_inits;
 static unsigned n_bo_frees;
+static unsigned n_submit_sync;
 static uint32_t next_handle;
 static int failures;
 
@@ -144,6 +145,15 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 		return 0;
 	case DRM_IOCTL_ANE_SUBMIT:
 		return 0;
+	case DRM_IOCTL_ANE_SUBMIT_SYNC: {
+		struct drm_ane_submit_sync *s = arg;
+
+		n_submit_sync++;
+		if (s->flags & ANE_SUBMIT_SYNC_OUT_FENCE) {
+			s->out_fence_fd = 42;
+		}
+		return 0;
+	}
 	default:
 		errno = EINVAL;
 		return -1;
@@ -396,11 +406,111 @@ static void test_tile_span_and_divzero(void)
 	      "tile: __ane_tile_read returns -EOPNOTSUPP on m2 handle");
 }
 
+static void test_tile_trailing_padding_and_sync_fence(void)
+{
+	/* Plane with trailing padding (P=17, R=8, H=2, W=4 -> P/R == H and
+	 * R/2 == W, yet P > H*R): dense fast path must NOT fire or overread
+	 * the tight 32-byte input buffer. */
+	const uint64_t pad_geo[6] = { 1, 2, 2, 4, 17, 8 };
+	const uint64_t odd_row_geo[6] = { 1, 1, 2, 4, 20, 9 };
+	uint16_t *tight_in;
+	uint16_t *tight_out;
+	uint8_t *tiled;
+	size_t i;
+	uint8_t *buf;
+	struct anec_mut *hdr;
+	char path[128];
+	struct ane_nn *nn;
+	int out_fd = -1;
+
+	check(ane_bind_tile_span(pad_geo) == 34,
+	      "tile-pad: ane_bind_tile_span returns exact padded plane span");
+	check(ane_bind_tile_span(odd_row_geo) == 20,
+	      "tile-pad: ane_bind_tile_span returns exact odd-row span");
+
+	tight_in = malloc(32);
+	tight_out = malloc(32);
+	tiled = malloc(34);
+	check(tight_in && tight_out && tiled, "tile-pad: alloc tight buffers");
+	if (tight_in && tight_out && tiled) {
+		for (i = 0; i < 16; i++) {
+			tight_in[i] = (uint16_t)(0x2100u + i);
+		}
+		memset(tiled, 0xaa, 34);
+		ane_tile(tight_in, tiled, 1, 2, 2, 4, 17, 8);
+		check(tiled[16] == 0 && tiled[33] == 0,
+		      "tile-pad: trailing plane pad bytes zeroed");
+		check(memcmp(tiled, tight_in, 16) == 0 &&
+		      memcmp(tiled + 17, tight_in + 8, 16) == 0,
+		      "tile-pad: planes placed at exact byte stride P");
+
+		memset(tight_out, 0x55, 32);
+		ane_untile(tight_out, tiled, 1, 2, 2, 4, 17, 8);
+		check(memcmp(tight_in, tight_out, 32) == 0,
+		      "tile-pad: untile recovers exact tight input");
+
+		/* Odd row stride (R=9, W=4 -> R/2 == W, yet R > W*2). */
+		memset(tiled, 0xaa, 20);
+		ane_tile(tight_in, tiled, 1, 1, 2, 4, 20, 9);
+		check(tiled[8] == 0 && tiled[17] == 0,
+		      "tile-pad: odd row pad bytes zeroed");
+		check(memcmp(tiled, tight_in, 8) == 0 &&
+		      memcmp(tiled + 9, tight_in + 4, 8) == 0,
+		      "tile-pad: rows placed at exact byte stride R");
+		memset(tight_out, 0x55, 16);
+		ane_untile(tight_out, tiled, 1, 1, 2, 4, 20, 9);
+		check(memcmp(tight_in, tight_out, 16) == 0,
+		      "tile-pad: odd-row untile recovers exact tight input");
+	}
+	free(tight_in);
+	free(tight_out);
+	free(tiled);
+
+	/* ane_exec_sync with ANE_SUBMIT_SYNC_OUT_FENCE and out_fence_fd==NULL
+	 * must fail with -EINVAL BEFORE issuing the ioctl (no leaked fd). */
+	buf = calloc(1, ANEC_HDR_BYTES + 0x4000);
+	check(buf != NULL, "sync-fence: alloc fixture");
+	if (!buf) {
+		return;
+	}
+	hdr = (struct anec_mut *)buf;
+	hdr->size = 0x4000;
+	hdr->td_size = 64;
+	hdr->td_count = 0;
+	hdr->dst_count = 1;
+	hdr->src_count = 1;
+	hdr->tiles[0] = 1;
+	hdr->tiles[4] = 1;
+	hdr->tiles[5] = 1;
+	make_tmp_path(path, sizeof(path), "sync");
+	check(write_file(path, buf, ANEC_HDR_BYTES + 0x4000) == 0,
+	      "sync-fence: wrote fixture");
+	nn = __ane_init(path, 0);
+	check(nn != NULL, "sync-fence: __ane_init succeeded");
+	if (nn) {
+		n_submit_sync = 0;
+		errno = 0;
+		check(ane_exec_sync(nn, ANE_SUBMIT_SYNC_OUT_FENCE, -1, NULL) ==
+			      -EINVAL &&
+		      errno == EINVAL && n_submit_sync == 0,
+		      "sync-fence: OUT_FENCE with NULL out_fence_fd refused before ioctl");
+
+		check(ane_exec_sync(nn, ANE_SUBMIT_SYNC_OUT_FENCE, -1,
+				    &out_fd) == 0 &&
+		      n_submit_sync == 1 && out_fd == 42,
+		      "sync-fence: OUT_FENCE with valid pointer succeeds");
+		ane_free(nn);
+	}
+	unlink(path);
+	free(buf);
+}
+
 int main(void)
 {
 	test_truncated_header();
 	test_oob_surface_counts();
 	test_tile_span_and_divzero();
+	test_tile_trailing_padding_and_sync_fence();
 	check(n_bo_inits == n_bo_frees, "bo: every BO_INIT matched by BO_FREE");
 
 	if (!failures) {

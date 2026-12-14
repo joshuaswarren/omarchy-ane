@@ -1857,6 +1857,201 @@ static void run_open_error_prog_release(const char *path)
 	       failures == before ? "ok" : "FAIL");
 }
 
+static void run_m2_bo_sizing_stderr_and_counts(const char *path)
+{
+	int before = failures;
+	uint64_t out = 0;
+	struct ane_nn *nn = NULL;
+	FILE *orig_stderr = stderr;
+	struct ane_m2_model model;
+	struct ane_m2_sections secs;
+	struct ane_m2_port_spec ports[4];
+	uint8_t bad_buf[64];
+	uint32_t h = 0;
+	uint32_t before_handle;
+	void *p1 = NULL;
+	uint64_t b1 = 0;
+	uint32_t i;
+
+	/* 1. Checked ABI-2 BO guard arithmetic (default 0x4000 guard). */
+	unsetenv("ANE_M2_GUARD");
+	if (ane_m2_bo_size(UINT64_MAX - 0x4000ull, &out) != 0 ||
+	    out != UINT64_MAX) {
+		printf("FAIL m2-bo-size: max representable sum failed\n");
+		failures++;
+	}
+	if (ane_m2_bo_size(UINT64_MAX - 0x3fffull, &out) != -EOVERFLOW) {
+		printf("FAIL m2-bo-size: first overflowing sum not refused\n");
+		failures++;
+	}
+
+	/* 2. program_build must never mutate process-global stderr, on either
+	 * success or failure. */
+	memset(bad_buf, 0, sizeof(bad_buf));
+	memset(&model, 0, sizeof(model));
+	memset(&secs, 0, sizeof(secs));
+	if (ane_m2_program_build(bad_buf, sizeof(bad_buf), &model, &secs) == 0 ||
+	    stderr != orig_stderr) {
+		printf("FAIL m2-stderr: bad build mutated stderr or succeeded\n");
+		failures++;
+	}
+
+	/* 3. Overflowing or malformed ANE_M2_GUARD must fail BEFORE BO_INIT. */
+	abi_major = ANE_ABI_M2_MAJOR;
+	mmap_countdown = 0;
+	next_handle = 0;
+	memset(live, 0, sizeof(live));
+	nn = ane_init(path);
+	if (!nn) {
+		printf("FAIL m2-bo-size: ane_init failed\n");
+		failures++;
+	} else {
+		before_handle = next_handle;
+		setenv("ANE_M2_GUARD", "0xffffffffffffc000", 1);
+		if (ane_bo_create(nn, 0x8000ull, &h) != -EOVERFLOW ||
+		    next_handle != before_handle) {
+			printf("FAIL m2-bo-size: wrapping guard issued BO_INIT\n");
+			failures++;
+		}
+		setenv("ANE_M2_GUARD", "123xyz", 1);
+		if (ane_bo_create(nn, 0x4000ull, &h) != -EINVAL ||
+		    next_handle != before_handle) {
+			printf("FAIL m2-bo-size: malformed guard issued BO_INIT\n");
+			failures++;
+		}
+		setenv("ANE_M2_GUARD", "-16", 1);
+		if (ane_bo_create(nn, 0x4000ull, &h) != -EINVAL ||
+		    next_handle != before_handle) {
+			printf("FAIL m2-bo-size: negative guard issued BO_INIT\n");
+			failures++;
+		}
+		unsetenv("ANE_M2_GUARD");
+
+		/* Also verify ane_m2_open refuses wrapping guard before BO_INIT. */
+		setenv("ANE_M2_GUARD", "0xffffffffffffc000", 1);
+		if (ane_init(path) != NULL || next_handle != before_handle) {
+			printf("FAIL m2-bo-size: ane_init with wrapping guard issued BO_INIT\n");
+			failures++;
+		}
+		unsetenv("ANE_M2_GUARD");
+
+		if (stderr != orig_stderr) {
+			printf("FAIL m2-stderr: ane_init mutated stderr\n");
+			failures++;
+		}
+		ane_free(nn);
+		nn = NULL;
+	}
+
+	/* 4. Explicit two-output port table must report ane_dst_count(nn) == 2
+	 * and expose both outputs via ane_dst_size and ane_chan_map. */
+	{
+		FILE *fp = fopen(path, "rb");
+		uint8_t *fbuf = NULL;
+		long fsz = 0;
+
+		if (fp && fseek(fp, 0, SEEK_END) == 0) {
+			fsz = ftell(fp);
+			rewind(fp);
+			if (fsz > 0) {
+				fbuf = malloc((size_t)fsz);
+				if (fbuf &&
+				    fread(fbuf, 1, (size_t)fsz, fp) !=
+					    (size_t)fsz) {
+					free(fbuf);
+					fbuf = NULL;
+				}
+			}
+		}
+		if (fp) {
+			fclose(fp);
+		}
+		if (!fbuf ||
+		    ane_m2_program_build(fbuf, (uint64_t)fsz, &model, &secs) !=
+			    0) {
+			printf("FAIL m2-dst-count: could not inspect fixture\n");
+			failures++;
+		} else {
+			uint32_t max_slot = 0;
+			uint32_t max_bid = 0;
+			uint32_t nports = 0;
+
+			if (stderr != orig_stderr) {
+				printf("FAIL m2-stderr: valid build mutated stderr\n");
+				failures++;
+			}
+			for (i = 0; i < model.io_count && nports < 3; i++) {
+				if (model.io[i].dir > 1) {
+					continue;
+				}
+				ports[nports].dir = model.io[i].dir;
+				ports[nports].buffer_id = model.io[i].buffer_id;
+				ports[nports].bar_slot = 0;
+				for (uint32_t r = 0; r < model.call_ref_count[0];
+				     r++) {
+					if (model.call_refs[0][r].tag ==
+					    model.io[i].buffer_id) {
+						ports[nports].bar_slot =
+							model.call_refs[0][r]
+								.slot;
+					}
+					if (model.call_refs[0][r].slot >
+					    max_slot) {
+						max_slot =
+							model.call_refs[0][r]
+								.slot;
+					}
+				}
+				if (model.io[i].buffer_id > max_bid) {
+					max_bid = model.io[i].buffer_id;
+				}
+				ports[nports].tile_bytes = model.io[i].size;
+				nports++;
+			}
+			/* Append a second output port. */
+			ports[nports].dir = 1;
+			ports[nports].buffer_id = max_bid + 1;
+			ports[nports].bar_slot = max_slot + 1;
+			ports[nports].tile_bytes = 0x4000ull;
+			nports++;
+			ane_m2_sections_free(&secs);
+
+			nn = ane_m2_init_ports(path, ports, nports, 0);
+			if (!nn) {
+				printf("FAIL m2-dst-count: ane_m2_init_ports failed\n");
+				failures++;
+			} else {
+				if (ane_src_count(nn) != 2u ||
+				    ane_dst_count(nn) != 2u) {
+					printf("FAIL m2-dst-count: got src=%u dst=%u want 2/2\n",
+					       ane_src_count(nn),
+					       ane_dst_count(nn));
+					failures++;
+				}
+				if (ane_dst_size(nn, 1) != 0x4000ull ||
+				    ane_chan_map(nn, 1, 1, &p1, &b1) != 0 ||
+				    !p1 || b1 != 0x4000ull) {
+					printf("FAIL m2-dst-count: second output size/map failed\n");
+					failures++;
+				}
+				ane_free(nn);
+			}
+		}
+		free(fbuf);
+	}
+
+	for (uint32_t bh = 1; bh <= next_handle; bh++) {
+		if (live[bh]) {
+			printf("FAIL m2-bo-sizing: BO %u leaked\n", bh);
+			failures++;
+			live[bh] = 0;
+		}
+	}
+
+	printf("  [%s] ABI 2: checked BO sizing, stderr invariance, and multi-output counts\n",
+	       failures == before ? "ok" : "FAIL");
+}
+
 int main(int argc, char **argv)
 {
 	const char *dir = argc > 1 ? argv[1] : "../fixtures/h14-anec";
@@ -1892,6 +2087,7 @@ int main(int argc, char **argv)
 	run_prog_release_compat(path);
 	run_m2_chan_map(path);
 	run_open_error_prog_release(path);
+	run_m2_bo_sizing_stderr_and_counts(path);
 	printf(failures ? "IOCTL-CHECK FAIL\n" : "IOCTL-CHECK PASS\n");
 	return failures != 0;
 }

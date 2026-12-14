@@ -960,14 +960,22 @@ static int ane_exec_with_state_swap(struct ane_nn *nn, int swap_state,
 int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
 		  int *out_fence_fd)
 {
-	const struct anec *anec = to_anec(nn);
+	const struct anec *anec;
 	struct drm_ane_submit_sync args;
-
 	int ret;
 
+	if (!nn) {
+		errno = EINVAL;
+		return -EINVAL;
+	}
 	if (nn->m2 || nn->v3)
 		return -ENOTSUP; /* ABI 1 nodes only: this is the v1 surface */
+	if ((flags & ANE_SUBMIT_SYNC_OUT_FENCE) && !out_fence_fd) {
+		errno = EINVAL;
+		return -EINVAL;
+	}
 
+	anec = to_anec(nn);
 	memset(&args, 0, sizeof(args));
 	args.submit.tsk_size = anec->tsk_size;
 	args.submit.td_count = anec->td_count;
@@ -1145,11 +1153,22 @@ int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 int ane_bo_create(struct ane_nn *nn, uint64_t size, uint32_t *handle)
 {
 	struct drm_ane_bo_init args = { 0 };
+	uint64_t alloc_size = size;
 
+	if (!nn || !handle) {
+		return -EINVAL;
+	}
 	if (nn->v3) {
 		return -EOPNOTSUPP;
 	}
-	args.size = nn->m2 ? size + ane_m2_guard() : size;
+	if (nn->m2) {
+		int err = ane_m2_bo_size(size, &alloc_size);
+
+		if (err) {
+			return err;
+		}
+	}
+	args.size = alloc_size;
 	if (ioctl(nn->fd, DRM_IOCTL_ANE_BO_INIT, &args) < 0) {
 		return -EINVAL;
 	}
@@ -1425,34 +1444,42 @@ void ane_tile(void *data, void *tile, const uint64_t N, const uint64_t C,
 	      const uint64_t H, const uint64_t W, const uint64_t P,
 	      const uint64_t R)
 {
-	uint64_t new_H, new_W, stride, C0, C1, H0, H1;
+	uint64_t row_bytes, min_plane, nc, total_tile, dense_elems, total_dense;
+	const uint8_t *src_base;
+	uint8_t *dst_base;
 
 	if (!data || !tile || !N || !C || !H || !W || !R) {
 		return;
 	}
 
-	new_H = P / R;
-	new_W = R / sizeof(uint16_t);
-	stride = W * sizeof(uint16_t);
-
-	C0 = C * H * W;
-	C1 = C * new_H * new_W;
-	H0 = H * W;
-	H1 = new_H * new_W;
-
-	if ((new_H == H) && (new_W == W)) {
-		memcpy(tile, data, N * C * P);
+	if (__builtin_mul_overflow(W, (uint64_t)sizeof(uint16_t), &row_bytes) ||
+	    R < row_bytes ||
+	    __builtin_mul_overflow(H, R, &min_plane) || P < min_plane ||
+	    __builtin_mul_overflow(N, C, &nc) ||
+	    __builtin_mul_overflow(nc, P, &total_tile) ||
+	    __builtin_mul_overflow(nc, H, &dense_elems) ||
+	    __builtin_mul_overflow(dense_elems, row_bytes, &total_dense)) {
 		return;
 	}
 
-	memset(tile, 0, N * C * P);
+	if (R == row_bytes && P == min_plane) {
+		memcpy(tile, data, total_dense);
+		return;
+	}
+
+	memset(tile, 0, total_tile);
+	src_base = (const uint8_t *)data;
+	dst_base = (uint8_t *)tile;
 
 	for (uint64_t n = 0; n < N; n++) {
 		for (uint64_t c = 0; c < C; c++) {
+			uint64_t plane_idx = n * C + c;
 			for (uint64_t h = 0; h < H; h++) {
-				void *src = ((void *)(data)) + ((n * C0 + c * H0 + h * W) * sizeof(uint16_t));
-				void *dst = ((void *)(tile)) + ((n * C1 + c * H1 + h * new_W) * sizeof(uint16_t));
-				memcpy(dst, src, stride);
+				const uint8_t *src = src_base +
+					(plane_idx * H + h) * row_bytes;
+				uint8_t *dst = dst_base +
+					plane_idx * P + h * R;
+				memcpy(dst, src, row_bytes);
 			}
 		}
 	}
@@ -1463,34 +1490,42 @@ void ane_untile(void *data, void *tile, const uint64_t N, const uint64_t C,
 		const uint64_t H, const uint64_t W, const uint64_t P,
 		const uint64_t R)
 {
-	uint64_t new_H, new_W, stride, C0, C1, H0, H1;
+	uint64_t row_bytes, min_plane, nc, total_tile, dense_elems, total_dense;
+	const uint8_t *src_base;
+	uint8_t *dst_base;
 
 	if (!data || !tile || !N || !C || !H || !W || !R) {
 		return;
 	}
 
-	new_H = P / R;
-	new_W = R / sizeof(uint16_t);
-	stride = W * sizeof(uint16_t);
-
-	C0 = C * H * W;
-	C1 = C * new_H * new_W;
-	H0 = H * W;
-	H1 = new_H * new_W;
-
-	if ((new_H == H) && (new_W == W)) {
-		memcpy(data, tile, N * C * H * W * sizeof(uint16_t));
+	if (__builtin_mul_overflow(W, (uint64_t)sizeof(uint16_t), &row_bytes) ||
+	    R < row_bytes ||
+	    __builtin_mul_overflow(H, R, &min_plane) || P < min_plane ||
+	    __builtin_mul_overflow(N, C, &nc) ||
+	    __builtin_mul_overflow(nc, P, &total_tile) ||
+	    __builtin_mul_overflow(nc, H, &dense_elems) ||
+	    __builtin_mul_overflow(dense_elems, row_bytes, &total_dense)) {
 		return;
 	}
 
-	memset(data, 0, N * C * H * W * sizeof(uint16_t));
+	if (R == row_bytes && P == min_plane) {
+		memcpy(data, tile, total_dense);
+		return;
+	}
+
+	memset(data, 0, total_dense);
+	src_base = (const uint8_t *)tile;
+	dst_base = (uint8_t *)data;
 
 	for (uint64_t n = 0; n < N; n++) {
 		for (uint64_t c = 0; c < C; c++) {
+			uint64_t plane_idx = n * C + c;
 			for (uint64_t h = 0; h < H; h++) {
-				void *src = ((void *)(tile)) + ((n * C1 + c * H1 + h * new_W) * sizeof(uint16_t));
-				void *dst = ((void *)(data)) + ((n * C0 + c * H0 + h * W) * sizeof(uint16_t));
-				memcpy(dst, src, stride);
+				const uint8_t *src = src_base +
+					plane_idx * P + h * R;
+				uint8_t *dst = dst_base +
+					(plane_idx * H + h) * row_bytes;
+				memcpy(dst, src, row_bytes);
 			}
 		}
 	}
