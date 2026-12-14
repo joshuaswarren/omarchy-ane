@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1866,25 +1867,12 @@ static int program_build(const void *anec, uint64_t anec_size,
 	 * conflicts merge to scratch_bufid (0x40); everything else
 	 * refuses. */
 	{
-		FILE *saved = stderr;
-		FILE *sink = fopen("/dev/null", "w");
 		uint32_t scratch_bufid = scratch_bufid_from_env();
 		int scratch_used = 0;
 
-		if (sink) {
-			stderr = sink;
-		}
 		err = derive_refs(desc, tasks, ntasks, model, 0 /*extents*/,
 				  scratch_bufid, &scratch_used);
-		if (sink) {
-			fclose(sink);
-		}
-		stderr = saved;
 		if (err) {
-			/* Re-run with stderr live so the LIBANE error log
-			 * tells the caller which rule failed and why. */
-			(void)derive_refs(desc, tasks, ntasks, model, 0,
-					  scratch_bufid, &scratch_used);
 			return err;
 		}
 		model->scratch_io_index = scratch_used
@@ -2025,25 +2013,81 @@ struct ane_m2_ctx {
  * 2026-09-30 on the island programs, DART faults at exactly the end of the
  * output BO (write) and at end + 0x100 of an input BO (read). One extra
  * DART page (16 KiB) behind every BO keeps those accesses mapped. */
-uint64_t ane_m2_guard(void)
+static int ane_m2_parse_guard(uint64_t *out)
 {
 	const char *e = getenv("ANE_M2_GUARD");
+	char *end = NULL;
+	unsigned long long v;
 
-	return e ? strtoull(e, NULL, 0) : 0x4000ull;
+	if (!e) {
+		*out = 0x4000ull;
+		return 0;
+	}
+	if (!*e || *e == '-' || *e == '+') {
+		return -EINVAL;
+	}
+	errno = 0;
+	v = strtoull(e, &end, 0);
+	if (errno == ERANGE || end == e || *end != '\0') {
+		return -EINVAL;
+	}
+	*out = (uint64_t)v;
+	return 0;
 }
-#define ANE_M2_BO_GUARD ane_m2_guard()
+
+uint64_t ane_m2_guard(void)
+{
+	uint64_t guard = 0x4000ull;
+
+	if (ane_m2_parse_guard(&guard) < 0) {
+		return 0x4000ull;
+	}
+	return guard;
+}
+
+int ane_m2_bo_size(uint64_t logical_size, uint64_t *out_size)
+{
+	uint64_t guard = 0;
+	uint64_t total = 0;
+	int err;
+
+	if (!out_size) {
+		return -EINVAL;
+	}
+	err = ane_m2_parse_guard(&guard);
+	if (err) {
+		ane_m2_err("invalid ANE_M2_GUARD value\n");
+		return err;
+	}
+	if (__builtin_add_overflow(logical_size, guard, &total) ||
+	    total > (uint64_t)SIZE_MAX) {
+		ane_m2_err("BO size overflow for %llu + guard %llu\n",
+			   (unsigned long long)logical_size,
+			   (unsigned long long)guard);
+		return -EOVERFLOW;
+	}
+	*out_size = total;
+	return 0;
+}
 
 static int bo_alloc(struct ane_nn *nn, struct ane_bo *bo, uint64_t size)
 {
-	struct drm_ane_bo_init args = { .size = size + ANE_M2_BO_GUARD };
+	uint64_t alloc_size = 0;
+	struct drm_ane_bo_init args = { 0 };
 	struct drm_ane_bo_free f = { 0 };
+	int err;
 
+	err = ane_m2_bo_size(size, &alloc_size);
+	if (err) {
+		return err;
+	}
+	args.size = alloc_size;
 	if (ioctl(nn->fd, DRM_IOCTL_ANE_BO_INIT, &args) < 0) {
 		ane_m2_err("DRM_IOCTL_ANE_BO_INIT failed for %llu bytes\n",
 			   (unsigned long long)size);
 		return -EINVAL;
 	}
-	bo->size = size + ANE_M2_BO_GUARD;
+	bo->size = alloc_size;
 	bo->handle = args.handle;
 	bo->offset = args.offset;
 	bo->map = mmap(0, bo->size, PROT_READ | PROT_WRITE, MAP_SHARED, nn->fd,
@@ -2482,6 +2526,26 @@ int ane_m2_open(struct ane_nn *nn, const char *path,
 	 * handle and map, so ane_m2_close frees nothing twice. */
 	for (i = 0; i < ANE_M2_SEC_COUNT; i++) {
 		bo_release(nn, &ctx->sec_bo[i]);
+	}
+
+	/* Populate nn->anec src_count/dst_count from ctx->model.io (excluding
+	 * scratch dir == 2) so ane_src_count/ane_dst_count reflect the actual
+	 * ABI-2 port table rather than the ANEC format-version header word. */
+	{
+		uint32_t sc = 0;
+		uint32_t dc = 0;
+
+		for (i = 0; i < ctx->model.io_count; i++) {
+			if (ctx->model.io[i].dir == 0) {
+				sc++;
+			} else if (ctx->model.io[i].dir == 1) {
+				dc++;
+			}
+		}
+		memcpy((uint8_t *)&nn->anec + offsetof(struct anec, src_count),
+		       &sc, sizeof(sc));
+		memcpy((uint8_t *)&nn->anec + offsetof(struct anec, dst_count),
+		       &dc, sizeof(dc));
 	}
 
 	nn->m2 = ctx;
