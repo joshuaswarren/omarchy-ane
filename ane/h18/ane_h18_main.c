@@ -2356,11 +2356,13 @@ __maybe_unused static irqreturn_t ane_h18_irq_rx(int irq, void *dev)
 
 	if (!ane->live || ane->domain_down)
 		return IRQ_HANDLED;
-	/* ACK the level-triggered finish line by servicing the rings here:
-	 * a pure-wake handler never clears the assertion and turns the line
-	 * into an IRQ storm (the m6-union hang). chan_poll/peek on the union
-	 * boot run against mapped rings; the NULL guards make an unmapped
-	 * window a safe no-op (the stock-boot case). */
+	/* Stamp-only probe, not an ACK. call_peek is read-only: it never
+	 * writes slot[0] = hdr|1, never rings the doorbell, and never
+	 * advances *call_t2h, so it does not clear a level-triggered finish
+	 * line. The process-context poller (prog_t2h / the IO give-back)
+	 * is what returns the slot. This handler, if registered, only
+	 * stamps call_t1 and wakes hs_wq; at this head it is never
+	 * registered (__maybe_unused, no request_irq in probe). */
 	ane_h18_call_peek(ane);
 	wake_up(&ane->hs_wq);
 	return IRQ_HANDLED;
