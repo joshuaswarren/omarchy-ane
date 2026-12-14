@@ -107,3 +107,9 @@ test_reg_step
 baremetal/ane-t8152/test_rung6_prog
 baremetal/ane-t8152/test_rtk_step
 baremetal/ane-t8152/test_hs_chan
+
+# Squeal CI (python-tests.yml, squeal-share.yml)
+.venv/
+squeal-parts/
+squeal-results-*.json.gz
+squeal-run.json
