@@ -16,6 +16,7 @@ registry are credited for the foundation their commits provide.
 - [@mijuny](https://github.com/mijuny)
 - [@Ophuscado](https://github.com/Ophuscado)
 - [@techmore](https://github.com/techmore)
+- [@tony-nexartis](https://github.com/tony-nexartis)
 - [@vivekpal1](https://github.com/vivekpal1)
 
 _Linked GitHub accounts only. Anonymous (unlinked) commit authors are
