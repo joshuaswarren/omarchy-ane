@@ -1,0 +1,76 @@
+KERNEL-CMDLINE asahi-words:  kernel=7.3.0-6-2-egpu-ARCH
+nopte before 285800000.iommu=1  clock 2026-12-15T19:38:46Z
+PREFLIGHT-RUN
+stream: 500 requests, 1 srcs, 1 dsts, seed 42, order czp
+  src[0] 32768 B
+  dst[0] 32768 B
+classic:   0.105 ms/request (fill 0.004 + send 0.001 + exec 0.094 + read 0.006)
+zero-copy: 0.103 ms/request (fill 0.004 + exec 0.093 + digest 0.005)
+pipeline:  0.139 ms/request wall (exec 0.126 + read 0.005, fill overlapped)
+fill:      0.004 ms/request classic, 0.004 zero-copy, 0.004 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+delta: 0.002 ms/request classic-vs-zc (2.1%); pipeline-vs-zc -0.036 (-35.1%)
+parity: 500/500 zc, 500/500 pipeline digests equal
+stream: 500 requests, 1 srcs, 1 dsts, seed 42, order pzc
+  src[0] 32768 B
+  dst[0] 32768 B
+classic:   0.110 ms/request (fill 0.004 + send 0.001 + exec 0.098 + read 0.007)
+zero-copy: 0.104 ms/request (fill 0.004 + exec 0.094 + digest 0.005)
+pipeline:  0.135 ms/request wall (exec 0.123 + read 0.005, fill overlapped)
+fill:      0.004 ms/request classic, 0.004 zero-copy, 0.004 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+delta: 0.006 ms/request classic-vs-zc (5.8%); pipeline-vs-zc -0.031 (-30.1%)
+parity: 500/500 zc, 500/500 pipeline digests equal
+stream: 500 requests, 1 srcs, 1 dsts, seed 42, order pzc
+  src[0] 32768 B
+  dst[0] 32768 B
+classic:   0.110 ms/request (fill 0.004 + send 0.001 + exec 0.098 + read 0.007)
+zero-copy: 0.104 ms/request (fill 0.004 + exec 0.094 + digest 0.005)
+pipeline:  0.133 ms/request wall (exec 0.122 + read 0.005, fill overlapped)
+fill:      0.004 ms/request classic, 0.004 zero-copy, 0.004 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+delta: 0.006 ms/request classic-vs-zc (5.7%); pipeline-vs-zc -0.030 (-28.4%)
+parity: 500/500 zc, 500/500 pipeline digests equal
+stream: 500 requests, 1 srcs, 1 dsts, seed 42, order czp
+  src[0] 32768 B
+  dst[0] 32768 B
+classic:   0.106 ms/request (fill 0.004 + send 0.001 + exec 0.094 + read 0.007)
+zero-copy: 0.104 ms/request (fill 0.004 + exec 0.094 + digest 0.005)
+pipeline:  0.141 ms/request wall (exec 0.129 + read 0.006, fill overlapped)
+fill:      0.004 ms/request classic, 0.004 zero-copy, 0.004 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+delta: 0.002 ms/request classic-vs-zc (2.1%); pipeline-vs-zc -0.037 (-35.6%)
+parity: 500/500 zc, 500/500 pipeline digests equal
+stream: 500 requests, 1 srcs, 1 dsts, seed 42, order czp
+  src[0] 32768 B
+  dst[0] 32768 B
+classic:   0.105 ms/request (fill 0.004 + send 0.001 + exec 0.093 + read 0.007)
+zero-copy: 0.103 ms/request (fill 0.004 + exec 0.094 + digest 0.005)
+pipeline:  0.144 ms/request wall (exec 0.131 + read 0.006, fill overlapped)
+fill:      0.004 ms/request classic, 0.004 zero-copy, 0.004 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+delta: 0.002 ms/request classic-vs-zc (2.0%); pipeline-vs-zc -0.041 (-39.6%)
+parity: 500/500 zc, 500/500 pipeline digests equal
+stream: 500 requests, 1 srcs, 1 dsts, seed 42, order pzc
+  src[0] 32768 B
+  dst[0] 32768 B
+classic:   0.107 ms/request (fill 0.004 + send 0.001 + exec 0.095 + read 0.007)
+zero-copy: 0.102 ms/request (fill 0.004 + exec 0.092 + digest 0.005)
+pipeline:  0.133 ms/request wall (exec 0.121 + read 0.005, fill overlapped)
+fill:      0.004 ms/request classic, 0.004 zero-copy, 0.004 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+delta: 0.006 ms/request classic-vs-zc (5.2%); pipeline-vs-zc -0.032 (-31.1%)
+parity: 500/500 zc, 500/500 pipeline digests equal
+stream: 500 requests, 1 srcs, 1 dsts, seed 42, order pzc
+  src[0] 32768 B
+  dst[0] 32768 B
+classic:   0.107 ms/request (fill 0.004 + send 0.001 + exec 0.095 + read 0.006)
+zero-copy: 0.104 ms/request (fill 0.004 + exec 0.094 + digest 0.005)
+pipeline:  0.136 ms/request wall (exec 0.124 + read 0.005, fill overlapped)
+fill:      0.004 ms/request classic, 0.004 zero-copy, 0.004 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+delta: 0.003 ms/request classic-vs-zc (3.1%); pipeline-vs-zc -0.032 (-31.0%)
+parity: 500/500 zc, 500/500 pipeline digests equal
+stream: 500 requests, 1 srcs, 1 dsts, seed 42, order czp
+  src[0] 32768 B
+  dst[0] 32768 B
+classic:   0.104 ms/request (fill 0.004 + send 0.001 + exec 0.092 + read 0.006)
+zero-copy: 0.102 ms/request (fill 0.004 + exec 0.092 + digest 0.005)
+pipeline:  0.141 ms/request wall (exec 0.129 + read 0.006, fill overlapped)
+fill:      0.004 ms/request classic, 0.004 zero-copy, 0.004 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+delta: 0.002 ms/request classic-vs-zc (2.2%); pipeline-vs-zc -0.039 (-38.8%)
+parity: 500/500 zc, 500/500 pipeline digests equal
+nopte after 285800000.iommu=1  clock 2026-12-15T19:38:48Z
