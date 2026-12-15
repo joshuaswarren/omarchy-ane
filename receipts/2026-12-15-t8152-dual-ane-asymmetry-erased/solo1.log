@@ -1,0 +1,1 @@
+{"fw": "ane_h18_prog-parakeet-whole.bin", "mode": "static", "runs": [{"mode": "static", "wall_s": 43.767, "jobs": 400, "jobs_per_s": 9.139, "engines": [{"jobs": 400, "seconds": 43.766, "avg_ms": 109.42}]}], "retain_s": [0.173], "layout": {"bufs": "0x0", "text": "0x0", "text_const": "0x0", "kern": "0x0", "kern_slot": "0x0"}}
