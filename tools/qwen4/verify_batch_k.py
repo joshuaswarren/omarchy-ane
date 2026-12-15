@@ -14,36 +14,32 @@ Arms:
 
 Parity: both arms vs the same fp64 oracle (gate.npy/up.npy/down.npy).
 
-Host-loop cost (w7s): the inter-CALL work runs in fp32 into persistent
-staging and the shared x input crosses the stream once, then lives on
-the device: the fused gate|up envpack ("gu") runs both projections in
-ONE exec (envpack_gu{S}), a dir-"in" self-LINK re-binds every exec to
-the primed input BO, so no CALL sends the Sx2048 input again -- and
-the fused [S,1024-in-2048] reply halves gate+up wire bytes vs two
-separate envelope replies. The fp64 silu
-spent ~1.5 ms/block at S=128 (wall 3.56 vs device 2.10 in the Dec-14
-sweep receipt); fp32 adds <= ~1e-6 error, orders below the 0.05 parity
-gate and the fp16 accumulate floor the statistic already sits at.
+Host-loop cost (w7s): the batched arm drives libane over the ctypes
+binding (tools/qwen4/ane_direct.py) instead of the ane-session stdio
+pipe, so no surface bytes cross a process boundary: x16 is written
+into gu's mapped input once, each block's silu*mul reads gu's
+mapped output in place and stores straight into down's mapped input,
+and the reply is read off down's mapped output. The earlier
+ane-session arm's per-block pipe traffic was ~1.5 MB (two 512 KB
+replies + a 512 KB down payload) plus request/reply framing; this arm
+moves none of it. The gu pack fuses gate|up in one matmul (envpack_gu
+{S}: gate at product[:512], up at [512:1024]).
 """
-import subprocess, sys, time, json
+import fcntl, sys, time, json
 from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import session_mlp
+from ane_direct import Prog
 
 QA = Path.home() / "qwen4-ane"
-SESS = Path.home() / "scratch/w70-rsi1/src/tools/ane-session"
+LOCK = "/var/tmp/ane-run.lock"
 S = 16
 ROUNDS = 24
 
 
 def silu(v):
     return v / (1.0 + np.exp(-v))
-
-
-def dense(v):
-    return np.ascontiguousarray(v.astype("<f2")).tobytes()
 
 
 def main():
@@ -63,58 +59,47 @@ def main():
     # padding (the envelope program computes all S rows regardless).
     x_pad = np.zeros((S, 2048))
     x_pad[:K] = x[:K]
-    x16 = dense(x_pad)
 
-    sess = session_mlp.Session.__new__(session_mlp.Session)
-    sess.proc = subprocess.Popen([str(SESS, ), "--lock",
-                                  "/var/tmp/ane-run.lock"],
-                                 stdin=subprocess.PIPE,
-                                 stdout=subprocess.PIPE)
-    sess.lock()
-    packs = {"gu": base / f"envpack_gu{S}",
-             "down": base / f"envpack_down{S}"}
-    for nm, d in packs.items():
-        r = sess.cmd(f"LOADIDX {nm} {d}/out/program-0.anec 0 0")
-        if not r.startswith("OK LOADIDX"):
-            raise RuntimeError(f"LOADIDX {nm}: {r}")
+    lock = open(LOCK, "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    gu = Prog(base / f"envpack_gu{S}/out/program-0.anec")
+    dn = Prog(base / f"envpack_down{S}/out/program-0.anec")
 
-    OUT = S * 2048 * 2
-    # The fused gate|up program emits one [S,2048] tile: gate product
-    # in [:512], up product in [512:1024]. Prime its input BO once,
-    # then a dir-"in" self-LINK re-binds every exec to those resident
-    # x16 bytes -- the wire carries no input again.
-    sess.call("gu", x16, OUT)
-    r = sess.cmd("LINK gu 0 gu in 0")
-    if not r.startswith("OK LINK"):
-        raise RuntimeError(f"LINK gu self: {r}")
+    # Mapped surfaces: gu input is written once and re-read by every
+    # exec (the device does not clobber its input); down's input gets
+    # the silu*mul product stored straight into its map each block.
+    gu_in = gu.src_view(0, (S, 2048))
+    gu_out = gu.dst_view(0, (S, 2048))
+    dn_in = dn.src_view(0, (S, 2048))
+    dn_out = dn.dst_view(0, (S, 2048))
+    gu_in[:] = np.ascontiguousarray(x_pad.astype("<f2"))
 
-    # Persistent inter-CALL staging: xp keeps f2 zero-pad right of
-    # column 512 (only [:512] is rewritten per block); sig is the fp32
-    # sigmoid scratch. One fp32 multiply stores into xp directly.
-    xp = np.zeros((S, 2048), "<f2")
-    xp_in = memoryview(xp)
+    # fp32 sigmoid scratch; the multiply writes the fp16 product
+    # straight into down's mapped input tile.
     sig = np.empty((S, 512), np.float32)
     stamps, dev = [], 0.0
     y = None
     try:
         for _ in range(3):  # warm
-            sess.call("gu", b"", OUT)
-            sess.call("down", x16, OUT)
+            gu.exec_only()
+            dn.exec_only()
         for _ in range(ROUNDS):
             t0 = time.time()
-            e1, gu_out = sess.call("gu", b"", OUT)
-            gu32 = np.frombuffer(gu_out, "<f2").reshape(S, 2048)[:, :1024].astype(np.float32)
+            dev += gu.exec_only()
+            gu32 = gu_out[:, :1024].astype(np.float32)
             g32 = gu32[:, :512]
             np.exp(np.negative(g32, out=sig), out=sig)
             np.add(sig, 1.0, out=sig)
             np.divide(g32, sig, out=sig)
-            np.multiply(sig, gu32[:, 512:1024], out=xp[:, :512])
-            e3, yb = sess.call("down", xp_in, OUT)
-            y = np.frombuffer(yb, "<f2").reshape(S, 2048)[:, :512]
+            np.multiply(sig, gu32[:, 512:1024], out=dn_in[:, :512])
+            dev += dn.exec_only()
+            y = np.array(dn_out[:, :512])
             stamps.append((time.time() - t0) * 1000)
-            dev += (e1 + e3) / 1000.0
     finally:
-        sess.quit()
+        gu.free()
+        dn.free()
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
 
     orc = (silu(x_pad @ wg.T) * (x_pad @ wu.T)) @ wd.T
     d = np.abs(y.astype(np.float64) - orc[:, :512]).max()
@@ -124,7 +109,7 @@ def main():
     out = {
         "arm": "batched", "K": K, "S": S, "rounds": ROUNDS,
         "median_block_ms": med, "min_block_ms": min(stamps),
-        "device_sum_ms_per_block": dev / ROUNDS,
+        "device_sum_ms_per_block": dev * 1000 / ROUNDS,
         "us_per_candidate": med / K * 1000,
         "maxdiff_fp64_all": float(d), "maxdiff_fp64_realrows": float(dK),
         "parity": "PARITY-OK" if dK < 0.05 else "PARITY-FAIL",
