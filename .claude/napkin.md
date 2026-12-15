@@ -127,3 +127,9 @@ Working notes. Mistakes first, then conventions that cost time to learn.
 - parallel_wavefront DOES win at depth: 16-prog bursts = 2.131x dual vs
   single; w91's falsification was shallow-arm (1 prog/engine) where the
   host-poll drain dominates. Rule: dual pays when burst wall >> drain.
+
+## w7s jw16 S=144 rung (#798)
+- mil-hwxc build on jw16: clone joshuaswarren/mil-hwx-compiler, `make build/mil-hwxc` — Makefile already points at ~/.local/mil-hwx-gnustep. No bootstrap needed. ~/src/mil-hwx-compiler there is a stub (research/tools only), ~/scratch/w7W-par2-mhc is gone.
+- TRAP: ~/qwen4-ane/envpack_exp{gu,down}144 and envpack_{gu,down}_t0e*_144 are another lane's sweep packs with synthetic weights — PARITY-FAIL ~7.4 under the guN144/mm_downK144 names. Always check model/weights.bin payload vs gate.npy/up.npy/mm_down.npy before trusting an envpack dir.
+- verify_batch_k deploy = ~/qwen4-ane/verify_batch_k.py on jw16 (scp); ANE_LIBANE=~/scratch/w7s-ane2/libane/libane.so. run as `python3 verify_batch_k.py K . . [S|auto]` from ~/qwen4-ane.
+- git stash pop on this repo: "theirs" = the STASH, not upstream. To keep upstream during a pop conflict use `git checkout origin/main -- <file>` after.

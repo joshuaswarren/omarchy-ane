@@ -10,7 +10,7 @@ Arms:
            -- the default -- to pick the smallest minted rung covering
            K), 3 CALLs total -> per-candidate = wall/K. The lean
            constant-folded guN{S}/downK{S} pair is preferred and is
-           parity-verified at S in {144, 256, 512}; S=144 is the
+           parity-verified at S in {144..512} and {1024, 2048}; S=144 is the
            envelope floor (mil-hwxc's apple-parity-matvec table starts
            at 144 rows), the fat envpack_{gu,down}{64,128} rungs are
            the fallback for hosts without the lean packs.
@@ -90,7 +90,7 @@ def pick_envelope_s(k, base):
     and stop at 128: the fat S >= 256 packs produced wrong outputs on
     T6001 ABI-1 (K=1 already diverges at maxdiff ~0.92).
     """
-    for s in (144, 256, 512, 1024, 2048):
+    for s in (144, 160, 176, 192, 224, 256, 512, 1024, 2048):
         if s >= k and (base / f"envpack_guN{s}/out/program-0.anec").exists() \
                 and (base / f"envpack_downK{s}/out/program-0.anec").exists():
             return s
