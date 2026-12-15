@@ -73,6 +73,18 @@ def pick_envelope_s(k, base):
     return None
 
 
+def gu_pack_path(base, s):
+    """The fused gate|up envelope program for an S=s row batch."""
+    gu_path = base / f"envpack_gu{s}/out/program-0.anec"
+    if not gu_path.exists():
+        # The guN family is the same fused gate|up projection built
+        # with the leaner multi-TD envelope table (envpack_guN256 runs
+        # S=256 at ~half the exec wall of two envpack_gu128 runs; its
+        # first-128-row output is bit-identical to envpack_gu128).
+        gu_path = base / f"envpack_guN{s}/out/program-0.anec"
+    return gu_path
+
+
 def main():
     global S
     K = int(sys.argv[1]) if len(sys.argv) > 1 else 8
@@ -100,13 +112,7 @@ def main():
 
     lock = open(LOCK, "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
-    gu_path = base / f"envpack_gu{S}/out/program-0.anec"
-    if not gu_path.exists():
-        # The guN family is the same fused gate|up projection built
-        # with the leaner multi-TD envelope table (envpack_guN256 runs
-        # S=256 at ~half the exec wall of two envpack_gu128 runs; its
-        # first-128-row output is bit-identical to envpack_gu128).
-        gu_path = base / f"envpack_guN{S}/out/program-0.anec"
+    gu_path = gu_pack_path(base, S)
     gu = Prog(gu_path)
 
     dn_path = base / f"envpack_down{S}/out/program-0.anec"
