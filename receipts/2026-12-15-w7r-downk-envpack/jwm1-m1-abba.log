@@ -1,0 +1,98 @@
+# downK ABBA2 (jwm1-linux 7.3.0-6-1-ARCH 2026-12-15T08:42:43Z) rounds=30
+[K1-downK512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K1-downK512]   g = bits.view("<f2").astype(np.float64)
+[K1-downK512] S=512: median block 1.74 ms (3.4 us/token, 294903 tok/s) device-sum 0.914 ms/block
+[K1-downK512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[D1-down512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D1-down512]   g = bits.view("<f2").astype(np.float64)
+[D1-down512] S=512: median block 1.95 ms (3.8 us/token, 262593 tok/s) device-sum 1.325 ms/block
+[D1-down512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[D2-down512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D2-down512]   g = bits.view("<f2").astype(np.float64)
+[D2-down512] S=512: median block 2.02 ms (3.9 us/token, 253211 tok/s) device-sum 1.355 ms/block
+[D2-down512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[K2-downK512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K2-downK512]   g = bits.view("<f2").astype(np.float64)
+[K2-downK512] S=512: median block 1.65 ms (3.2 us/token, 309391 tok/s) device-sum 0.868 ms/block
+[K2-downK512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[K3-downK512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K3-downK512]   g = bits.view("<f2").astype(np.float64)
+[K3-downK512] S=512: median block 1.56 ms (3.0 us/token, 329217 tok/s) device-sum 0.797 ms/block
+[K3-downK512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[D3-down512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D3-down512]   g = bits.view("<f2").astype(np.float64)
+[D3-down512] S=512: median block 2.23 ms (4.3 us/token, 230071 tok/s) device-sum 1.390 ms/block
+[D3-down512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[D4-down512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D4-down512]   g = bits.view("<f2").astype(np.float64)
+[D4-down512] S=512: median block 2.11 ms (4.1 us/token, 243121 tok/s) device-sum 1.351 ms/block
+[D4-down512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[K4-downK512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K4-downK512]   g = bits.view("<f2").astype(np.float64)
+[K4-downK512] S=512: median block 1.40 ms (2.7 us/token, 366903 tok/s) device-sum 0.786 ms/block
+[K4-downK512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[K5-downK512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K5-downK512]   g = bits.view("<f2").astype(np.float64)
+[K5-downK512] S=512: median block 1.49 ms (2.9 us/token, 343049 tok/s) device-sum 0.780 ms/block
+[K5-downK512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[D5-down512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D5-down512]   g = bits.view("<f2").astype(np.float64)
+[D5-down512] S=512: median block 2.04 ms (4.0 us/token, 250699 tok/s) device-sum 1.348 ms/block
+[D5-down512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[D6-down512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D6-down512]   g = bits.view("<f2").astype(np.float64)
+[D6-down512] S=512: median block 2.11 ms (4.1 us/token, 243010 tok/s) device-sum 1.361 ms/block
+[D6-down512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[K6-downK512] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K6-downK512]   g = bits.view("<f2").astype(np.float64)
+[K6-downK512] S=512: median block 1.56 ms (3.1 us/token, 327760 tok/s) device-sum 0.791 ms/block
+[K6-downK512] block vs fp64 oracle maxdiff: 0.01649 PARITY-OK
+[K1-downK256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K1-downK256]   g = bits.view("<f2").astype(np.float64)
+[K1-downK256] S=256: median block 0.71 ms (2.8 us/token, 361529 tok/s) device-sum 0.526 ms/block
+[K1-downK256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+[D1-down256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D1-down256]   g = bits.view("<f2").astype(np.float64)
+[D1-down256] S=256: median block 0.84 ms (3.3 us/token, 304608 tok/s) device-sum 0.594 ms/block
+[D1-down256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+[D2-down256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D2-down256]   g = bits.view("<f2").astype(np.float64)
+[D2-down256] S=256: median block 0.95 ms (3.7 us/token, 268906 tok/s) device-sum 0.634 ms/block
+[D2-down256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+[K2-downK256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K2-downK256]   g = bits.view("<f2").astype(np.float64)
+[K2-downK256] S=256: median block 0.80 ms (3.1 us/token, 318429 tok/s) device-sum 0.463 ms/block
+[K2-downK256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+[K3-downK256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K3-downK256]   g = bits.view("<f2").astype(np.float64)
+[K3-downK256] S=256: median block 0.74 ms (2.9 us/token, 347489 tok/s) device-sum 0.449 ms/block
+[K3-downK256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+[D3-down256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D3-down256]   g = bits.view("<f2").astype(np.float64)
+[D3-down256] S=256: median block 0.85 ms (3.3 us/token, 299510 tok/s) device-sum 0.597 ms/block
+[D3-down256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+[D4-down256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D4-down256]   g = bits.view("<f2").astype(np.float64)
+[D4-down256] S=256: median block 0.87 ms (3.4 us/token, 292812 tok/s) device-sum 0.630 ms/block
+[D4-down256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+[K4-downK256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K4-downK256]   g = bits.view("<f2").astype(np.float64)
+[K4-downK256] S=256: median block 0.79 ms (3.1 us/token, 324100 tok/s) device-sum 0.597 ms/block
+[K4-downK256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+[K5-downK256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K5-downK256]   g = bits.view("<f2").astype(np.float64)
+[K5-downK256] S=256: median block 0.74 ms (2.9 us/token, 344038 tok/s) device-sum 0.863 ms/block
+[K5-downK256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+[D5-down256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D5-down256]   g = bits.view("<f2").astype(np.float64)
+[D5-down256] S=256: median block 0.96 ms (3.7 us/token, 268033 tok/s) device-sum 0.930 ms/block
+[D5-down256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+[D6-down256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[D6-down256]   g = bits.view("<f2").astype(np.float64)
+[D6-down256] S=256: median block 0.96 ms (3.7 us/token, 267900 tok/s) device-sum 0.784 ms/block
+[D6-down256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+[K6-downK256] /home/joshuawarren/qwen4-ane/src-w7r/tools/qwen4/session_wide_block.py:79: RuntimeWarning: invalid value encountered in cast
+[K6-downK256]   g = bits.view("<f2").astype(np.float64)
+[K6-downK256] S=256: median block 0.77 ms (3.0 us/token, 334291 tok/s) device-sum 0.900 ms/block
+[K6-downK256] block vs fp64 oracle maxdiff: 0.009158 PARITY-OK
+ABBA-DONE rc=0

@@ -34,7 +34,7 @@ down's input map. LUT[v] is built with the same ufunc chain
 values are bit-identical (NaN/inf inputs included); parity vs the fp64
 oracle is unchanged.
 """
-import fcntl, sys, time, json
+import fcntl, json, os, sys, time
 from pathlib import Path
 import numpy as np
 
@@ -81,7 +81,18 @@ def main():
     gu = Prog(gu_path)
 
     dn_path = base / f"envpack_down{S}/out/program-0.anec"
-    if dn_path.exists():
+    dnk_path = base / f"envpack_downK{S}/out/program-0.anec"
+    dn_override = os.environ.get("QWEN4_DOWN_PACK")
+    if dn_override:
+        p = base / dn_override / "out/program-0.anec"
+        if not p.exists():
+            sys.exit(f"QWEN4_DOWN_PACK={dn_override}: missing {p}")
+        dn_specs = [(0, S, p)]
+    elif dnk_path.exists():
+        # Compact-input down envelope: [S,512] -> [S,2048], no padded
+        # input surface -- ~2.1 MB krn vs ~8.4 MB.
+        dn_specs = [(0, S, dnk_path)]
+    elif dn_path.exists():
         dn_specs = [(0, S, dn_path)]
     elif S % 128 == 0:
         # No single-exec down envelope at this S: tile the projection
@@ -106,7 +117,12 @@ def main():
     dn_tiles = []
     for r0, rows, path in dn_specs:
         p = Prog(path)
-        iv = p.src_view(0, (rows, 2048))
+        for w in (512, 2048):
+            try:
+                iv = p.src_view(0, (rows, w))
+                break
+            except ValueError:
+                continue
         iv[:] = 0
         dn_tiles.append((r0, rows, p, iv, p.dst_view(0, (rows, 2048))))
     gu_in[:] = np.ascontiguousarray(x_pad.astype("<f2"))
