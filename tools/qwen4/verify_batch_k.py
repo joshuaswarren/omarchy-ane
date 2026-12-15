@@ -34,12 +34,38 @@ down's input map. LUT[v] is built with the same ufunc chain
 values are bit-identical (NaN/inf inputs included); parity vs the fp64
 oracle is unchanged.
 """
-import fcntl, json, os, sys, time
+import ctypes, fcntl, json, os, subprocess, sys, time
 from pathlib import Path
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 from ane_direct import Prog
+
+
+def _load_lut_bridge(symbol):
+    """Fused single-pass C bridge (lut_bridge.c), bit-identical to the
+    numpy LUT chain it replaces. QWEN4_BRIDGE=numpy forces the numpy
+    path for A/B."""
+    src, so = HERE / "lut_bridge.c", HERE / "lut_bridge.so"
+    if os.environ.get("QWEN4_BRIDGE") == "numpy":
+        return None
+    if not so.exists() or so.stat().st_mtime < src.stat().st_mtime:
+        try:
+            subprocess.run(
+                [os.environ.get("CC", "cc"), "-O3", "-mcpu=native",
+                 "-shared", "-fPIC", "-o", str(so), str(src)],
+                check=True, capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        lib = ctypes.CDLL(str(so))
+        getattr(lib, symbol).argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_long, ctypes.c_long]
+        return lib
+    except (OSError, AttributeError):
+        return None
 
 QA = Path.home() / "qwen4-ane"
 LOCK = "/var/tmp/ane-run.lock"
@@ -145,6 +171,9 @@ def main():
         np.divide(_g, sig_lut, out=sig_lut)
     del _bits, _g
     sig = np.empty((S, 512), np.float32)
+    bridge = _load_lut_bridge("lut_swiglu_bridge_f32")
+    if gu_out.shape[1] != 1024:
+        bridge = None
     stamps, dev = [], 0.0
     try:
         for _ in range(3):  # warm
@@ -154,10 +183,18 @@ def main():
         for _ in range(ROUNDS):
             t0 = time.time()
             dev += gu.exec_only()
-            np.take(sig_lut, gu_out[:, :512].view(np.uint16), out=sig)
+            if bridge is None:
+                np.take(sig_lut, gu_out[:, :512].view(np.uint16), out=sig)
             for r0, rows, p, iv, _ in dn_tiles:
-                np.multiply(sig[r0:r0 + rows], gu_out[r0:r0 + rows, 512:1024],
-                            out=iv[:, :512])
+                if bridge is not None:
+                    bridge.lut_swiglu_bridge_f32(
+                        ctypes.c_void_p(gu_out.ctypes.data + r0 * 2048),
+                        sig_lut.ctypes.data, ctypes.c_void_p(iv.ctypes.data),
+                        rows, iv.strides[0] // 2)
+                else:
+                    np.multiply(sig[r0:r0 + rows],
+                                gu_out[r0:r0 + rows, 512:1024],
+                                out=iv[:, :512])
                 dev += p.exec_only()
             stamps.append((time.time() - t0) * 1000)
         y = np.concatenate([np.array(ov[:, :512])
