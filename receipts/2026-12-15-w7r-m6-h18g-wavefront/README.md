@@ -101,3 +101,5 @@ text=0x30008000 text_const=0x280 kern=0x30060000 kern_slot=1`
 - `digests-both.json` - per-program call digests on eng0 and eng1
 - `spec32.json` - the wavefront spec used (32 programs, runProg layouts)
 - `expected-fnv.json` - CPU-side FNV hypotheses vs device digests
+- `digests_check.py` - offline verifier: re-checks eng0==eng1 on all 32
+  programs and recomputes the callm parity xor from digests-both.json
