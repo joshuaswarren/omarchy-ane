@@ -13,6 +13,15 @@ Arms:
            batching error — K=1 already diverges at maxdiff ~0.92).
 
 Parity: both arms vs the same fp64 oracle (gate.npy/up.npy/down.npy).
+
+Host-loop cost (w7s): the inter-CALL work runs in fp32 into persistent
+staging and the shared x input crosses the stream once, then lives on
+the device: gate and up get one priming CALL each, then dir-"in" LINKs
+bind each program's exec to the other's input BO (both hold the same
+x16 bytes), so no CALL sends the Sx2048 input again. The fp64 silu
+spent ~1.5 ms/block at S=128 (wall 3.56 vs device 2.10 in the Dec-14
+sweep receipt); fp32 adds <= ~1e-6 error, orders below the 0.05 parity
+gate and the fp16 accumulate floor the statistic already sits at.
 """
 import subprocess, sys, time, json
 from pathlib import Path
@@ -55,7 +64,7 @@ def main():
     x16 = dense(x_pad)
 
     sess = session_mlp.Session.__new__(session_mlp.Session)
-    sess.proc = subprocess.Popen([str(SESS), "--lock",
+    sess.proc = subprocess.Popen([str(SESS, ), "--lock",
                                   "/var/tmp/ane-run.lock"],
                                  stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE)
@@ -69,23 +78,40 @@ def main():
             raise RuntimeError(f"LOADIDX {nm}: {r}")
 
     OUT = S * 2048 * 2
+    # Prime both input BOs with x16, then cross-link: each program's
+    # exec binds the other's input BO, so neither sends input bytes
+    # again. Input BOs are read-only to the programs, so x16 holds.
+    sess.call("gate", x16, OUT)
+    sess.call("up", x16, OUT)
+    for link in ("LINK up 0 gate in 0", "LINK gate 0 up in 0"):
+        r = sess.cmd(link)
+        if not r.startswith("OK LINK"):
+            raise RuntimeError(f"{link}: {r}")
+
+    # Persistent inter-CALL staging: xp keeps f2 zero-pad right of
+    # column 512 (only [:512] is rewritten per block); sig is the fp32
+    # sigmoid scratch. One fp32 multiply stores into xp directly.
+    xp = np.zeros((S, 2048), "<f2")
+    xp_in = memoryview(xp)
+    sig = np.empty((S, 512), np.float32)
     stamps, dev = [], 0.0
     y = None
     try:
         for _ in range(3):  # warm
-            sess.call("gate", x16, OUT)
-            sess.call("up", x16, OUT)
+            sess.call("gate", b"", OUT)
+            sess.call("up", b"", OUT)
             sess.call("down", x16, OUT)
         for _ in range(ROUNDS):
             t0 = time.time()
-            e1, g = sess.call("gate", x16, OUT)
-            e2, u = sess.call("up", x16, OUT)
-            g16 = np.frombuffer(g, "<f2").reshape(S, 2048)[:, :512]
-            u16 = np.frombuffer(u, "<f2").reshape(S, 2048)[:, :512]
-            h = silu(g16.astype(np.float64)) * u16.astype(np.float64)
-            xp = np.zeros((S, 2048), "<f2")
-            xp[:, :512] = h
-            e3, yb = sess.call("down", dense(xp), OUT)
+            e1, g = sess.call("gate", b"", OUT)
+            e2, u = sess.call("up", b"", OUT)
+            g32 = np.frombuffer(g, "<f2").reshape(S, 2048)[:, :512].astype(np.float32)
+            u32 = np.frombuffer(u, "<f2").reshape(S, 2048)[:, :512].astype(np.float32)
+            np.exp(np.negative(g32, out=sig), out=sig)
+            np.add(sig, 1.0, out=sig)
+            np.divide(g32, sig, out=sig)
+            np.multiply(sig, u32, out=xp[:, :512])
+            e3, yb = sess.call("down", xp_in, OUT)
             y = np.frombuffer(yb, "<f2").reshape(S, 2048)[:, :512]
             stamps.append((time.time() - t0) * 1000)
             dev += (e1 + e2 + e3) / 1000.0
