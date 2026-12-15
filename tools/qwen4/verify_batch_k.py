@@ -153,7 +153,6 @@ def main():
     lock = open(LOCK, "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
     gu_path = gu_pack_path(base, S)
-    gu = Prog(gu_path)
 
     dn_path = base / f"envpack_down{S}/out/program-0.anec"
     dnk_path = base / f"envpack_downK{S}/out/program-0.anec"
@@ -198,6 +197,7 @@ def main():
     sig = np.empty((S, 512), np.float32)
     bridge = _load_lut_bridge("lut_swiglu_bridge_f32")
     stamps, dev, y = [], 0.0, None
+    gu, dn_tiles, guW, dnW = None, [], [], []
     try:
         if mode == "pipelined":
             # Double-buffered dispatch: gu_{i+1} is submitted (on the
@@ -320,13 +320,12 @@ def main():
                                 for _, _, _, _, ov in dn_tiles])
             n_down = len(dn_tiles)
     finally:
-        if mode == "pipelined":
-            for w in guW + dnW:
-                w.free()
-        else:
+        for w in guW + dnW:
+            w.free()
+        if gu is not None:
             gu.free()
-            for _, _, p, _, _ in dn_tiles:
-                p.free()
+        for _, _, p, _, _ in dn_tiles:
+            p.free()
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
 

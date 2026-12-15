@@ -155,10 +155,13 @@ class SubmitWorker:
     def __init__(self, anec):
         self.prog = Prog(anec)
         self.done = threading.Event()
+        self.done.set()  # never-submitted: wait() returns a 0.0 span
         self._go = threading.Event()
         self.dev = 0.0
+        self.err = None
         self._run = True
-        threading.Thread(target=self._loop, daemon=True).start()
+        self._th = threading.Thread(target=self._loop, daemon=True)
+        self._th.start()
 
     def _loop(self):
         while self._run:
@@ -166,7 +169,10 @@ class SubmitWorker:
             self._go.clear()
             if not self._run:
                 return
-            self.dev = self.prog.exec_only()
+            try:
+                self.dev = self.prog.exec_only()
+            except Exception as e:
+                self.err = e
             self.done.set()
 
     def submit(self):
@@ -175,9 +181,12 @@ class SubmitWorker:
 
     def wait(self):
         self.done.wait()
+        if self.err is not None:
+            raise self.err
         return self.dev
 
     def free(self):
         self._run = False
         self._go.set()
+        self._th.join()  # let an in-flight exec return before _free
         self.prog.free()
