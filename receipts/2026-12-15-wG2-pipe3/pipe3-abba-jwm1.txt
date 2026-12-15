@@ -1,0 +1,65 @@
+IDLE-GUARD-JOB-START 20261215T223120Z lane=wG2 lane=lane=wG2 class=perf engine=ane dev=jwm1-ane bootpin=jwm1-4e4abc19 jwm1-pipe3-abba: NEW pipe3 arm (3-stage pipeline: fill||exec||read, ane-stream e2a07cba wG2/pipe3-stage) interleaved zpd/pdz x4 on island-attn-a-kt exec-heavy 200req seed42 + 07-runtime-matmul-64 mid rung 300req on jwm1 h13. Prediction: pipe3 wins attn-a-kt, loses micro rungs; falsifier parity<100%.
+KERNEL-CMDLINE asahi-words:  kernel=7.3.0-6-1-ARCH
+nopte before  clock 2026-12-15T22:31:21Z
+PREFLIGHT-RUN
+stream: 200 requests, 2 srcs, 1 dsts, seed 42, order zpd
+  src[0] 1572864 B
+  src[1] 770048 B
+  dst[0] 4620288 B
+zero-copy: 3.402 ms/request (fill 0.316 + exec 2.260 + digest 0.826)
+pipeline:  3.487 ms/request wall (exec 2.608 + read 0.874, fill overlapped)
+pipe3:     2.694 ms/request wall (exec 2.685, read 0.876 overlapped, fill overlapped)
+fill:      0.000 ms/request classic, 0.316 zero-copy, 0.381 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+; pipeline-vs-zc -0.085 (-2.5%); pipe3-vs-zc 0.708 (20.8%)
+parity: 200/200 zc, 200/200 pipeline, 200/200 pipe3 digests equal
+stream: 200 requests, 2 srcs, 1 dsts, seed 42, order pdz
+  src[0] 1572864 B
+  src[1] 770048 B
+  dst[0] 4620288 B
+zero-copy: 3.266 ms/request (fill 0.310 + exec 2.141 + digest 0.815)
+pipeline:  3.337 ms/request wall (exec 2.475 + read 0.856, fill overlapped)
+pipe3:     2.422 ms/request wall (exec 2.412, read 0.850 overlapped, fill overlapped)
+fill:      0.000 ms/request classic, 0.310 zero-copy, 0.400 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+; pipeline-vs-zc -0.071 (-2.2%); pipe3-vs-zc 0.844 (25.8%)
+parity: 200/200 zc, 200/200 pipeline, 200/200 pipe3 digests equal
+stream: 200 requests, 2 srcs, 1 dsts, seed 42, order zpd
+  src[0] 1572864 B
+  src[1] 770048 B
+  dst[0] 4620288 B
+zero-copy: 3.432 ms/request (fill 0.317 + exec 2.283 + digest 0.832)
+pipeline:  3.037 ms/request wall (exec 2.227 + read 0.805, fill overlapped)
+pipe3:     2.441 ms/request wall (exec 2.433, read 0.851 overlapped, fill overlapped)
+fill:      0.000 ms/request classic, 0.317 zero-copy, 0.338 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+; pipeline-vs-zc 0.395 (11.5%); pipe3-vs-zc 0.992 (28.9%)
+parity: 200/200 zc, 200/200 pipeline, 200/200 pipe3 digests equal
+stream: 200 requests, 2 srcs, 1 dsts, seed 42, order pdz
+  src[0] 1572864 B
+  src[1] 770048 B
+  dst[0] 4620288 B
+zero-copy: 3.249 ms/request (fill 0.308 + exec 2.130 + digest 0.811)
+pipeline:  3.229 ms/request wall (exec 2.382 + read 0.842, fill overlapped)
+pipe3:     2.555 ms/request wall (exec 2.547, read 0.870 overlapped, fill overlapped)
+fill:      0.000 ms/request classic, 0.308 zero-copy, 0.397 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+; pipeline-vs-zc 0.020 (0.6%); pipe3-vs-zc 0.694 (21.4%)
+parity: 200/200 zc, 200/200 pipeline, 200/200 pipe3 digests equal
+stream: 300 requests, 2 srcs, 1 dsts, seed 42, order zpd
+  src[0] 16384 B
+  src[1] 16384 B
+  dst[0] 16384 B
+zero-copy: 0.076 ms/request (fill 0.006 + exec 0.065 + digest 0.005)
+pipeline:  0.112 ms/request wall (exec 0.105 + read 0.004, fill overlapped)
+pipe3:     0.107 ms/request wall (exec 0.105, read 0.004 overlapped, fill overlapped)
+fill:      0.000 ms/request classic, 0.006 zero-copy, 0.007 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+; pipeline-vs-zc -0.036 (-47.2%); pipe3-vs-zc -0.031 (-40.4%)
+parity: 300/300 zc, 300/300 pipeline, 300/300 pipe3 digests equal
+stream: 300 requests, 2 srcs, 1 dsts, seed 42, order pdz
+  src[0] 16384 B
+  src[1] 16384 B
+  dst[0] 16384 B
+zero-copy: 0.060 ms/request (fill 0.004 + exec 0.053 + digest 0.003)
+pipeline:  0.100 ms/request wall (exec 0.092 + read 0.004, fill overlapped)
+pipe3:     0.086 ms/request wall (exec 0.085, read 0.003 overlapped, fill overlapped)
+fill:      0.000 ms/request classic, 0.004 zero-copy, 0.004 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+; pipeline-vs-zc -0.040 (-66.7%); pipe3-vs-zc -0.026 (-44.2%)
+parity: 300/300 zc, 300/300 pipeline, 300/300 pipe3 digests equal
+nopte after  clock 2026-12-15T22:31:28Z
