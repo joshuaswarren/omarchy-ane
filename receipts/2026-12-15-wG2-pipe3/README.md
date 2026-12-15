@@ -1,23 +1,24 @@
 # ane-stream pipe3 arm: three-stage pipeline vs zero-copy
 
-`tools/ane-stream.c` (wG2/pipe3-stage @ e2a07cba) adds a `d` arm: a third
+`tools/ane-stream.c` (wG2/pipe3-stage @ b9af62a4+) adds a `d` arm: a third
 buffer set plus a dedicated exec thread so digest-read(N-1) overlaps
 exec(N) - the 2-stage pipeline hides fill but serializes read after exec.
 
-## Numbers (interleaved zpd/pdz, each delta vs zero-copy wall)
+## Numbers (per-run deltas, interleaved zpd/pdz)
 
 jw16 M1 Max, island-attn-a-kt (exec ~3.6ms, read ~0.75ms), 200 req x4:
-- pipe3 3.652..3.972 vs zc 4.551..4.714 = +18.5..+22.3% every run
-- pipe3 vs 2-stage pipeline (exec+read serial): +13.8..+16.3%
+- pipe3 vs zero-copy: **+15.9..+21.3%** every run
+- pipe3 vs 2-stage pipeline: +7.4..+18.9%
 
-jwm1 h13, island-attn-a-kt (exec ~2.2ms, read ~0.85ms), 200 req x4:
-- pipe3 2.422..2.555 vs zc 3.249..3.432 = +21.4..+28.9% every run
-- pipe3 vs 2-stage: +19.4..+27.4%
+jwm1 h13, island-attn-a-kt (exec ~2.2ms, read ~0.85ms), 200 req x8
+(two interleaved blocks, drift <2pt):
+- pipe3 vs zero-copy: **+20.8..+28.9%** every run
+- pipe3 vs 2-stage: +4.5..+27.4%
 
-jwm1 h13, 07-runtime-matmul-64 (exec ~0.06-0.10ms), 300 req x2:
-- pipe3 0.086/0.107 vs zc 0.060/0.076 = -30%..-43% (honest negative:
-  read-hiding can't recover the extra submit+handoff at micro exec;
-  same crossover regime as the 2-stage arm)
+jwm1 h13, 07-runtime-matmul-64 (exec ~0.06-0.10ms), 300 req x4:
+- pipe3 vs zero-copy: **-40.5..-43.3%** (honest negative: read-hiding
+  can't recover the extra submit+handoff at micro exec; same crossover
+  regime as the 2-stage arm)
 
 Parity: digest-identical every run (200/200 and 300/300 all arms).
 

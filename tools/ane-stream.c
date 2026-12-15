@@ -377,7 +377,7 @@ static void *pipe_exec(void *arg)
 			pthread_cond_wait(&s->cv, &s->mu);
 		pthread_mutex_unlock(&s->mu);
 		if (pipe_stopped(c))
-			return (void *)(intptr_t)r;
+			return NULL;
 		ms_now(&t0);
 		if (ane_exec_map(c->nn, s->borrows, s->nborrow) < 0) {
 			pipe_stop(c);
@@ -386,7 +386,7 @@ static void *pipe_exec(void *arg)
 				pthread_cond_broadcast(&c->sets[k].cv);
 				pthread_mutex_unlock(&c->sets[k].mu);
 			}
-			return (void *)(intptr_t)r;
+			return (void *)(intptr_t)(r + 1);
 		}
 		ms_now(&t1);
 		c->exec_ms += ms_since(&t0, &t1);
@@ -448,7 +448,7 @@ static int run_deep(struct pipe_ctx *c, uint64_t *digests,
 			pthread_cond_broadcast(&c->sets[k].cv);
 			pthread_mutex_unlock(&c->sets[k].mu);
 		}
-		return (int)(intptr_t)erc;
+		return (int)(intptr_t)erc - 1;
 	}
 	ms_now(&t1);
 	wall1 = t1.tv_sec * 1e3 + t1.tv_nsec / 1e6;
