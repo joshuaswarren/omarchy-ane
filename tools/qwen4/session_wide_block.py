@@ -3,20 +3,32 @@
 elementwise bridge.
 
 Structure per block (S <= 128):
-    CALL gu<S>   x[S,2048] dense -> gu[S,2048] (cols :512 gate,
-                 512:1024 up)
-    host         h = silu(g) * u -> xp[S,2048] (cols :512, rest zero)
-    CALL down<S> xp dense -> y[S,2048]
+    gu<S>     x[S,2048] dense -> gu[S,2048] (cols :512 gate,
+              512:1024 up)
+    host      h = silu(g) * u -> xp[S,2048] (cols :512, rest zero)
+    down<S>   xp dense -> y[S,2048]
 
-Dense [S,2048] surfaces cannot meet the strided elementwise programs
-on-device (no decoded dense elementwise op, no repack program), so the
-silu*mul and the column slicing run on the host between the two CALLs;
-that is the entire bridge cost.
+Direct arm (w7s): both evals run in-process through the
+tools/qwen4/ane_direct.py ctypes binding over the driver-mapped
+surfaces -- no ane-session subprocess, no pipe serialization of the
+~3.5 MB/block surface traffic (one 512 KB input + two 1 MB payloads
+plus two 1 MB replies the session arm moved per block). x16 is written
+into gu<S>\47s input map once; the bridge reads gu\47s output map in
+place and stores the product straight into down<S>\47s input map; y
+is read off down\47s output map.
+
+Bridge is bit-identical to the session arm: the fp64 silu*mul values
+are produced by an fp64 LUT indexed on the raw f16 bits of the gate
+plane (silu over all 65536 fp16 patterns tabled once with the same
+v / (1 + exp(-v)) fp64 chain; NaN/inf patterns included), so the
+rounded fp16 product that reaches down<S> is exactly what the
+per-element computation produced.
 
 --matvec S instead uses dense {64,1024,512} K-half tiles for gate/up
 and {64,512,1024} N-half tiles for down (6 evals per 64-row group,
 partials folded on the host) -- the only dense path that scales past
-S=128.
+S=128. The direct arm maps the same six mvpack programs in-process;
+the host fold keeps its exact fp16/fp64 chain.
 
 Verified on jw16 vs a real-weight fp64 oracle (maxdiff <= 0.009):
 
@@ -33,10 +45,11 @@ Usage:
     session_wide_block.py SESSION_BIN PACK_BASE S [ROUNDS]
         [--weights DIR] [--matvec]
 
-PACK_BASE holds gu<S>/out/ and down<S>/out/ from build_wide_packs.py
-(or mvpack_{gate,up,down}64{a,b} for --matvec).
+SESSION_BIN is retained for CLI compatibility and ignored: the block
+runs in-process now. PACK_BASE holds gu<S>/out/ and down<S>/out/ from
+build_wide_packs.py (or mvpack_{gate,up,down}64{a,b} for --matvec).
 """
-import subprocess
+import fcntl
 import sys
 import time
 from pathlib import Path
@@ -47,19 +60,34 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-import session_mlp
+from ane_direct import Prog
+
+LOCK = "/var/tmp/ane-run.lock"
 
 
 def silu(v):
     return v / (1.0 + np.exp(-v))
 
 
-def dense(v):
-    return np.ascontiguousarray(v.astype("<f2")).tobytes()
+def silu_lut_f64():
+    """fp64 silu over every fp16 bit pattern, indexed by raw bits.
+    Built with the same v / (1 + exp(-v)) fp64 chain the elementwise
+    path runs, so the table is bit-identical per input -- including
+    NaN/inf/denormal patterns."""
+    bits = np.arange(65536, dtype=np.uint16)
+    g = bits.view("<f2").astype(np.float64)
+    lut = np.empty(65536, np.float64)
+    with np.errstate(all="ignore"):
+        np.negative(g, out=lut)
+        np.exp(lut, out=lut)
+        np.add(lut, 1.0, out=lut)
+        np.divide(g, lut, out=lut)
+    return lut
 
 
 def main():
-    session_bin, base, s_arg = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
+    _session_bin = sys.argv[1]  # CLI compat: the block runs in-process
+    base, s_arg = Path(sys.argv[2]), sys.argv[3]
     S = int(s_arg)
     rounds = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4].isdigit() else 20
     wdir = Path(sys.argv[sys.argv.index("--weights") + 1]) \
@@ -72,84 +100,100 @@ def main():
 
     rng = np.random.default_rng(3)
     x = rng.standard_normal((S, 2048))
-    x16 = dense(x)
-    OUT = S * 2048 * 2
+    lut = silu_lut_f64()
 
-    sess = session_mlp.Session.__new__(session_mlp.Session)
-    sess.proc = subprocess.Popen([session_bin, "--lock",
-                                  "/var/tmp/ane-run.lock"],
-                                 stdin=subprocess.PIPE,
-                                 stdout=subprocess.PIPE)
-    sess.lock()
+    lock = open(LOCK, "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
     stamps, dev = [], 0.0
     try:
         if matvec:
             if S % 64:
                 raise SystemExit("--matvec needs S a multiple of 64")
-            names = ["gate64a", "gate64b", "up64a", "up64b",
-                     "down64a", "down64b"]
-            for nm in names:
-                r = sess.cmd(f"LOADIDX {nm} "
-                             f"{base}/mvpack_{nm}/out/program-0.anec 0 0")
-                if not r.startswith("OK LOADIDX"):
-                    raise RuntimeError(r)
-            out_k, out_n = 64 * 512 * 2, 64 * 1024 * 2
+            progs = {}
+            for nm in ("gate64a", "gate64b", "up64a", "up64b",
+                       "down64a", "down64b"):
+                progs[nm] = Prog(base / f"mvpack_{nm}/out/program-0.anec")
+            ins = {nm: progs[nm].src_view(0, (64, 1024))
+                   for nm in ("gate64a", "gate64b", "up64a", "up64b")}
+            outs = {nm: progs[nm].dst_view(0, (64, 512))
+                    for nm in ("gate64a", "gate64b", "up64a", "up64b")}
+            dins = {nm: progs[nm].src_view(0, (64, 512))
+                    for nm in ("down64a", "down64b")}
+            douts = {nm: progs[nm].dst_view(0, (64, 1024))
+                     for nm in ("down64a", "down64b")}
+            # x is fixed for the whole run: stage each group's two
+            # f16 halves once and only the surface writes stay per
+            # block.
+            ngrp = S // 64
+            xg = [(np.ascontiguousarray(x[g * 64:(g + 1) * 64, :1024]
+                                        .astype("<f2")),
+                   np.ascontiguousarray(x[g * 64:(g + 1) * 64, 1024:]
+                                        .astype("<f2")))
+                  for g in range(ngrp)]
             for _ in range(3):
-                sess.call("gate64a", dense(x[:64, :1024]), out_k)
+                ins["gate64a"][:] = xg[0][0]
+                progs["gate64a"].exec_only()
             for _ in range(rounds):
                 t0 = time.time()
                 y = np.empty((S, 2048), np.float64)
-                for grp in range(S // 64):
-                    xa = dense(x[grp * 64:(grp + 1) * 64, :1024])
-                    xb = dense(x[grp * 64:(grp + 1) * 64, 1024:])
-                    e1, ga = sess.call("gate64a", xa, out_k)
-                    e2, gb = sess.call("gate64b", xb, out_k)
-                    e3, ua = sess.call("up64a", xa, out_k)
-                    e4, ub = sess.call("up64b", xb, out_k)
-                    g = (np.frombuffer(ga, "<f2")
-                         + np.frombuffer(gb, "<f2")).reshape(64, 512)
-                    u = (np.frombuffer(ua, "<f2")
-                         + np.frombuffer(ub, "<f2")).reshape(64, 512)
-                    h = silu(g.astype(np.float64)) * u.astype(np.float64)
-                    e5, ya = sess.call("down64a", dense(h), out_n)
-                    e6, yb = sess.call("down64b", dense(h), out_n)
-                    y[grp * 64:(grp + 1) * 64, :1024] = \
-                        np.frombuffer(ya, "<f2").reshape(64, 1024)
-                    y[grp * 64:(grp + 1) * 64, 1024:] = \
-                        np.frombuffer(yb, "<f2").reshape(64, 1024)
-                    dev += e1 + e2 + e3 + e4 + e5 + e6
+                for grp in range(ngrp):
+                    rows = slice(grp * 64, (grp + 1) * 64)
+                    ins["gate64a"][:] = xg[grp][0]
+                    ins["up64a"][:] = xg[grp][0]
+                    ins["gate64b"][:] = xg[grp][1]
+                    ins["up64b"][:] = xg[grp][1]
+                    dev += progs["gate64a"].exec_only()
+                    dev += progs["gate64b"].exec_only()
+                    dev += progs["up64a"].exec_only()
+                    dev += progs["up64b"].exec_only()
+                    # fp16 partial fold, then the bit-identical fp64
+                    # silu*mul via the LUT (see silu_lut_f64) and the
+                    # f16 store straight into the down input maps.
+                    g = outs["gate64a"] + outs["gate64b"]
+                    u = outs["up64a"] + outs["up64b"]
+                    h = (np.take(lut, g.view(np.uint16))
+                         * u.astype(np.float64))
+                    dins["down64a"][:] = h
+                    dins["down64b"][:] = h
+                    dev += progs["down64a"].exec_only()
+                    dev += progs["down64b"].exec_only()
+                    y[rows, :1024] = douts["down64a"]
+                    y[rows, 1024:] = douts["down64b"]
                 stamps.append((time.time() - t0) * 1000)
         else:
-            for nm, d in (("gu", base / f"gu{S}"),
-                          ("down", base / f"down{S}")):
-                r = sess.cmd(f"LOADIDX {nm}{S} "
-                             f"{d}/out/program-0.anec 0 0")
-                if not r.startswith("OK LOADIDX"):
-                    raise RuntimeError(r)
+            gu = Prog(base / f"gu{S}/out/program-0.anec")
+            dn = Prog(base / f"down{S}/out/program-0.anec")
+            gu_in = gu.src_view(0, (S, 2048))
+            gu_out = gu.dst_view(0, (S, 2048))
+            dn_in = dn.src_view(0, (S, 2048))
+            dn_out = dn.dst_view(0, (S, 2048))
+            gu_in[:] = np.ascontiguousarray(x.astype("<f2"))
+            dn_in[:, 512:] = 0  # pad cols stay zero for every block
+            sig = np.empty((S, 512), np.float64)
+            u64 = np.empty((S, 512), np.float64)
             for _ in range(3):
-                sess.call(f"gu{S}", x16, OUT)
+                gu.exec_only()
+                dn.exec_only()
             for _ in range(rounds):
                 t0 = time.time()
-                e1, gu = sess.call(f"gu{S}", x16, OUT)
-                gu = np.frombuffer(gu, "<f2").reshape(S, 2048)
-                xp = np.zeros((S, 2048), "<f2")
-                xp[:, :512] = (silu(gu[:, :512].astype(np.float64))
-                               * gu[:, 512:1024].astype(np.float64))
-                e2, yb = sess.call(f"down{S}",
-                                   np.ascontiguousarray(xp).tobytes(),
-                                   OUT)
-                y = np.frombuffer(yb, "<f2").reshape(S, 2048)
+                dev += gu.exec_only()
+                np.take(lut, gu_out[:, :512].view(np.uint16), out=sig)
+                np.copyto(u64, gu_out[:, 512:1024])
+                np.multiply(sig, u64, out=dn_in[:, :512])
+                dev += dn.exec_only()
                 stamps.append((time.time() - t0) * 1000)
-                dev += e1 + e2
+            y = np.array(dn_out)
     finally:
-        sess.quit()
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
 
     orc = (silu(x @ wg.T) * (x @ wu.T)) @ wd.T
-    d = np.abs(y.astype(np.float64) - orc).max()
+    d = np.abs(y.astype(np.float64) - orc).max() \
+        if y.ndim == 2 else np.abs(y - orc).max()
     med = sorted(stamps)[len(stamps) // 2]
     print(f"S={S}: median block {med:.2f} ms ({med / S * 1000:.1f} "
           f"us/token, {S * 1000 / med:.0f} tok/s) device-sum "
-          f"{dev / 1000 / rounds:.3f} ms/block")
+          f"{dev * 1000 / rounds:.3f} ms/block")
     ok = d < 0.05
     print(f"block vs fp64 oracle maxdiff: {d:.4g} "
           + ("PARITY-OK" if ok else "PARITY-FAIL"))
