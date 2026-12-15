@@ -161,10 +161,25 @@ def main():
                     y[rows, 1024:] = douts["down64b"]
                 stamps.append((time.time() - t0) * 1000)
         else:
-            gu = Prog(base / f"gu{S}/out/program-0.anec")
-            dn = Prog(base / f"down{S}/out/program-0.anec")
+            def pick(*names):
+                for nm in names:
+                    p = base / nm / "out/program-0.anec"
+                    if p.exists():
+                        return Prog(p)
+                raise SystemExit(f"no pack for {names[0]} in {base}")
+
+            # S=256 runs the guN envelope (one exec for all 256 rows
+            # instead of two gu128 execs) -- its first-128-row output
+            # is bit-identical to envpack_gu128.
+            gu = pick(f"envpack_guN{S}", f"gu{S}", f"envpack_gu{S}")
+            dn = pick(f"down{S}", f"envpack_down{S}")
             gu_in = gu.src_view(0, (S, 2048))
-            gu_out = gu.dst_view(0, (S, 2048))
+            for w in (2048, 1024):
+                try:
+                    gu_out = gu.dst_view(0, (S, w))
+                    break
+                except ValueError:
+                    continue
             dn_in = dn.src_view(0, (S, 2048))
             dn_out = dn.dst_view(0, (S, 2048))
             gu_in[:] = np.ascontiguousarray(x.astype("<f2"))
