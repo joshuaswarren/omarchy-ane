@@ -41,7 +41,7 @@ Micro regime (exec ≤ 0.1 ms, fill ≈ 2–4 µs):
 Parity: digest-identical outputs on every capture (300/300 and 500/500 per arm).
 
 Caveats: the single-seed captures are one pass each in fixed arm order; the
-interleaved ABBA files (8 runs attnkt, 8 runs matvec, alternating czp/pzc)
+interleaved ABBA files (4 runs attnkt, 8 runs matvec, alternating czp/pzc)
 carry the order-independence claim. Seed-to-seed spread is real (zc-vs-classic
 ranges −13.3% to +5.8% across these files), so the −2.1% attn seed-42 figure
 is inside noise; the −6.2% seed-1337 figure is the stronger signal. The six
