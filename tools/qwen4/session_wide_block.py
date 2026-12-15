@@ -43,7 +43,21 @@ us/token (clock-dependent), CPU numpy 35-44 us/token, strided-PLAN
 
 Usage:
     session_wide_block.py SESSION_BIN PACK_BASE S [ROUNDS]
-        [--weights DIR] [--matvec]
+        [--weights DIR] [--matvec] [--pipeline]
+
+--pipeline double-buffers the gu/down programs (two Prog instances
+each, one submit thread each) and issues gu_{i+1} while the host runs
+block i's silu*mul bridge: on ABI 1 concurrent exec ioctls queue in
+the driver and serialize on the engine, so the bridge hides under
+device work and block wall approaches the device-sum floor. Same
+execs, same surfaces, same bridge -- bit-identical to the serial arm.
+
+Scope: the overlap needs an INDEPENDENT next block -- this arm re-runs
+the same block on the same resident input every round, so gu_{i+1}
+never depends on dn_i. A dependent chain (next layer, next verify step
+of one sequence) cannot pre-submit gu_{i+1} and gains nothing; the win
+applies where independent blocks exist (concurrent sequences/batches
+sharing the resident weights).
 
 SESSION_BIN is retained for CLI compatibility and ignored: the block
 runs in-process now. PACK_BASE holds gu<S>/out/ and down<S>/out/ from
@@ -63,7 +77,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-from ane_direct import Prog
+from ane_direct import Prog, SubmitWorker
 
 LOCK = "/var/tmp/ane-run.lock"
 
@@ -121,6 +135,9 @@ def main():
     wdir = Path(sys.argv[sys.argv.index("--weights") + 1]) \
         if "--weights" in sys.argv else Path(".")
     matvec = "--matvec" in sys.argv
+    pipeline = "--pipeline" in sys.argv
+    if matvec and pipeline:
+        raise SystemExit("--pipeline covers the envelope arm only")
 
     wg = np.load(wdir / "gate.npy").astype(np.float64)
     wu = np.load(wdir / "up.npy").astype(np.float64)
@@ -189,63 +206,132 @@ def main():
                     y[rows, 1024:] = douts["down64b"]
                 stamps.append((time.time() - t0) * 1000)
         else:
-            def pick(*names):
+            def pick_path(*names):
                 for nm in names:
                     p = base / nm / "out/program-0.anec"
                     if p.exists():
-                        return Prog(p)
+                        return p
                 raise SystemExit(f"no pack for {names[0]} in {base}")
 
             # S=256 runs the guN envelope (one exec for all 256 rows
             # instead of two gu128 execs) -- its first-128-row output
             # is bit-identical to envpack_gu128.
-            gu = pick(f"envpack_guN{S}", f"gu{S}", f"envpack_gu{S}")
+            gu_path = pick_path(f"envpack_guN{S}", f"gu{S}",
+                                f"envpack_gu{S}")
             # The downK family takes the compact [S,512] hidden input
             # (no 2048-wide padded surface): a ~2.1 MB krn vs ~8.4 MB
             # for envpack_down{S}, the same per-exec krn-DMA win the
             # guN pick exploits on the gu side.
             dn_override = os.environ.get("QWEN4_DOWN_PACK")
-            dn = pick(*([dn_override] if dn_override
-                        else [f"envpack_downK{S}", f"down{S}",
-                              f"envpack_down{S}"]))
-            gu_in = gu.src_view(0, (S, 2048))
-            for w in (2048, 1024):
-                try:
-                    gu_out = gu.dst_view(0, (S, w))
-                    break
-                except ValueError:
-                    continue
-            for w in (512, 2048):
-                try:
-                    dn_in = dn.src_view(0, (S, w))
-                    break
-                except ValueError:
-                    continue
-            dn_out = dn.dst_view(0, (S, 2048))
-            gu_in[:] = np.ascontiguousarray(x.astype("<f2"))
-            dn_in[:, 512:] = 0  # pad cols stay zero for every block
-            bridge = _load_lut_bridge("lut_swiglu_bridge_f64")
-            if gu_out.shape[1] != 1024:
-                bridge = None
+            dn_path = pick_path(*([dn_override] if dn_override
+                                  else [f"envpack_downK{S}", f"down{S}",
+                                        f"envpack_down{S}"]))
             sig = np.empty((S, 512), np.float64)
             u64 = np.empty((S, 512), np.float64)
-            for _ in range(3):
-                gu.exec_only()
-                dn.exec_only()
-            for _ in range(rounds):
+            if pipeline:
+                # Double-buffered dispatch: gu_{i+1} is submitted on the
+                # second gu Prog's surfaces while the device still holds
+                # dn_{i-1} + the queued gu_{i+1}, so block i's host
+                # bridge overlaps device work. Submit order
+                # gu0,gu1,dn0,gu2,dn1,... serializes on-device the same
+                # way -- dn_{i-2} precedes gu_i there, so its buffer is
+                # free to re-bridge once gu_i completes (still waited on
+                # explicitly). BIT-identical: same execs, same surfaces,
+                # same bridge -- only the submit timing changes.
+                guW = [SubmitWorker(gu_path), SubmitWorker(gu_path)]
+                dnW = [SubmitWorker(dn_path), SubmitWorker(dn_path)]
+                gu_outs, dn_ins, dn_outs = [], [], []
+                for w in guW:
+                    iv = w.prog.src_view(0, (S, 2048))
+                    iv[:] = np.ascontiguousarray(x.astype("<f2"))
+                    for wdt in (2048, 1024):
+                        try:
+                            ov = w.prog.dst_view(0, (S, wdt))
+                            break
+                        except ValueError:
+                            continue
+                    gu_outs.append(ov)
+                for w in dnW:
+                    for wdt in (512, 2048):
+                        try:
+                            iv = w.prog.src_view(0, (S, wdt))
+                            break
+                        except ValueError:
+                            continue
+                    if iv.shape[1] > 512:
+                        iv[:, 512:] = 0
+                    dn_ins.append(iv)
+                    dn_outs.append(w.prog.dst_view(0, (S, 2048)))
+                bridge = _load_lut_bridge("lut_swiglu_bridge_f64")
+                if gu_outs[0].shape[1] != 1024:
+                    bridge = None
+                for w in guW + dnW:  # warm all four surfaces
+                    w.prog.exec_only()
+                guW[0].submit()
+                guW[1].submit()
                 t0 = time.time()
-                dev += gu.exec_only()
-                if bridge is not None:
-                    bridge.lut_swiglu_bridge_f64(
-                        gu_out.ctypes.data, lut.ctypes.data,
-                        dn_in.ctypes.data, S, dn_in.strides[0] // 2)
-                else:
-                    np.take(lut, gu_out[:, :512].view(np.uint16), out=sig)
-                    np.copyto(u64, gu_out[:, 512:1024])
-                    np.multiply(sig, u64, out=dn_in[:, :512])
-                dev += dn.exec_only()
-                stamps.append((time.time() - t0) * 1000)
-            y = np.array(dn_out)
+                for i in range(rounds):
+                    s = i % 2
+                    dev += guW[s].wait()
+                    if i >= 2:
+                        dev += dnW[s].wait()
+                    if bridge is not None:
+                        bridge.lut_swiglu_bridge_f64(
+                            gu_outs[s].ctypes.data, lut.ctypes.data,
+                            dn_ins[s].ctypes.data, S,
+                            dn_ins[s].strides[0] // 2)
+                    else:
+                        np.take(lut, gu_outs[s][:, :512].view(np.uint16),
+                                out=sig)
+                        np.copyto(u64, gu_outs[s][:, 512:1024])
+                        np.multiply(sig, u64, out=dn_ins[s][:, :512])
+                    dnW[s].submit()
+                    guW[s].submit()
+                dev += dnW[0].wait() + dnW[1].wait()
+                stamps = [(time.time() - t0) * 1000 / rounds] * rounds
+                y = np.array(dn_outs[(rounds - 1) % 2])
+                for w in guW + dnW:
+                    w.free()
+            else:
+                gu = Prog(gu_path)
+                dn = Prog(dn_path)
+                gu_in = gu.src_view(0, (S, 2048))
+                for w in (2048, 1024):
+                    try:
+                        gu_out = gu.dst_view(0, (S, w))
+                        break
+                    except ValueError:
+                        continue
+                for w in (512, 2048):
+                    try:
+                        dn_in = dn.src_view(0, (S, w))
+                        break
+                    except ValueError:
+                        continue
+                dn_out = dn.dst_view(0, (S, 2048))
+                gu_in[:] = np.ascontiguousarray(x.astype("<f2"))
+                dn_in[:, 512:] = 0  # pad cols stay zero for every block
+                bridge = _load_lut_bridge("lut_swiglu_bridge_f64")
+                if gu_out.shape[1] != 1024:
+                    bridge = None
+                for _ in range(3):
+                    gu.exec_only()
+                    dn.exec_only()
+                for _ in range(rounds):
+                    t0 = time.time()
+                    dev += gu.exec_only()
+                    if bridge is not None:
+                        bridge.lut_swiglu_bridge_f64(
+                            gu_out.ctypes.data, lut.ctypes.data,
+                            dn_in.ctypes.data, S, dn_in.strides[0] // 2)
+                    else:
+                        np.take(lut, gu_out[:, :512].view(np.uint16),
+                                out=sig)
+                        np.copyto(u64, gu_out[:, 512:1024])
+                        np.multiply(sig, u64, out=dn_in[:, :512])
+                    dev += dn.exec_only()
+                    stamps.append((time.time() - t0) * 1000)
+                y = np.array(dn_out)
     finally:
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
@@ -254,7 +340,13 @@ def main():
     d = np.abs(y.astype(np.float64) - orc).max() \
         if y.ndim == 2 else np.abs(y - orc).max()
     med = sorted(stamps)[len(stamps) // 2]
-    print(f"S={S}: median block {med:.2f} ms ({med / S * 1000:.1f} "
+    if pipeline:
+        # stamps are total wall / rounds -- a round mean, not a
+        # per-block median.
+        stat = "mean over rounds (total wall / rounds)"
+    else:
+        stat = "median block"
+    print(f"S={S}: {stat} {med:.2f} ms ({med / S * 1000:.1f} "
           f"us/token, {S * 1000 / med:.0f} tok/s) device-sum "
           f"{dev * 1000 / rounds:.3f} ms/block")
     ok = d < 0.05

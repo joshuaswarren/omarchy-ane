@@ -14,6 +14,15 @@ Arms:
            envelope floor (mil-hwxc's apple-parity-matvec table starts
            at 144 rows), the fat envpack_{gu,down}{64,128} rungs are
            the fallback for hosts without the lean packs.
+  pipelined (5th arg): same block, but double-buffered gu/down Prog
+           pairs + one submit thread each keep gu_{i+1} queued on the
+           device while the host runs block i's silu*mul bridge, so the
+           bridge hides under execs instead of idling the engine. On
+           ABI 1 (h13) concurrent exec ioctls queue in the driver and
+           serialize on the engine -- SUBMIT_SYNC returns with its
+           out-fence already signaled, so worker threads are the only
+           async submit mechanism. Wall per block approaches the
+           device-sum floor.
 
 Parity: both arms vs the same fp64 oracle (gate.npy/up.npy/down.npy).
 
@@ -43,7 +52,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from ane_direct import Prog
+from ane_direct import Prog, SubmitWorker
 
 
 def _load_lut_bridge(symbol):
@@ -73,7 +82,7 @@ def _load_lut_bridge(symbol):
 QA = Path.home() / "qwen4-ane"
 LOCK = "/var/tmp/ane-run.lock"
 S = 16
-ROUNDS = 24
+ROUNDS = int(os.environ.get("QWEN4_ROUNDS", "24"))
 
 
 def silu(v):
@@ -126,6 +135,9 @@ def main():
             sys.exit(f"no minted envelope pack pair covers K={K} under {base}")
     if K > S:
         sys.exit(f"K={K} exceeds envelope rows S={S}; pass a larger S or auto")
+    mode = sys.argv[5] if len(sys.argv) > 5 else "batched"
+    if mode not in ("batched", "pipelined"):
+        sys.exit(f"arm must be 'batched' or 'pipelined', got {mode}")
 
     wg = np.load(wdir / "gate.npy").astype(np.float64)
     wu = np.load(wdir / "up.npy").astype(np.float64)
@@ -141,7 +153,6 @@ def main():
     lock = open(LOCK, "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
     gu_path = gu_pack_path(base, S)
-    gu = Prog(gu_path)
 
     dn_path = base / f"envpack_down{S}/out/program-0.anec"
     dnk_path = base / f"envpack_downK{S}/out/program-0.anec"
@@ -166,30 +177,6 @@ def main():
     else:
         sys.exit(f"no envpack_down{S} pack; S={S} not tileable by 128")
 
-    # Mapped surfaces: gu input is written once and re-read by every
-    # exec (the device does not clobber its input); each down tile's
-    # input gets its rows of the silu*mul product stored straight into
-    # its map each block.
-    gu_in = gu.src_view(0, (S, 2048))
-    for w in (2048, 1024):
-        try:
-            gu_out = gu.dst_view(0, (S, w))
-            break
-        except ValueError:
-            continue
-    dn_tiles = []
-    for r0, rows, path in dn_specs:
-        p = Prog(path)
-        for w in (512, 2048):
-            try:
-                iv = p.src_view(0, (rows, w))
-                break
-            except ValueError:
-                continue
-        iv[:] = 0
-        dn_tiles.append((r0, rows, p, iv, p.dst_view(0, (rows, 2048))))
-    gu_in[:] = np.ascontiguousarray(x_pad.astype("<f2"))
-
     # silu as a gather: the f16 input has only 2**16 bit patterns, so
     # v / (1 + exp(-v)) is tabled once in fp32 over every pattern.
     # Bit-identical to the inline ufunc chain (same ops, same inputs --
@@ -209,35 +196,145 @@ def main():
     del _bits, _g
     sig = np.empty((S, 512), np.float32)
     bridge = _load_lut_bridge("lut_swiglu_bridge_f32")
-    if gu_out.shape[1] != 1024:
-        bridge = None
-    stamps, dev = [], 0.0
+    stamps, dev, y = [], 0.0, None
+    gu, dn_tiles, guW, dnW = None, [], [], []
     try:
-        for _ in range(3):  # warm
-            gu.exec_only()
-            for _, _, p, _, _ in dn_tiles:
-                p.exec_only()
-        for _ in range(ROUNDS):
+        if mode == "pipelined":
+            # Double-buffered dispatch: gu_{i+1} is submitted (on the
+            # other gu Prog's surfaces) while the device still holds
+            # dn_{i-1} + the queued gu_{i+1}; the host bridge for block
+            # i then overlaps device work instead of idling the engine.
+            # Submit order gu0,gu1,dn0,gu2,dn1,... serializes on-device
+            # the same way -- dn_{i-2} precedes gu_i in that order, so
+            # its dn buffer is free to re-bridge once gu_i completes
+            # (waited on explicitly as well). Requires one full-S down
+            # tile; multi-tile fallbacks stay on the batched arm.
+            #
+            # SCOPE: the overlap exists only because consecutive blocks
+            # here are independent -- every round re-runs the same block
+            # on the same resident input, so gu_{i+1} never needs
+            # dn_i's output. In a dependent chain (block i+1's input is
+            # block i's output, e.g. the next layer or the next verify
+            # step of one sequence) gu_{i+1} cannot be submitted before
+            # dn_i completes and the bridge, and this arm hides nothing.
+            # The measured gain applies where independent next blocks
+            # exist: concurrent sequences/batches/sessions sharing the
+            # resident weights, or pipelined verify candidates.
+            if len(dn_specs) != 1 or dn_specs[0][0] != 0 \
+                    or dn_specs[0][1] != S:
+                sys.exit("pipelined arm needs a single full-S down tile")
+            guW = [SubmitWorker(gu_path), SubmitWorker(gu_path)]
+            dnW = [SubmitWorker(dn_specs[0][2]),
+                   SubmitWorker(dn_specs[0][2])]
+            gu_outs, dn_ins, dn_outs = [], [], []
+            for w in guW:
+                iv = w.prog.src_view(0, (S, 2048))
+                iv[:] = np.ascontiguousarray(x_pad.astype("<f2"))
+                for wdt in (2048, 1024):
+                    try:
+                        ov = w.prog.dst_view(0, (S, wdt))
+                        break
+                    except ValueError:
+                        continue
+                gu_outs.append(ov)
+            for w in dnW:
+                for wdt in (512, 2048):
+                    try:
+                        iv = w.prog.src_view(0, (S, wdt))
+                        break
+                    except ValueError:
+                        continue
+                iv[:] = 0
+                dn_ins.append(iv)
+                dn_outs.append(w.prog.dst_view(0, (S, 2048)))
+            if gu_outs[0].shape[1] != 1024:
+                bridge = None
+            for w in guW + dnW:  # warm all four surfaces
+                w.prog.exec_only()
+            guW[0].submit()
+            guW[1].submit()
             t0 = time.time()
-            dev += gu.exec_only()
-            if bridge is None:
-                np.take(sig_lut, gu_out[:, :512].view(np.uint16), out=sig)
-            for r0, rows, p, iv, _ in dn_tiles:
+            for i in range(ROUNDS):
+                s = i % 2
+                dev += guW[s].wait()
+                if i >= 2:
+                    dev += dnW[s].wait()
                 if bridge is not None:
                     bridge.lut_swiglu_bridge_f32(
-                        ctypes.c_void_p(gu_out.ctypes.data + r0 * 2048),
-                        sig_lut.ctypes.data, ctypes.c_void_p(iv.ctypes.data),
-                        rows, iv.strides[0] // 2)
+                        ctypes.c_void_p(gu_outs[s].ctypes.data),
+                        sig_lut.ctypes.data,
+                        ctypes.c_void_p(dn_ins[s].ctypes.data),
+                        S, dn_ins[s].strides[0] // 2)
                 else:
-                    np.multiply(sig[r0:r0 + rows],
-                                gu_out[r0:r0 + rows, 512:1024],
-                                out=iv[:, :512])
-                dev += p.exec_only()
-            stamps.append((time.time() - t0) * 1000)
-        y = np.concatenate([np.array(ov[:, :512])
-                            for _, _, _, _, ov in dn_tiles])
+                    np.take(sig_lut,
+                            gu_outs[s][:, :512].view(np.uint16), out=sig)
+                    np.multiply(sig, gu_outs[s][:, 512:1024],
+                                out=dn_ins[s][:, :512])
+                dnW[s].submit()
+                guW[s].submit()
+            dev += dnW[0].wait() + dnW[1].wait()
+            stamps = [(time.time() - t0) * 1000 / ROUNDS] * ROUNDS
+            y = np.array(dn_outs[(ROUNDS - 1) % 2][:, :512])
+            n_down = 1
+        else:
+            # Mapped surfaces: gu input is written once and re-read by
+            # every exec (the device does not clobber its input); each
+            # down tile's input gets its rows of the silu*mul product
+            # stored straight into its map each block.
+            gu = Prog(gu_path)
+            gu_in = gu.src_view(0, (S, 2048))
+            for w in (2048, 1024):
+                try:
+                    gu_out = gu.dst_view(0, (S, w))
+                    break
+                except ValueError:
+                    continue
+            dn_tiles = []
+            for r0, rows, path in dn_specs:
+                p = Prog(path)
+                for w in (512, 2048):
+                    try:
+                        iv = p.src_view(0, (rows, w))
+                        break
+                    except ValueError:
+                        continue
+                iv[:] = 0
+                dn_tiles.append(
+                    (r0, rows, p, iv, p.dst_view(0, (rows, 2048))))
+            gu_in[:] = np.ascontiguousarray(x_pad.astype("<f2"))
+            if gu_out.shape[1] != 1024:
+                bridge = None
+            for _ in range(3):  # warm
+                gu.exec_only()
+                for _, _, p, _, _ in dn_tiles:
+                    p.exec_only()
+            for _ in range(ROUNDS):
+                t0 = time.time()
+                dev += gu.exec_only()
+                if bridge is None:
+                    np.take(sig_lut,
+                            gu_out[:, :512].view(np.uint16), out=sig)
+                for r0, rows, p, iv, _ in dn_tiles:
+                    if bridge is not None:
+                        bridge.lut_swiglu_bridge_f32(
+                            ctypes.c_void_p(gu_out.ctypes.data + r0 * 2048),
+                            sig_lut.ctypes.data,
+                            ctypes.c_void_p(iv.ctypes.data),
+                            rows, iv.strides[0] // 2)
+                    else:
+                        np.multiply(sig[r0:r0 + rows],
+                                    gu_out[r0:r0 + rows, 512:1024],
+                                    out=iv[:, :512])
+                    dev += p.exec_only()
+                stamps.append((time.time() - t0) * 1000)
+            y = np.concatenate([np.array(ov[:, :512])
+                                for _, _, _, _, ov in dn_tiles])
+            n_down = len(dn_tiles)
     finally:
-        gu.free()
+        for w in guW + dnW:
+            w.free()
+        if gu is not None:
+            gu.free()
         for _, _, p, _, _ in dn_tiles:
             p.free()
         fcntl.flock(lock, fcntl.LOCK_UN)
@@ -249,15 +346,24 @@ def main():
                 - orc[:K, :512]).max()
     med = sorted(stamps)[len(stamps) // 2]
     out = {
-        "arm": "batched", "K": K, "S": S, "rounds": ROUNDS,
+        "arm": mode, "K": K, "S": S, "rounds": ROUNDS,
         "gu_pack": gu_path.parent.parent.name,
-        "down_tiles": len(dn_tiles),
-        "median_block_ms": med, "min_block_ms": min(stamps),
+        "down_tiles": n_down,
         "device_sum_ms_per_block": dev * 1000 / ROUNDS,
         "us_per_candidate": med / K * 1000,
         "maxdiff_fp64_all": float(d), "maxdiff_fp64_realrows": float(dK),
         "parity": "PARITY-OK" if dK < 0.05 else "PARITY-FAIL",
     }
+    if mode == "pipelined":
+        # stamps are total wall / rounds -- a round mean that includes
+        # pipeline fill + drain, not a per-block median.
+        out["mean_block_ms_over_rounds"] = med
+        out["block_ms_stat"] = "mean over rounds (total wall / rounds; " \
+            "includes pipeline fill + drain)"
+    else:
+        out["median_block_ms"] = med
+        out["min_block_ms"] = min(stamps)
+        out["block_ms_stat"] = "median of per-block wall stamps"
     print(json.dumps(out, indent=2))
     out_path = Path(f"/tmp/rsi1-batched-S{S}-K{K}.json")
     out_path.write_text(json.dumps(out) + "\n")
