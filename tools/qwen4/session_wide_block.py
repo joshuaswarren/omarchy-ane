@@ -49,8 +49,10 @@ SESSION_BIN is retained for CLI compatibility and ignored: the block
 runs in-process now. PACK_BASE holds gu<S>/out/ and down<S>/out/ from
 build_wide_packs.py (or mvpack_{gate,up,down}64{a,b} for --matvec).
 """
+import ctypes
 import fcntl
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -84,6 +86,31 @@ def silu_lut_f64():
         np.add(lut, 1.0, out=lut)
         np.divide(g, lut, out=lut)
     return lut
+
+
+def _load_lut_bridge(symbol):
+    """Fused single-pass C bridge (lut_bridge.c), bit-identical to the
+    numpy LUT chain it replaces. QWEN4_BRIDGE=numpy forces the numpy
+    path for A/B."""
+    src, so = HERE / "lut_bridge.c", HERE / "lut_bridge.so"
+    if os.environ.get("QWEN4_BRIDGE") == "numpy":
+        return None
+    if not so.exists() or so.stat().st_mtime < src.stat().st_mtime:
+        try:
+            subprocess.run(
+                [os.environ.get("CC", "cc"), "-O3", "-mcpu=native",
+                 "-shared", "-fPIC", "-o", str(so), str(src)],
+                check=True, capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        lib = ctypes.CDLL(str(so))
+        getattr(lib, symbol).argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_long, ctypes.c_long]
+        return lib
+    except (OSError, AttributeError):
+        return None
 
 
 def main():
@@ -197,6 +224,9 @@ def main():
             dn_out = dn.dst_view(0, (S, 2048))
             gu_in[:] = np.ascontiguousarray(x.astype("<f2"))
             dn_in[:, 512:] = 0  # pad cols stay zero for every block
+            bridge = _load_lut_bridge("lut_swiglu_bridge_f64")
+            if gu_out.shape[1] != 1024:
+                bridge = None
             sig = np.empty((S, 512), np.float64)
             u64 = np.empty((S, 512), np.float64)
             for _ in range(3):
@@ -205,9 +235,14 @@ def main():
             for _ in range(rounds):
                 t0 = time.time()
                 dev += gu.exec_only()
-                np.take(lut, gu_out[:, :512].view(np.uint16), out=sig)
-                np.copyto(u64, gu_out[:, 512:1024])
-                np.multiply(sig, u64, out=dn_in[:, :512])
+                if bridge is not None:
+                    bridge.lut_swiglu_bridge_f64(
+                        gu_out.ctypes.data, lut.ctypes.data,
+                        dn_in.ctypes.data, S, dn_in.strides[0] // 2)
+                else:
+                    np.take(lut, gu_out[:, :512].view(np.uint16), out=sig)
+                    np.copyto(u64, gu_out[:, 512:1024])
+                    np.multiply(sig, u64, out=dn_in[:, :512])
                 dev += dn.exec_only()
                 stamps.append((time.time() - t0) * 1000)
             y = np.array(dn_out)
