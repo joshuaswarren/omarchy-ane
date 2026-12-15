@@ -37,9 +37,25 @@ surfaces, same LUT bridge -- only submit timing changes. `SUBMIT_BATCH`
 helped only ~0.5-1.8% on identical submits (probe, jw16); the win
 here is overlap, not syscall count.
 
+## Scope
+
+The measured -5% to -8% applies to INDEPENDENT consecutive blocks:
+every round of these benches re-runs the same block on the same
+resident input, so `gu_{i+1}` never needs `dn_i`'s output and can be
+submitted while block i's bridge runs. In a dependent chain -- the
+next layer of one sequence, or the next verify step -- block i+1's
+input does not exist until `dn_i` completes and its bridge runs, so
+`gu_{i+1}` cannot be pre-submitted and the arm hides nothing. The win
+applies where independent next blocks exist on the same resident
+weights: concurrent sequences/batches/sessions interleaved through
+the block, or pipelined speculative-verify candidates.
+
 ## Measured -- verify_batch_k, jw16 accel0, PARITY-OK all
 
-S=256 (auto), median block ms, interleaved arms:
+S=256 (auto), block ms, interleaved arms. Batched reports the median
+of per-block wall stamps; pipelined reports total wall / rounds (a
+round mean including pipeline fill + drain -- the per-round submit
+loop cannot produce per-block medians without serializing on a wait):
 
 | rounds | batched | pipelined | delta |
 |---|---|---|---|
@@ -59,6 +75,9 @@ per-job turnaround outweigh the hidden bridge. The win starts at
 S>=256; the arm is opt-in, so pick it per rung/host.
 
 ## Measured -- session_wide_block, jw16, S=256, 20 rounds, PARITY-OK
+
+Serial reports median block ms; --pipeline reports total wall / 20
+rounds (round mean, same caveat as above):
 
 | arm | block ms x3 | delta |
 |---|---|---|

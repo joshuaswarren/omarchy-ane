@@ -209,6 +209,17 @@ def main():
             # its dn buffer is free to re-bridge once gu_i completes
             # (waited on explicitly as well). Requires one full-S down
             # tile; multi-tile fallbacks stay on the batched arm.
+            #
+            # SCOPE: the overlap exists only because consecutive blocks
+            # here are independent -- every round re-runs the same block
+            # on the same resident input, so gu_{i+1} never needs
+            # dn_i's output. In a dependent chain (block i+1's input is
+            # block i's output, e.g. the next layer or the next verify
+            # step of one sequence) gu_{i+1} cannot be submitted before
+            # dn_i completes and the bridge, and this arm hides nothing.
+            # The measured gain applies where independent next blocks
+            # exist: concurrent sequences/batches/sessions sharing the
+            # resident weights, or pipelined verify candidates.
             if len(dn_specs) != 1 or dn_specs[0][0] != 0 \
                     or dn_specs[0][1] != S:
                 sys.exit("pipelined arm needs a single full-S down tile")
@@ -338,12 +349,21 @@ def main():
         "arm": mode, "K": K, "S": S, "rounds": ROUNDS,
         "gu_pack": gu_path.parent.parent.name,
         "down_tiles": n_down,
-        "median_block_ms": med, "min_block_ms": min(stamps),
         "device_sum_ms_per_block": dev * 1000 / ROUNDS,
         "us_per_candidate": med / K * 1000,
         "maxdiff_fp64_all": float(d), "maxdiff_fp64_realrows": float(dK),
         "parity": "PARITY-OK" if dK < 0.05 else "PARITY-FAIL",
     }
+    if mode == "pipelined":
+        # stamps are total wall / rounds -- a round mean that includes
+        # pipeline fill + drain, not a per-block median.
+        out["mean_block_ms_over_rounds"] = med
+        out["block_ms_stat"] = "mean over rounds (total wall / rounds; " \
+            "includes pipeline fill + drain)"
+    else:
+        out["median_block_ms"] = med
+        out["min_block_ms"] = min(stamps)
+        out["block_ms_stat"] = "median of per-block wall stamps"
     print(json.dumps(out, indent=2))
     out_path = Path(f"/tmp/rsi1-batched-S{S}-K{K}.json")
     out_path.write_text(json.dumps(out) + "\n")

@@ -52,6 +52,13 @@ the driver and serialize on the engine, so the bridge hides under
 device work and block wall approaches the device-sum floor. Same
 execs, same surfaces, same bridge -- bit-identical to the serial arm.
 
+Scope: the overlap needs an INDEPENDENT next block -- this arm re-runs
+the same block on the same resident input every round, so gu_{i+1}
+never depends on dn_i. A dependent chain (next layer, next verify step
+of one sequence) cannot pre-submit gu_{i+1} and gains nothing; the win
+applies where independent blocks exist (concurrent sequences/batches
+sharing the resident weights).
+
 SESSION_BIN is retained for CLI compatibility and ignored: the block
 runs in-process now. PACK_BASE holds gu<S>/out/ and down<S>/out/ from
 build_wide_packs.py (or mvpack_{gate,up,down}64{a,b} for --matvec).
@@ -333,7 +340,13 @@ def main():
     d = np.abs(y.astype(np.float64) - orc).max() \
         if y.ndim == 2 else np.abs(y - orc).max()
     med = sorted(stamps)[len(stamps) // 2]
-    print(f"S={S}: median block {med:.2f} ms ({med / S * 1000:.1f} "
+    if pipeline:
+        # stamps are total wall / rounds -- a round mean, not a
+        # per-block median.
+        stat = "mean over rounds (total wall / rounds)"
+    else:
+        stat = "median block"
+    print(f"S={S}: {stat} {med:.2f} ms ({med / S * 1000:.1f} "
           f"us/token, {S * 1000 / med:.0f} tok/s) device-sum "
           f"{dev * 1000 / rounds:.3f} ms/block")
     ok = d < 0.05
