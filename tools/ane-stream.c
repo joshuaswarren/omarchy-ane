@@ -258,9 +258,10 @@ struct pipe_set {
 	pthread_cond_t cv;
 };
 
+#define PIPE_NSETS 3
 struct pipe_ctx {
 	struct ane_nn *nn;
-	struct pipe_set sets[2];
+	struct pipe_set sets[PIPE_NSETS];
 	uint32_t nsrc, ndst;
 	const uint64_t *src_n, *dst_n;
 	uint64_t seed, requests;
@@ -285,7 +286,7 @@ static void *pipe_fill(void *arg)
 	struct timespec t0, t1;
 
 	for (uint32_t r = 0; r < c->requests; r++) {
-		struct pipe_set *s = &c->sets[r & 1];
+		struct pipe_set *s = &c->sets[r % PIPE_NSETS];
 		pthread_mutex_lock(&s->mu);
 		while (s->state != 0 && !pipe_stopped(c))
 			pthread_cond_wait(&s->cv, &s->mu);
@@ -299,7 +300,7 @@ static void *pipe_fill(void *arg)
 		c->fill_ms += ms_since(&t0, &t1);
 		pthread_mutex_lock(&s->mu);
 		s->state = 1;
-		pthread_cond_signal(&s->cv);
+		pthread_cond_broadcast(&s->cv);
 		pthread_mutex_unlock(&s->mu);
 	}
 	return NULL;
@@ -318,7 +319,7 @@ static int run_pipeline(struct pipe_ctx *c, uint64_t *digests,
 	ms_now(&t0);
 	wall0 = t0.tv_sec * 1e3 + t0.tv_nsec / 1e6;
 	for (uint32_t r = 0; r < c->requests; r++) {
-		struct pipe_set *s = &c->sets[r & 1];
+		struct pipe_set *s = &c->sets[r % PIPE_NSETS];
 		pthread_mutex_lock(&s->mu);
 		while (s->state != 1 && !pipe_stopped(c))
 			pthread_cond_wait(&s->cv, &s->mu);
@@ -328,10 +329,10 @@ static int run_pipeline(struct pipe_ctx *c, uint64_t *digests,
 		ms_now(&t0);
 		if (ane_exec_map(c->nn, s->borrows, s->nborrow) < 0) {
 			pipe_stop(c);
-			for (int k = 0; k < 2; k++) {
+			for (int k = 0; k < PIPE_NSETS; k++) {
 				pthread_mutex_lock(&c->sets[k].mu);
 				c->sets[k].state = 0;
-				pthread_cond_signal(&c->sets[k].cv);
+				pthread_cond_broadcast(&c->sets[k].cv);
 				pthread_mutex_unlock(&c->sets[k].mu);
 			}
 			pthread_join(th, NULL);
@@ -350,10 +351,105 @@ static int run_pipeline(struct pipe_ctx *c, uint64_t *digests,
 		c->read_ms += ms_since(&t0, &t1);
 		pthread_mutex_lock(&s->mu);
 		s->state = 0;
-		pthread_cond_signal(&s->cv);
+		pthread_cond_broadcast(&s->cv);
 		pthread_mutex_unlock(&s->mu);
 	}
 	pthread_join(th, NULL);
+	ms_now(&t1);
+	wall1 = t1.tv_sec * 1e3 + t1.tv_nsec / 1e6;
+	*ms_req = (wall1 - wall0) / c->requests;
+	*ms_fill = c->fill_ms / c->requests;
+	return -1;
+}
+
+/* Three-stage pipeline: a dedicated exec thread submits each filled set
+ * while a third thread digests the previous output - read(N-1) hides
+ * behind exec(N). Each set cycles free -> filled -> exec'd -> free. */
+static void *pipe_exec(void *arg)
+{
+	struct pipe_ctx *c = arg;
+	struct timespec t0, t1;
+
+	for (uint32_t r = 0; r < c->requests; r++) {
+		struct pipe_set *s = &c->sets[r % PIPE_NSETS];
+		pthread_mutex_lock(&s->mu);
+		while (s->state != 1 && !pipe_stopped(c))
+			pthread_cond_wait(&s->cv, &s->mu);
+		pthread_mutex_unlock(&s->mu);
+		if (pipe_stopped(c))
+			return (void *)(intptr_t)r;
+		ms_now(&t0);
+		if (ane_exec_map(c->nn, s->borrows, s->nborrow) < 0) {
+			pipe_stop(c);
+			for (int k = 0; k < PIPE_NSETS; k++) {
+				pthread_mutex_lock(&c->sets[k].mu);
+				pthread_cond_broadcast(&c->sets[k].cv);
+				pthread_mutex_unlock(&c->sets[k].mu);
+			}
+			return (void *)(intptr_t)r;
+		}
+		ms_now(&t1);
+		c->exec_ms += ms_since(&t0, &t1);
+		pthread_mutex_lock(&s->mu);
+		s->state = 2;
+		pthread_cond_broadcast(&s->cv);
+		pthread_mutex_unlock(&s->mu);
+	}
+	return NULL;
+}
+
+/* -1 = clean, >=0 = request index of the failed exec, -2 = arm unavailable. */
+static int run_deep(struct pipe_ctx *c, uint64_t *digests,
+		    double *ms_req, double *ms_fill)
+{
+	struct timespec t0, t1;
+	pthread_t tf, te;
+	void *erc = NULL;
+	double wall0, wall1;
+
+	if (pthread_create(&tf, NULL, pipe_fill, c) != 0)
+		return -2;
+	if (pthread_create(&te, NULL, pipe_exec, c) != 0) {
+		pipe_stop(c);
+		pthread_join(tf, NULL);
+		return -2;
+	}
+	ms_now(&t0);
+	wall0 = t0.tv_sec * 1e3 + t0.tv_nsec / 1e6;
+	for (uint32_t r = 0; r < c->requests; r++) {
+		struct pipe_set *s = &c->sets[r % PIPE_NSETS];
+		pthread_mutex_lock(&s->mu);
+		while (s->state != 2 && !pipe_stopped(c))
+			pthread_cond_wait(&s->cv, &s->mu);
+		pthread_mutex_unlock(&s->mu);
+		if (pipe_stopped(c))
+			break;
+		ms_now(&t0);
+		{
+			unsigned char *dm[MAX_CH];
+			for (uint32_t j = 0; j < c->ndst; j++)
+				dm[j] = s->dsts[j].map;
+			digests[r] = digest_dsts(dm, c->dst_n, c->ndst);
+		}
+		ms_now(&t1);
+		c->read_ms += ms_since(&t0, &t1);
+		pthread_mutex_lock(&s->mu);
+		s->state = 0;
+		pthread_cond_broadcast(&s->cv);
+		pthread_mutex_unlock(&s->mu);
+	}
+	pthread_join(tf, NULL);
+	pthread_join(te, &erc);
+	if (erc) {
+		pipe_stop(c);
+		for (int k = 0; k < PIPE_NSETS; k++) {
+			pthread_mutex_lock(&c->sets[k].mu);
+			c->sets[k].state = 0;
+			pthread_cond_broadcast(&c->sets[k].cv);
+			pthread_mutex_unlock(&c->sets[k].mu);
+		}
+		return (int)(intptr_t)erc;
+	}
 	ms_now(&t1);
 	wall1 = t1.tv_sec * 1e3 + t1.tv_nsec / 1e6;
 	*ms_req = (wall1 - wall0) / c->requests;
@@ -365,7 +461,7 @@ static int run_pipeline(struct pipe_ctx *c, uint64_t *digests,
  * Returns 0 when every channel got a double buffer. */
 static int pipe_setup(struct ane_nn *nn, struct pipe_ctx *c)
 {
-	for (int s = 0; s < 2; s++) {
+	for (int s = 0; s < PIPE_NSETS; s++) {
 		struct pipe_set *set = &c->sets[s];
 		pthread_mutex_init(&set->mu, NULL);
 		pthread_cond_init(&set->cv, NULL);
@@ -394,7 +490,7 @@ static int pipe_setup(struct ane_nn *nn, struct pipe_ctx *c)
 
 static void pipe_teardown(struct ane_nn *nn, struct pipe_ctx *c)
 {
-	for (int s = 0; s < 2; s++) {
+	for (int s = 0; s < PIPE_NSETS; s++) {
 		struct pipe_set *set = &c->sets[s];
 		for (uint32_t i = 0; i < c->nsrc; i++)
 			extra_bo_drop(nn, &set->srcs[i], c->src_n[i]);
@@ -437,13 +533,15 @@ int main(int argc, char **argv)
 	uint32_t nsrc = 0, ndst = 0, requests = 200;
 	uint64_t seed = 1, max_dst = 0;
 	unsigned char *staging[MAX_CH] = { 0 }, *sink = NULL;
-	uint64_t *dig_c = NULL, *dig_z = NULL, *dig_p = NULL;
-	double ms_c = 0, ms_z = 0, ms_p = 0, fill_c = 0, fill_z = 0, fill_p = 0;
+	uint64_t *dig_c = NULL, *dig_z = NULL, *dig_p = NULL, *dig_d = NULL;
+	double ms_c = 0, ms_z = 0, ms_p = 0, ms_d = 0;
+	double fill_c = 0, fill_z = 0, fill_p = 0, fill_d = 0;
+	double dexec = 0, dread = 0, pexec = 0, pread = 0;
 	struct phases ph_c = { 0 }, ph_z = { 0 };
-	uint32_t mismatch_c = 0, mismatch_p = 0;
+	uint32_t mismatch_c = 0, mismatch_p = 0, mismatch_d = 0;
 	struct pipe_ctx pc;
 	const char *order;
-	int pipe_up = 0, fail_c = -2, fail_z = -2, fail_p = -2;
+	int pipe_up = 0, fail_c = -2, fail_z = -2, fail_p = -2, fail_d = -2;
 	int ret = 0;
 
 	if (argc < 2) {
@@ -460,12 +558,12 @@ int main(int argc, char **argv)
 	}
 	/* Optional arm order (permutation of c/z/p) for interleaved ABBA:
 	 * run czp then pzc so thermal drift hits both orders equally. */
-	order = (argc > 4) ? argv[4] : "czp";
-	if (strlen(order) != 3 || strchr("czp", order[0]) == NULL ||
-	    strchr("czp", order[1]) == NULL ||
-	    strchr("czp", order[2]) == NULL || order[0] == order[1] ||
+		order = (argc > 4) ? argv[4] : "czp";
+	if (strlen(order) != 3 || strchr("czpd", order[0]) == NULL ||
+	    strchr("czpd", order[1]) == NULL ||
+	    strchr("czpd", order[2]) == NULL || order[0] == order[1] ||
 	    order[0] == order[2] || order[1] == order[2]) {
-		fprintf(stderr, "order must be a permutation of czp\n");
+		fprintf(stderr, "order must be 3 distinct letters from czpd\n");
 		return 2;
 	}
 
@@ -494,7 +592,8 @@ int main(int argc, char **argv)
 	dig_c = calloc(requests, sizeof(*dig_c));
 	dig_z = calloc(requests, sizeof(*dig_z));
 	dig_p = calloc(requests, sizeof(*dig_p));
-	if (!sink || !dig_c || !dig_z || !dig_p) {
+	dig_d = calloc(requests, sizeof(*dig_d));
+	if (!sink || !dig_c || !dig_z || !dig_p || !dig_d) {
 		fprintf(stderr, "oom\n");
 		ret = 2;
 		goto out;
@@ -556,13 +655,26 @@ int main(int argc, char **argv)
 					       dig_z, &ms_z, &fill_z, &ph_z);
 			break;
 		case 'p':
-			if (pipe_up)
+			pc.exec_ms = pc.read_ms = pc.fill_ms = 0;
+			if (pipe_up) {
 				fail_p = run_pipeline(&pc, dig_p, &ms_p,
 						      &fill_p);
+				pexec = pc.exec_ms / requests;
+				pread = pc.read_ms / requests;
+			}
+			break;
+		case 'd':
+			pc.exec_ms = pc.read_ms = pc.fill_ms = 0;
+			if (pipe_up) {
+				fail_d = run_deep(&pc, dig_d, &ms_d,
+						  &fill_d);
+				dexec = pc.exec_ms / requests;
+				dread = pc.read_ms / requests;
+			}
 			break;
 		}
-	}
-	if (fail_c >= 0 || fail_z >= 0 || fail_p >= 0) {
+		}
+		if (fail_c >= 0 || fail_z >= 0 || fail_p >= 0 || fail_d >= 0) {
 		if (fail_c >= 0)
 			fprintf(stderr, "classic: ane_exec failed at request %d\n",
 				fail_c);
@@ -572,6 +684,9 @@ int main(int argc, char **argv)
 		if (fail_p >= 0)
 			fprintf(stderr, "pipeline: ane_exec_map failed at request %d\n",
 				fail_p);
+		if (fail_d >= 0)
+			fprintf(stderr, "pipe3: ane_exec_map failed at request %d\n",
+				fail_d);
 		ret = 1;
 		goto out;
 	}
@@ -581,6 +696,8 @@ int main(int argc, char **argv)
 			mismatch_c++;
 		if (fail_p == -1 && dig_z[r] != dig_p[r])
 			mismatch_p++;
+		if (fail_d == -1 && dig_z[r] != dig_d[r])
+			mismatch_d++;
 	}
 
 	if (fail_c == -1 && fail_z == -1)
@@ -593,10 +710,12 @@ int main(int argc, char **argv)
 		       ms_z, ph_z.fill, ph_z.exec, ph_z.read);
 	if (fail_p == -1)
 		printf("pipeline:  %.3f ms/request wall (exec %.3f + read %.3f, "
-		       "fill overlapped)\n", ms_p, pc.exec_ms / requests,
-		       pc.read_ms / requests);
+		       "fill overlapped)\n", ms_p, pexec, pread);
 	else if (!pipe_up)
 		printf("pipeline:  unavailable\n");
+	if (fail_d == -1)
+		printf("pipe3:     %.3f ms/request wall (exec %.3f, read %.3f "
+		       "overlapped, fill overlapped)\n", ms_d, dexec, dread);
 	printf("fill:      %.3f ms/request classic, %.3f zero-copy, %.3f "
 	       "pipeline (input generation; classic and zero-copy include "
 	       "it in the wall, the pipeline overlaps it)\n", fill_c,
@@ -608,22 +727,35 @@ int main(int argc, char **argv)
 	if (fail_p == -1)
 		printf("; pipeline-vs-zc %.3f (%.1f%%)", ms_z - ms_p,
 		       ms_z > 0 ? (ms_z - ms_p) * 100.0 / ms_z : 0.0);
+	if (fail_d == -1)
+		printf("; pipe3-vs-zc %.3f (%.1f%%)", ms_z - ms_d,
+		       ms_z > 0 ? (ms_z - ms_d) * 100.0 / ms_z : 0.0);
 	printf("\n");
-	printf("parity: %u/%u zc, %u/%u pipeline digests equal\n",
+	printf("parity: %u/%u zc, %u/%u pipeline, %u/%u pipe3 digests equal\n",
 	       requests - mismatch_c, requests,
 	       fail_p == -1 ? requests - mismatch_p : 0,
-	       fail_p == -1 ? requests : 0);
+	       fail_p == -1 ? requests : 0,
+	       fail_d == -1 ? requests - mismatch_d : 0,
+	       fail_d == -1 ? requests : 0);
 
-	if (digests_stuck(dig_c, requests) ||
-	    digests_stuck(dig_z, requests) ||
-	    (fail_p == -1 && digests_stuck(dig_p, requests))) {
+	if ((fail_c == -1 && digests_stuck(dig_c, requests)) ||
+	    (fail_z == -1 && digests_stuck(dig_z, requests)) ||
+	    (fail_p == -1 && digests_stuck(dig_p, requests)) ||
+	    (fail_d == -1 && digests_stuck(dig_d, requests))) {
 		printf("STUCK: digests identical across %u distinct inputs "
-		       "(classic %s, zero-copy %s, pipeline %s) — surface not updating\n",
+		       "(classic %s, zero-copy %s, pipeline %s, pipe3 %s) — surface not updating\n",
 		       requests,
-		       digests_stuck(dig_c, requests) ? "stuck" : "varies",
-		       digests_stuck(dig_z, requests) ? "stuck" : "varies",
+		       fail_c == -1
+			   ? (digests_stuck(dig_c, requests) ? "stuck" : "varies")
+			   : "n/a",
+		       fail_z == -1
+			   ? (digests_stuck(dig_z, requests) ? "stuck" : "varies")
+			   : "n/a",
 		       fail_p == -1
 			   ? (digests_stuck(dig_p, requests) ? "stuck" : "varies")
+			   : "n/a",
+		       fail_d == -1
+			   ? (digests_stuck(dig_d, requests) ? "stuck" : "varies")
 			   : "n/a");
 		ret = 1;
 		goto out;
@@ -636,10 +768,11 @@ out:
 	free(dig_c);
 	free(dig_z);
 	free(dig_p);
+	free(dig_d);
 	if (pipe_up)
 		pipe_teardown(nn, &pc);
 	ane_free(nn);
 	if (ret)
 		return ret;
-	return (mismatch_c || mismatch_p) ? 1 : 0;
+	return (mismatch_c || mismatch_p || mismatch_d) ? 1 : 0;
 }
