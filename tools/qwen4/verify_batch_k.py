@@ -86,17 +86,31 @@ def pick_envelope_s(k, base):
     every coverage they beat the fat envpack_gu/envpack_down family
     (S=144 lean ~1.12 ms/block vs S=128 fat ~1.48 ms on jw16), so a
     covering lean rung is the fastest batched choice regardless of
-    padding. Fat rungs remain for hosts that never minted guN/downK.
+    padding. Fat rungs remain for hosts that never minted guN/downK,
+    and stop at 128: the fat S >= 256 packs produced wrong outputs on
+    T6001 ABI-1 (K=1 already diverges at maxdiff ~0.92).
     """
     for s in (144, 256, 512, 1024, 2048):
         if s >= k and (base / f"envpack_guN{s}/out/program-0.anec").exists() \
                 and (base / f"envpack_downK{s}/out/program-0.anec").exists():
             return s
-    for s in (64, 128, 256, 512):
+    for s in (64, 128):
         if s >= k and (base / f"envpack_gu{s}/out/program-0.anec").exists() \
                 and (base / f"envpack_down{s}/out/program-0.anec").exists():
             return s
     return None
+
+
+def gu_pack_path(base, s):
+    """The fused gate|up envelope program for an S=s row batch: the
+    lean guN family first, as pick_envelope_s and the downK-first down
+    loader assume, else the fat envpack_gu{s}. The guN family is the
+    same fused gate|up projection built with the leaner multi-TD
+    envelope table (envpack_guN256 runs S=256 at ~half the exec wall
+    of two envpack_gu128 runs; its first-128-row output is
+    bit-identical to envpack_gu128)."""
+    lean = base / f"envpack_guN{s}/out/program-0.anec"
+    return lean if lean.exists() else base / f"envpack_gu{s}/out/program-0.anec"
 
 
 def main():
@@ -126,13 +140,7 @@ def main():
 
     lock = open(LOCK, "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
-    gu_path = base / f"envpack_gu{S}/out/program-0.anec"
-    if not gu_path.exists():
-        # The guN family is the same fused gate|up projection built
-        # with the leaner multi-TD envelope table (envpack_guN256 runs
-        # S=256 at ~half the exec wall of two envpack_gu128 runs; its
-        # first-128-row output is bit-identical to envpack_gu128).
-        gu_path = base / f"envpack_guN{S}/out/program-0.anec"
+    gu_path = gu_pack_path(base, S)
     gu = Prog(gu_path)
 
     dn_path = base / f"envpack_down{S}/out/program-0.anec"
