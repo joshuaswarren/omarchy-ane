@@ -446,7 +446,7 @@ int main(int argc, char **argv)
 	int ret = 0;
 
 	if (argc < 2) {
-		fprintf(stderr, "usage: ane-stream <model.anec> [requests] [seed]\n");
+		fprintf(stderr, "usage: ane-stream <model.anec> [requests] [seed] [order=czp]\n");
 		return 2;
 	}
 	if (argc > 2)
@@ -455,6 +455,16 @@ int main(int argc, char **argv)
 		seed = strtoull(argv[3], NULL, 10);
 	if (!requests) {
 		fprintf(stderr, "requests must be nonzero\n");
+		return 2;
+	}
+	/* Optional arm order (permutation of c/z/p) for interleaved ABBA:
+	 * run czp then pzc so thermal drift hits both orders equally. */
+	const char *order = (argc > 4) ? argv[4] : "czp";
+	if (strlen(order) != 3 || strchr("czp", order[0]) == NULL ||
+	    strchr("czp", order[1]) == NULL ||
+	    strchr("czp", order[2]) == NULL || order[0] == order[1] ||
+	    order[0] == order[2] || order[1] == order[2]) {
+		fprintf(stderr, "order must be a permutation of czp\n");
 		return 2;
 	}
 
@@ -497,8 +507,8 @@ int main(int argc, char **argv)
 		}
 	}
 
-	printf("stream: %u requests, %u srcs, %u dsts, seed %llu\n", requests,
-	       nsrc, ndst, (unsigned long long)seed);
+	printf("stream: %u requests, %u srcs, %u dsts, seed %llu, order %s\n",
+	       requests, nsrc, ndst, (unsigned long long)seed, order);
 	for (uint32_t i = 0; i < nsrc; i++)
 		printf("  src[%u] %llu B\n", i, (unsigned long long)src_n[i]);
 	for (uint32_t j = 0; j < ndst; j++)
@@ -532,13 +542,25 @@ int main(int argc, char **argv)
 		goto out;
 	}
 
-	fail_c = run_classic(nn, staging, sink, src_n, dst_n, nsrc, ndst,
-			     requests, seed, dig_c, &ms_c, &fill_c, &ph_c);
-	fail_z = run_zero_copy(nn, src_maps, dst_maps, src_n, dst_n, nsrc,
-			       ndst, requests, seed, dig_z, &ms_z, &fill_z,
-			       &ph_z);
-	if (pipe_up)
-		fail_p = run_pipeline(&pc, dig_p, &ms_p, &fill_p);
+	for (int i = 0; i < 3; i++) {
+		switch (order[i]) {
+		case 'c':
+			fail_c = run_classic(nn, staging, sink, src_n, dst_n,
+					     nsrc, ndst, requests, seed, dig_c,
+					     &ms_c, &fill_c, &ph_c);
+			break;
+		case 'z':
+			fail_z = run_zero_copy(nn, src_maps, dst_maps, src_n,
+					       dst_n, nsrc, ndst, requests, seed,
+					       dig_z, &ms_z, &fill_z, &ph_z);
+			break;
+		case 'p':
+			if (pipe_up)
+				fail_p = run_pipeline(&pc, dig_p, &ms_p,
+						      &fill_p);
+			break;
+		}
+	}
 	if (fail_c >= 0 || fail_z >= 0 || fail_p >= 0) {
 		if (fail_c >= 0)
 			fprintf(stderr, "classic: ane_exec failed at request %d\n",
