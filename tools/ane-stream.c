@@ -442,6 +442,7 @@ int main(int argc, char **argv)
 	struct phases ph_c = { 0 }, ph_z = { 0 };
 	uint32_t mismatch_c = 0, mismatch_p = 0;
 	struct pipe_ctx pc;
+	const char *order;
 	int pipe_up = 0, fail_c = -2, fail_z = -2, fail_p = -2;
 	int ret = 0;
 
@@ -459,7 +460,7 @@ int main(int argc, char **argv)
 	}
 	/* Optional arm order (permutation of c/z/p) for interleaved ABBA:
 	 * run czp then pzc so thermal drift hits both orders equally. */
-	const char *order = (argc > 4) ? argv[4] : "czp";
+	order = (argc > 4) ? argv[4] : "czp";
 	if (strlen(order) != 3 || strchr("czp", order[0]) == NULL ||
 	    strchr("czp", order[1]) == NULL ||
 	    strchr("czp", order[2]) == NULL || order[0] == order[1] ||
