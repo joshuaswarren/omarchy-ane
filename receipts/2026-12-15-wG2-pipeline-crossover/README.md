@@ -28,16 +28,24 @@ Micro regime (exec ≤ 0.1 ms, fill ≈ 2–4 µs):
 - k01 s42: pipeline 0.078 vs zero-copy 0.050 → +56.3% slower
 - k01 s1337: 0.073 vs 0.059 → +24.5% slower
 - matvec s42: 0.139 vs 0.111 → +25.2% slower
-- add s42: 0.065 vs 0.028 → +132.9% slower
+- add s42: 0.065 vs 0.039 → +68.9% slower
 
 Parity: digest-identical outputs on every capture (300/300 and 500/500 per arm).
 
 Caveats: one pass per seed, fixed arm order, no interleaving — this is not an
-ABBA. Seed-to-seed spread is real (zc-vs-classic ranges −13% to +21% across
+ABBA. Seed-to-seed spread is real (zc-vs-classic ranges −13.3% to +13.6% across
 these files), so the −2.1% attn seed-42 figure is inside noise; the −6.2%
-seed-1337 figure is the stronger signal. The two regimes also differ in input
-size (~2.3 MB vs 16–32 KB), so the data below cannot separate exec-time effects
-from input-size effects.
+seed-1337 figure is the stronger signal. All six captures come from the same
+ane-stream build (sha256
+71d3003a075d2aab827ae5acfdbc36d095c00bfbdf68c85e18a1d07ee4ad4767 — classic/zc
+walls include fill). The two regimes also differ in input size (~2.3 MB vs
+16–32 KB), so the data below cannot separate exec-time effects from input-size
+effects.
+
+Programs (not vendored here; host paths): attnkt = parakeet-1 bundle
+island-attn-a-kt/program-0.anec; k01 = jwm1 scratch w73-kit
+h13-prefix/tst/k01.anec; matvec = w70-rsi1 copy of coreglass
+h13-anec/matvec/program-0.anec; add = coreglass h13-anec/add/program-0.anec.
 
 ## The law (hypothesis, per w71 review)
 
@@ -46,7 +54,7 @@ Pipeline wall ≈ exec + read with fill overlapped. Gain = fill+send hidden
 handoff (~15–40 µs observed on micro, +0.18 ms exec on attnkt s42). So the
 crossover hypothesis is **fill+send saved vs exec/handoff inflation** — not
 "exec >> fill+read". On this data pipeline wins only in the exec-heavy regime
-and loses 25–133% at micro-exec; where exactly it crosses (and whether exec
+and loses 25–69% at micro-exec; where exactly it crosses (and whether exec
 time or buffer size drives it) is unmeasured — needs a buffer-size sweep at
 fixed exec.
 
