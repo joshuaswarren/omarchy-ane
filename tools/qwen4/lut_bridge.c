@@ -67,31 +67,61 @@ void lut_swiglu_bridge_f64(const uint16_t* gu, const double* lut,
     }
 }
 
+static inline uint16_t lane_f32(const uint16_t* g, const uint16_t* u,
+                                const float* lut, long i) {
+    /* The scalar per-lane op, shared by the fallback and the NEON
+       fixup path so NaN payloads stay narrowed the numpy way. */
+    _Float16 uh;
+    memcpy(&uh, u + i, 2);
+    float a = lut[g[i]], ud = (float)uh;
+    if (a != a) return narrow_nan32(a);
+    if (ud != ud) return narrow_nan32(ud);
+    float p = a * ud;
+    if (p == p) {
+        _Float16 v = (_Float16)p;
+        uint16_t b;
+        memcpy(&b, &v, 2);
+        return b;
+    }
+    return narrow_nan32(p);
+}
+
+#if defined(__aarch64__)
+#include <arm_neon.h>
+
+/* 4 lanes at a time: gather lut[] scalar (data-dependent indices --
+   no way around it), convert up f16->f32 and back in one vcvt pair,
+   multiply vectorized. NaN lanes are rare; any quad containing one
+   falls back to the per-lane scalar op so NaN payload narrowing
+   matches the original bit-for-bit. */
+static inline void quad_f32(const uint16_t* g, const uint16_t* u,
+                            const float* lut, uint16_t* o, long i) {
+    float32x4_t a = {lut[g[i]], lut[g[i + 1]], lut[g[i + 2]], lut[g[i + 3]]};
+    float32x4_t ud = vcvt_f32_f16(vld1_f16((const float16_t*)(u + i)));
+    float32x4_t p = vmulq_f32(a, ud);
+    uint32x4_t ok = vandq_u32(vceqq_f32(a, a),
+                    vandq_u32(vceqq_f32(ud, ud), vceqq_f32(p, p)));
+    if (__builtin_expect(vminvq_u32(ok) == 0, 0)) {
+        for (int j = 0; j < 4; ++j)
+            o[i + j] = lane_f32(g, u, lut, i + j);
+        return;
+    }
+    vst1_f16((float16_t*)(o + i), vcvt_f16_f32(p));
+}
+#endif
+
 void lut_swiglu_bridge_f32(const uint16_t* gu, const float* lut,
                            uint16_t* xp, long rows, long xp_stride) {
     for (long r = 0; r < rows; ++r) {
         const uint16_t* g = gu + r * 1024;
         const uint16_t* u = g + 512;
         uint16_t* o = xp + r * xp_stride;
-        for (int i = 0; i < 512; ++i) {
-            _Float16 uh;
-            memcpy(&uh, u + i, 2);
-            float a = lut[g[i]], ud = (float)uh;
-            if (a != a) {
-                o[i] = narrow_nan32(a);
-                continue;
-            }
-            if (ud != ud) {
-                o[i] = narrow_nan32(ud);
-                continue;
-            }
-            float p = a * ud;
-            if (p == p) {
-                _Float16 v = (_Float16)p;
-                memcpy(o + i, &v, 2);
-            } else {
-                o[i] = narrow_nan32(p);
-            }
-        }
+#if defined(__aarch64__)
+        for (int i = 0; i < 512; i += 4)
+            quad_f32(g, u, lut, o, i);
+#else
+        for (int i = 0; i < 512; ++i)
+            o[i] = lane_f32(g, u, lut, i);
+#endif
     }
 }
