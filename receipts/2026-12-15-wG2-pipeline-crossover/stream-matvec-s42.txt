@@ -1,0 +1,17 @@
+stream: 500 requests, 1 srcs, 1 dsts, seed 42
+  src[0] 32768 B
+  dst[0] 32768 B
+classic:   0.107 ms/request (fill 0.004 + send 0.001 + exec 0.095 + read 0.007)
+zero-copy: 0.104 ms/request (fill 0.004 + exec 0.095 + digest 0.005)
+pipeline:  0.138 ms/request wall (exec 0.126 + read 0.006, fill overlapped)
+fill:      0.004 ms/request classic, 0.004 zero-copy, 0.004 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+delta: 0.003 ms/request classic-vs-zc (2.9%); pipeline-vs-zc -0.034 (-32.4%)
+parity: 500/500 zc, 500/500 pi  src[0] 32768 B
+  dst[0] 32768 B
+classic:   0.107 ms/request (fill 0.004 + send 0.001 + exec 0.095 + read 0.007)
+zero-copy: 0.104 ms/request (fill 0.004 + exec 0.095 + digest 0.005)
+pipeline:  0.138 ms/request wall (exec 0.126 + read 0.006, fill overlapped)
+fill:      0.004 ms/request classic, 0.004 zero-copy, 0.004 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+delta: 0.003 ms/request classic-vs-zc (2.9%); pipeline-vs-zc -0.034 (-32.4%)
+parity: 500/500 zc, 500/500 pipeline digests equal
+nopte after  clock 2026-12-15T18:27:26Z
