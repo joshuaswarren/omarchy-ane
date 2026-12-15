@@ -1,0 +1,324 @@
+{
+ "programs": [
+  {
+   "file": "/lib/firmware/w7rwf-0.anep",
+   "runProg": {
+    "bufs": 805306368,
+    "kern": 805699584,
+    "kern_slot": 1,
+    "text": 805339136,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-1.anep",
+   "runProg": {
+    "bufs": 805830656,
+    "kern": 806223872,
+    "kern_slot": 1,
+    "text": 805863424,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-2.anep",
+   "runProg": {
+    "bufs": 806354944,
+    "kern": 806748160,
+    "kern_slot": 1,
+    "text": 806387712,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-3.anep",
+   "runProg": {
+    "bufs": 806879232,
+    "kern": 807272448,
+    "kern_slot": 1,
+    "text": 806912000,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-4.anep",
+   "runProg": {
+    "bufs": 807403520,
+    "kern": 807796736,
+    "kern_slot": 1,
+    "text": 807436288,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-5.anep",
+   "runProg": {
+    "bufs": 807927808,
+    "kern": 808321024,
+    "kern_slot": 1,
+    "text": 807960576,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-6.anep",
+   "runProg": {
+    "bufs": 808452096,
+    "kern": 808845312,
+    "kern_slot": 1,
+    "text": 808484864,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-7.anep",
+   "runProg": {
+    "bufs": 808976384,
+    "kern": 809369600,
+    "kern_slot": 1,
+    "text": 809009152,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-8.anep",
+   "runProg": {
+    "bufs": 809500672,
+    "kern": 809893888,
+    "kern_slot": 1,
+    "text": 809533440,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-9.anep",
+   "runProg": {
+    "bufs": 810024960,
+    "kern": 810418176,
+    "kern_slot": 1,
+    "text": 810057728,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-10.anep",
+   "runProg": {
+    "bufs": 810549248,
+    "kern": 810942464,
+    "kern_slot": 1,
+    "text": 810582016,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-11.anep",
+   "runProg": {
+    "bufs": 811073536,
+    "kern": 811466752,
+    "kern_slot": 1,
+    "text": 811106304,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-12.anep",
+   "runProg": {
+    "bufs": 811597824,
+    "kern": 811991040,
+    "kern_slot": 1,
+    "text": 811630592,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-13.anep",
+   "runProg": {
+    "bufs": 812122112,
+    "kern": 812515328,
+    "kern_slot": 1,
+    "text": 812154880,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-14.anep",
+   "runProg": {
+    "bufs": 812646400,
+    "kern": 813039616,
+    "kern_slot": 1,
+    "text": 812679168,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-15.anep",
+   "runProg": {
+    "bufs": 813170688,
+    "kern": 813563904,
+    "kern_slot": 1,
+    "text": 813203456,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-16.anep",
+   "runProg": {
+    "bufs": 805306368,
+    "kern": 805699584,
+    "kern_slot": 1,
+    "text": 805339136,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-17.anep",
+   "runProg": {
+    "bufs": 805830656,
+    "kern": 806223872,
+    "kern_slot": 1,
+    "text": 805863424,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-18.anep",
+   "runProg": {
+    "bufs": 806354944,
+    "kern": 806748160,
+    "kern_slot": 1,
+    "text": 806387712,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-19.anep",
+   "runProg": {
+    "bufs": 806879232,
+    "kern": 807272448,
+    "kern_slot": 1,
+    "text": 806912000,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-20.anep",
+   "runProg": {
+    "bufs": 807403520,
+    "kern": 807796736,
+    "kern_slot": 1,
+    "text": 807436288,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-21.anep",
+   "runProg": {
+    "bufs": 807927808,
+    "kern": 808321024,
+    "kern_slot": 1,
+    "text": 807960576,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-22.anep",
+   "runProg": {
+    "bufs": 808452096,
+    "kern": 808845312,
+    "kern_slot": 1,
+    "text": 808484864,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-23.anep",
+   "runProg": {
+    "bufs": 808976384,
+    "kern": 809369600,
+    "kern_slot": 1,
+    "text": 809009152,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-24.anep",
+   "runProg": {
+    "bufs": 809500672,
+    "kern": 809893888,
+    "kern_slot": 1,
+    "text": 809533440,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-25.anep",
+   "runProg": {
+    "bufs": 810024960,
+    "kern": 810418176,
+    "kern_slot": 1,
+    "text": 810057728,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-26.anep",
+   "runProg": {
+    "bufs": 810549248,
+    "kern": 810942464,
+    "kern_slot": 1,
+    "text": 810582016,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-27.anep",
+   "runProg": {
+    "bufs": 811073536,
+    "kern": 811466752,
+    "kern_slot": 1,
+    "text": 811106304,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-28.anep",
+   "runProg": {
+    "bufs": 811597824,
+    "kern": 811991040,
+    "kern_slot": 1,
+    "text": 811630592,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-29.anep",
+   "runProg": {
+    "bufs": 812122112,
+    "kern": 812515328,
+    "kern_slot": 1,
+    "text": 812154880,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-30.anep",
+   "runProg": {
+    "bufs": 812646400,
+    "kern": 813039616,
+    "kern_slot": 1,
+    "text": 812679168,
+    "text_const": 640
+   }
+  },
+  {
+   "file": "/lib/firmware/w7rwf-31.anep",
+   "runProg": {
+    "bufs": 813170688,
+    "kern": 813563904,
+    "kern_slot": 1,
+    "text": 813203456,
+    "text_const": 640
+   }
+  }
+ ]
+}
