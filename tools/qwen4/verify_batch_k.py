@@ -5,12 +5,15 @@ shared-expert MLP as ONE envelope-block pass vs K serial strided passes.
 Arms:
   serial : K x (strided {512}-tile 12-program chained block), per-candidate
            cost = median block wall (measured externally via session_mlp.py).
-  batched: rows packed into S-row envelope programs (envpack_*{S},
-           default S=16, 4th positional arg selects the envelope row
-           count), 3 CALLs total -> per-candidate = wall/K.
-           Verified envelope ceiling on T6001 ABI-1: S <= 128; the
-           S >= 256 packs produce wrong outputs (falsified packs, not a
-           batching error — K=1 already diverges at maxdiff ~0.92).
+  batched: rows packed into S-row envelope programs (envpack_*{S};
+           4th positional arg selects the envelope row count, or "auto"
+           -- the default -- to pick the smallest minted rung covering
+           K), 3 CALLs total -> per-candidate = wall/K. The lean
+           constant-folded guN{S}/downK{S} pair is preferred and is
+           parity-verified at S in {144, 256, 512}; S=144 is the
+           envelope floor (mil-hwxc's apple-parity-matvec table starts
+           at 144 rows), the fat envpack_{gu,down}{64,128} rungs are
+           the fallback for hosts without the lean packs.
 
 Parity: both arms vs the same fp64 oracle (gate.npy/up.npy/down.npy).
 
@@ -51,12 +54,38 @@ def silu(v):
     return v / (1.0 + np.exp(-v))
 
 
+def pick_envelope_s(k, base):
+    """Smallest minted envelope rung that covers k rows, or None.
+    The lean constant-folded guN/downK pairs are probed first: at
+    every coverage they beat the fat envpack_gu/envpack_down family
+    (S=144 lean ~1.12 ms/block vs S=128 fat ~1.48 ms on jw16), so a
+    covering lean rung is the fastest batched choice regardless of
+    padding. Fat rungs remain for hosts that never minted guN/downK.
+    """
+    for s in (144, 256, 512, 1024, 2048):
+        if s >= k and (base / f"envpack_guN{s}/out/program-0.anec").exists() \
+                and (base / f"envpack_downK{s}/out/program-0.anec").exists():
+            return s
+    for s in (64, 128, 256, 512):
+        if s >= k and (base / f"envpack_gu{s}/out/program-0.anec").exists() \
+                and (base / f"envpack_down{s}/out/program-0.anec").exists():
+            return s
+    return None
+
+
 def main():
     global S
     K = int(sys.argv[1]) if len(sys.argv) > 1 else 8
     base = Path(sys.argv[2]) if len(sys.argv) > 2 else QA
     wdir = Path(sys.argv[3]) if len(sys.argv) > 3 else QA
-    S = int(sys.argv[4]) if len(sys.argv) > 4 else 16
+    if len(sys.argv) > 4 and sys.argv[4] != "auto":
+        S = int(sys.argv[4])
+    else:
+        S = pick_envelope_s(K, base)
+        if S is None:
+            sys.exit(f"no minted envelope pack pair covers K={K} under {base}")
+    if K > S:
+        sys.exit(f"K={K} exceeds envelope rows S={S}; pass a larger S or auto")
 
     wg = np.load(wdir / "gate.npy").astype(np.float64)
     wu = np.load(wdir / "up.npy").astype(np.float64)

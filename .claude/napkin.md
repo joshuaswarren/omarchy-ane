@@ -95,3 +95,35 @@ Working notes. Mistakes first, then conventions that cost time to learn.
 - jw16's real build tree is `~/src/omarchy-ane-w7z` (has tools/Makefile); `~/src/omarchy-ane` is a partial rsync sink with NO Makefile. Deploy there. Its uapi/h15/h18 headers + libane Makefile had drifted — sync libane/*.{c,h,Makefile} AND ane/**/*.h together.
 - lane-send host-down filter: the word "down pack"/"down-tile" trips it — write "mm_down pack".
 - lane-send.sh usage: `lane-send.sh <lane> "<msg>"` — forgetting the lane arg poisons the filename with the whole message (File name too long).
+
+## m6 union-boot module/kernel ops (w7S, 2026-12-15)
+
+- A .ko built against wrong headers (7.3.0-11-1-ARCH vs 7.3.0-m6-union+)
+  boots, loads, and even probes PASS — then Oopses on the first path that
+  bakes a config constant. NR_CPUS=64 `schedule_delayed_work` in
+  `pmc_work_end` killed on the FIRST resident call and wedged both
+  engines (dead task held `ane_h18_pmc_lock`; mutexes don't release on
+  death). `pmc_floor=0` at modprobe keeps `pmc_attach` from running →
+  `pmc_attached=false` → work_begin/end never touch the lock. Always
+  verify the build tree's .config (NR_CPUS=4096, SLAB_BUCKETS,
+  KMALLOC_PARTITION_CACHES+RANDOM, MEM_ALLOC_PROFILING=n,
+  STACKPROTECTOR=n) before loading on m6; vermagic match is NOT enough.
+- `wake_sleeping=1` alone cannot hot-reload after rmmod: rmmod's
+  rtkit_stop leaves the power domain where the wake handshake can't
+  reach → "core-not-stopped" preflight fail, and a failed probe
+  PERMANENTLY pins the module (can't rmmod a failed bind). Only a fresh
+  boot reloads cleanly.
+- The union boot restores the rootfs from a snapshot-ish path AND drops
+  uncommitted btrfs writes on VDM hard reset: after writing under /usr/
+  or /etc/, `sync` + wait ~60s before `tuxvdmtool reboot` or the writes
+  silently revert. Installing via `m6-load-ane.sh` preference order
+  (`updates/ane_h18-callm-w7s.ko`) survives boots.
+- amdgpu dc_fpu_begin OOPSed every union boot (RX 7600), corrupting FPU
+  state → watchdog hard-reset 5-15 min in. Fix: `options amdgpu dc=0`
+  in modprobe.d works because the union boot binds amdgpu post-rootfs
+  via a dedicated unit (not initramfs).
+- callm digest bug fixed in #797: on a partial burst the digest loop
+  hashed n slots (incl. unsubmitted) — iterate `submitted`.
+- parallel_wavefront DOES win at depth: 16-prog bursts = 2.131x dual vs
+  single; w91's falsification was shallow-arm (1 prog/engine) where the
+  host-poll drain dominates. Rule: dual pays when burst wall >> drain.
