@@ -44,20 +44,27 @@ int main(void) {
         else if (pick == 1) { uint32_t b = 0x7f800000u | (st & 0x80000000u); memcpy(lut + i, &b, 4); } // inf
         else { lut[i] = ((float)(int)(st & 0xffff) - 32768.f) * 0.0001f; }
     }
+    // Deterministic sweep: every gate lane is a distinct f16 pattern
+    // (128 rows x 512 written lanes = all 65,536 patterns, no draws).
     for (long r = 0; r < ROWS; ++r)
         for (int i = 0; i < 512; ++i) {
             st = st * 1664525u + 1013904223u;
-            gu[r * 1024 + i] = (uint16_t)(st >> 16);         // gate: LUT index
+            gu[r * 1024 + i] = (uint16_t)(r * 512 + i);       // gate: LUT index, 0..65535 once each
             gu[r * 1024 + 512 + i] = (uint16_t)(st & 0xffff); // up: any f16 bits
         }
     oracle(gu, lut, xp_a, ROWS, 1024);
     lut_swiglu_bridge_f32(gu, lut, xp_b, ROWS, 1024);
+    // Bridge writes only the first half of each row (gate half is input).
     long bad = 0;
-    for (long i = 0; i < ROWS * 1024; ++i)
-        if (xp_a[i] != xp_b[i]) {
-            if (bad < 8) printf("mismatch @%ld: oracle=%04x neon=%04x\n", i, xp_a[i], xp_b[i]);
-            ++bad;
+    for (long r = 0; r < ROWS; ++r)
+        for (int i = 0; i < 512; ++i) {
+            long k = r * 1024 + i;
+            if (xp_a[k] != xp_b[k]) {
+                if (bad < 8) printf("mismatch @%ld: oracle=%04x neon=%04x\n", k, xp_a[k], xp_b[k]);
+                ++bad;
+            }
         }
-    printf("%s: %ld mismatches over %ld lanes\n", bad ? "FAIL" : "PASS", bad, (long)ROWS * 1024);
+    printf("%s: %ld mismatches over %ld written lanes (all 65536 f16 gate patterns)\n",
+           bad ? "FAIL" : "PASS", bad, (long)ROWS * 512);
     return bad ? 1 : 0;
 }
