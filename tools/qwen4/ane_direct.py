@@ -16,6 +16,7 @@ see block_direct.py for the pattern.
 """
 import ctypes
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -138,3 +139,45 @@ class Prog:
     def free(self):
         _free(self.nn)
         self.nn = None
+
+
+class SubmitWorker:
+    """One Prog + one worker thread: submit() issues the blocking
+    ane_exec ioctl off the caller's thread, done.set() fires when the
+    kernel returns. On the ABI-1 surface concurrent exec ioctls queue
+    in the driver and serialize on the engine, so a worker submitted
+    ahead of host-side work keeps the device fed while the host works
+    (SUBMIT_SYNC's out-fence is already-signaled on return here, so
+    threads are the only async submit mechanism ABI 1 has). Two
+    workers on double-buffered instances of the same .anec let a loop
+    pipeline blocks: submit gu_{i+1} while bridging block i."""
+
+    def __init__(self, anec):
+        self.prog = Prog(anec)
+        self.done = threading.Event()
+        self._go = threading.Event()
+        self.dev = 0.0
+        self._run = True
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while self._run:
+            self._go.wait()
+            self._go.clear()
+            if not self._run:
+                return
+            self.dev = self.prog.exec_only()
+            self.done.set()
+
+    def submit(self):
+        self.done.clear()
+        self._go.set()
+
+    def wait(self):
+        self.done.wait()
+        return self.dev
+
+    def free(self):
+        self._run = False
+        self._go.set()
+        self.prog.free()
