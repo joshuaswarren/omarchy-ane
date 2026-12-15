@@ -50,6 +50,7 @@ runs in-process now. PACK_BASE holds gu<S>/out/ and down<S>/out/ from
 build_wide_packs.py (or mvpack_{gate,up,down}64{a,b} for --matvec).
 """
 import fcntl
+import os
 import sys
 import time
 from pathlib import Path
@@ -172,7 +173,14 @@ def main():
             # instead of two gu128 execs) -- its first-128-row output
             # is bit-identical to envpack_gu128.
             gu = pick(f"envpack_guN{S}", f"gu{S}", f"envpack_gu{S}")
-            dn = pick(f"down{S}", f"envpack_down{S}")
+            # The downK family takes the compact [S,512] hidden input
+            # (no 2048-wide padded surface): a ~2.1 MB krn vs ~8.4 MB
+            # for envpack_down{S}, the same per-exec krn-DMA win the
+            # guN pick exploits on the gu side.
+            dn_override = os.environ.get("QWEN4_DOWN_PACK")
+            dn = pick(*([dn_override] if dn_override
+                        else [f"envpack_downK{S}", f"down{S}",
+                              f"envpack_down{S}"]))
             gu_in = gu.src_view(0, (S, 2048))
             for w in (2048, 1024):
                 try:
@@ -180,7 +188,12 @@ def main():
                     break
                 except ValueError:
                     continue
-            dn_in = dn.src_view(0, (S, 2048))
+            for w in (512, 2048):
+                try:
+                    dn_in = dn.src_view(0, (S, w))
+                    break
+                except ValueError:
+                    continue
             dn_out = dn.dst_view(0, (S, 2048))
             gu_in[:] = np.ascontiguousarray(x.astype("<f2"))
             dn_in[:, 512:] = 0  # pad cols stay zero for every block

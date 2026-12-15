@@ -1,0 +1,2 @@
+downK256 vs envpack_down256: maxdiff 0.0 BIT-EXACT
+downK512 vs envpack_down512: maxdiff 0.0 BIT-EXACT
