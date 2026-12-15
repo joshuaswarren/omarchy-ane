@@ -1,0 +1,110 @@
+{
+ "ts": "2026-12-15T11:12:29Z",
+ "engines": [
+  "/sys/kernel/debug/ane/resident",
+  "/sys/kernel/debug/ane1/resident"
+ ],
+ "n": 16,
+ "parity": {
+  "serial_dgxor": "f84e14c64a115d6c",
+  "callm_digest": "f84e14c64a115d6c",
+  "callm_n": 16,
+  "identical": true
+ },
+ "pairs": [
+  {
+   "serial": [
+    5417465,
+    4998006
+   ],
+   "callm": [
+    5121715,
+    5091632
+   ]
+  },
+  {
+   "serial": [
+    5294173,
+    5324882
+   ],
+   "callm": [
+    5038297,
+    5230090
+   ]
+  },
+  {
+   "serial": [
+    5545382,
+    5216965
+   ],
+   "callm": [
+    4778797,
+    5222965
+   ]
+  },
+  {
+   "serial": [
+    5450924,
+    5014674
+   ],
+   "callm": [
+    5135839,
+    5136506
+   ]
+  },
+  {
+   "serial": [
+    5531215,
+    5230216
+   ],
+   "callm": [
+    5155673,
+    5207047
+   ]
+  },
+  {
+   "serial": [
+    5542131,
+    5326548
+   ],
+   "callm": [
+    5147716,
+    4893797
+   ]
+  }
+ ],
+ "med_ns": {
+  "serial": 5325715.0,
+  "callm": 5136172.5
+ },
+ "dual_pairs": [
+  {
+   "dual_ns": 5138757,
+   "single_ns": 10380555
+  },
+  {
+   "dual_ns": 4725298,
+   "single_ns": 9877845
+  },
+  {
+   "dual_ns": 4719715,
+   "single_ns": 9990053
+  },
+  {
+   "dual_ns": 4994173,
+   "single_ns": 10417680
+  },
+  {
+   "dual_ns": 4631089,
+   "single_ns": 10808471
+  },
+  {
+   "dual_ns": 5574508,
+   "single_ns": 10411680
+  }
+ ],
+ "dual_med_ns": {
+  "dual": 4859735.5,
+  "single": 10396117.5
+ }
+}

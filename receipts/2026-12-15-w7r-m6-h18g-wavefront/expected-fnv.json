@@ -1,0 +1,386 @@
+{
+ "w7rwf-0.anep": {
+  "row": 0,
+  "cols": [
+   0,
+   256
+  ],
+  "device_digest": "ed054a142e4b641c",
+  "cpu_f32acc_fnv": "a63b7bb102fe6306",
+  "cpu_p16_g8_fnv": "2de6a602707cc57d",
+  "cpu_p16_g32_fnv": "5d23d97d0ecb4291",
+  "match_f32acc": false
+ },
+ "w7rwf-1.anep": {
+  "row": 0,
+  "cols": [
+   256,
+   512
+  ],
+  "device_digest": "c178159a086459e1",
+  "cpu_f32acc_fnv": "aadaa8b51abf6d21",
+  "cpu_p16_g8_fnv": "6075b6115c9ee70c",
+  "cpu_p16_g32_fnv": "3d0015cfe5511862",
+  "match_f32acc": false
+ },
+ "w7rwf-2.anep": {
+  "row": 0,
+  "cols": [
+   512,
+   768
+  ],
+  "device_digest": "22d915f6e5198d9a",
+  "cpu_f32acc_fnv": "03615ca8193d09ec",
+  "cpu_p16_g8_fnv": "c20756efe2afb842",
+  "cpu_p16_g32_fnv": "f36a6ba6541f8558",
+  "match_f32acc": false
+ },
+ "w7rwf-3.anep": {
+  "row": 0,
+  "cols": [
+   768,
+   1024
+  ],
+  "device_digest": "a195b20b7ceb14c1",
+  "cpu_f32acc_fnv": "1a7c393416ea7ce9",
+  "cpu_p16_g8_fnv": "221326827e625591",
+  "cpu_p16_g32_fnv": "5b930eb5364cd05c",
+  "match_f32acc": false
+ },
+ "w7rwf-4.anep": {
+  "row": 1,
+  "cols": [
+   0,
+   256
+  ],
+  "device_digest": "601e8c12214d52c4",
+  "cpu_f32acc_fnv": "06159c250983e51f",
+  "cpu_p16_g8_fnv": "358f660d03bf96a4",
+  "cpu_p16_g32_fnv": "9d4fc56504702c60",
+  "match_f32acc": false
+ },
+ "w7rwf-5.anep": {
+  "row": 1,
+  "cols": [
+   256,
+   512
+  ],
+  "device_digest": "081b26bb9ad96e76",
+  "cpu_f32acc_fnv": "bf3688ff9411b946",
+  "cpu_p16_g8_fnv": "1db8223628216d85",
+  "cpu_p16_g32_fnv": "552dadc80fd591a6",
+  "match_f32acc": false
+ },
+ "w7rwf-6.anep": {
+  "row": 1,
+  "cols": [
+   512,
+   768
+  ],
+  "device_digest": "ec5dec3b6a18aedd",
+  "cpu_f32acc_fnv": "afaa99ddac5da99f",
+  "cpu_p16_g8_fnv": "ae5d7a792448106a",
+  "cpu_p16_g32_fnv": "5331c5c3f530a636",
+  "match_f32acc": false
+ },
+ "w7rwf-7.anep": {
+  "row": 1,
+  "cols": [
+   768,
+   1024
+  ],
+  "device_digest": "409307f6a89070f5",
+  "cpu_f32acc_fnv": "27b3843be696597d",
+  "cpu_p16_g8_fnv": "14d91e442b09774d",
+  "cpu_p16_g32_fnv": "aa66889957c2a293",
+  "match_f32acc": false
+ },
+ "w7rwf-8.anep": {
+  "row": 2,
+  "cols": [
+   0,
+   256
+  ],
+  "device_digest": "20ed5901ef198dc1",
+  "cpu_f32acc_fnv": "21f280fd8424fdf1",
+  "cpu_p16_g8_fnv": "3f36ac06c0d3e948",
+  "cpu_p16_g32_fnv": "ff24a4d7e5ac0a3b",
+  "match_f32acc": false
+ },
+ "w7rwf-9.anep": {
+  "row": 2,
+  "cols": [
+   256,
+   512
+  ],
+  "device_digest": "c3102546c40681c8",
+  "cpu_f32acc_fnv": "feb90e3dc96e121f",
+  "cpu_p16_g8_fnv": "e4bdcb36dadebf5c",
+  "cpu_p16_g32_fnv": "e47d496ef0c8c2d5",
+  "match_f32acc": false
+ },
+ "w7rwf-10.anep": {
+  "row": 2,
+  "cols": [
+   512,
+   768
+  ],
+  "device_digest": "42d9e587d1dd54c2",
+  "cpu_f32acc_fnv": "4167c3fdd6d3918f",
+  "cpu_p16_g8_fnv": "529e737622c24b8e",
+  "cpu_p16_g32_fnv": "83e25c1773ec6b6c",
+  "match_f32acc": false
+ },
+ "w7rwf-11.anep": {
+  "row": 2,
+  "cols": [
+   768,
+   1024
+  ],
+  "device_digest": "a16ab53e6e91aea7",
+  "cpu_f32acc_fnv": "65d042333c07388a",
+  "cpu_p16_g8_fnv": "908a490a2f247c45",
+  "cpu_p16_g32_fnv": "b8f1656324b73285",
+  "match_f32acc": false
+ },
+ "w7rwf-12.anep": {
+  "row": 3,
+  "cols": [
+   0,
+   256
+  ],
+  "device_digest": "a66d8e5acf5e64ea",
+  "cpu_f32acc_fnv": "1e5ded04414e29b2",
+  "cpu_p16_g8_fnv": "7abafb182ab3e1db",
+  "cpu_p16_g32_fnv": "a0ed4e0494562029",
+  "match_f32acc": false
+ },
+ "w7rwf-13.anep": {
+  "row": 3,
+  "cols": [
+   256,
+   512
+  ],
+  "device_digest": "8babf16939df0961",
+  "cpu_f32acc_fnv": "63bc226d4237d9a8",
+  "cpu_p16_g8_fnv": "b48bca8f25f3e663",
+  "cpu_p16_g32_fnv": "4f9f165eb8b88b94",
+  "match_f32acc": false
+ },
+ "w7rwf-14.anep": {
+  "row": 3,
+  "cols": [
+   512,
+   768
+  ],
+  "device_digest": "a063d8d50c938d8b",
+  "cpu_f32acc_fnv": "835412402dc6168c",
+  "cpu_p16_g8_fnv": "2d7626355d94713c",
+  "cpu_p16_g32_fnv": "ce1837308f8c8dc2",
+  "match_f32acc": false
+ },
+ "w7rwf-15.anep": {
+  "row": 3,
+  "cols": [
+   768,
+   1024
+  ],
+  "device_digest": "1e5f26c9e2910d3c",
+  "cpu_f32acc_fnv": "c8ccdb304e440303",
+  "cpu_p16_g8_fnv": "ba92fa48a6a76020",
+  "cpu_p16_g32_fnv": "116d9e0b91ec59a8",
+  "match_f32acc": false
+ },
+ "w7rwf-16.anep": {
+  "row": 4,
+  "cols": [
+   0,
+   256
+  ],
+  "device_digest": "0714ebbd77617c63",
+  "cpu_f32acc_fnv": "579ad8d0cc26349e",
+  "cpu_p16_g8_fnv": "ba298593476c81c3",
+  "cpu_p16_g32_fnv": "6490b7accfdc67d6",
+  "match_f32acc": false
+ },
+ "w7rwf-17.anep": {
+  "row": 4,
+  "cols": [
+   256,
+   512
+  ],
+  "device_digest": "d4ccc6d638ae0a05",
+  "cpu_f32acc_fnv": "d43fd643810e2aa7",
+  "cpu_p16_g8_fnv": "1268f2f119f15a91",
+  "cpu_p16_g32_fnv": "2ddb0e2e2e738cfe",
+  "match_f32acc": false
+ },
+ "w7rwf-18.anep": {
+  "row": 4,
+  "cols": [
+   512,
+   768
+  ],
+  "device_digest": "36d8794f78110a8d",
+  "cpu_f32acc_fnv": "3fd81a19f4c415b4",
+  "cpu_p16_g8_fnv": "d974057cdd78ce15",
+  "cpu_p16_g32_fnv": "f9d2b1266bd284ed",
+  "match_f32acc": false
+ },
+ "w7rwf-19.anep": {
+  "row": 4,
+  "cols": [
+   768,
+   1024
+  ],
+  "device_digest": "8d7ffba9c6674a27",
+  "cpu_f32acc_fnv": "875c45f5b9aae733",
+  "cpu_p16_g8_fnv": "a4c75dbd6216affd",
+  "cpu_p16_g32_fnv": "71a08ee532df1030",
+  "match_f32acc": false
+ },
+ "w7rwf-20.anep": {
+  "row": 5,
+  "cols": [
+   0,
+   256
+  ],
+  "device_digest": "f8730eb897880120",
+  "cpu_f32acc_fnv": "a07a89af61afce02",
+  "cpu_p16_g8_fnv": "27ccc789eeda4275",
+  "cpu_p16_g32_fnv": "5994a3ae64a62784",
+  "match_f32acc": false
+ },
+ "w7rwf-21.anep": {
+  "row": 5,
+  "cols": [
+   256,
+   512
+  ],
+  "device_digest": "36c1d1c04b4facb2",
+  "cpu_f32acc_fnv": "1e671755980ee61c",
+  "cpu_p16_g8_fnv": "2287350ceb9e1c99",
+  "cpu_p16_g32_fnv": "eb0d4d9bb95ae3dc",
+  "match_f32acc": false
+ },
+ "w7rwf-22.anep": {
+  "row": 5,
+  "cols": [
+   512,
+   768
+  ],
+  "device_digest": "daef1125771afcf3",
+  "cpu_f32acc_fnv": "acf4a07f05b7b641",
+  "cpu_p16_g8_fnv": "b074516911976a32",
+  "cpu_p16_g32_fnv": "b82f493900376207",
+  "match_f32acc": false
+ },
+ "w7rwf-23.anep": {
+  "row": 5,
+  "cols": [
+   768,
+   1024
+  ],
+  "device_digest": "b7e454c2f84ccd1b",
+  "cpu_f32acc_fnv": "2a6082bdacb00120",
+  "cpu_p16_g8_fnv": "d497f36fcc2bdfba",
+  "cpu_p16_g32_fnv": "cfd608e0958b2644",
+  "match_f32acc": false
+ },
+ "w7rwf-24.anep": {
+  "row": 6,
+  "cols": [
+   0,
+   256
+  ],
+  "device_digest": "9fa40f89e9255420",
+  "cpu_f32acc_fnv": "89bc3542b498c49b",
+  "cpu_p16_g8_fnv": "6fe1d8cfafc0edd3",
+  "cpu_p16_g32_fnv": "ebc62fcf1f5e25f9",
+  "match_f32acc": false
+ },
+ "w7rwf-25.anep": {
+  "row": 6,
+  "cols": [
+   256,
+   512
+  ],
+  "device_digest": "3cb33deb08ffc287",
+  "cpu_f32acc_fnv": "03e53699c7dfe224",
+  "cpu_p16_g8_fnv": "e93b9af9ca520b62",
+  "cpu_p16_g32_fnv": "826d1b3a605f50d8",
+  "match_f32acc": false
+ },
+ "w7rwf-26.anep": {
+  "row": 6,
+  "cols": [
+   512,
+   768
+  ],
+  "device_digest": "51613b7be43d1365",
+  "cpu_f32acc_fnv": "6eb4c377df7d8f93",
+  "cpu_p16_g8_fnv": "360586927214f1be",
+  "cpu_p16_g32_fnv": "892d8aaf67c89b51",
+  "match_f32acc": false
+ },
+ "w7rwf-27.anep": {
+  "row": 6,
+  "cols": [
+   768,
+   1024
+  ],
+  "device_digest": "3fdf3512e1b6a3f0",
+  "cpu_f32acc_fnv": "e9a90be3a65badb0",
+  "cpu_p16_g8_fnv": "1c5c2b61f4635256",
+  "cpu_p16_g32_fnv": "d2ebc2762c2806bf",
+  "match_f32acc": false
+ },
+ "w7rwf-28.anep": {
+  "row": 7,
+  "cols": [
+   0,
+   256
+  ],
+  "device_digest": "49fbae9344883968",
+  "cpu_f32acc_fnv": "7df3620c2dd71462",
+  "cpu_p16_g8_fnv": "6e5644621c0fcab2",
+  "cpu_p16_g32_fnv": "a28498f8f8d170c8",
+  "match_f32acc": false
+ },
+ "w7rwf-29.anep": {
+  "row": 7,
+  "cols": [
+   256,
+   512
+  ],
+  "device_digest": "803e250d2669ee1e",
+  "cpu_f32acc_fnv": "88105f7eae9700ff",
+  "cpu_p16_g8_fnv": "b94565e4e32a52c2",
+  "cpu_p16_g32_fnv": "a23304a8eec3fe0e",
+  "match_f32acc": false
+ },
+ "w7rwf-30.anep": {
+  "row": 7,
+  "cols": [
+   512,
+   768
+  ],
+  "device_digest": "0693c44dda59e191",
+  "cpu_f32acc_fnv": "0220cc4cdd44a380",
+  "cpu_p16_g8_fnv": "5bcf5cef51c157d5",
+  "cpu_p16_g32_fnv": "ac47e51c82df435b",
+  "match_f32acc": false
+ },
+ "w7rwf-31.anep": {
+  "row": 7,
+  "cols": [
+   768,
+   1024
+  ],
+  "device_digest": "5fae97c7b701a973",
+  "cpu_f32acc_fnv": "7c0aacb9e297f73f",
+  "cpu_p16_g8_fnv": "fabc5a1d51a746bc",
+  "cpu_p16_g32_fnv": "cad81b35a0b34545",
+  "match_f32acc": false
+ }
+}
