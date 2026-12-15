@@ -71,16 +71,44 @@ def main():
 
     lock = open(LOCK, "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
-    gu = Prog(base / f"envpack_gu{S}/out/program-0.anec")
-    dn = Prog(base / f"envpack_down{S}/out/program-0.anec")
+    gu_path = base / f"envpack_gu{S}/out/program-0.anec"
+    if not gu_path.exists():
+        # The guN family is the same fused gate|up projection built
+        # with the leaner multi-TD envelope table (envpack_guN256 runs
+        # S=256 at ~half the exec wall of two envpack_gu128 runs; its
+        # first-128-row output is bit-identical to envpack_gu128).
+        gu_path = base / f"envpack_guN{S}/out/program-0.anec"
+    gu = Prog(gu_path)
+
+    dn_path = base / f"envpack_down{S}/out/program-0.anec"
+    if dn_path.exists():
+        dn_specs = [(0, S, dn_path)]
+    elif S % 128 == 0:
+        # No single-exec down envelope at this S: tile the projection
+        # with the 128-row pack (row-independent matmul, so 128-row
+        # chunks of the same product give bit-identical rows).
+        dn_specs = [(r, 128, base / "envpack_down128/out/program-0.anec")
+                    for r in range(0, S, 128)]
+    else:
+        sys.exit(f"no envpack_down{S} pack; S={S} not tileable by 128")
 
     # Mapped surfaces: gu input is written once and re-read by every
-    # exec (the device does not clobber its input); down's input gets
-    # the silu*mul product stored straight into its map each block.
+    # exec (the device does not clobber its input); each down tile's
+    # input gets its rows of the silu*mul product stored straight into
+    # its map each block.
     gu_in = gu.src_view(0, (S, 2048))
-    gu_out = gu.dst_view(0, (S, 2048))
-    dn_in = dn.src_view(0, (S, 2048))
-    dn_out = dn.dst_view(0, (S, 2048))
+    for w in (2048, 1024):
+        try:
+            gu_out = gu.dst_view(0, (S, w))
+            break
+        except ValueError:
+            continue
+    dn_tiles = []
+    for r0, rows, path in dn_specs:
+        p = Prog(path)
+        iv = p.src_view(0, (rows, 2048))
+        iv[:] = 0
+        dn_tiles.append((r0, rows, p, iv, p.dst_view(0, (rows, 2048))))
     gu_in[:] = np.ascontiguousarray(x_pad.astype("<f2"))
 
     # silu as a gather: the f16 input has only 2**16 bit patterns, so
@@ -105,18 +133,23 @@ def main():
     try:
         for _ in range(3):  # warm
             gu.exec_only()
-            dn.exec_only()
+            for _, _, p, _, _ in dn_tiles:
+                p.exec_only()
         for _ in range(ROUNDS):
             t0 = time.time()
             dev += gu.exec_only()
             np.take(sig_lut, gu_out[:, :512].view(np.uint16), out=sig)
-            np.multiply(sig, gu_out[:, 512:1024], out=dn_in[:, :512])
-            dev += dn.exec_only()
+            for r0, rows, p, iv, _ in dn_tiles:
+                np.multiply(sig[r0:r0 + rows], gu_out[r0:r0 + rows, 512:1024],
+                            out=iv[:, :512])
+                dev += p.exec_only()
             stamps.append((time.time() - t0) * 1000)
-        y = np.array(dn_out[:, :512])
+        y = np.concatenate([np.array(ov[:, :512])
+                            for _, _, _, _, ov in dn_tiles])
     finally:
         gu.free()
-        dn.free()
+        for _, _, p, _, _ in dn_tiles:
+            p.free()
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
 
@@ -127,6 +160,8 @@ def main():
     med = sorted(stamps)[len(stamps) // 2]
     out = {
         "arm": "batched", "K": K, "S": S, "rounds": ROUNDS,
+        "gu_pack": gu_path.parent.parent.name,
+        "down_tiles": len(dn_tiles),
         "median_block_ms": med, "min_block_ms": min(stamps),
         "device_sum_ms_per_block": dev * 1000 / ROUNDS,
         "us_per_candidate": med / K * 1000,
