@@ -4937,7 +4937,7 @@ static int ane_h18_res_callm_exec(struct ane_h18 *ane, const u64 *handles, unsig
 	{
 		u64 out_hash = 0;
 
-		for (i = 0; i < n; i++) {
+		for (i = 0; i < submitted; i++) {
 			struct ane_h18_res_slot *slot = slots[i];
 			const struct ane_h18_pdesc *p = &slot->pd;
 
