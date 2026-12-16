@@ -124,15 +124,30 @@ void lut_swiglu_bridge_f64(const uint16_t* gu, const double* lut,
         uint16_t* o = xp + r * xp_stride;
 #if defined(__aarch64__) && !defined(QWEN4_BRIDGE_SCALAR)
         long i = 0;
-#if !defined(QWEN4_BRIDGE_PAIR)
-        /* 8 lanes per iteration: four independent pair_f64 calls give
+#if !defined(QWEN4_BRIDGE_PAIR) && !defined(QWEN4_BRIDGE_X8)
+        /* 16 lanes per iteration: eight independent pair_f64 calls give
            the LUT gathers (scalar, data-dependent, the throughput
-           bound) eight loads of ILP. Every lane runs the identical
+           bound) sixteen loads of ILP. Every lane runs the identical
            per-lane op as the 2-lane loop below -- only the scheduling
            interleaves, so the output is bit-identical. -DQWEN4_BRIDGE_
-           PAIR keeps the 2-lane loop as the ABBA arm. Each pair still
-           loads exactly 4 bytes at u+i, so no over-wide access at row
+           X8 keeps the 8-lane loop and -DQWEN4_BRIDGE_PAIR the 2-lane
+           loop as ABBA arms. Each pair still loads exactly 4 bytes at
+           u+i (the last pair of an iteration reads u+i+14..u+i+15,
+           inside the 512-lane up half), so no over-wide access at row
            ends (guard-page tested). */
+        for (; i + 16 <= 512; i += 16) {
+            pair_f64(g, u, lut, o, i);
+            pair_f64(g, u, lut, o, i + 2);
+            pair_f64(g, u, lut, o, i + 4);
+            pair_f64(g, u, lut, o, i + 6);
+            pair_f64(g, u, lut, o, i + 8);
+            pair_f64(g, u, lut, o, i + 10);
+            pair_f64(g, u, lut, o, i + 12);
+            pair_f64(g, u, lut, o, i + 14);
+        }
+#elif !defined(QWEN4_BRIDGE_PAIR)
+        /* 8 lanes per iteration (the -DQWEN4_BRIDGE_X8 ABBA arm): four
+           independent pair_f64 calls. Same per-lane op, bit-identical. */
         for (; i + 8 <= 512; i += 8) {
             pair_f64(g, u, lut, o, i);
             pair_f64(g, u, lut, o, i + 2);
@@ -162,7 +177,23 @@ void lut_swiglu_bridge_f64s(const uint16_t* gu, const double* lut,
         uint16_t* o = xp + r * xp_stride;
 #if defined(__aarch64__) && !defined(QWEN4_BRIDGE_SCALAR)
         long i = 0;
-#if !defined(QWEN4_BRIDGE_PAIR)
+#if !defined(QWEN4_BRIDGE_PAIR) && !defined(QWEN4_BRIDGE_X8)
+        /* 16 lanes per iteration: eight independent pair_f64 calls, same
+           per-lane op as the 2-lane loop -- only the scheduling
+           interleaves, so the output is bit-identical. Each pair loads
+           exactly 4 bytes at u+i, so no over-wide access at row ends
+           (guard-page tested). */
+        for (; i + 16 <= 512; i += 16) {
+            pair_f64(g, u, lut, o, i);
+            pair_f64(g, u, lut, o, i + 2);
+            pair_f64(g, u, lut, o, i + 4);
+            pair_f64(g, u, lut, o, i + 6);
+            pair_f64(g, u, lut, o, i + 8);
+            pair_f64(g, u, lut, o, i + 10);
+            pair_f64(g, u, lut, o, i + 12);
+            pair_f64(g, u, lut, o, i + 14);
+        }
+#elif !defined(QWEN4_BRIDGE_PAIR)
         for (; i + 8 <= 512; i += 8) {
             pair_f64(g, u, lut, o, i);
             pair_f64(g, u, lut, o, i + 2);
