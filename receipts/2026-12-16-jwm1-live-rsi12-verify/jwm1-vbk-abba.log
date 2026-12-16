@@ -1,0 +1,15 @@
+
+r1A1 (A) us/cand=3.187 block=0.408 PARITY-OK
+r1B2 (B) us/cand=5.112 block=0.654 PARITY-OK
+r1B3 (B) us/cand=3.244 block=0.415 PARITY-OK
+r1A4 (A) us/cand=4.517 block=0.578 PARITY-OK
+r2B1 (B) us/cand=3.229 block=0.413 PARITY-OK
+r2A2 (A) us/cand=3.256 block=0.417 PARITY-OK
+r2A3 (A) us/cand=4.368 block=0.559 PARITY-OK
+r2B4 (B) us/cand=6.655 block=0.852 PARITY-OK
+r3A1 (A) us/cand=3.787 block=0.485 PARITY-OK
+r3B2 (B) us/cand=4.340 block=0.556 PARITY-OK
+r3B3 (B) us/cand=4.087 block=0.523 PARITY-OK
+r3A4 (A) us/cand=3.293 block=0.422 PARITY-OK
+A(batched) mean us/cand 3.735 | B(pipelined) 4.445 | delta 19.0%
+FINISHED

@@ -1,0 +1,60 @@
+SERIAL:
+r1A1 (A) rc=0 S=128 [pack rung 128]: total wall 47.89 ms / 60 rounds = 0.80 ms mean (6.2 us/token, 160381 tok/s); median block 0.85 ms; device-sum 0.642 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+r1B2 (B) rc=0 S=128 [lean rung 144, 16 pad rows]: total wall 35.65 ms / 60 rounds = 0.59 ms mean (4.6 us/token, 215419 tok/s); median block 0.52 ms; device-sum 0.453 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+r1B3 (B) rc=0 S=128 [lean rung 144, 16 pad rows]: total wall 36.04 ms / 60 rounds = 0.60 ms mean (4.7 us/token, 213083 tok/s); median block 0.66 ms; device-sum 0.442 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+r1A4 (A) rc=0 S=128 [pack rung 128]: total wall 42.23 ms / 60 rounds = 0.70 ms mean (5.5 us/token, 181877 tok/s); median block 0.69 ms; device-sum 0.618 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+r2B1 (B) rc=0 S=128 [lean rung 144, 16 pad rows]: total wall 37.96 ms / 60 rounds = 0.63 ms mean (4.9 us/token, 202313 tok/s); median block 0.66 ms; device-sum 0.442 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+r2A2 (A) rc=0 S=128 [pack rung 128]: total wall 53.12 ms / 60 rounds = 0.89 ms mean (6.9 us/token, 144582 tok/s); median block 0.74 ms; device-sum 0.778 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+r2A3 (A) rc=0 S=128 [pack rung 128]: total wall 46.09 ms / 60 rounds = 0.77 ms mean (6.0 us/token, 166631 tok/s); median block 0.74 ms; device-sum 0.669 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+r2B4 (B) rc=0 S=128 [lean rung 144, 16 pad rows]: total wall 38.83 ms / 60 rounds = 0.65 ms mean (5.1 us/token, 197787 tok/s); median block 0.49 ms; device-sum 0.550 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+r3A1 (A) rc=0 S=128 [pack rung 128]: total wall 42.03 ms / 60 rounds = 0.70 ms mean (5.5 us/token, 182744 tok/s); median block 0.69 ms; device-sum 0.616 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+r3B2 (B) rc=0 S=128 [lean rung 144, 16 pad rows]: total wall 30.02 ms / 60 rounds = 0.50 ms mean (3.9 us/token, 255827 tok/s); median block 0.47 ms; device-sum 0.396 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+r3B3 (B) rc=0 S=128 [lean rung 144, 16 pad rows]: total wall 31.46 ms / 60 rounds = 0.52 ms mean (4.1 us/token, 244088 tok/s); median block 0.51 ms; device-sum 0.423 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+r3A4 (A) rc=0 S=128 [pack rung 128]: total wall 54.50 ms / 60 rounds = 0.91 ms mean (7.1 us/token, 140911 tok/s); median block 0.75 ms; device-sum 0.756 ms/block | block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+BIT-EXACT arm-to-arm: 6x6 dump pairs, 0 mismatching lanes
+{
+ "S": "128",
+ "rounds": "60",
+ "A_args": [
+  "--exact-pack",
+  "--no-pipeline"
+ ],
+ "B_args": [
+  "--no-pipeline"
+ ],
+ "A_runs_ms": [
+  0.8,
+  0.7,
+  0.89,
+  0.77,
+  0.7,
+  0.91
+ ],
+ "B_runs_ms": [
+  0.59,
+  0.6,
+  0.63,
+  0.65,
+  0.5,
+  0.52
+ ],
+ "A_mean_ms": 0.795,
+ "B_mean_ms": 0.5816666666666667,
+ "delta_pct": -26.834381551362686,
+ "bit_mismatches": 0
+}
+VBK:
+r1A1 (A) us/cand=3.187 block=0.408 PARITY-OK
+r1B2 (B) us/cand=5.112 block=0.654 PARITY-OK
+r1B3 (B) us/cand=3.244 block=0.415 PARITY-OK
+r1A4 (A) us/cand=4.517 block=0.578 PARITY-OK
+r2B1 (B) us/cand=3.229 block=0.413 PARITY-OK
+r2A2 (A) us/cand=3.256 block=0.417 PARITY-OK
+r2A3 (A) us/cand=4.368 block=0.559 PARITY-OK
+r2B4 (B) us/cand=6.655 block=0.852 PARITY-OK
+r3A1 (A) us/cand=3.787 block=0.485 PARITY-OK
+r3B2 (B) us/cand=4.340 block=0.556 PARITY-OK
+r3B3 (B) us/cand=4.087 block=0.523 PARITY-OK
+r3A4 (A) us/cand=3.293 block=0.422 PARITY-OK
+A(batched) mean us/cand 3.735 | B(pipelined) 4.445 | delta 19.0%
+FINISHED
