@@ -22,7 +22,13 @@ are produced by an fp64 LUT indexed on the raw f16 bits of the gate
 plane (silu over all 65536 fp16 patterns tabled once with the same
 v / (1 + exp(-v)) fp64 chain; NaN/inf patterns included), so the
 rounded fp16 product that reaches down<S> is exactly what the
-per-element computation produced.
+per-element computation produced. The fused C bridge (lut_bridge.c)
+runs one pass over the gu output; packs whose output surface is padded
+wider than the logical 1024-lane row (envpack_gu128's 2048-wide dst)
+use the strided variant lut_swiglu_bridge_f64s, which reads gate/up
+at the surface row stride -- same per-lane op, bit-identical, and
+~2x faster than the numpy LUT chain on those packs (0.070 vs 0.131 ms
+per S=128 block on jw16).
 
 --matvec S instead uses dense {64,1024,512} K-half tiles for gate/up
 and {64,512,1024} N-half tiles for down (6 evals per 64-row group,
@@ -109,7 +115,9 @@ def silu_lut_f64():
 def _load_lut_bridge(symbol):
     """Fused single-pass C bridge (lut_bridge.c), bit-identical to the
     numpy LUT chain it replaces. QWEN4_BRIDGE=numpy forces the numpy
-    path for A/B."""
+    path for A/B. All known bridge symbols get their argtypes set, so
+    callers can pick the kernel for their surface layout (see
+    select_bridge)."""
     src, so = HERE / "lut_bridge.c", HERE / "lut_bridge.so"
     if os.environ.get("QWEN4_BRIDGE") == "numpy":
         return None
@@ -123,12 +131,51 @@ def _load_lut_bridge(symbol):
             pass
     try:
         lib = ctypes.CDLL(str(so))
-        getattr(lib, symbol).argtypes = [
-            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-            ctypes.c_long, ctypes.c_long]
+        for nm, extra in (("lut_swiglu_bridge_f64", 0),
+                          ("lut_swiglu_bridge_f64s", 1),
+                          ("lut_swiglu_bridge_f32", 0)):
+            fn = getattr(lib, nm, None)
+            if fn is not None:
+                fn.argtypes = [
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                    ctypes.c_long, ctypes.c_long] + [ctypes.c_long] * extra
+        if getattr(lib, symbol, None) is None:
+            return None
         return lib
-    except (OSError, AttributeError):
+    except OSError:
         return None
+
+
+def select_bridge(lib, gu_width):
+    """Pick the C bridge kernel for a gu output view `gu_width` lanes
+    wide. Returns (symbol, strided) or (None, False) to fall back to the
+    numpy LUT chain. The fused kernel reads gate/up from the first 1024
+    lanes of each row; a 1024-wide surface uses lut_swiglu_bridge_f64
+    directly, a padded wider surface (e.g. envpack_gu128's 2048-wide dst)
+    uses the strided variant lut_swiglu_bridge_f64s, which walks rows at
+    the surface stride -- same per-lane op, bit-identical either way.
+    Both kernels always read 1024 lanes per row (512 gate + 512 up), so
+    only surfaces wider than 1024 may use the strided kernel; anything
+    narrower falls back to numpy rather than read past the row."""
+    if lib is None:
+        return None, False
+    if gu_width == 1024 and hasattr(lib, "lut_swiglu_bridge_f64"):
+        return "lut_swiglu_bridge_f64", False
+    if gu_width > 1024 and hasattr(lib, "lut_swiglu_bridge_f64s"):
+        return "lut_swiglu_bridge_f64s", True
+    return None, False
+
+
+def run_bridge(lib, symbol, strided, gu_out, lut, dn_in, S):
+    """One silu*mul bridge pass over gu_out into dn_in."""
+    if strided:
+        getattr(lib, symbol)(
+            gu_out.ctypes.data, lut.ctypes.data, dn_in.ctypes.data, S,
+            gu_out.strides[0] // 2, dn_in.strides[0] // 2)
+    else:
+        getattr(lib, symbol)(
+            gu_out.ctypes.data, lut.ctypes.data, dn_in.ctypes.data, S,
+            dn_in.strides[0] // 2)
 
 
 def parse_dispatch_flags(argv):
@@ -284,7 +331,8 @@ def main():
                     dn_ins.append(iv)
                     dn_outs.append(w.prog.dst_view(0, (S, 2048)))
                 bridge = _load_lut_bridge("lut_swiglu_bridge_f64")
-                if gu_outs[0].shape[1] != 1024:
+                bsym, bstrided = select_bridge(bridge, gu_outs[0].shape[1])
+                if bsym is None:
                     bridge = None
                 for w in guW + dnW:  # warm all four surfaces
                     w.prog.exec_only()
@@ -298,10 +346,8 @@ def main():
                     if i >= 2:
                         dev += dnW[s].wait()
                     if bridge is not None:
-                        bridge.lut_swiglu_bridge_f64(
-                            gu_outs[s].ctypes.data, lut.ctypes.data,
-                            dn_ins[s].ctypes.data, S,
-                            dn_ins[s].strides[0] // 2)
+                        run_bridge(bridge, bsym, bstrided, gu_outs[s], lut,
+                                   dn_ins[s], S)
                     else:
                         np.take(lut, gu_outs[s][:, :512].view(np.uint16),
                                 out=sig)
@@ -337,7 +383,8 @@ def main():
                 gu_in[:] = np.ascontiguousarray(x.astype("<f2"))
                 dn_in[:, 512:] = 0  # pad cols stay zero for every block
                 bridge = _load_lut_bridge("lut_swiglu_bridge_f64")
-                if gu_out.shape[1] != 1024:
+                bsym, bstrided = select_bridge(bridge, gu_out.shape[1])
+                if bsym is None:
                     bridge = None
                 for _ in range(3):
                     gu.exec_only()
@@ -347,9 +394,8 @@ def main():
                     t0 = time.time()
                     dev += gu.exec_only()
                     if bridge is not None:
-                        bridge.lut_swiglu_bridge_f64(
-                            gu_out.ctypes.data, lut.ctypes.data,
-                            dn_in.ctypes.data, S, dn_in.strides[0] // 2)
+                        run_bridge(bridge, bsym, bstrided, gu_out, lut,
+                                   dn_in, S)
                     else:
                         np.take(lut, gu_out[:, :512].view(np.uint16),
                                 out=sig)
