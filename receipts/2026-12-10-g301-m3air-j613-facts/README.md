@@ -72,8 +72,8 @@ are MacBook Air 13-inch M3 2024, `apple,t8122`, board j613.
     `v1.6.2-m3air.stage1` + stage2 `aurora`, stub OS `26.6.2`; Nov-30 —
     iBoot1 `mBoot-20457.60.65.0.1`, iBoot2 `iBoot-10151.140.19.700.2`,
     m1n1 `v1.6.1-dirty` + `1.0.0b17-g36b6f2bd`, stub OS `14.7`. (The
-    Oct-13 values come from the row's `quick.json` member,
-    `ane_port.devicetree.boot.chosen` / `host.boot.*`; the dataset API's
+    Oct-13 values come from the row's `quick.json` member — its
+    `host.boot` records and boot-chosen block; the dataset API's
     `boot_chain` field leaves its iBoot entries blank.) The
     first m3air run must record its own `/chosen` set: the stub OS
     version selects which `themis_j51y` image iBoot serves, and the
