@@ -166,13 +166,11 @@ struct session_prog {
 	 * leave it. */
 	struct session_priv_out *priv_out;
 	uint32_t npriv_out;
-	/* Per-name scratch, grown to fit and kept for the name's life: the
-	 * state carry needs one max-state-tile buffer and the buffered wire
-	 * fallback needs one in_ and one out_wire buffer per call. Caching
-	 * them removes a malloc+free per CALL from the hot path (the M1
-	 * decode loop runs CALL per layer with resident states on). */
-	uint8_t *scratch;
-	uint64_t scratch_cap;
+	/* Per-name wire buffers, grown to fit and kept for the name's life:
+	 * the buffered wire fallback needs one in_ and one out_wire buffer
+	 * per call. Caching them removes a malloc+free per CALL from the hot
+	 * path (the M1 decode loop runs CALL per layer with resident states
+	 * on). */
 	uint8_t *wire_in;
 	uint64_t wire_in_cap;
 	uint8_t *wire_out;
@@ -214,6 +212,11 @@ struct session {
 	int lock_fd;
 	int lock_held; /* 1 once ANE_LOCK_HELD_FD proved the caller holds the lock file */
 	const char *lock_path;
+	/* Grow-only CHAIN staging buffers: the steady-state CHAIN command
+	 * allocates nothing here (same cache_buf discipline as the
+	 * per-name CALL wire buffers). */
+	uint8_t *chain_in, *chain_out;
+	uint64_t chain_in_cap, chain_out_cap;
 };
 
 /* Position of port k among the ports of its direction: the send/read
@@ -421,7 +424,6 @@ static void session_prog_free(struct session *s, struct session_prog *p)
 		ane_bo_destroy(p->key->nn, p->priv_out[i].handle);
 	}
 	free(p->priv_out);
-	free(p->scratch);
 	free(p->wire_in);
 	free(p->wire_out);
 	free(p->name);
@@ -973,6 +975,13 @@ static int parse_u64(const char *s, uint64_t *out)
 	return 0;
 }
 
+static int cmp_u64(const void *a, const void *b)
+{
+	uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+
+	return x < y ? -1 : x > y;
+}
+
 static int cmd_state(struct session *s, const char *name, uint64_t in_idx,
 		     uint64_t out_idx, uint64_t run_bytes, uint64_t nruns,
 		     int fields_ok)
@@ -1053,6 +1062,11 @@ static int cmd_state(struct session *s, const char *name, uint64_t in_idx,
 	st->run_bytes = run_bytes;
 	st->nruns = nruns;
 	st->offs = offs;
+	/* Runs may arrive in any order; the carry zeroes the gaps between
+	 * them, so keep them sorted once here. The carried bytes are the
+	 * same either way: every run copies the same device tile region,
+	 * so overlaps end up identical. */
+	qsort(offs, nruns, sizeof(*offs), cmp_u64);
 	st->buf = calloc(1, (size_t)st->tile_bytes);
 	if (!st->buf) {
 		free(offs);
@@ -1640,7 +1654,6 @@ static int call_one(struct session *s, struct session_prog *p,
 	uint32_t k2, pos;
 	struct timespec t0, t1;
 	struct session_state *rs;
-	uint8_t *scratch = NULL;
 	int rc;
 
 	for (k2 = 0; k2 < k->pr.count; k2++) {
@@ -1670,23 +1683,6 @@ static int call_one(struct session *s, struct session_prog *p,
 			ane_m2_send(k->nn, in + off, pos);
 		}
 		off += k->pr.ports[k2].tile_bytes;
-	}
-	if (p->nst) {
-		uint64_t big = 0;
-
-		for (k2 = 0; k2 < p->nst; k2++) {
-			if (p->st[k2].tile_bytes > big) {
-				big = p->st[k2].tile_bytes;
-			}
-		}
-		/* Cached on the name: the steady-state CALL allocates
-		 * nothing here. */
-		if (cache_buf(&p->scratch, &p->scratch_cap, big)) {
-			replyf("ERR CALL %s no-mem\n", p->name);
-			s->failed = 1;
-			return -1;
-		}
-		scratch = p->scratch;
 	}
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	if (p->nlink_in || p->npriv_out) {
@@ -1770,15 +1766,33 @@ static int call_one(struct session *s, struct session_prog *p,
 		if (!rs) {
 			continue;
 		}
+		/* Single copy: read the tile straight into the state buffer,
+		 * then zero only the gaps outside the (sorted) logical runs.
+		 * Byte-identical to read-to-scratch + full memset + per-run
+		 * copy: device bytes inside the runs, zeros elsewhere. */
 		if (k->idx_mode) {
-			__ane_read(k->nn, scratch, k->pr.ports[k2].buffer_id);
+			__ane_read(k->nn, rs->buf, k->pr.ports[k2].buffer_id);
 		} else {
-			ane_m2_read(k->nn, scratch, rs->out_idx);
+			ane_m2_read(k->nn, rs->buf, rs->out_idx);
 		}
-		memset(rs->buf, 0, (size_t)rs->tile_bytes);
-		for (r = 0; r < rs->nruns; r++) {
-			memcpy(rs->buf + rs->offs[r], scratch + rs->offs[r],
-			       (size_t)rs->run_bytes);
+		{
+			uint64_t prev_end = 0;
+
+			for (r = 0; r < rs->nruns; r++) {
+				uint64_t end = rs->offs[r] + rs->run_bytes;
+
+				if (rs->offs[r] > prev_end) {
+					memset(rs->buf + prev_end, 0,
+					       (size_t)(rs->offs[r] - prev_end));
+				}
+				if (end > prev_end) {
+					prev_end = end;
+				}
+			}
+			if (prev_end < rs->tile_bytes) {
+				memset(rs->buf + prev_end, 0,
+				       (size_t)(rs->tile_bytes - prev_end));
+			}
 		}
 	}
 	return 0;
@@ -1913,55 +1927,62 @@ static int cmd_chain(struct session *s, char *names)
 	 * clobbered early). Outputs stay buffered: the single reply
 	 * header precedes them and a later exec can overwrite a shared
 	 * output BO. */
-	if (!direct_in) {
-		inbuf = malloc((size_t)(in_total ? in_total : 1));
-	}
-	outbuf = malloc((size_t)(out_total ? out_total : 1));
-	if ((!direct_in && !inbuf) || !outbuf) {
-		free(inbuf);
-		free(outbuf);
+	/* Cached on the session, grown to fit, never freed per chain: the
+	 * steady-state CHAIN allocates nothing (a fresh malloc of the
+	 * whole payload per chain costs first-touch page faults every
+	 * pass). */
+	if (!direct_in &&
+	    cache_buf(&s->chain_in, &s->chain_in_cap, in_total)) {
 		replyf("ERR CHAIN no-mem\n");
 		s->failed = 1;
 		return -1;
 	}
+	if (cache_buf(&s->chain_out, &s->chain_out_cap, out_total)) {
+		replyf("ERR CHAIN no-mem\n");
+		s->failed = 1;
+		return -1;
+	}
+	inbuf = direct_in ? NULL : s->chain_in;
+	outbuf = s->chain_out;
 	if (!direct_in && read_stream(inbuf, in_total)) {
 		replyf("ERR CHAIN short-input\n");
-		free(inbuf);
-		free(outbuf);
 		s->failed = 1;
 		return -1;
 	}
 	off = 0;
-	for (i = 0; i < n; i++) {
-		uint64_t eu = 0;
-		uint64_t ooff = 0;
-		uint8_t *in;
+	/* Output offsets as a prefix sum: one pass, not O(n^2) wire_bytes
+	 * calls (a 250-program chain re-walked the name list per program). */
+	{
+		uint64_t opref[ANE_SESSION_MAX_PROGS];
 		uint32_t j;
 
-		for (j = 0; j < i; j++) {
-			ooff += wire_bytes(progs[j], 1);
+		opref[0] = 0;
+		for (j = 1; j < n; j++) {
+			opref[j] = opref[j - 1] + wire_bytes(progs[j - 1], 1);
 		}
-		if (direct_in) {
-			if (wire_bytes(progs[i], 0) &&
-			    wire_in_read(progs[i])) {
-				replyf("ERR CHAIN short-input\n");
-				free(inbuf);
-				free(outbuf);
-				s->failed = 1;
+		for (i = 0; i < n; i++) {
+			uint64_t eu = 0;
+			uint64_t ooff = opref[i];
+			uint8_t *in;
+
+			if (direct_in) {
+				if (wire_bytes(progs[i], 0) &&
+				    wire_in_read(progs[i])) {
+					replyf("ERR CHAIN short-input\n");
+					s->failed = 1;
+					return -1;
+				}
+				in = NULL;
+			} else {
+				in = inbuf + off;
+			}
+			if (call_one(s, progs[i], in, outbuf + ooff, &eu)) {
+				/* reply already written by call_one */
 				return -1;
 			}
-			in = NULL;
-		} else {
-			in = inbuf + off;
+			us += eu;
+			off += wire_bytes(progs[i], 0);
 		}
-		if (call_one(s, progs[i], in, outbuf + ooff, &eu)) {
-			/* reply already written by call_one */
-			free(inbuf);
-			free(outbuf);
-			return -1;
-		}
-		us += eu;
-		off += wire_bytes(progs[i], 0);
 	}
 	/* Same single-flush reply as CALL: header and payload in one
 	 * write() when they fit the stdio buffer. */
@@ -1972,8 +1993,6 @@ static int cmd_chain(struct session *s, char *names)
 		s->failed = 1;
 	}
 	fflush(stdout);
-	free(inbuf);
-	free(outbuf);
 	return s->failed ? -1 : 0;
 }
 
@@ -2047,6 +2066,8 @@ static void session_free(struct session *s)
 		free_port_read(&s->keys[i].pr);
 		free(s->keys[i].key);
 	}
+	free(s->chain_in);
+	free(s->chain_out);
 	if (s->lock_fd >= 0) {
 		flock(s->lock_fd, LOCK_UN);
 		close(s->lock_fd);
