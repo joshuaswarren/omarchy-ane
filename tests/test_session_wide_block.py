@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Host checks for tools/qwen4/session_wide_block.py's dispatch-flag
-parsing. No device, no libane, no real packs.
+parsing and covering-lean-rung pack selection. No device, no libane, no
+real packs.
 
 Pipelined double-buffered dispatch is the DEFAULT on the envelope arm;
 --no-pipeline selects the serial ABBA arm; --matvec stays serial, but an
 explicit --pipeline together with --matvec must error instead of
-silently running serial.
+silently running serial. Pack selection defaults to the covering lean
+rung (smallest envpack_guN{r}/envpack_downK{r} pair with r >= S); the
+--exact-pack flag forces exact-S packs for the ABBA arm.
 """
 
 import sys
@@ -24,26 +27,23 @@ BASE = ["session_wide_block.py", "session.bin", "packs", "128", "20"]
 
 
 def test_default_is_pipeline():
-    matvec, pipeline = swb.parse_dispatch_flags(BASE)
-    assert matvec is False
-    assert pipeline is True
+    matvec, pipeline, exact = swb.parse_dispatch_flags(BASE)
+    assert (matvec, pipeline, exact) == (False, True, False)
 
 
 def test_no_pipeline_opt_out():
-    matvec, pipeline = swb.parse_dispatch_flags(BASE + ["--no-pipeline"])
-    assert matvec is False
-    assert pipeline is False
+    matvec, pipeline, exact = swb.parse_dispatch_flags(BASE + ["--no-pipeline"])
+    assert (matvec, pipeline, exact) == (False, False, False)
 
 
 def test_explicit_pipeline():
-    _, pipeline = swb.parse_dispatch_flags(BASE + ["--pipeline"])
+    _, pipeline, _ = swb.parse_dispatch_flags(BASE + ["--pipeline"])
     assert pipeline is True
 
 
 def test_matvec_stays_serial():
-    matvec, pipeline = swb.parse_dispatch_flags(BASE + ["--matvec"])
-    assert matvec is True
-    assert pipeline is False
+    matvec, pipeline, _ = swb.parse_dispatch_flags(BASE + ["--matvec"])
+    assert (matvec, pipeline) == (True, False)
 
 
 def test_pipeline_and_matvec_is_an_explicit_error():
@@ -52,7 +52,7 @@ def test_pipeline_and_matvec_is_an_explicit_error():
 
 
 def test_no_pipeline_and_matvec_stays_serial_without_error():
-    matvec, pipeline = swb.parse_dispatch_flags(
+    matvec, pipeline, _ = swb.parse_dispatch_flags(
         BASE + ["--no-pipeline", "--matvec"])
     assert (matvec, pipeline) == (True, False)
 
@@ -199,3 +199,167 @@ def test_strided_bridge_bit_identical_to_numpy_chain(tmp_path, pitch):
     mism = int((got[:, :512].view(np.uint16)
                 != ref[:, :512].view(np.uint16)).sum())
     assert mism == 0
+
+
+def test_exact_pack_flag():
+    _, _, exact = swb.parse_dispatch_flags(BASE + ["--exact-pack"])
+    assert exact is True
+
+
+def test_exact_pack_and_matvec_is_an_explicit_error():
+    with pytest.raises(SystemExit, match="envelope arm only"):
+        swb.parse_dispatch_flags(BASE + ["--exact-pack", "--matvec"])
+
+
+def _mint(base, *names):
+    for nm in names:
+        p = base / nm / "out"
+        p.mkdir(parents=True, exist_ok=True)
+        (p / "program-0.anec").write_bytes(b"x")
+
+
+def test_rung_exact_lean_when_minted(tmp_path, monkeypatch):
+    monkeypatch.delenv("QWEN4_DOWN_PACK", raising=False)
+    _mint(tmp_path, "envpack_guN256", "envpack_downK256")
+    rows, gu, dn, covering = swb.pick_pack_rung(tmp_path, 256)
+    assert (rows, covering) == (256, False)
+    assert gu.parent.parent.name == "envpack_guN256"
+    assert dn.parent.parent.name == "envpack_downK256"
+
+
+def test_rung_covering_144_for_S128(tmp_path, monkeypatch):
+    monkeypatch.delenv("QWEN4_DOWN_PACK", raising=False)
+    _mint(tmp_path, "envpack_gu128", "envpack_down128",
+          "envpack_guN144", "envpack_downK144")
+    rows, gu, dn, covering = swb.pick_pack_rung(tmp_path, 128)
+    assert (rows, covering) == (144, True)
+    assert gu.parent.parent.name == "envpack_guN144"
+    assert dn.parent.parent.name == "envpack_downK144"
+
+
+def test_rung_exact_pack_flag_forces_fat(tmp_path, monkeypatch):
+    monkeypatch.delenv("QWEN4_DOWN_PACK", raising=False)
+    _mint(tmp_path, "envpack_gu128", "envpack_down128",
+          "envpack_guN144", "envpack_downK144")
+    rows, gu, dn, covering = swb.pick_pack_rung(tmp_path, 128, exact_pack=True)
+    assert (rows, covering) == (128, False)
+    assert gu.parent.parent.name == "envpack_gu128"
+    assert dn.parent.parent.name == "envpack_down128"
+
+
+def test_rung_pad_bound_max144_2S(tmp_path, monkeypatch):
+    monkeypatch.delenv("QWEN4_DOWN_PACK", raising=False)
+    # S=100: r=144 <= max(144, 200) -> covering allowed
+    _mint(tmp_path, "envpack_guN144", "envpack_downK144")
+    rows, _, _, covering = swb.pick_pack_rung(tmp_path, 100)
+    assert (rows, covering) == (144, True)
+    # S=80: r=144 > max(144, 160)? 144 <= 160 -> allowed
+    rows, _, _, covering = swb.pick_pack_rung(tmp_path, 80)
+    assert (rows, covering) == (144, True)
+
+
+def test_rung_falls_back_to_exact_when_no_covering_pair(tmp_path, monkeypatch):
+    monkeypatch.delenv("QWEN4_DOWN_PACK", raising=False)
+    _mint(tmp_path, "envpack_gu64", "envpack_down64")  # fat exact pair only
+    rows, gu, dn, covering = swb.pick_pack_rung(tmp_path, 64)
+    assert (rows, covering) == (64, False)
+    assert gu.parent.parent.name == "envpack_gu64"
+
+
+def test_rung_no_pack_is_an_error(tmp_path, monkeypatch):
+    monkeypatch.delenv("QWEN4_DOWN_PACK", raising=False)
+    with pytest.raises(SystemExit, match="no pack"):
+        swb.pick_pack_rung(tmp_path, 128)
+
+
+def _ane_direct_stub(weights):
+    """Stub Prog/SubmitWorker pair that computes the block in numpy, so
+    main() runs end-to-end on a host with no ANE hardware. gu packs map
+    x -> gate/up f16 lanes, down packs map the bridged input -> y."""
+    import numpy as np
+
+    class _StubProg:
+        def __init__(self, path):
+            self.path = str(path)
+            self._srcs = {}
+            self._dsts = {}
+
+        def src_view(self, idx, shape):
+            return self._srcs.setdefault((idx, shape),
+                                         np.zeros(shape, "<f2"))
+
+        def dst_view(self, idx, shape):
+            is_gu = "gu" in Path(self.path).parent.parent.name
+            dt = "<f2" if is_gu else np.float64
+            return self._dsts.setdefault((idx, shape), np.zeros(shape, dt))
+
+        def exec_only(self):
+            name = Path(self.path).parent.parent.name
+            if "gu" in name:
+                inp = next(v for (i, sh), v in self._srcs.items()
+                           if sh[1] == 2048)
+                out = next(v for (i, sh), v in self._dsts.items()
+                           if sh[1] == 2048)
+                x = inp.astype(np.float64)
+                out[:] = 0
+                out[:, :512] = (x @ weights["wg"].T).astype("<f2")
+                out[:, 512:1024] = (x @ weights["wu"].T).astype("<f2")
+            else:
+                inp = next(v for (i, sh), v in self._srcs.items()
+                           if sh[1] == 512)
+                out = next(v for (i, sh), v in self._dsts.items()
+                           if sh[1] == 2048)
+                out[:] = inp.astype(np.float64) @ weights["wd"].T
+            return 0.0
+
+    class _StubWorker:
+        def __init__(self, path):
+            self.prog = _StubProg(path)
+
+        def submit(self):
+            self.prog.exec_only()
+
+        def wait(self):
+            return 0.0
+
+        def free(self):
+            pass
+
+    return _StubProg, _StubWorker
+
+
+@pytest.mark.parametrize("flags", [[], ["--exact-pack"], ["--no-pipeline"],
+                                   ["--no-pipeline", "--exact-pack"]])
+def test_main_all_four_modes_smoke(tmp_path, monkeypatch, capsys, flags):
+    """Stubbed ane_direct: main() runs clean on all four dispatch modes
+    (regression: the serial arm crashed with UnboundLocalError on x_pad)
+    and emits the exact [:S] output slice of the selected rung."""
+    import numpy as np
+    rng = np.random.default_rng(3)
+    wdir = tmp_path / "weights"
+    wdir.mkdir()
+    weights = {
+        "wg": rng.standard_normal((512, 2048)) * 0.02,
+        "wu": rng.standard_normal((512, 2048)) * 0.02,
+        "wd": rng.standard_normal((2048, 512)) * 0.02,
+    }
+    for nm, fname in (("wg", "gate"), ("wu", "up"), ("wd", "down")):
+        np.save(wdir / f"{fname}.npy", weights[nm])
+    base = tmp_path / "packs"
+    _mint(base, "envpack_gu128", "envpack_down128",
+          "envpack_guN144", "envpack_downK144")
+    stub_prog, stub_worker = _ane_direct_stub(weights)
+    monkeypatch.setattr(swb, "Prog", stub_prog)
+    monkeypatch.setattr(swb, "SubmitWorker", stub_worker)
+    monkeypatch.setenv("QWEN4_BRIDGE", "numpy")
+    monkeypatch.delenv("QWEN4_DOWN_PACK", raising=False)
+    tag = "-".join(f.lstrip("-") for f in flags) or "default"
+    dump = tmp_path / f"y-{tag}.npy"
+    monkeypatch.setenv("QWEN4_DUMP_Y", str(dump))
+    monkeypatch.setattr(sys, "argv",
+                        ["session_wide_block.py", "session.bin", str(base),
+                         "128", "3", "--weights", str(wdir)] + flags)
+    swb.main()
+    assert "PARITY-OK" in capsys.readouterr().out
+    y = np.load(dump)
+    assert y.shape == (128, 2048)  # exact [:S] slice of the rung output

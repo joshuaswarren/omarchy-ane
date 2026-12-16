@@ -50,6 +50,18 @@ us/token (clock-dependent), CPU numpy 35-44 us/token, strided-PLAN
 Usage:
     session_wide_block.py SESSION_BIN PACK_BASE S [ROUNDS]
         [--weights DIR] [--matvec] [--pipeline | --no-pipeline]
+        [--exact-pack]
+
+Pack selection is the DEFAULT covering-lean-rung dispatch: when the
+exact-S lean pair (envpack_guN{S} + envpack_downK{S}) is minted it runs
+exact-S; otherwise the smallest lean rung covering S (zero-padded rows --
+the envelope matvec is row-independent, so the first S output rows are
+bit-identical to the exact-S pack's) bounded by max(144, 2*S) pad rows.
+That routes S=128 onto envpack_guN144/envpack_downK144 (~6 MB constants)
+instead of the fat 16 MB envpack_gu128/envpack_down128 -- the padded-
+weight DMA stream, not compute, is ~0.6 ms of each fat eval, so the
+lean rung is the wall-clock win. --exact-pack forces the exact-S packs
+(the ABBA arm).
 
 Pipelined dispatch is the DEFAULT on the envelope arm: it double-buffers
 the gu/down programs (two Prog instances each, one submit thread each)
@@ -178,22 +190,70 @@ def run_bridge(lib, symbol, strided, gu_out, lut, dn_in, S):
             dn_in.strides[0] // 2)
 
 
+LEAN_RUNGS = (144, 160, 176, 192, 224, 256, 512, 1024, 2048)
+
+
+def _anec(base, name):
+    p = base / name / "out/program-0.anec"
+    return p if p.exists() else None
+
+
+def pick_pack_rung(base, S, exact_pack=False):
+    """(rows, gu_path, dn_path, covering) for the envelope arm.
+
+    Default (exact_pack=False): the exact-S lean pair
+    envpack_guN{S}/envpack_downK{S} when minted; else the smallest lean
+    rung r >= S with r <= max(144, 2*S) whose pair exists -- the block
+    runs on r rows with zero-padded tail rows and the first S output
+    rows are bit-identical (the envelope matvec is row-independent per
+    row; verified arm-to-arm on jw16). --exact-pack forces exact-S
+    packs: the lean pair when minted, else the fat
+    envpack_gu{S}/envpack_down{S} family (the ABBA arm).
+    """
+    dn_override = os.environ.get("QWEN4_DOWN_PACK")
+    dn_over = _anec(base, dn_override) if dn_override else None
+    if dn_override and not dn_over:
+        raise SystemExit(f"QWEN4_DOWN_PACK={dn_override}: missing pack")
+    gu_lean = _anec(base, f"envpack_guN{S}")
+    dn_lean = _anec(base, f"envpack_downK{S}")
+    if not exact_pack:
+        if gu_lean and dn_lean:
+            return S, gu_lean, dn_lean, False
+        for r in LEAN_RUNGS:
+            if S <= r <= max(144, 2 * S):
+                gu = _anec(base, f"envpack_guN{r}")
+                dn = _anec(base, f"envpack_downK{r}")
+                if gu and dn:
+                    return r, gu, dn, True
+    gu = gu_lean or _anec(base, f"gu{S}") or _anec(base, f"envpack_gu{S}")
+    dn = dn_over or dn_lean or _anec(base, f"down{S}") \
+        or _anec(base, f"envpack_down{S}")
+    if not gu or not dn:
+        raise SystemExit(f"no pack for S={S} in {base}")
+    return S, gu, dn, False
+
+
 def parse_dispatch_flags(argv):
     """Resolve the dispatch flags. Pipelined double-buffered dispatch
     is the DEFAULT on the envelope arm (#803); --no-pipeline selects
     the serial ABBA arm. --matvec stays serial, but an explicit
     --pipeline together with --matvec is an error, not a silent serial
-    run."""
+    run. --exact-pack forces the exact-S packs on the envelope arm (the
+    ABBA arm against the default covering-lean-rung selection) and is
+    likewise an error with --matvec."""
     matvec = "--matvec" in argv
     pipeline = "--pipeline" in argv
     no_pipeline = "--no-pipeline" in argv
+    exact_pack = "--exact-pack" in argv
     if pipeline and no_pipeline:
         raise SystemExit("--pipeline and --no-pipeline are mutually exclusive")
     if pipeline and matvec:
         raise SystemExit("--pipeline covers the envelope arm only")
+    if exact_pack and matvec:
+        raise SystemExit("--exact-pack covers the envelope arm only")
     if not pipeline and not no_pipeline:
         pipeline = not matvec
-    return matvec, pipeline
+    return matvec, pipeline, exact_pack
 
 
 def main():
@@ -203,7 +263,8 @@ def main():
     rounds = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4].isdigit() else 20
     wdir = Path(sys.argv[sys.argv.index("--weights") + 1]) \
         if "--weights" in sys.argv else Path(".")
-    matvec, pipeline = parse_dispatch_flags(sys.argv)
+    matvec, pipeline, exact_pack = parse_dispatch_flags(sys.argv)
+    rows, covering = S, False  # envelope arm sets these in pick_pack_rung
 
     wg = np.load(wdir / "gate.npy").astype(np.float64)
     wu = np.load(wdir / "up.npy").astype(np.float64)
@@ -274,28 +335,23 @@ def main():
                 stamps.append((time.time() - t0) * 1000)
             wall_ms = (time.time() - t_start) * 1000
         else:
-            def pick_path(*names):
-                for nm in names:
-                    p = base / nm / "out/program-0.anec"
-                    if p.exists():
-                        return p
-                raise SystemExit(f"no pack for {names[0]} in {base}")
-
-            # S=256 runs the guN envelope (one exec for all 256 rows
-            # instead of two gu128 execs) -- its first-128-row output
-            # is bit-identical to envpack_gu128.
-            gu_path = pick_path(f"envpack_guN{S}", f"gu{S}",
-                                f"envpack_gu{S}")
-            # The downK family takes the compact [S,512] hidden input
-            # (no 2048-wide padded surface): a ~2.1 MB krn vs ~8.4 MB
-            # for envpack_down{S}, the same per-exec krn-DMA win the
-            # guN pick exploits on the gu side.
-            dn_override = os.environ.get("QWEN4_DOWN_PACK")
-            dn_path = pick_path(*([dn_override] if dn_override
-                                  else [f"envpack_downK{S}", f"down{S}",
-                                        f"envpack_down{S}"]))
-            sig = np.empty((S, 512), np.float64)
-            u64 = np.empty((S, 512), np.float64)
+            # Covering-lean-rung dispatch (default): S rows on the
+            # smallest covering lean rung when the exact-S lean pair is
+            # not minted -- zero-padded tail rows, first S output rows
+            # bit-identical (row-independent envelope matvec). The
+            # lean guN/downK pair carries ~6 MB of constants vs the fat
+            # envpack_gu{S}/envpack_down{S} 16 MB padded floor, and the
+            # padded-weight DMA stream -- not compute -- is ~0.6 ms of
+            # each fat eval. --exact-pack selects the exact-S packs (the
+            # ABBA arm).
+            rows, gu_path, dn_path, covering = pick_pack_rung(
+                base, S, exact_pack)
+            sig = np.empty((rows, 512), np.float64)
+            u64 = np.empty((rows, 512), np.float64)
+            # Built before the pipeline split so the serial arm can fill
+            # its gu input from the same padded buffer (pad rows zero).
+            x_pad = np.zeros((rows, 2048), "<f2")
+            x_pad[:S] = x.astype("<f2")
             if pipeline:
                 # Double-buffered dispatch: gu_{i+1} is submitted on the
                 # second gu Prog's surfaces while the device still holds
@@ -310,11 +366,11 @@ def main():
                 dnW = [SubmitWorker(dn_path), SubmitWorker(dn_path)]
                 gu_outs, dn_ins, dn_outs = [], [], []
                 for w in guW:
-                    iv = w.prog.src_view(0, (S, 2048))
-                    iv[:] = np.ascontiguousarray(x.astype("<f2"))
+                    iv = w.prog.src_view(0, (rows, 2048))
+                    iv[:] = x_pad
                     for wdt in (2048, 1024):
                         try:
-                            ov = w.prog.dst_view(0, (S, wdt))
+                            ov = w.prog.dst_view(0, (rows, wdt))
                             break
                         except ValueError:
                             continue
@@ -322,14 +378,13 @@ def main():
                 for w in dnW:
                     for wdt in (512, 2048):
                         try:
-                            iv = w.prog.src_view(0, (S, wdt))
+                            iv = w.prog.src_view(0, (rows, wdt))
                             break
                         except ValueError:
                             continue
-                    if iv.shape[1] > 512:
-                        iv[:, 512:] = 0
+                    iv[:] = 0  # pad cols and pad rows stay zero
                     dn_ins.append(iv)
-                    dn_outs.append(w.prog.dst_view(0, (S, 2048)))
+                    dn_outs.append(w.prog.dst_view(0, (rows, 2048)))
                 bridge = _load_lut_bridge("lut_swiglu_bridge_f64")
                 bsym, bstrided = select_bridge(bridge, gu_outs[0].shape[1])
                 if bsym is None:
@@ -347,7 +402,7 @@ def main():
                         dev += dnW[s].wait()
                     if bridge is not None:
                         run_bridge(bridge, bsym, bstrided, gu_outs[s], lut,
-                                   dn_ins[s], S)
+                                   dn_ins[s], rows)
                     else:
                         np.take(lut, gu_outs[s][:, :512].view(np.uint16),
                                 out=sig)
@@ -360,28 +415,28 @@ def main():
                     prev = now
                 dev += dnW[0].wait() + dnW[1].wait()
                 wall_ms = (time.time() - t0) * 1000
-                y = np.array(dn_outs[(rounds - 1) % 2])
+                y = np.array(dn_outs[(rounds - 1) % 2][:S])
                 for w in guW + dnW:
                     w.free()
             else:
                 gu = Prog(gu_path)
                 dn = Prog(dn_path)
-                gu_in = gu.src_view(0, (S, 2048))
+                gu_in = gu.src_view(0, (rows, 2048))
                 for w in (2048, 1024):
                     try:
-                        gu_out = gu.dst_view(0, (S, w))
+                        gu_out = gu.dst_view(0, (rows, w))
                         break
                     except ValueError:
                         continue
                 for w in (512, 2048):
                     try:
-                        dn_in = dn.src_view(0, (S, w))
+                        dn_in = dn.src_view(0, (rows, w))
                         break
                     except ValueError:
                         continue
-                dn_out = dn.dst_view(0, (S, 2048))
-                gu_in[:] = np.ascontiguousarray(x.astype("<f2"))
-                dn_in[:, 512:] = 0  # pad cols stay zero for every block
+                dn_out = dn.dst_view(0, (rows, 2048))
+                gu_in[:] = x_pad  # pad rows stay zero for every block
+                dn_in[:] = 0  # pad cols and pad rows stay zero
                 bridge = _load_lut_bridge("lut_swiglu_bridge_f64")
                 bsym, bstrided = select_bridge(bridge, gu_out.shape[1])
                 if bsym is None:
@@ -395,7 +450,7 @@ def main():
                     dev += gu.exec_only()
                     if bridge is not None:
                         run_bridge(bridge, bsym, bstrided, gu_out, lut,
-                                   dn_in, S)
+                                   dn_in, rows)
                     else:
                         np.take(lut, gu_out[:, :512].view(np.uint16),
                                 out=sig)
@@ -404,7 +459,7 @@ def main():
                     dev += dn.exec_only()
                     stamps.append((time.time() - t0) * 1000)
                 wall_ms = (time.time() - t_start) * 1000
-                y = np.array(dn_out)
+                y = np.array(dn_out[:S])
     finally:
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
@@ -419,7 +474,11 @@ def main():
     # Same statistic on every arm: total wall / rounds (round mean),
     # plus the per-round median. ABBA compares these across arms.
     mean_ms = wall_ms / rounds
-    print(f"S={S}: total wall {wall_ms:.2f} ms / {rounds} rounds = "
+    rung = ""
+    if not matvec:
+        rung = (f" [lean rung {rows}, {rows - S} pad rows]" if covering
+                else f" [pack rung {rows}]")
+    print(f"S={S}{rung}: total wall {wall_ms:.2f} ms / {rounds} rounds = "
           f"{mean_ms:.2f} ms mean ({mean_ms / S * 1000:.1f} us/token, "
           f"{S * 1000 / mean_ms:.0f} tok/s); median block {med:.2f} ms; "
           f"device-sum {dev * 1000 / rounds:.3f} ms/block")
