@@ -133,7 +133,7 @@ def main():
 
         # an op outside run_op's table raises ValueError
         try:
-            mil_eval.run_op("gelu", {"x": np.zeros(1)})
+            mil_eval.run_op("definitely_not_an_op", {"x": np.zeros(1)})
             fails.append("unknown op: no error")
         except ValueError:
             print("ok   unknown op refused")
