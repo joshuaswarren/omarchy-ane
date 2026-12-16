@@ -422,6 +422,10 @@ static void session_prog_free(struct session *s, struct session_prog *p)
 	 * table does no device work at all. */
 	uint32_t i;
 
+	/* The freed prog's BOs go away: a later CHAINR must not feed
+	 * them as if the arming CHAIN's inputs were still resident. */
+	s->chain_armed = 0;
+
 	for (i = 0; i < p->nst; i++) {
 		free(p->st[i].offs);
 		free(p->st[i].buf);
@@ -1817,6 +1821,10 @@ static int cmd_call(struct session *s, const char *name)
 	uint64_t in_wire, out_wire, exec_us = 0;
 	int direct_in, direct_out;
 
+	/* A CALL re-places this prog's wire-input BOs, so the bytes an
+	 * armed CHAIN left are stale afterwards: CHAINR must re-arm. */
+	s->chain_armed = 0;
+
 	if (!p) {
 		/* The payload length is unknown for an unknown program, so
 		 * the stream is unrecoverable: fail the session. */
@@ -1971,11 +1979,13 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 	    cache_buf(&s->chain_in, &s->chain_in_cap, in_total)) {
 		replyf("ERR CHAIN no-mem\n");
 		s->failed = 1;
+		free(names_copy);
 		return -1;
 	}
 	if (cache_buf(&s->chain_out, &s->chain_out_cap, out_total)) {
 		replyf("ERR CHAIN no-mem\n");
 		s->failed = 1;
+		free(names_copy);
 		return -1;
 	}
 	inbuf = direct_in ? NULL : s->chain_in;
@@ -1983,6 +1993,7 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 	if (!direct_in && read_stream(inbuf, in_total)) {
 		replyf("ERR CHAIN short-input\n");
 		s->failed = 1;
+		free(names_copy);
 		return -1;
 	}
 	off = 0;
@@ -2002,10 +2013,14 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 			uint8_t *in;
 
 			if (direct_in) {
-				if (wire_bytes(progs[i], 0) &&
+				/* CHAINR feeds the BO bytes the arming CHAIN
+				 * left behind; re-reading the wire would
+				 * block on a payload that never comes. */
+				if (!reuse && wire_bytes(progs[i], 0) &&
 				    wire_in_read(progs[i])) {
 					replyf("ERR CHAIN short-input\n");
 					s->failed = 1;
+					free(names_copy);
 					return -1;
 				}
 				in = NULL;
@@ -2014,6 +2029,7 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 			}
 			if (call_one(s, progs[i], in, outbuf + ooff, &eu)) {
 				/* reply already written by call_one */
+				free(names_copy);
 				return -1;
 			}
 			us += eu;
