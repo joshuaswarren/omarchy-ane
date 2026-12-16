@@ -120,6 +120,9 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef F_SETPIPE_SZ
+#define F_SETPIPE_SZ 1031
+#endif
 
 /* Reuse ane-run's strict port-table reader and io helpers verbatim;
  * its main() is renamed so the session can define its own. */
@@ -2182,6 +2185,13 @@ int main(int argc, char **argv)
 	 * payload to a single read and the reply to a single write. */
 	setvbuf(stdin, NULL, _IOFBF, 1 << 20);
 	setvbuf(stdout, NULL, _IOFBF, 1 << 20);
+	{
+		int pfds[2] = { STDIN_FILENO, STDOUT_FILENO };
+
+		for (i = 0; i < 2; i++) {
+			(void)fcntl(pfds[i], F_SETPIPE_SZ, 1 << 20);
+		}
+	}
 
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--dev") && i + 1 < argc) {
