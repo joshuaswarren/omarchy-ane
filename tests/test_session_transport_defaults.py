@@ -70,3 +70,29 @@ def test_link_skip_forces_per_call():
         ["--link-skip", "s:0"], link_skip={("s", 0)}) == (True, False)
     # An empty skip set keeps the resolved transport untouched.
     assert session_mlp.transport_flags([], link_skip=set()) == (True, True)
+
+
+@pytest.mark.parametrize("mod", [session_mlp, session_block])
+def test_reuse_default_on_with_chain(mod):
+    # CHAINed passes reuse the armed CHAIN's input BOs (CHAINR) after
+    # the first round by default; per-CALL never reuses.
+    assert mod.reuse_input([], True) is True
+    assert mod.reuse_input(["--rounds", "5"], True) is True
+    assert mod.reuse_input([], False) is False
+    assert mod.reuse_input(["--no-chain"], False) is False
+
+
+@pytest.mark.parametrize("mod", [session_mlp, session_block])
+def test_no_reuse_pins_send_payload_arm(mod):
+    assert mod.reuse_input(["--no-reuse"], True) is False
+    assert mod.reuse_input(["--no-reuse", "--rounds", "5"], True) is False
+    # --no-reuse without chain is irrelevant but stays False
+    assert mod.reuse_input(["--no-reuse"], False) is False
+
+
+@pytest.mark.parametrize("mod", [session_mlp, session_block])
+def test_reuse_follows_explicit_chain_resolution(mod):
+    # reuse only rides on a resolved chain: --no-chain (per-CALL arm)
+    # never reuses even without --no-reuse.
+    assert mod.reuse_input(["--no-chain"], False) is False
+    assert mod.reuse_input(["--chain"], True) is True

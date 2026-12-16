@@ -18,10 +18,15 @@ round-trip per token's MLP). CHAIN is the DEFAULT with no transport
 flag: on jw16 the per-CALL pipe round-trip is the last measurable
 host tax on a multi-block pass (~0.07 ms/program, so ~1.3 ms per
 8-block pass), and CHAIN removes it while staying bit-exact.
---no-chain selects the LINKed per-CALL ABBA arm; --no-link forces
-every port onto the wire. Verification compares the chained run
-against the sequential no-link run byte-for-byte (bit-exact), and
-optionally against a numpy fp16 reference for numeric sanity.
+With CHAIN, every pass after the first runs as CHAINR (no input
+payload): the static wire inputs stay in the BO maps between passes
+(no exec writes a wire-input port), so the re-run is bit-identical
+and only the reply crosses the pipe. --no-reuse pins the
+always-send-payload arm. --no-chain selects the LINKed per-CALL ABBA
+arm; --no-link forces every port onto the wire. Verification compares
+the chained run against the sequential no-link run byte-for-byte
+(bit-exact), and optionally against a numpy fp16 reference for
+numeric sanity.
 
 --blocks N runs the block N times back to back as a multi-block
 sequence: block i's four down-product tiles feed block i+1's x slices
@@ -85,6 +90,18 @@ def transport_flags(argv, link_skip=frozenset()):
     return link, chain
 
 
+def reuse_input(argv, chain):
+    """Whether a chained pass reuses the armed CHAIN's wire inputs.
+
+    Default ON with CHAIN: rounds after the first send no input
+    payload (CHAINR), since the input BOs are unchanged between passes
+    -- bit-exact, and removes the per-pass payload pipe transfer.
+    --no-reuse pins the historical always-send-payload arm."""
+    if not chain:
+        return False
+    return "--no-reuse" not in argv
+
+
 def pack(v):
     v = np.asarray(v, dtype="<f2")
     out = np.zeros((v.shape[0] * STRIDE,), dtype="<f2")
@@ -143,6 +160,22 @@ class Session:
             raise RuntimeError(
                 f"CHAIN: reply says {m.group(2)} B, want {out_bytes}")
         return int(m.group(1)), self._read(out_bytes, "CHAIN")
+
+    def chainr(self, names, out_bytes):
+        """CHAINR: re-run the armed CHAIN with no input payload.
+
+        The wire-input bytes the previous CHAIN left in the BO maps
+        are reused bit-exactly (no exec writes a wire-input port), so
+        only the reply crosses the pipe. Requires the same name list as
+        the arming CHAIN."""
+        reply = self.cmd(f"CHAINR {' '.join(names)}")
+        m = re.match(r"OK CHAINR (\d+) (\d+)", reply)
+        if not m:
+            raise RuntimeError(f"CHAINR: {reply}")
+        if int(m.group(2)) != out_bytes:
+            raise RuntimeError(
+                f"CHAINR: reply says {m.group(2)} B, want {out_bytes}")
+        return int(m.group(1)), self._read(out_bytes, "CHAINR")
 
     def quit(self):
         try:
@@ -332,6 +365,8 @@ def main():
             i += 2
         elif a in TRANSPORT_FLAGS:
             i += 1
+        elif a == "--no-reuse":
+            i += 1
         elif a == "--verify":
             verify, i = True, i + 1
         elif a == "--save-out":
@@ -355,6 +390,7 @@ def main():
             raise SystemExit(f"bad arg {a}")
 
     link, chain = transport_flags(sys.argv[4:], link_skip)
+    reuse = reuse_input(sys.argv[4:], chain)
     mans = load_manifests(base)
     x = np.load(x_path).astype(np.float16)
     loads, links, calls = build_plan(mans, link, blocks, link_skip)
@@ -401,7 +437,10 @@ def main():
                        for _k, src, _s, _i in wi):
                     raise RuntimeError(
                         "--chain needs every intermediate LINKed")
-                eu, out = sess.chain(names, payload, n_out)
+                if reuse and r > 0:
+                    eu, out = sess.chainr(names, n_out)
+                else:
+                    eu, out = sess.chain(names, payload, n_out)
                 dev += eu / 1000.0
             else:
                 out = b""
@@ -442,8 +481,8 @@ def main():
     finally:
         sess.quit()
 
-    json.dump({"link": link, "chain": chain, "blocks": blocks,
-               "stamps": stamps},
+    json.dump({"link": link, "chain": chain, "reuse": reuse,
+               "blocks": blocks, "stamps": stamps},
               open(stamps_file, "w"))
 
     if save_out:

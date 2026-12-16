@@ -74,6 +74,15 @@
  *       is not loaded, or a chain longer than ANE_SESSION_MAX_PROGS names,
  *       refuses the chain before any device work (the payload length is
  *       unknowable then, so the session dies like a bad CALL).
+ *   CHAINR <n1> <n2> ... <nk>     -> OK CHAINR <exec_us total> <out_bytes> + every
+ *                                    name's wire output bytes, concatenated
+ *                                  | ERR CHAINR not-armed
+ *       CHAIN with no input payload: re-executes the armed CHAIN's name
+ *       list, reusing the wire-input bytes that CHAIN left in the BO maps
+ *       (wire-input ports are never written by any exec, so the re-run is
+ *       bit-identical). Only valid right after a zero-copy CHAIN of the
+ *       same name list; anything else answers ERR CHAINR not-armed and
+ *       leaves the session alive.
  *   PLAN <file>                   -> OK PLAN <file> <links> | ERR PLAN <what> <reason>
  *       Reads an ANCP chain-plan image (tools/ane_chain_plan.py -o) and
  *       records every edge the plan binds as a LINK borrow: each
@@ -211,6 +220,9 @@ struct session {
 	int failed;
 	int lock_fd;
 	int lock_held; /* 1 once ANE_LOCK_HELD_FD proved the caller holds the lock file */
+	char *chain_names; /* arming CHAIN's raw name list for CHAINR, or NULL */
+	uint64_t chain_in_total; /* its in_wire total when armed */
+	int chain_armed; /* 1 once a zero-copy CHAIN left inputs in the BOs */
 	const char *lock_path;
 	/* Grow-only CHAIN staging buffers: the steady-state CHAIN command
 	 * allocates nothing here (same cache_buf discipline as the
@@ -1880,10 +1892,10 @@ static int cmd_call(struct session *s, const char *name)
  * their out_wire bytes concatenated. Programs with a not-loaded name
  * refuse the whole chain before any device work -- the payload length
  * is unknowable then, so the session must die. */
-static int cmd_chain(struct session *s, char *names)
+static int cmd_chain_run(struct session *s, char *names, int reuse)
 {
 	struct session_prog *progs[ANE_SESSION_MAX_PROGS];
-	char *save = NULL, *w;
+	char *save = NULL, *w, *names_copy = NULL;
 	uint8_t *inbuf = NULL, *outbuf;
 	uint64_t in_total = 0, out_total = 0, us = 0;
 	uint32_t n = 0, i;
@@ -1894,6 +1906,22 @@ static int cmd_chain(struct session *s, char *names)
 		replyf("ERR CHAIN session-failed\n");
 		return -1;
 	}
+	/* CHAINR reuses the wire inputs already sitting in the BO maps
+	 * from the arming CHAIN: the input ports are never written by any
+	 * exec (linked/state ports are excluded from the wire), so the
+	 * bytes persist and the re-run is bit-identical. Arm only the
+	 * zero-copy path: the buffered path's inbuf is freed per call. */
+	if (reuse && (!s->chain_armed || !s->chain_names ||
+		      strcmp(s->chain_names, names))) {
+		replyf("ERR CHAINR not-armed\n");
+		return 0;
+	}
+	names_copy = strdup(names);
+	if (!names_copy) {
+		replyf("ERR CHAIN no-mem\n");
+		s->failed = 1;
+		return -1;
+	}
 	for (w = strtok_r(names, " ", &save); w;
 	     w = strtok_r(NULL, " ", &save)) {
 		struct session_prog *p;
@@ -1901,12 +1929,14 @@ static int cmd_chain(struct session *s, char *names)
 		if (n == ANE_SESSION_MAX_PROGS) {
 			replyf("ERR CHAIN too-many\n");
 			s->failed = 1;
+			free(names_copy);
 			return -1;
 		}
 		p = session_prog_find(s, w);
 		if (!p) {
 			replyf("ERR CHAIN %s not-loaded\n", w);
 			s->failed = 1;
+			free(names_copy);
 			return -1;
 		}
 		progs[n++] = p;
@@ -1919,7 +1949,13 @@ static int cmd_chain(struct session *s, char *names)
 	if (!n) {
 		replyf("ERR CHAIN empty\n");
 		s->failed = 1;
+		free(names_copy);
 		return -1;
+	}
+	if (reuse && (!direct_in || s->chain_in_total != in_total)) {
+		replyf("ERR CHAINR not-armed\n");
+		free(names_copy);
+		return 0;
 	}
 	/* Zero-copy default: each program's wire inputs are read straight
 	 * into its BO maps right before its exec (same place-then-exec
@@ -1986,14 +2022,38 @@ static int cmd_chain(struct session *s, char *names)
 	}
 	/* Same single-flush reply as CALL: header and payload in one
 	 * write() when they fit the stdio buffer. */
-	replyf_hold("OK CHAIN %llu %llu\n", (unsigned long long)us,
-		    (unsigned long long)out_total);
+	if (direct_in) {
+		/* Arm CHAINR: the wire inputs now sit in the BO maps and no
+		 * exec writes a wire-input port, so a later CHAINR of the
+		 * same name list reuses them bit-exactly. */
+		free(s->chain_names);
+		s->chain_names = names_copy;
+		s->chain_in_total = in_total;
+		s->chain_armed = 1;
+	} else {
+		free(names_copy);
+	}
+	replyf_hold(reuse ? "OK CHAINR %llu %llu\n" : "OK CHAIN %llu %llu\n",
+		    (unsigned long long)us, (unsigned long long)out_total);
 	if (out_total && fwrite(outbuf, 1, (size_t)out_total, stdout) !=
 				  (size_t)out_total) {
 		s->failed = 1;
 	}
 	fflush(stdout);
 	return s->failed ? -1 : 0;
+}
+
+/* CHAIN <n1> <n2> ...: see cmd_chain_run. CHAINR is the same exec
+ * pass with no input payload -- it reuses the wire-input bytes the
+ * arming CHAIN left in the BO maps (requires the same name list). */
+static int cmd_chain(struct session *s, char *names)
+{
+	return cmd_chain_run(s, names, 0);
+}
+
+static int cmd_chainr(struct session *s, char *names)
+{
+	return cmd_chain_run(s, names, 1);
 }
 
 /* The idle guard runs a ticket with the ANE lock held on an inherited fd and names it in
@@ -2056,6 +2116,8 @@ static void session_free(struct session *s)
 {
 	uint32_t i;
 
+	free(s->chain_names);
+	s->chain_names = NULL;
 	for (i = 0; i < ANE_SESSION_MAX_PROGS; i++) {
 		if (s->progs[i].name) {
 			session_prog_free(s, &s->progs[i]);
@@ -2266,6 +2328,13 @@ int main(int argc, char **argv)
 				goto out;
 			}
 			cmd_chain(&s, p1);
+		} else if (!strcmp(cmd, "CHAINR")) {
+			if (!p1) {
+				fprintf(stderr, "ane-session: bad CHAINR\n");
+				ret = 2;
+				goto out;
+			}
+			cmd_chainr(&s, p1);
 		} else {
 			fprintf(stderr, "ane-session: unknown command %s\n",
 				cmd);
