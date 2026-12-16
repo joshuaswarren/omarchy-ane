@@ -14,17 +14,40 @@ bounds the M2-vs-M1 pass threshold per output class.
 
 import argparse
 import json
+import math
 import re
 from pathlib import Path
 
 import numpy as np
+
+def _gelu(a):
+    if a["mode"] == "TANH_APPROXIMATION":
+        x = a["x"]
+        return 0.5 * x * (1 + np.tanh(np.sqrt(2 / np.pi) * (x + 0.044715 * x ** 3)))
+    return a["x"] * (1 + _erf(a["x"] / np.sqrt(2))) / 2
+
+
+def _erf(x):
+    return np.vectorize(math.erf)(x)
+
 
 UNARY = {
     "silu": lambda x: x / (1 + np.exp(-x)),
     "sigmoid": lambda x: 1 / (1 + np.exp(-x)),
     "softplus": lambda x: np.logaddexp(0, x),
     "relu": lambda x: np.maximum(x, 0),
+    "relu6": lambda x: np.minimum(np.maximum(x, 0), 6),
     "exp": np.exp,
+    "log": np.log,
+    "sqrt": np.sqrt,
+    "rsqrt": lambda x: 1 / np.sqrt(x),
+    "tanh": np.tanh,
+    "sin": np.sin,
+    "cos": np.cos,
+    "floor": np.floor,
+    "ceil": np.ceil,
+    "round": np.round,
+    "abs": np.abs,
 }
 BINARY = {"add": np.add, "sub": np.subtract, "mul": np.multiply, "real_div": np.divide,
           "maximum": np.maximum, "minimum": np.minimum}
@@ -73,15 +96,56 @@ def literal(text, env, weights):
     return np.array(json.loads(inner), dtype=np.float64 if dtype.startswith("fp") else np.int64).reshape(shape)
 
 
+_DTYPE = {"fp16": np.float16, "fp32": np.float32, "int32": np.int32,
+          "uint16": np.uint16, "uint32": np.uint32, "int16": np.int16,
+          "int8": np.int8, "uint8": np.uint8, "bool": np.bool_}
+
+
 def run_op(op, a):
     if op in UNARY:
         return UNARY[op](a["x"])
+    if op == "cast":
+        return a["x"].astype(_DTYPE.get(str(a["dtype"]).lower(), np.float64))
     if op in BINARY:
         return BINARY[op](a["x"], a["y"])
     if op == "reshape":
         return a["x"].reshape([int(d) for d in a["shape"]])
     if op == "transpose":
         return np.transpose(a["x"], [int(d) for d in a["perm"]])
+    if op == "pow":
+        return np.power(a["x"], a["y"])
+    if op == "square":
+        return a["x"] ** 2
+    if op in ("reduce_mean", "reduce_max", "reduce_min", "reduce_prod",
+              "reduce_l1_norm", "reduce_sum_square"):
+        axes = a["axes"]
+        axes = None if axes is None else tuple(int(d) for d in np.atleast_1d(axes))
+        keep = bool(a["keep_dims"])
+        x = a["x"]
+        if op == "reduce_mean":
+            return x.mean(axis=axes, keepdims=keep)
+        if op == "reduce_max":
+            return x.max(axis=axes, keepdims=keep)
+        if op == "reduce_min":
+            return x.min(axis=axes, keepdims=keep)
+        if op == "reduce_prod":
+            return x.prod(axis=axes, keepdims=keep)
+        if op == "reduce_l1_norm":
+            return np.abs(x).sum(axis=axes, keepdims=keep)
+        return (x ** 2).sum(axis=axes, keepdims=keep)
+    if op == "clip":
+        return np.clip(a["x"], float(a["alpha"]), float(a["beta"]))
+    if op == "gelu":
+        return _gelu(a)
+    if op == "gather":
+        return np.take(a["x"], np.asarray(a["indices"], dtype=np.int64),
+                       axis=int(np.asarray(a["axis"]).item()))
+    if op == "squeeze":
+        axes = a.get("axes")
+        return np.squeeze(a["x"], axis=None if axes is None else
+                          tuple(int(d) for d in np.atleast_1d(axes)))
+    if op == "expand_dims":
+        return np.expand_dims(a["x"], tuple(int(d) for d in np.atleast_1d(a["axes"])))
     if op == "matmul":
         x, y = a["x"], a["y"]
         return np.matmul(x.swapaxes(-1, -2) if a["transpose_x"] else x,
@@ -99,6 +163,24 @@ def run_op(op, a):
         if a["interleave"]:
             raise ValueError("concat interleave")
         return np.concatenate(a["values"], axis=int(np.asarray(a["axis"]).item()))
+    if op == "pad":
+        pad = np.asarray(a["pad"], dtype=np.int64).reshape(-1, 2)
+        x = a["x"]
+        mode = str(a["mode"]).lower()
+        if mode == "constant":
+            return np.pad(x, pad, mode="constant",
+                          constant_values=float(a["constant_val"]))
+        if mode == "reflect":
+            return np.pad(x, pad, mode="reflect")
+        if mode == "replicate":
+            return np.pad(x, pad, mode="edge")
+        raise ValueError(f"pad mode {mode}")
+    if op == "tile":
+        return np.tile(a["x"], [int(d) for d in np.atleast_1d(a["reps"])])
+    if op == "broadcast_to":
+        return np.broadcast_to(a["x"], [int(d) for d in a["shape"]])
+    if op == "where":
+        return np.where(np.asarray(a["cond"], dtype=bool), a["x"], a["y"])
     if op == "softmax":
         axis = int(np.asarray(a["axis"]).item())
         x = a["x"] - a["x"].max(axis=axis, keepdims=True)

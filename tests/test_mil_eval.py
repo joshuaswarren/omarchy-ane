@@ -101,6 +101,78 @@ class TestRunOp:
             me.run_op("concat", {"values": [np.ones(2)], "axis": 0,
                                  "interleave": True})
 
+    def test_rsqrt_and_pow_norm_ops(self):
+        np.testing.assert_allclose(me.run_op("rsqrt", {"x": np.array([4.])}), [0.5])
+        np.testing.assert_allclose(me.run_op("pow", {"x": np.array([2.]), "y": 0.5}),
+                                   [np.sqrt(2)])
+        np.testing.assert_allclose(me.run_op("square", {"x": np.array([3.])}), [9.])
+
+    def test_rmsnorm_composes(self):
+        # RMSNorm built from square + reduce_mean + rsqrt + mul stays bit-exact.
+        x = np.array([[1., 2.], [3., 4.]])
+        g = np.array([1.5, 0.5])
+        ms = me.run_op("reduce_mean", {"x": me.run_op("square", {"x": x}),
+                                       "axes": [1], "keep_dims": True})
+        n = me.run_op("rsqrt", {"x": me.run_op("add", {"x": ms, "y": np.array(1e-5)})})
+        out = me.run_op("mul", {"x": me.run_op("mul", {"x": x, "y": n}), "y": g})
+        expect = x / np.sqrt((x * x).mean(1, keepdims=True) + 1e-5) * g
+        np.testing.assert_allclose(out, expect)
+
+    def test_cast_gather_index_ops(self):
+        np.testing.assert_array_equal(
+            me.run_op("cast", {"x": np.array([1.7]), "dtype": "int32"}), [1])
+        np.testing.assert_array_equal(
+            me.run_op("gather", {"x": np.array([[1, 2], [3, 4]]),
+                                 "indices": np.array([1, 0]), "axis": 0}),
+            [[3, 4], [1, 2]])
+
+    def test_gelu_exact_and_tanh(self):
+        x = np.array([0., 1.])
+        exact = me.run_op("gelu", {"x": x, "mode": "EXACT"})
+        tanh = me.run_op("gelu", {"x": x, "mode": "TANH_APPROXIMATION"})
+        np.testing.assert_allclose(exact, [0., 0.8413447], rtol=1e-6)
+        np.testing.assert_allclose(tanh, [0., 0.8411920], rtol=1e-6)
+        assert not np.allclose(exact[1], tanh[1], atol=1e-6)
+
+    def test_reduce_family(self):
+        x = np.array([[1., 3.], [-5., 2.]])
+        np.testing.assert_allclose(
+            me.run_op("reduce_mean", {"x": x, "axes": [1], "keep_dims": True}),
+            [[2.], [-1.5]])
+        np.testing.assert_allclose(
+            me.run_op("reduce_max", {"x": x, "axes": None, "keep_dims": True}), [[3.]])
+        np.testing.assert_allclose(
+            me.run_op("reduce_l1_norm", {"x": x, "axes": [0], "keep_dims": True}),
+            [[6., 5.]])
+        np.testing.assert_allclose(
+            me.run_op("reduce_sum_square", {"x": x, "axes": [1], "keep_dims": True}),
+            [[10.], [29.]])
+
+    def test_shape_ops(self):
+        np.testing.assert_array_equal(
+            me.run_op("tile", {"x": np.array([1, 2]), "reps": [2]}), [1, 2, 1, 2])
+        np.testing.assert_array_equal(
+            me.run_op("broadcast_to", {"x": np.array([[1], [2]]), "shape": [2, 3]}),
+            [[1, 1, 1], [2, 2, 2]])
+        np.testing.assert_array_equal(
+            me.run_op("squeeze", {"x": np.array([[1], [2]]).reshape(2, 1), "axes": [1]}),
+            [1, 2])
+        np.testing.assert_array_equal(
+            me.run_op("expand_dims", {"x": np.array([1, 2]), "axes": [0]}), [[1, 2]])
+
+    def test_pad_and_where_clip(self):
+        np.testing.assert_array_equal(
+            me.run_op("pad", {"x": np.array([1, 2]), "pad": np.array([1, 1]),
+                              "mode": "constant", "constant_val": 0}), [0, 1, 2, 0])
+        np.testing.assert_array_equal(
+            me.run_op("where", {"cond": np.array([True, False]),
+                                "x": np.array([1, 1]), "y": np.array([0, 0])}), [1, 0])
+        np.testing.assert_allclose(
+            me.run_op("clip", {"x": np.array([-3., 1., 5.]), "alpha": -2, "beta": 4}),
+            [-2., 1., 4.])
+        np.testing.assert_allclose(me.run_op("relu6", {"x": np.array([-1., 3., 9.])}),
+                                   [0., 3., 6.])
+
 
 MIL = """program(1.0)
 {
