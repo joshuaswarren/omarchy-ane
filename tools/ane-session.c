@@ -166,6 +166,17 @@ struct session_prog {
 	 * leave it. */
 	struct session_priv_out *priv_out;
 	uint32_t npriv_out;
+	/* Per-name scratch, grown to fit and kept for the name's life: the
+	 * state carry needs one max-state-tile buffer and the buffered wire
+	 * fallback needs one in_ and one out_wire buffer per call. Caching
+	 * them removes a malloc+free per CALL from the hot path (the M1
+	 * decode loop runs CALL per layer with resident states on). */
+	uint8_t *scratch;
+	uint64_t scratch_cap;
+	uint8_t *wire_in;
+	uint64_t wire_in_cap;
+	uint8_t *wire_out;
+	uint64_t wire_out_cap;
 };
 
 /* One loaded program per DISTINCT (anec bytes, ports bytes) pair. A
@@ -410,6 +421,9 @@ static void session_prog_free(struct session *s, struct session_prog *p)
 		ane_bo_destroy(p->key->nn, p->priv_out[i].handle);
 	}
 	free(p->priv_out);
+	free(p->scratch);
+	free(p->wire_in);
+	free(p->wire_out);
 	free(p->name);
 	s->nprogs--;
 	memset(p, 0, sizeof(*p));
@@ -423,6 +437,40 @@ static void replyf(const char *fmt, ...)
 	vprintf(fmt, ap);
 	va_end(ap);
 	fflush(stdout);
+}
+
+/* Like replyf but leaves stdout unflushed. The CALL/CHAIN success reply
+ * writes its header and its payload into the same stdio buffer and
+ * flushes once, so a reply that fits the buffer crosses the pipe in one
+ * write() instead of two (header flush, then payload flush). The bytes
+ * and their order on the wire are unchanged. */
+static void replyf_hold(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vprintf(fmt, ap);
+	va_end(ap);
+}
+
+/* Grow-only buffer cache: buf/cap hold a reusable allocation of at
+ * least need bytes. Returns 0 with buf set, -1 on allocation failure
+ * (the caller answers ERR no-mem). Never shrinks, so the steady-state
+ * hot path never allocates. */
+static int cache_buf(uint8_t **buf, uint64_t *cap, uint64_t need)
+{
+	uint8_t *nb;
+
+	if (*cap >= need && *buf) {
+		return 0;
+	}
+	nb = realloc(*buf, (size_t)(need ? need : 1));
+	if (!nb) {
+		return -1;
+	}
+	*buf = nb;
+	*cap = need;
+	return 0;
 }
 
 /* Read exactly n bytes from stdin. 0 ok, -1 short (protocol death). */
@@ -1631,12 +1679,14 @@ static int call_one(struct session *s, struct session_prog *p,
 				big = p->st[k2].tile_bytes;
 			}
 		}
-		scratch = malloc((size_t)big);
-		if (!scratch) {
+		/* Cached on the name: the steady-state CALL allocates
+		 * nothing here. */
+		if (cache_buf(&p->scratch, &p->scratch_cap, big)) {
 			replyf("ERR CALL %s no-mem\n", p->name);
 			s->failed = 1;
 			return -1;
 		}
+		scratch = p->scratch;
 	}
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	if (p->nlink_in || p->npriv_out) {
@@ -1648,7 +1698,6 @@ static int call_one(struct session *s, struct session_prog *p,
 			uint32_t io_pos;
 
 			if (io_pos_for_port(k, 0, p->link_in[b], &io_pos)) {
-				free(scratch);
 				replyf("ERR CALL %s exec-failed\n", p->name);
 				s->failed = 1;
 				return -1;
@@ -1663,7 +1712,6 @@ static int call_one(struct session *s, struct session_prog *p,
 
 			if (io_pos_for_port(k, 1, p->priv_out[b].pos,
 					    &io_pos)) {
-				free(scratch);
 				replyf("ERR CALL %s exec-failed\n", p->name);
 				s->failed = 1;
 				return -1;
@@ -1678,7 +1726,6 @@ static int call_one(struct session *s, struct session_prog *p,
 		rc = k->idx_mode ? ane_exec(k->nn) : ane_m2_exec(k->nn);
 	}
 	if (rc < 0) {
-		free(scratch);
 		replyf("ERR CALL %s exec-failed\n", p->name);
 		s->failed = 1;
 		return -1;
@@ -1734,7 +1781,6 @@ static int call_one(struct session *s, struct session_prog *p,
 			       (size_t)rs->run_bytes);
 		}
 	}
-	free(scratch);
 	return 0;
 }
 
@@ -1771,35 +1817,37 @@ static int cmd_call(struct session *s, const char *name)
 		}
 		in = NULL;
 	} else {
-		buf = malloc((size_t)(in_wire ? in_wire : 1));
-		if (!buf) {
+		/* Buffered fallback: the wire buffer is cached on the name,
+		 * grown to fit, never freed per call. */
+		if (cache_buf(&p->wire_in, &p->wire_in_cap, in_wire)) {
 			replyf("ERR CALL %s no-mem\n", name);
 			s->failed = 1;
 			return -1;
 		}
+		buf = p->wire_in;
 		if (read_stream(buf, in_wire)) {
 			replyf("ERR CALL %s short-input\n", name);
-			free(buf);
 			s->failed = 1;
 			return -1;
 		}
 		in = buf;
 	}
 	if (!direct_out) {
-		out = malloc((size_t)out_wire);
-		if (!out) {
+		if (cache_buf(&p->wire_out, &p->wire_out_cap, out_wire)) {
 			replyf("ERR CALL %s no-mem\n", name);
-			free(buf);
 			s->failed = 1;
 			return -1;
 		}
+		out = p->wire_out;
 	}
 	if (call_one(s, p, in, out, &exec_us)) {
-		free(buf);
-		free(out);
 		return -1;
 	}
-	replyf("OK CALL %s %llu\n", name, (unsigned long long)exec_us);
+	/* Header and payload share one stdio buffer and one flush: the
+	 * reply crosses the pipe in a single write() when it fits, instead
+	 * of a header write followed by a payload write. Same bytes on the
+	 * wire, in the same order. */
+	replyf_hold("OK CALL %s %llu\n", name, (unsigned long long)exec_us);
 	if (out) {
 		if (fwrite(out, 1, (size_t)out_wire, stdout) !=
 		    (size_t)out_wire) {
@@ -1809,8 +1857,6 @@ static int cmd_call(struct session *s, const char *name)
 		s->failed = 1;
 	}
 	fflush(stdout);
-	free(buf);
-	free(out);
 	return s->failed ? -1 : 0;
 }
 
@@ -1917,8 +1963,10 @@ static int cmd_chain(struct session *s, char *names)
 		us += eu;
 		off += wire_bytes(progs[i], 0);
 	}
-	replyf("OK CHAIN %llu %llu\n", (unsigned long long)us,
-	       (unsigned long long)out_total);
+	/* Same single-flush reply as CALL: header and payload in one
+	 * write() when they fit the stdio buffer. */
+	replyf_hold("OK CHAIN %llu %llu\n", (unsigned long long)us,
+		    (unsigned long long)out_total);
 	if (out_total && fwrite(outbuf, 1, (size_t)out_total, stdout) !=
 				  (size_t)out_total) {
 		s->failed = 1;
