@@ -66,6 +66,11 @@ test_submit_sync: test_submit_sync.c ../ane/src/uapi/drm/ane_accel.h
 test_ane_timing: test_ane_timing.c ane_timing.h
 	$(CC) $(CFLAGS) -o $@ test_ane_timing.c -lm
 
+# is_ane_device name/ABI gate, fake ioctl, host only (no device).
+test_ane_devname: test_ane_devname.c $(LIB) ../libane/ane.h
+	$(CC) $(CFLAGS) -I /usr/include/libdrm -I ../ane/src/uapi/drm -I . -o $@ test_ane_devname.c $(LIB) -lm
+	./test_ane_devname
+
 # CPU clock floor (ane_cpu_floor.h): state machine over fake sysfs, host only.
 # The test overrides live behind -DANE_CPU_FLOOR_TESTING: the production
 # ane-run is built without it and ignores ANE_RUN_CPUFREQ_ROOT and

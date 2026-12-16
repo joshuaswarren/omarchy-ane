@@ -436,15 +436,6 @@ static inline int is_ane_device(int fd, int *abi_major, int *abi_minor)
 	if (!version.name_len) {
 		return -EINVAL;
 	}
-	/* ABI 1 is the M1 submit path; ABI 2 is the T6021 program path; ABI 3
-	 * is the in-tree H15 (T8122), H16 and H17 line on the aurora node
-	 * (ane_accel.h). Anything else is not this driver. */
-	if (version.version_major != ANE_ABI_MAJOR &&
-	    version.version_major != ANE_ABI_M2_MAJOR &&
-	    version.version_major != ANE_ABI_V3_MAJOR) {
-		return -EINVAL;
-	}
-
 	if (version.name_len > SIZE_MAX - 1) {
 		return -EINVAL;
 	}
@@ -465,15 +456,25 @@ static inline int is_ane_device(int fd, int *abi_major, int *abi_minor)
 
 	/* Results might not be null-terminated strings */
 	version.name[version.name_len] = '\0';
-	/* Accept the in-tree driver ('ane') and any suffixed bring-up module
-	   ('ane_h18', 'ane_t6021', ...). Without this every libane tool reports
-	   'failed to find device' on chips served by a suffixed module. */
-	if (strncmp(version.name, "ane", 3) != 0) {
+	/* The driver must be the in-tree 'ane' or a suffixed bring-up module
+	   ('ane_h18', 'ane_t6021', ...). Check the name first: a driver that
+	   is not an ANE is rejected before its ABI is read, so a non-ANE node
+	   reporting a colliding ABI version never masquerades as this driver. */
+	if (strcmp(version.name, "ane") != 0 &&
+	    strncmp(version.name, "ane_", 4) != 0) {
 		free(version.name);
 		return -EINVAL;
 	}
-
 	free(version.name);
+
+	/* ABI 1 is the M1 submit path; ABI 2 is the T6021 program path; ABI 3
+	 * is the in-tree H15 (T8122), H16 and H17 line on the aurora node
+	 * (ane_accel.h). Anything else is not this driver. */
+	if (version.version_major != ANE_ABI_MAJOR &&
+	    version.version_major != ANE_ABI_M2_MAJOR &&
+	    version.version_major != ANE_ABI_V3_MAJOR) {
+		return -EINVAL;
+	}
 
 	*abi_major = version.version_major;
 	if (abi_minor) {
