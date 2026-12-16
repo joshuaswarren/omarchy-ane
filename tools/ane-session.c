@@ -1476,10 +1476,114 @@ static uint64_t wire_bytes(const struct session_prog *p, int dir)
 	return w;
 }
 
+/* Zero-copy wire path: a wire port whose BO map is exactly its tile
+ * bytes can take stream bytes straight into the map (inputs) or
+ * straight out of it (outputs), skipping the per-call wire buffer and
+ * the send/read memcpy. Returns 1 when every wire port of `dir` of p
+ * qualifies, 0 when any does not (the caller falls back to the buffered
+ * path for that direction). */
+static int wire_direct_ok(struct session_prog *p, int dir)
+{
+	struct session_key *k = p->key;
+	uint32_t k2, pos;
+
+	for (k2 = 0; k2 < k->pr.count; k2++) {
+		uint32_t io_pos;
+		void *map;
+		uint64_t bytes;
+
+		if (k->pr.ports[k2].dir != (uint32_t)dir) {
+			continue;
+		}
+		pos = port_dir_index(&k->pr, k2, dir);
+		if (dir == 0 ? link_at_in(p, pos) : link_at_out(p, pos)) {
+			continue;
+		}
+		if (dir == 0 && state_by_in(p, pos)) {
+			continue;
+		}
+		if (dir == 1 && state_by_out(p, pos)) {
+			continue;
+		}
+		if (io_pos_for_port(k, dir, pos, &io_pos) ||
+		    ane_chan_map(k->nn, dir, io_pos, &map, &bytes) ||
+		    bytes != k->pr.ports[k2].tile_bytes) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+/* Read p's wire inputs straight into their BO maps (zero-copy input).
+ * 0 ok, -1 short read (protocol death). */
+static int wire_in_read(struct session_prog *p)
+{
+	struct session_key *k = p->key;
+	uint32_t k2, pos;
+
+	for (k2 = 0; k2 < k->pr.count; k2++) {
+		uint32_t io_pos;
+		void *map;
+		uint64_t bytes;
+
+		if (k->pr.ports[k2].dir != 0) {
+			continue;
+		}
+		pos = port_dir_index(&k->pr, k2, 0);
+		if (link_at_in(p, pos) || state_by_in(p, pos)) {
+			continue;
+		}
+		if (io_pos_for_port(k, 0, pos, &io_pos) ||
+		    ane_chan_map(k->nn, 0, io_pos, &map, &bytes) ||
+		    bytes != k->pr.ports[k2].tile_bytes) {
+			return -1;
+		}
+		if (read_stream(map, k->pr.ports[k2].tile_bytes)) {
+			return -1;
+		}
+	}
+	return 0;
+}
+
+/* Write p's wire outputs straight from their BO maps (zero-copy
+ * output). Must run after p's exec and before any later exec that could
+ * overwrite a shared BO. 0 ok, -1 write failed. */
+static int wire_out_write(struct session_prog *p)
+{
+	struct session_key *k = p->key;
+	uint32_t k2, pos;
+
+	for (k2 = 0; k2 < k->pr.count; k2++) {
+		uint32_t io_pos;
+		void *map;
+		uint64_t bytes;
+
+		if (k->pr.ports[k2].dir != 1) {
+			continue;
+		}
+		pos = port_dir_index(&k->pr, k2, 1);
+		if (link_at_out(p, pos) || state_by_out(p, pos)) {
+			continue;
+		}
+		if (io_pos_for_port(k, 1, pos, &io_pos) ||
+		    ane_chan_map(k->nn, 1, io_pos, &map, &bytes) ||
+		    bytes != k->pr.ports[k2].tile_bytes) {
+			return -1;
+		}
+		if (fwrite(map, 1, (size_t)k->pr.ports[k2].tile_bytes,
+			   stdout) != (size_t)k->pr.ports[k2].tile_bytes) {
+			return -1;
+		}
+	}
+	return 0;
+}
+
 /* One call's device half: send p's wire inputs from `in` (in_wire
- * bytes), exec, read its wire outputs into `out` (out_wire bytes),
- * and carry any resident state. exec_us gets the device span. -1 with
- * the session failed and the reply already written on error. */
+ * bytes; NULL when the caller already read them straight into the BOs),
+ * exec, read its wire outputs into `out` (out_wire bytes; NULL when the
+ * caller pulls the BO maps itself), and carry any resident state.
+ * exec_us gets the device span. -1 with the session failed and the
+ * reply already written on error. */
 static int call_one(struct session *s, struct session_prog *p,
 		    uint8_t *in, uint8_t *out, uint64_t *exec_us)
 {
@@ -1508,6 +1612,9 @@ static int call_one(struct session *s, struct session_prog *p,
 				ane_m2_send(k->nn, rs->buf, rs->in_idx);
 			}
 			continue;
+		}
+		if (!in) {
+			continue;	/* wire input already in its BO */
 		}
 		if (k->idx_mode) {
 			__ane_send(k->nn, in + off, k->pr.ports[k2].buffer_id);
@@ -1591,6 +1698,9 @@ static int call_one(struct session *s, struct session_prog *p,
 		if (state_by_out(p, pos)) {
 			continue;	/* carried after the reply, below */
 		}
+		if (!out) {
+			continue;	/* caller pulls this BO map itself */
+		}
 		if (k->idx_mode) {
 			__ane_read(k->nn, out + off, k->pr.ports[k2].buffer_id);
 		} else {
@@ -1631,8 +1741,9 @@ static int call_one(struct session *s, struct session_prog *p,
 static int cmd_call(struct session *s, const char *name)
 {
 	struct session_prog *p = session_prog_find(s, name);
-	uint8_t *buf, *out;
+	uint8_t *buf = NULL, *out = NULL, *in;
 	uint64_t in_wire, out_wire, exec_us = 0;
+	int direct_in, direct_out;
 
 	if (!p) {
 		/* The payload length is unknown for an unknown program, so
@@ -1647,30 +1758,54 @@ static int cmd_call(struct session *s, const char *name)
 	}
 	in_wire = wire_bytes(p, 0);
 	out_wire = wire_bytes(p, 1);
-	buf = malloc((size_t)(in_wire ? in_wire : 1));
-	out = malloc((size_t)(out_wire ? out_wire : 1));
-	if (!buf || !out) {
-		free(buf);
-		free(out);
-		replyf("ERR CALL %s no-mem\n", name);
-		s->failed = 1;
-		return -1;
+	/* Zero-copy default: wire bytes go straight between the stream and
+	 * the BO maps. A port whose map is not exactly its tile falls back
+	 * to the buffered copy for that direction. */
+	direct_in = in_wire && wire_direct_ok(p, 0);
+	direct_out = !out_wire || wire_direct_ok(p, 1);
+	if (direct_in) {
+		if (wire_in_read(p)) {
+			replyf("ERR CALL %s short-input\n", name);
+			s->failed = 1;
+			return -1;
+		}
+		in = NULL;
+	} else {
+		buf = malloc((size_t)(in_wire ? in_wire : 1));
+		if (!buf) {
+			replyf("ERR CALL %s no-mem\n", name);
+			s->failed = 1;
+			return -1;
+		}
+		if (read_stream(buf, in_wire)) {
+			replyf("ERR CALL %s short-input\n", name);
+			free(buf);
+			s->failed = 1;
+			return -1;
+		}
+		in = buf;
 	}
-	if (read_stream(buf, in_wire)) {
-		replyf("ERR CALL %s short-input\n", name);
-		free(buf);
-		free(out);
-		s->failed = 1;
-		return -1;
+	if (!direct_out) {
+		out = malloc((size_t)out_wire);
+		if (!out) {
+			replyf("ERR CALL %s no-mem\n", name);
+			free(buf);
+			s->failed = 1;
+			return -1;
+		}
 	}
-	if (call_one(s, p, buf, out, &exec_us)) {
+	if (call_one(s, p, in, out, &exec_us)) {
 		free(buf);
 		free(out);
 		return -1;
 	}
 	replyf("OK CALL %s %llu\n", name, (unsigned long long)exec_us);
-	if (out_wire && fwrite(out, 1, (size_t)out_wire, stdout) !=
-				(size_t)out_wire) {
+	if (out) {
+		if (fwrite(out, 1, (size_t)out_wire, stdout) !=
+		    (size_t)out_wire) {
+			s->failed = 1;
+		}
+	} else if (out_wire && wire_out_write(p)) {
 		s->failed = 1;
 	}
 	fflush(stdout);
@@ -1689,10 +1824,11 @@ static int cmd_chain(struct session *s, char *names)
 {
 	struct session_prog *progs[ANE_SESSION_MAX_PROGS];
 	char *save = NULL, *w;
-	uint8_t *inbuf, *outbuf;
+	uint8_t *inbuf = NULL, *outbuf;
 	uint64_t in_total = 0, out_total = 0, us = 0;
 	uint32_t n = 0, i;
 	uint64_t off;
+	int direct_in = 1;
 
 	if (s->failed) {
 		replyf("ERR CHAIN session-failed\n");
@@ -1716,22 +1852,33 @@ static int cmd_chain(struct session *s, char *names)
 		progs[n++] = p;
 		in_total += wire_bytes(p, 0);
 		out_total += wire_bytes(p, 1);
+		if (wire_bytes(p, 0) && !wire_direct_ok(p, 0)) {
+			direct_in = 0;
+		}
 	}
 	if (!n) {
 		replyf("ERR CHAIN empty\n");
 		s->failed = 1;
 		return -1;
 	}
-	inbuf = malloc((size_t)(in_total ? in_total : 1));
+	/* Zero-copy default: each program's wire inputs are read straight
+	 * into its BO maps right before its exec (same place-then-exec
+	 * ordering as the buffered path, so a shared ctx's BO is never
+	 * clobbered early). Outputs stay buffered: the single reply
+	 * header precedes them and a later exec can overwrite a shared
+	 * output BO. */
+	if (!direct_in) {
+		inbuf = malloc((size_t)(in_total ? in_total : 1));
+	}
 	outbuf = malloc((size_t)(out_total ? out_total : 1));
-	if (!inbuf || !outbuf) {
+	if ((!direct_in && !inbuf) || !outbuf) {
 		free(inbuf);
 		free(outbuf);
 		replyf("ERR CHAIN no-mem\n");
 		s->failed = 1;
 		return -1;
 	}
-	if (read_stream(inbuf, in_total)) {
+	if (!direct_in && read_stream(inbuf, in_total)) {
 		replyf("ERR CHAIN short-input\n");
 		free(inbuf);
 		free(outbuf);
@@ -1742,13 +1889,26 @@ static int cmd_chain(struct session *s, char *names)
 	for (i = 0; i < n; i++) {
 		uint64_t eu = 0;
 		uint64_t ooff = 0;
+		uint8_t *in;
 		uint32_t j;
 
 		for (j = 0; j < i; j++) {
 			ooff += wire_bytes(progs[j], 1);
 		}
-		if (call_one(s, progs[i], inbuf + off, outbuf + ooff,
-			     &eu)) {
+		if (direct_in) {
+			if (wire_bytes(progs[i], 0) &&
+			    wire_in_read(progs[i])) {
+				replyf("ERR CHAIN short-input\n");
+				free(inbuf);
+				free(outbuf);
+				s->failed = 1;
+				return -1;
+			}
+			in = NULL;
+		} else {
+			in = inbuf + off;
+		}
+		if (call_one(s, progs[i], in, outbuf + ooff, &eu)) {
 			/* reply already written by call_one */
 			free(inbuf);
 			free(outbuf);
@@ -1864,6 +2024,13 @@ int main(int argc, char **argv)
 	uint64_t v;
 	int i, ret;
 	const char *cap_mb = NULL;
+
+	/* Large stdio buffers: a CALL/CHAIN moves whole tiles (16 KiB+ per
+	 * port) through the pipe, and the default 4 KiB buffer turns every
+	 * 32 KiB payload into several read() syscalls. One big buffer keeps a
+	 * payload to a single read and the reply to a single write. */
+	setvbuf(stdin, NULL, _IOFBF, 1 << 20);
+	setvbuf(stdout, NULL, _IOFBF, 1 << 20);
 
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--dev") && i + 1 < argc) {
