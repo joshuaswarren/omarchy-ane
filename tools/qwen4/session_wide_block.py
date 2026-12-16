@@ -43,15 +43,18 @@ us/token (clock-dependent), CPU numpy 35-44 us/token, strided-PLAN
 
 Usage:
     session_wide_block.py SESSION_BIN PACK_BASE S [ROUNDS]
-        [--weights DIR] [--matvec] [--no-pipeline]
+        [--weights DIR] [--matvec] [--pipeline | --no-pipeline]
 
-Pipelined dispatch (--pipeline, the DEFAULT) double-buffers the gu/down
-programs (two Prog instances each, one submit thread each) and issues
-gu_{i+1} while the host runs block i's silu*mul bridge: on ABI 1
-concurrent exec ioctls queue in the driver and serialize on the engine,
-so the bridge hides under device work and block wall approaches the
-device-sum floor. Same execs, same surfaces, same bridge -- bit-identical
-to the serial arm selected by --no-pipeline (the ABBA arm).
+Pipelined dispatch is the DEFAULT on the envelope arm: it double-buffers
+the gu/down programs (two Prog instances each, one submit thread each)
+and issues gu_{i+1} while the host runs block i's silu*mul bridge: on
+ABI 1 concurrent exec ioctls queue in the driver and serialize on the
+engine, so the bridge hides under device work and block wall approaches
+the device-sum floor. Same execs, same surfaces, same bridge --
+bit-identical to the serial arm selected by --no-pipeline (the ABBA
+arm). --pipeline is accepted explicitly but errors together with
+--matvec (pipelined covers the envelope arm only); --matvec alone
+stays serial.
 
 Scope: the overlap needs an INDEPENDENT next block -- this arm re-runs
 the same block on the same resident input every round, so gu_{i+1}
@@ -128,6 +131,24 @@ def _load_lut_bridge(symbol):
         return None
 
 
+def parse_dispatch_flags(argv):
+    """Resolve the dispatch flags. Pipelined double-buffered dispatch
+    is the DEFAULT on the envelope arm (#803); --no-pipeline selects
+    the serial ABBA arm. --matvec stays serial, but an explicit
+    --pipeline together with --matvec is an error, not a silent serial
+    run."""
+    matvec = "--matvec" in argv
+    pipeline = "--pipeline" in argv
+    no_pipeline = "--no-pipeline" in argv
+    if pipeline and no_pipeline:
+        raise SystemExit("--pipeline and --no-pipeline are mutually exclusive")
+    if pipeline and matvec:
+        raise SystemExit("--pipeline covers the envelope arm only")
+    if not pipeline and not no_pipeline:
+        pipeline = not matvec
+    return matvec, pipeline
+
+
 def main():
     _session_bin = sys.argv[1]  # CLI compat: the block runs in-process
     base, s_arg = Path(sys.argv[2]), sys.argv[3]
@@ -135,11 +156,7 @@ def main():
     rounds = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4].isdigit() else 20
     wdir = Path(sys.argv[sys.argv.index("--weights") + 1]) \
         if "--weights" in sys.argv else Path(".")
-    matvec = "--matvec" in sys.argv
-    # Pipelined double-buffered dispatch is the DEFAULT (#803);
-    # --no-pipeline selects the serial arm for ABBA. It covers the
-    # envelope arm only; --matvec stays serial.
-    pipeline = "--no-pipeline" not in sys.argv and not matvec
+    matvec, pipeline = parse_dispatch_flags(sys.argv)
 
     wg = np.load(wdir / "gate.npy").astype(np.float64)
     wu = np.load(wdir / "up.npy").astype(np.float64)
@@ -180,6 +197,7 @@ def main():
             for _ in range(3):
                 ins["gate64a"][:] = xg[0][0]
                 progs["gate64a"].exec_only()
+            t_start = time.time()
             for _ in range(rounds):
                 t0 = time.time()
                 y = np.empty((S, 2048), np.float64)
@@ -207,6 +225,7 @@ def main():
                     y[rows, :1024] = douts["down64a"]
                     y[rows, 1024:] = douts["down64b"]
                 stamps.append((time.time() - t0) * 1000)
+            wall_ms = (time.time() - t_start) * 1000
         else:
             def pick_path(*names):
                 for nm in names:
@@ -272,6 +291,7 @@ def main():
                 guW[0].submit()
                 guW[1].submit()
                 t0 = time.time()
+                prev = t0
                 for i in range(rounds):
                     s = i % 2
                     dev += guW[s].wait()
@@ -289,8 +309,11 @@ def main():
                         np.multiply(sig, u64, out=dn_ins[s][:, :512])
                     dnW[s].submit()
                     guW[s].submit()
+                    now = time.time()
+                    stamps.append((now - prev) * 1000)
+                    prev = now
                 dev += dnW[0].wait() + dnW[1].wait()
-                stamps = [(time.time() - t0) * 1000 / rounds] * rounds
+                wall_ms = (time.time() - t0) * 1000
                 y = np.array(dn_outs[(rounds - 1) % 2])
                 for w in guW + dnW:
                     w.free()
@@ -319,6 +342,7 @@ def main():
                 for _ in range(3):
                     gu.exec_only()
                     dn.exec_only()
+                t_start = time.time()
                 for _ in range(rounds):
                     t0 = time.time()
                     dev += gu.exec_only()
@@ -333,24 +357,26 @@ def main():
                         np.multiply(sig, u64, out=dn_in[:, :512])
                     dev += dn.exec_only()
                     stamps.append((time.time() - t0) * 1000)
+                wall_ms = (time.time() - t_start) * 1000
                 y = np.array(dn_out)
     finally:
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
 
+    dump = os.environ.get("QWEN4_DUMP_Y")
+    if dump:
+        np.save(dump, y)
     orc = (silu(x @ wg.T) * (x @ wu.T)) @ wd.T
     d = np.abs(y.astype(np.float64) - orc).max() \
         if y.ndim == 2 else np.abs(y - orc).max()
     med = sorted(stamps)[len(stamps) // 2]
-    if pipeline:
-        # stamps are total wall / rounds -- a round mean, not a
-        # per-block median.
-        stat = "mean over rounds (total wall / rounds)"
-    else:
-        stat = "median block"
-    print(f"S={S}: {stat} {med:.2f} ms ({med / S * 1000:.1f} "
-          f"us/token, {S * 1000 / med:.0f} tok/s) device-sum "
-          f"{dev * 1000 / rounds:.3f} ms/block")
+    # Same statistic on every arm: total wall / rounds (round mean),
+    # plus the per-round median. ABBA compares these across arms.
+    mean_ms = wall_ms / rounds
+    print(f"S={S}: total wall {wall_ms:.2f} ms / {rounds} rounds = "
+          f"{mean_ms:.2f} ms mean ({mean_ms / S * 1000:.1f} us/token, "
+          f"{S * 1000 / mean_ms:.0f} tok/s); median block {med:.2f} ms; "
+          f"device-sum {dev * 1000 / rounds:.3f} ms/block")
     ok = d < 0.05
     print(f"block vs fp64 oracle maxdiff: {d:.4g} "
           + ("PARITY-OK" if ok else "PARITY-FAIL"))

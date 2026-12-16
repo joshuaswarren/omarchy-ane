@@ -1,75 +1,95 @@
-# Pipelined double-buffered dispatch made the DEFAULT arm (w7P)
+# Pipelined double-buffered dispatch made the DEFAULT arm (w7P) — session_wide_block only
 
 Lane: w7P. Date: 2026-12-16. Host: jw16mbp1-linux `accel0` (M1 Max /
-T6001, H13, in-tree `ane` driver, ABI 1), worktree off origin/main
-(bd14ad4), `flock /var/tmp/ane-run.lock`.
+T6001, H13, in-tree `ane` driver, ABI 1), worktree off
+w7p/pipelined-dispatch-default, `flock /var/tmp/ane-run.lock`.
 
 ## What changed
 
 #803 added double-buffered pipelined dispatch (SubmitWorker submit of
 gu_{i+1} while the host runs block i's silu*mul bridge) as an opt-in
-arm. This PR turns it default-ON in both block drivers:
+arm. This PR turns it default-ON in the session-wide block driver only:
 
-- `tools/qwen4/verify_batch_k.py`: the 5th positional arg now defaults
-  to `pipelined` instead of `batched`. `batched` remains the explicit
-  ABBA arm. When no single full-S down tile exists (multi-tile down
-  fallback), a default invocation falls back to `batched` with a
-  stderr note instead of exiting; an explicit `pipelined` still errors.
-- `tools/qwen4/session_wide_block.py`: `--pipeline` is now the default;
-  `--no-pipeline` selects the serial arm for ABBA. `--matvec` stays
-  serial (pipeline covers the envelope arm only).
+- `tools/qwen4/session_wide_block.py`: `--pipeline` is the DEFAULT on
+  the envelope arm; `--no-pipeline` selects the serial ABBA arm.
+  `--pipeline` is still accepted explicitly, and an explicit
+  `--pipeline --matvec` is an error again (pipelined covers the
+  envelope arm only); `--matvec` alone stays serial. Both arms now
+  print the SAME statistic — total wall / rounds (round mean) plus the
+  per-round median — so ABBA compares like with like.
+- `tools/qwen4/verify_batch_k.py`: REVERTED to defaulting to `batched`
+  (its pre-PR state). The pipelined default regressed K=128 in 3 of 3
+  interleaved pairs (+3.9% mean us/candidate, see below), so this PR
+  ships only the verified session_wide_block S=128 win and zero
+  regressions. `pipelined` remains available as the explicit 5th
+  arg.
 
 Bit-exact by construction: same .anec execs, same mapped surfaces, same
 LUT bridge -- only submit timing changes. Both drivers still gate on
-the fp64-oracle parity check (exit 1 on PARITY-FAIL), and the measured
-maxdiff is identical across arms in every run below.
+the fp64-oracle parity check (exit 1 on PARITY-FAIL).
 
 Scope (unchanged from #803): the overlap needs an INDEPENDENT next
 block (these benches re-run the same block on resident input). A
 dependent chain cannot pre-submit gu_{i+1}; the default only helps
 where independent blocks exist.
 
-## Profile that motivated it (jw16, verify_batch_k K=128/S=144 block,
-per-phase medians over 24 rounds)
+## Why verify_batch_k stays batched (w71 review finding)
 
-  wall/block 1.043 ms = gu exec 0.645 + bridge 0.028 + dn exec 0.369
-  + ~0.030 ms host-serial; device exec dominates, so the lever is
-  hiding the host-serial span under device execs, not making the
-  bridge faster.
+The first revision of this PR defaulted both drivers to pipelined. Its
+own interleaved ABBA (batched-then-default x3 at K=128, QWEN4_ROUNDS=24)
+showed the pipelined default SLOWER at K=128 in 3 of 3 pairs:
+8.009 -> 8.324 (+3.9%), 8.209 -> 8.325 (+1.4%), 8.035 -> 8.544 (+6.3%)
+us/candidate, mean +3.9% (block-ms column agrees: +4.0 / +1.4 / +6.3%).
+The K=256 rows (-2.0% / -1.3%, mean -1.7%) did not offset that, so the
+verify_batch_k default was reverted to `batched` and the K=128
+regression does not ship.
 
-## Measured -- matched interleaved ABBA, jw16 accel0
+## Measured — TRUE interleaved ABBA, jw16 accel0
 
-verify_batch_k (QWEN4_ROUNDS=24, interleaved batched-then-default x3
-at K=128, x2 at K=256). batched reports median per-block wall,
-pipelined reports total-wall/rounds (round mean incl. fill+drain) --
-the harness's own stats per arm:
+session_wide_block S=128, 40 rounds per run, A-B-B-A x3 with the
+starting arm alternated per repetition (A B B A | B A A B | A B B A =
+12 runs, 6 per arm). A = serial (`--no-pipeline`), B = default
+(pipelined). SAME statistic on both arms: total wall / rounds mean
+(the script now prints it on both arms), plus per-round median:
 
-| K | arm | us/candidate | block ms | parity / maxdiff (real rows) |
-|---|-----|--------------|----------|------------------------------|
-| 128 | batched (explicit) | 8.009 / 8.209 / 8.035 | med 1.025 / 1.051 / 1.029 | PARITY-OK |
-| 128 | default = pipelined | 8.324 / 8.325 / 8.544 | mean 1.066 / 1.066 / 1.094 | PARITY-OK, 0.00492312 |
-| 256 | batched (explicit) | 4.344 / 4.385 | med 1.112 / 1.123 | PARITY-OK |
-| 256 | default = pipelined | 4.255 / 4.328 | mean 1.089 / 1.108 | PARITY-OK, 0.00605871 |
+| run (order) | arm | total wall ms | mean ms (tok/s) | median ms | parity |
+|---|---|---|---|---|---|
+| r1a  (A) | serial | 59.62 | 1.49 (85884) | 1.49 | PARITY-OK 0.007935 |
+| r1b1 (B) | pipelined | 56.50 | 1.41 (90626) | 1.38 | PARITY-OK 0.007935 |
+| r1b2 (B) | pipelined | 55.15 | 1.38 (92838) | 1.35 | PARITY-OK 0.007935 |
+| r1a2 (A) | serial | 60.43 | 1.51 (84725) | 1.51 | PARITY-OK 0.007935 |
+| r2b  (B) | pipelined | 55.56 | 1.39 (92154) | 1.35 | PARITY-OK 0.007935 |
+| r2a1 (A) | serial | 60.46 | 1.51 (84684) | 1.51 | PARITY-OK 0.007935 |
+| r2a2 (A) | serial | 61.75 | 1.54 (82915) | 1.54 | PARITY-OK 0.007935 |
+| r2b2 (B) | pipelined | 56.08 | 1.40 (91300) | 1.35 | PARITY-OK 0.007935 |
+| r3a  (A) | serial | 61.24 | 1.53 (83599) | 1.52 | PARITY-OK 0.007935 |
+| r3b1 (B) | pipelined | 55.81 | 1.40 (91743) | 1.37 | PARITY-OK 0.007935 |
+| r3b2 (B) | pipelined | 55.51 | 1.39 (92228) | 1.35 | PARITY-OK 0.007935 |
+| r3a2 (A) | serial | 62.50 | 1.56 (81914) | 1.55 | PARITY-OK 0.007935 |
 
-K=256: -2.0..-2.5% us/candidate. K=128 at 24 rounds is noise-level on
-this host (clock drift between arms); the 16-round pre-change run showed
-9.35 -> 8.46 us/candidate (-9.5%).
+Same-statistic comparison (total wall / rounds mean, both arms):
 
-session_wide_block S=128, 40 rounds, interleaved --no-pipeline-then-default x3:
+- Per ABBA pair (mean of the pair's two runs): +7.53% / +9.46% /
+  +11.15% tok/s — pipelined wins 3 of 3 pairs, and every one of the
+  6 B runs is faster than every one of the 6 A runs.
+- Overall: A 1.523 ms mean (83,954 tok/s) vs B 1.395 ms mean
+  (91,815 tok/s) = +9.36% tok/s (+9.20% lower ms). Median block:
+  A 1.520 ms vs B 1.358 ms (-11.9% ms).
 
-| run | serial (--no-pipeline) | default (pipelined) |
-|-----|------------------------|---------------------|
-| 1 | 1.50 ms med, 85407 tok/s | 1.44 ms mean, 89185 tok/s |
-| 2 | 1.53 ms med, 83873 tok/s | 1.42 ms mean, 89991 tok/s |
-| 3 | 1.51 ms med, 84800 tok/s | 1.40 ms mean, 91703 tok/s |
-
-tok/s: +4.5% / +7.2% / +8.1% (serial median vs pipelined round-mean, the
-arms' native stats). maxdiff vs fp64 oracle 0.007935 on every run, both
-arms -- bit-identical output.
+Arm-to-arm exactness (direct, not just shared oracle maxdiff): each
+run dumped its f16 output (QWEN4_DUMP_Y); all 12 dumps are
+bit-identical to the first serial run — np.array_equal True, 0
+mismatched elements out of 12 x 128 x 2048 = 3,145,728, max abs diff
+0.0. Oracle maxdiff 0.007935 on every run, both arms.
 
 ## Tests
 
 - `python3 -m py_compile` on both edited files: OK.
-- `python3 -m pytest tests/test_ane_direct.py -x -q` on jw16: 4 passed.
+- `python3 -m pytest tests/test_session_wide_block.py
+  tests/test_verify_batch_k.py tests/test_ane_direct.py -q`: 15 passed
+  (7 new CPU-only dispatch-flag tests: --pipeline default,
+  --no-pipeline opt-out, explicit --pipeline, --matvec serial
+  fallback, explicit --pipeline --matvec SystemExit, --pipeline
+  --no-pipeline conflict SystemExit, --no-pipeline --matvec serial).
 - Both drivers' built-in fp64-oracle parity gates: PARITY-OK in every
   ABBA run above.
