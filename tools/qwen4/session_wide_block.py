@@ -28,7 +28,13 @@ wider than the logical 1024-lane row (envpack_gu128's 2048-wide dst)
 use the strided variant lut_swiglu_bridge_f64s, which reads gate/up
 at the surface row stride -- same per-lane op, bit-identical, and
 ~2x faster than the numpy LUT chain on those packs (0.070 vs 0.131 ms
-per S=128 block on jw16).
+per S=128 block on jw16). The default aarch64 NEON kernel unrolls 8
+lanes per row (four independent LUT-gather pairs for gather ILP;
+QWEN4_BRIDGE=pair compiles the 2-lane loop as the ABBA arm), and only
+the S live rows are bridged: on a covering lean rung the pad rows are
+zero end to end and the down matvec is row-independent, so skipping
+them leaves every observed lane bit-identical (QWEN4_BRIDGE_ROWS=all
+restores the full-rung bridge as the ABBA arm).
 
 --matvec S instead uses dense {64,1024,512} K-half tiles for gate/up
 and {64,512,1024} N-half tiles for down (6 evals per 64-row group,
@@ -128,21 +134,24 @@ def _load_lut_bridge(symbol):
     """Fused single-pass C bridge (lut_bridge.c), bit-identical to the
     numpy LUT chain it replaces. QWEN4_BRIDGE=numpy forces the numpy
     path for A/B; QWEN4_BRIDGE=scalar compiles the scalar-only C path
-    (a separate .so, -DQWEN4_BRIDGE_SCALAR) as the ABBA arm against the
-    default aarch64 NEON path. All known bridge symbols get their
-    argtypes set, so callers can pick the kernel for their surface
-    layout (see select_bridge)."""
+    (a separate .so, -DQWEN4_BRIDGE_SCALAR) and QWEN4_BRIDGE=pair the
+    2-lane-pair NEON path (lut_bridge_pair.so, -DQWEN4_BRIDGE_PAIR) as
+    ABBA arms against the default aarch64 NEON path (8-lane unroll).
+    All known bridge symbols get their argtypes set, so callers can
+    pick the kernel for their surface layout (see select_bridge)."""
     mode = os.environ.get("QWEN4_BRIDGE", "")
     if mode == "numpy":
         return None
     src = HERE / "lut_bridge.c"
-    so = HERE / ("lut_bridge_scalar.so" if mode == "scalar"
-                 else "lut_bridge.so")
+    so = HERE / {"scalar": "lut_bridge_scalar.so",
+                 "pair": "lut_bridge_pair.so"}.get(mode, "lut_bridge.so")
     if not so.exists() or so.stat().st_mtime < src.stat().st_mtime:
         cmd = [os.environ.get("CC", "cc"), "-O3", "-mcpu=native",
                "-shared", "-fPIC", "-o", str(so), str(src)]
         if mode == "scalar":
             cmd.insert(1, "-DQWEN4_BRIDGE_SCALAR")
+        elif mode == "pair":
+            cmd.insert(1, "-DQWEN4_BRIDGE_PAIR")
         try:
             subprocess.run(cmd, check=True, capture_output=True, timeout=60)
         except (OSError, subprocess.SubprocessError):
@@ -194,6 +203,20 @@ def run_bridge(lib, symbol, strided, gu_out, lut, dn_in, S):
         getattr(lib, symbol)(
             gu_out.ctypes.data, lut.ctypes.data, dn_in.ctypes.data, S,
             dn_in.strides[0] // 2)
+
+
+def bridge_rows(rows, S):
+    """Live rows the bridge must write: S by default. On a covering lean
+    rung (rows > S) the pad rows are zero end to end -- x_pad's pad rows
+    are zero, so the envelope matvec's pad output rows carry no live
+    signal, and dn_in's pad rows keep their initial zero -- and the
+    down matvec is row-independent, so the first S output rows are
+    bit-identical whether or not the pad rows are re-bridged. Skipping
+    them is therefore bit-exact on every observed lane. QWEN4_BRIDGE_
+    ROWS=all restores the full-rung bridge (the ABBA arm)."""
+    if os.environ.get("QWEN4_BRIDGE_ROWS") == "all":
+        return rows
+    return min(S, rows)
 
 
 LEAN_RUNGS = (144, 160, 176, 192, 224, 256, 512, 1024, 2048)
@@ -395,6 +418,7 @@ def main():
                 bsym, bstrided = select_bridge(bridge, gu_outs[0].shape[1])
                 if bsym is None:
                     bridge = None
+                br = bridge_rows(rows, S)
                 for w in guW + dnW:  # warm all four surfaces
                     w.prog.exec_only()
                 guW[0].submit()
@@ -408,12 +432,13 @@ def main():
                         dev += dnW[s].wait()
                     if bridge is not None:
                         run_bridge(bridge, bsym, bstrided, gu_outs[s], lut,
-                                   dn_ins[s], rows)
+                                   dn_ins[s], br)
                     else:
-                        np.take(lut, gu_outs[s][:, :512].view(np.uint16),
-                                out=sig)
-                        np.copyto(u64, gu_outs[s][:, 512:1024])
-                        np.multiply(sig, u64, out=dn_ins[s][:, :512])
+                        np.take(lut, gu_outs[s][:br, :512].view(np.uint16),
+                                out=sig[:br])
+                        np.copyto(u64[:br], gu_outs[s][:br, 512:1024])
+                        np.multiply(sig[:br], u64[:br],
+                                    out=dn_ins[s][:br, :512])
                     dnW[s].submit()
                     guW[s].submit()
                     now = time.time()
@@ -447,6 +472,7 @@ def main():
                 bsym, bstrided = select_bridge(bridge, gu_out.shape[1])
                 if bsym is None:
                     bridge = None
+                br = bridge_rows(rows, S)
                 for _ in range(3):
                     gu.exec_only()
                     dn.exec_only()
@@ -456,12 +482,12 @@ def main():
                     dev += gu.exec_only()
                     if bridge is not None:
                         run_bridge(bridge, bsym, bstrided, gu_out, lut,
-                                   dn_in, rows)
+                                   dn_in, br)
                     else:
-                        np.take(lut, gu_out[:, :512].view(np.uint16),
-                                out=sig)
-                        np.copyto(u64, gu_out[:, 512:1024])
-                        np.multiply(sig, u64, out=dn_in[:, :512])
+                        np.take(lut, gu_out[:br, :512].view(np.uint16),
+                                out=sig[:br])
+                        np.copyto(u64[:br], gu_out[:br, 512:1024])
+                        np.multiply(sig[:br], u64[:br], out=dn_in[:br, :512])
                     dev += dn.exec_only()
                     stamps.append((time.time() - t0) * 1000)
                 wall_ms = (time.time() - t_start) * 1000
