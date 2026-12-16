@@ -272,7 +272,7 @@ def test_scalar_env_compiles_bridge_with_scalar_define(tmp_path, monkeypatch):
     # a previous smoke run may have left the built .so behind -- force
     # the compile path
     for nm in ("lut_bridge.so", "lut_bridge_scalar.so",
-               "lut_bridge_pair.so"):
+               "lut_bridge_pair.so", "lut_bridge_x8.so"):
         try:
             (swb.HERE / nm).unlink()
         except FileNotFoundError:
@@ -311,11 +311,18 @@ def test_scalar_env_compiles_bridge_with_scalar_define(tmp_path, monkeypatch):
     assert "-DQWEN4_BRIDGE_PAIR" in cmds[0]
     assert cmds[0][cmds[0].index("-o") + 1].endswith("lut_bridge_pair.so")
     cmds.clear()
+    monkeypatch.setenv("QWEN4_BRIDGE", "x8")
+    swb._load_lut_bridge("lut_swiglu_bridge_f64")
+    assert len(cmds) == 1
+    assert "-DQWEN4_BRIDGE_X8" in cmds[0]
+    assert cmds[0][cmds[0].index("-o") + 1].endswith("lut_bridge_x8.so")
+    cmds.clear()
     monkeypatch.delenv("QWEN4_BRIDGE")
     swb._load_lut_bridge("lut_swiglu_bridge_f64")
     assert len(cmds) == 1
     assert "-DQWEN4_BRIDGE_SCALAR" not in cmds[0]
     assert "-DQWEN4_BRIDGE_PAIR" not in cmds[0]
+    assert "-DQWEN4_BRIDGE_X8" not in cmds[0]
     assert cmds[0][cmds[0].index("-o") + 1].endswith("lut_bridge.so")
 
 
@@ -334,8 +341,9 @@ def test_bridge_rows_skips_pad_by_default(monkeypatch):
 
 @pytest.mark.parametrize("rows", [128, 144])
 def test_neon_bridge_no_overread_past_guard_page(tmp_path, rows):
-    """aarch64-only: build the lut_bridge guard harness twice (default NEON
-    and -DQWEN4_BRIDGE_SCALAR) and run both under qemu-aarch64. The gu
+    """aarch64-only: build the lut_bridge guard harness for every kernel
+    variant (default NEON 16-lane, -DQWEN4_BRIDGE_SCALAR, -DQWEN4_
+    BRIDGE_PAIR, -DQWEN4_BRIDGE_X8) and run each under qemu-aarch64. The gu
     surface ends exactly at a PROT_NONE page, so the NEON pair loader must
     not read past the final u16 -- the old vld1_u16 faulted here. Both
     builds must exit 0 with 0 mismatched lanes vs the scalar lane_f64
@@ -351,7 +359,8 @@ def test_neon_bridge_no_overread_past_guard_page(tmp_path, rows):
 
     outs = []
     for tag, extra in (("neon", []), ("scalar", ["-DQWEN4_BRIDGE_SCALAR"]),
-                       ("pair", ["-DQWEN4_BRIDGE_PAIR"])):
+                       ("pair", ["-DQWEN4_BRIDGE_PAIR"]),
+                       ("x8", ["-DQWEN4_BRIDGE_X8"])):
         exe = tmp_path / f"guard_{tag}"
         out = tmp_path / f"out_{tag}.bin"
         subprocess.run(

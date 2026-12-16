@@ -28,9 +28,10 @@ wider than the logical 1024-lane row (envpack_gu128's 2048-wide dst)
 use the strided variant lut_swiglu_bridge_f64s, which reads gate/up
 at the surface row stride -- same per-lane op, bit-identical, and
 ~2x faster than the numpy LUT chain on those packs (0.070 vs 0.131 ms
-per S=128 block on jw16). The default aarch64 NEON kernel unrolls 8
-lanes per row (four independent LUT-gather pairs for gather ILP;
-QWEN4_BRIDGE=pair compiles the 2-lane loop as the ABBA arm), and only
+per S=128 block on jw16). The default aarch64 NEON kernel unrolls 16
+lanes per row (eight independent LUT-gather pairs for gather ILP;
+QWEN4_BRIDGE=x8 compiles the 8-lane loop and QWEN4_BRIDGE=pair the
+2-lane loop as ABBA arms), and only
 the S live rows are bridged: on a covering lean rung the pad rows are
 zero end to end and the down matvec is row-independent, so skipping
 them leaves every observed lane bit-identical (QWEN4_BRIDGE_ROWS=all
@@ -134,17 +135,20 @@ def _load_lut_bridge(symbol):
     """Fused single-pass C bridge (lut_bridge.c), bit-identical to the
     numpy LUT chain it replaces. QWEN4_BRIDGE=numpy forces the numpy
     path for A/B; QWEN4_BRIDGE=scalar compiles the scalar-only C path
-    (a separate .so, -DQWEN4_BRIDGE_SCALAR) and QWEN4_BRIDGE=pair the
-    2-lane-pair NEON path (lut_bridge_pair.so, -DQWEN4_BRIDGE_PAIR) as
-    ABBA arms against the default aarch64 NEON path (8-lane unroll).
-    All known bridge symbols get their argtypes set, so callers can
-    pick the kernel for their surface layout (see select_bridge)."""
+    (a separate .so, -DQWEN4_BRIDGE_SCALAR), QWEN4_BRIDGE=pair the
+    2-lane-pair NEON path (lut_bridge_pair.so, -DQWEN4_BRIDGE_PAIR), and
+    QWEN4_BRIDGE=x8 the 8-lane NEON path (lut_bridge_x8.so,
+    -DQWEN4_BRIDGE_X8) as ABBA arms against the default aarch64 NEON
+    path (16-lane unroll). All known bridge symbols get their argtypes
+    set, so callers can pick the kernel for their surface layout (see
+    select_bridge)."""
     mode = os.environ.get("QWEN4_BRIDGE", "")
     if mode == "numpy":
         return None
     src = HERE / "lut_bridge.c"
     so = HERE / {"scalar": "lut_bridge_scalar.so",
-                 "pair": "lut_bridge_pair.so"}.get(mode, "lut_bridge.so")
+                 "pair": "lut_bridge_pair.so",
+                 "x8": "lut_bridge_x8.so"}.get(mode, "lut_bridge.so")
     if not so.exists() or so.stat().st_mtime < src.stat().st_mtime:
         cmd = [os.environ.get("CC", "cc"), "-O3", "-mcpu=native",
                "-shared", "-fPIC", "-o", str(so), str(src)]
@@ -152,6 +156,8 @@ def _load_lut_bridge(symbol):
             cmd.insert(1, "-DQWEN4_BRIDGE_SCALAR")
         elif mode == "pair":
             cmd.insert(1, "-DQWEN4_BRIDGE_PAIR")
+        elif mode == "x8":
+            cmd.insert(1, "-DQWEN4_BRIDGE_X8")
         try:
             subprocess.run(cmd, check=True, capture_output=True, timeout=60)
         except (OSError, subprocess.SubprocessError):
