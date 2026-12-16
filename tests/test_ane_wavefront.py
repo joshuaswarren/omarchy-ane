@@ -8,6 +8,7 @@ re-runs the rest serially, and parallel_wavefront keeps one burst chain
 per engine on its own thread."""
 
 import errno
+import struct
 import sys
 from pathlib import Path
 
@@ -16,8 +17,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import ane_chain
 import ane_wavefront
-from ane_chain import ChainError, Resident
+from ane_chain import AccelResident, ChainError, Resident
 from ane_wavefront import plan_wavefront, parallel_wavefront, wavefront_calls
 
 
@@ -193,3 +195,58 @@ def test_parallel_wavefront_one_thread_per_engine():
     assert devs[1].writes == ["callm 0000000000000003"]
     with pytest.raises(ChainError):
         parallel_wavefront(res, [[1]])
+
+
+class AccelCallmDev:
+    """A /dev/accel/accelN fake: the CALLM ioctl answers done=n with a
+    packed latency/digest, CALL_ONE records the handle. callm_errno
+    makes the CALLM ioctl fail like a pre-ioctl-6 kernel."""
+
+    def __init__(self, callm_errno=None):
+        self.ioctls = []
+        self.calls = []
+        self.callm_errno = callm_errno
+
+    def open(self, path, flags):
+        return 11
+
+    def close(self, fd):
+        pass
+
+    def pin(self, mem):
+        return id(mem)
+
+    def ioctl(self, fd, req, buf):
+        self.ioctls.append(req)
+        if req == ane_chain.DRM_IOCTL_ACCEL_CALLM:
+            if self.callm_errno is not None:
+                raise OSError(self.callm_errno, "callm refused")
+            n = struct.unpack_from("<I", buf, 8)[0]
+            struct.pack_into("<QQII", buf, 144, 900 * n, 0xAB ^ n, n, 0)
+        elif req == ane_chain.DRM_IOCTL_ACCEL_CALL_ONE:
+            self.calls.append(struct.unpack_from("<Q", buf, 8)[0])
+            struct.pack_into("<QQ", buf, 16, 50, 0xAB)
+
+
+def _accel(dev):
+    return AccelResident("/dev/accel/accel0", dev).open()
+
+
+def test_wavefront_accel_uses_callm_ioctl():
+    """An accel session with ioctl 6 batches through the kernel's
+    front-loaded burst, chunked at ANE_H18_RES_CALLM_MAX."""
+    dev = AccelCallmDev()
+    out = wavefront_calls(_accel(dev), list(range(1, 19)))
+    assert out.mode == "callm"
+    assert len(out.results) == 18
+    assert dev.ioctls == [ane_chain.DRM_IOCTL_ACCEL_CALLM] * 2
+    assert dev.calls == []
+
+
+def test_wavefront_accel_serial_fallback_on_old_kernel():
+    """A kernel without ioctl 6 EINVALs the CALLM request; the run
+    falls back to per-handle CALL_ONE ioctls and reports serial."""
+    dev = AccelCallmDev(callm_errno=errno.EINVAL)
+    out = wavefront_calls(_accel(dev), [1, 2, 3])
+    assert out.mode == "serial"
+    assert dev.calls == [1, 2, 3]

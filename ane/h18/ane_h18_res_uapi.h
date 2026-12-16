@@ -163,12 +163,37 @@ struct ane_h18_res_retain_mem_req {
 	__u64 reserved[2];
 };
 
+/*
+ * IOCTL 6: execute up to ANE_H18_RES_CALLM_MAX retained resident programs
+ * in one front-loaded batch - one PROCEDURE_CALL element per handle
+ * submitted back to back, then a single finish drain. Same semantics as
+ * the debugfs "callm" handle-list verb: programs run with each slot's
+ * device-bound surfaces, a mid-burst submit refusal submits only the
+ * prefix and reports done < n, and digest is the xor of the per-program
+ * FNV-1a output-surface hashes. done counts the programs submitted and
+ * finished; handles[done..n) never queued.
+ */
+#define ANE_H18_RES_CALLM_MAX	16U
+
+struct ane_h18_res_callm_io {
+	__u32 version;
+	__u32 flags;
+	__u32 n;		/* in: 1..ANE_H18_RES_CALLM_MAX */
+	__u32 reserved0;
+	__u64 handles[ANE_H18_RES_CALLM_MAX];
+	__u64 latency_ns;	/* out: submit-to-last-drain ns */
+	__u64 digest;		/* out: xor digest over all submitted outputs */
+	__u32 done;		/* out: finishes matched (<= n) */
+	__u32 reserved1;
+};
+
 #define DRM_ANE_H18_ACCEL_CALL_IO	0x00
 #define DRM_ANE_H18_ACCEL_CALL_MULTI_IO	0x01
 #define DRM_ANE_H18_ACCEL_RETAIN	0x02
 #define DRM_ANE_H18_ACCEL_CALL_ONE	0x03
 #define DRM_ANE_H18_ACCEL_FREE		0x04
 #define DRM_ANE_H18_ACCEL_RETAIN_MEM	0x05
+#define DRM_ANE_H18_ACCEL_CALLM		0x06
 
 #define DRM_IOCTL_ANE_H18_ACCEL_CALL_IO \
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_CALL_IO, struct ane_h18_res_call_io)
@@ -182,5 +207,7 @@ struct ane_h18_res_retain_mem_req {
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_FREE, struct ane_h18_res_one_req)
 #define DRM_IOCTL_ANE_H18_ACCEL_RETAIN_MEM \
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_RETAIN_MEM, struct ane_h18_res_retain_mem_req)
+#define DRM_IOCTL_ANE_H18_ACCEL_CALLM \
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_H18_ACCEL_CALLM, struct ane_h18_res_callm_io)
 
 #endif /* _ANE_H18_RES_UAPI_H */

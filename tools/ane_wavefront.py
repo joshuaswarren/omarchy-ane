@@ -17,7 +17,7 @@ is exactly "dispatch the wavefront, then collect".
 wavefront_calls is the per-engine piece; parallel_wavefront runs one
 wavefront per session so a dual-ANE pair keeps dispatching truly in
 parallel (each accel minor carries its own engine_lock). Sessions
-without callm - every /dev/accel ioctl session today, and debugfs
+without callm - accel kernels predating the CALLM ioctl, and debugfs
 kernels predating the verb - fall back to serialized call() per handle
 and report mode="serial" so receipts name the path honestly.
 

@@ -450,7 +450,7 @@ struct ane_h18 {
 	bool call_bad_fin;		/* a finish event for a different proc arrived during this call: protocol confusion, not a hang */
 	unsigned int call_fin_n;	/* resident calln: matched finish events drained so far in this batch */
 	u32 call_prog_id, call_proc_id;
-#define ANE_H18_CALLM_MAX	16
+#define ANE_H18_CALLM_MAX	ANE_H18_RES_CALLM_MAX
 	unsigned int call_nids;		/* callm: expected (prog,proc) pairs in the arrays below; 0 = single-pair mode */
 	u32 call_prog_ids[ANE_H18_CALLM_MAX], call_proc_ids[ANE_H18_CALLM_MAX];
 	u32 reuse_prog, reuse_proc;	/* hs_prog_reuse: the program and process ids kept between calls */	/* its ns stamps: the doorbell write, and the first poll iteration that saw the finish event */
@@ -5761,6 +5761,39 @@ out:
 	return ret;
 }
 
+static int ane_h18_accel_callm(struct drm_device *drm, void *data,
+			       struct drm_file *file)
+{
+	struct ane_h18 *ane;
+	struct ane_h18_res_callm_io *req = data;
+	u64 ns = 0, digest = 0;
+	unsigned int done = 0;
+	int ret, idx;
+
+	(void)file;
+	if (!drm_dev_enter(drm, &idx))
+		return -ENODEV;
+	ane = drm->dev_private;
+	if (req->version != ANE_H18_RES_ABI_VERSION || req->flags ||
+	    !req->n || req->n > ANE_H18_CALLM_MAX ||
+	    req->reserved0 || req->reserved1) {
+		ret = -EINVAL;
+		goto out;
+	}
+	mutex_lock(&ane->res_lock);
+	ret = ane_h18_res_callm_exec(ane, req->handles, req->n,
+				     &ns, &digest, &done);
+	mutex_unlock(&ane->res_lock);
+	if (!ret) {
+		req->latency_ns = ns;
+		req->digest = digest;
+		req->done = done;
+	}
+out:
+	drm_dev_exit(idx);
+	return ret;
+}
+
 static int ane_h18_accel_free(struct drm_device *drm, void *data,
 			      struct drm_file *file)
 {
@@ -5808,6 +5841,7 @@ static const struct drm_ioctl_desc ane_h18_accel_ioctls[] = {
 	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_CALL_ONE, ane_h18_accel_call_one, DRM_RENDER_ALLOW),
 	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_FREE, ane_h18_accel_free, DRM_RENDER_ALLOW),
 	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_RETAIN_MEM, ane_h18_accel_retain_mem, 0),
+	DRM_IOCTL_DEF_DRV(ANE_H18_ACCEL_CALLM, ane_h18_accel_callm, DRM_RENDER_ALLOW),
 };
 
 static const struct file_operations ane_h18_accel_fops = {

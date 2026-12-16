@@ -4420,7 +4420,7 @@ static void pos_accel(void)
 		chk(ret == 0 && sim_accel_allocs == 1 && sim_accel_regs == 1 &&
 		    sim_accel_dev.registered && sim_accel_dev.dev_private == ane_p &&
 		    drv && (drv->driver_features & DRIVER_COMPUTE_ACCEL) &&
-		    drv->num_ioctls == 6,
+		    drv->num_ioctls == 7,
 		    "ACCEL1a keep_alive registers a DRIVER_COMPUTE_ACCEL minor bound to the resident ane");
 		o_dbg = res_open(&df);
 		o_acc = drv ? drv->open(&sim_accel_dev, &af) : -1;
@@ -4568,6 +4568,109 @@ static void pos_accel(void)
 		ane_h18_remove(&pdev);
 		chk(res_live_dma() == 0 && sim_kv_live == 0,
 		    "ACCEL3g remove after RETAIN_MEM leaves zero DMA and kv leaks");
+	}
+
+	/* ACCEL4: CALLM ioctl (6) runs a front-loaded multi-program burst on the
+	 * accel node with the same done/digest outputs as the debugfs verb. */
+	{
+		struct drm_file af;
+		struct ane_h18_res_retain_req rreq;
+		struct ane_h18_res_one_req oreq;
+		struct ane_h18_res_callm_io creq;
+		const struct drm_driver *drv;
+		int ret;
+
+		res_boot_live();
+		probe_now();
+		drv = sim_accel_dev.driver;
+		if (!drv || drv->open(&sim_accel_dev, &af)) {
+			chk(0, "ACCEL4 accel session open");
+			return;
+		}
+		memset(&rreq, 0, sizeof(rreq));
+		rreq.version = ANE_H18_RES_ABI_VERSION;
+		snprintf(rreq.name, sizeof(rreq.name), "sim.bin");
+		ret = drv->ioctls[2].func(&sim_accel_dev, &rreq, &af);
+		chk(ret == 0 && rreq.handle, "ACCEL4a first RETAIN");
+		/* second retain into a fresh req (handle field is out-only) */
+		{
+			struct ane_h18_res_retain_req rreq2;
+			memset(&rreq2, 0, sizeof(rreq2));
+			rreq2.version = ANE_H18_RES_ABI_VERSION;
+			snprintf(rreq2.name, sizeof(rreq2.name), "sim.bin");
+			ret = ret ? ret : drv->ioctls[2].func(&sim_accel_dev, &rreq2, &af);
+			chk(ret == 0 && rreq2.handle && rreq2.handle != rreq.handle,
+			    "ACCEL4b second RETAIN returns a distinct handle");
+			memset(&creq, 0, sizeof(creq));
+			creq.version = ANE_H18_RES_ABI_VERSION;
+			creq.n = 2;
+			creq.handles[0] = rreq.handle;
+			creq.handles[1] = rreq2.handle;
+			ret = ret ? ret : drv->ioctls[6].func(&sim_accel_dev, &creq, &af);
+			chk(ret == 0 && creq.done == 2 && creq.latency_ns > 0 && creq.digest,
+			    "ACCEL4c CALLM runs both programs in one burst: done=2, latency+digest reported");
+			/* the batch digest is the xor of the per-program hashes:
+			 * two n=1 bursts must xor to the n=2 burst's digest */
+			{
+				struct ane_h18_res_callm_io sreq;
+				u64 d1 = 0, d2 = 0;
+
+				memset(&sreq, 0, sizeof(sreq));
+				sreq.version = ANE_H18_RES_ABI_VERSION;
+				sreq.n = 1;
+				sreq.handles[0] = rreq.handle;
+				ret = ret ? ret :
+				    drv->ioctls[6].func(&sim_accel_dev, &sreq, &af);
+				d1 = sreq.digest;
+				memset(&sreq, 0, sizeof(sreq));
+				sreq.version = ANE_H18_RES_ABI_VERSION;
+				sreq.n = 1;
+				sreq.handles[0] = rreq2.handle;
+				ret = ret ? ret :
+				    drv->ioctls[6].func(&sim_accel_dev, &sreq, &af);
+				d2 = sreq.digest;
+				chk(ret == 0 && (d1 ^ d2) == creq.digest,
+				    "ACCEL4d CALLM batch digest is the xor of the per-program hashes");
+			}
+			/* validation: n=0, n>max, flags, reserved, unknown handle */
+			memset(&creq, 0, sizeof(creq));
+			creq.version = ANE_H18_RES_ABI_VERSION;
+			chk(drv->ioctls[6].func(&sim_accel_dev, &creq, &af) == -EINVAL,
+			    "ACCEL4e CALLM rejects n=0");
+			creq.n = ANE_H18_RES_CALLM_MAX + 1;
+			chk(drv->ioctls[6].func(&sim_accel_dev, &creq, &af) == -EINVAL,
+			    "ACCEL4f CALLM rejects n > ANE_H18_RES_CALLM_MAX");
+			creq.n = 1;
+			creq.flags = 1;
+			chk(drv->ioctls[6].func(&sim_accel_dev, &creq, &af) == -EINVAL,
+			    "ACCEL4g CALLM rejects nonzero flags");
+			creq.flags = 0;
+			creq.reserved0 = 1;
+			chk(drv->ioctls[6].func(&sim_accel_dev, &creq, &af) == -EINVAL,
+			    "ACCEL4h CALLM rejects nonzero reserved0");
+			creq.reserved0 = 0;
+			creq.handles[0] = 0xdead;
+			chk(drv->ioctls[6].func(&sim_accel_dev, &creq, &af) == -ENOENT,
+			    "ACCEL4i CALLM refuses an unknown handle");
+			creq.handles[0] = rreq.handle;
+			creq.handles[1] = rreq.handle;	/* same slot twice: -EINVAL */
+			creq.n = 2;
+			chk(drv->ioctls[6].func(&sim_accel_dev, &creq, &af) == -EINVAL,
+			    "ACCEL4j CALLM rejects a repeated slot in one burst");
+			/* cleanup: free both, close */
+			memset(&oreq, 0, sizeof(oreq));
+			oreq.version = ANE_H18_RES_ABI_VERSION;
+			oreq.handle = rreq.handle;
+			chk(drv->ioctls[4].func(&sim_accel_dev, &oreq, &af) == 0,
+			    "ACCEL4k FREE first handle");
+			oreq.handle = rreq2.handle;
+			chk(drv->ioctls[4].func(&sim_accel_dev, &oreq, &af) == 0,
+			    "ACCEL4l FREE second handle");
+		}
+		drv->postclose(&sim_accel_dev, &af);
+		ane_h18_remove(&pdev);
+		chk(res_live_dma() == 0,
+		    "ACCEL4m remove after CALLM leaves zero DMA leaks");
 	}
 }
 
