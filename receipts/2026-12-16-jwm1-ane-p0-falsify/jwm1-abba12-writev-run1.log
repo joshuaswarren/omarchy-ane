@@ -1,0 +1,30 @@
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg 1 arm A: mean 0.796 med 0.775 min 0.502 ms
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg 2 arm B: mean 0.999 med 0.953 min 0.522 ms
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg 3 arm B: mean 0.804 med 0.817 min 0.516 ms
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg 4 arm A: mean 0.900 med 0.826 min 0.491 ms
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg 5 arm B: mean 1.049 med 0.952 min 0.579 ms
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg 6 arm A: mean 0.955 med 0.911 min 0.494 ms
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg 7 arm A: mean 0.958 med 0.840 min 0.486 ms
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg 8 arm B: mean 1.052 med 0.982 min 0.526 ms
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg 9 arm A: mean 0.870 med 0.853 min 0.491 ms
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg10 arm B: mean 0.952 med 0.931 min 0.503 ms
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg11 arm B: mean 1.005 med 0.963 min 0.516 ms
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+leg12 arm A: mean 0.870 med 0.876 min 0.489 ms
+arm A: CHAIN mean 0.892 med 0.847 min-of-mins 0.486 ms | exec 0.365 | CALL mean 0.622
+   chain md5s {'c81fcdc3a94961a3e8a8b4566fbee560'} call md5s {'790742fa73920dbf2f7bcb8a171243a8'} gugu md5s {'79fcad4e94ed64b1d285c7da6bbac73c'}
+arm B: CHAIN mean 0.977 med 0.933 min-of-mins 0.503 ms | exec 0.374 | CALL mean 0.684
+   chain md5s {'c81fcdc3a94961a3e8a8b4566fbee560'} call md5s {'790742fa73920dbf2f7bcb8a171243a8'} gugu md5s {'79fcad4e94ed64b1d285c7da6bbac73c'}
+DELTA mean +9.6%  min-of-mins +3.5%
+bit-exact: chain md5 distinct=1 call distinct=1 gugu distinct=1 -> OK 0-ULP
