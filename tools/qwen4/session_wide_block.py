@@ -153,12 +153,15 @@ def select_bridge(lib, gu_width):
     lanes of each row; a 1024-wide surface uses lut_swiglu_bridge_f64
     directly, a padded wider surface (e.g. envpack_gu128's 2048-wide dst)
     uses the strided variant lut_swiglu_bridge_f64s, which walks rows at
-    the surface stride -- same per-lane op, bit-identical either way."""
+    the surface stride -- same per-lane op, bit-identical either way.
+    Both kernels always read 1024 lanes per row (512 gate + 512 up), so
+    only surfaces wider than 1024 may use the strided kernel; anything
+    narrower falls back to numpy rather than read past the row."""
     if lib is None:
         return None, False
     if gu_width == 1024 and hasattr(lib, "lut_swiglu_bridge_f64"):
         return "lut_swiglu_bridge_f64", False
-    if hasattr(lib, "lut_swiglu_bridge_f64s"):
+    if gu_width > 1024 and hasattr(lib, "lut_swiglu_bridge_f64s"):
         return "lut_swiglu_bridge_f64s", True
     return None, False
 

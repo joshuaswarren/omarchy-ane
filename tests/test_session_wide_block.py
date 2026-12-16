@@ -90,9 +90,17 @@ def test_select_bridge_wide_surface_without_strided_falls_back():
     assert swb.select_bridge(lib, 2048) == (None, False)
 
 
-def test_select_bridge_1024_without_fused_uses_strided():
+def test_select_bridge_1024_without_fused_falls_back():
     lib = _FakeLib("lut_swiglu_bridge_f64s")
-    assert swb.select_bridge(lib, 1024) == ("lut_swiglu_bridge_f64s", True)
+    assert swb.select_bridge(lib, 1024) == (None, False)
+
+
+def test_select_bridge_narrower_than_1024_falls_back_to_numpy():
+    # The kernels always read 1024 lanes per row, so any row pitch below
+    # 1024 must not take the strided branch (memory-safety guard).
+    lib = _FakeLib("lut_swiglu_bridge_f64", "lut_swiglu_bridge_f64s")
+    assert swb.select_bridge(lib, 512) == (None, False)
+    assert swb.select_bridge(lib, 1023) == (None, False)
 
 
 class _RecordingLib:
@@ -137,10 +145,12 @@ def test_run_bridge_compact_omits_gu_stride():
     assert args[3:] == (4, 512)  # rows, xp_stride
 
 
-def test_strided_bridge_bit_identical_to_numpy_chain(tmp_path):
+@pytest.mark.parametrize("pitch", [2048, 1536])
+def test_strided_bridge_bit_identical_to_numpy_chain(tmp_path, pitch):
     """CPU-only: compile lut_bridge.c and check lut_swiglu_bridge_f64s
     against the numpy fp64 LUT chain on random data (plus NaN/inf lanes),
-    over a 2048-wide (padded) gu surface -- 0 mismatched lanes."""
+    over a padded gu surface walked at the row pitch -- 2048 (multiple of
+    1024) and 1536 (non-multiple) -- 0 mismatched lanes."""
     import shutil
     import subprocess
     import numpy as np
@@ -158,7 +168,7 @@ def test_strided_bridge_bit_identical_to_numpy_chain(tmp_path):
         ctypes.c_long, ctypes.c_long, ctypes.c_long]
 
     rng = np.random.default_rng(11)
-    S, W = 37, 2048
+    S, W = 37, pitch
     gu = rng.standard_normal((S, W)).astype("<f2")
     # sprinkle non-finite patterns through the gate/up lanes
     bits = gu.view(np.uint16)
