@@ -127,18 +127,24 @@ def silu_lut_f64():
 def _load_lut_bridge(symbol):
     """Fused single-pass C bridge (lut_bridge.c), bit-identical to the
     numpy LUT chain it replaces. QWEN4_BRIDGE=numpy forces the numpy
-    path for A/B. All known bridge symbols get their argtypes set, so
-    callers can pick the kernel for their surface layout (see
-    select_bridge)."""
-    src, so = HERE / "lut_bridge.c", HERE / "lut_bridge.so"
-    if os.environ.get("QWEN4_BRIDGE") == "numpy":
+    path for A/B; QWEN4_BRIDGE=scalar compiles the scalar-only C path
+    (a separate .so, -DQWEN4_BRIDGE_SCALAR) as the ABBA arm against the
+    default aarch64 NEON path. All known bridge symbols get their
+    argtypes set, so callers can pick the kernel for their surface
+    layout (see select_bridge)."""
+    mode = os.environ.get("QWEN4_BRIDGE", "")
+    if mode == "numpy":
         return None
+    src = HERE / "lut_bridge.c"
+    so = HERE / ("lut_bridge_scalar.so" if mode == "scalar"
+                 else "lut_bridge.so")
     if not so.exists() or so.stat().st_mtime < src.stat().st_mtime:
+        cmd = [os.environ.get("CC", "cc"), "-O3", "-mcpu=native",
+               "-shared", "-fPIC", "-o", str(so), str(src)]
+        if mode == "scalar":
+            cmd.insert(1, "-DQWEN4_BRIDGE_SCALAR")
         try:
-            subprocess.run(
-                [os.environ.get("CC", "cc"), "-O3", "-mcpu=native",
-                 "-shared", "-fPIC", "-o", str(so), str(src)],
-                check=True, capture_output=True, timeout=60)
+            subprocess.run(cmd, check=True, capture_output=True, timeout=60)
         except (OSError, subprocess.SubprocessError):
             pass
     try:

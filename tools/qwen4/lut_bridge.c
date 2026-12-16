@@ -38,32 +38,91 @@ static inline uint16_t narrow_nan32(float v) {
     return (uint16_t)((b >> 16) & 0x8000) | 0x7c00 | (m ? m : 1);
 }
 
+static inline uint16_t lane_f64(const uint16_t* g, const uint16_t* u,
+                                const double* lut, long i) {
+    /* The scalar per-lane op, shared by the fallback and the NEON
+       fixup path so NaN payloads stay narrowed the numpy way. */
+    _Float16 uh;
+    memcpy(&uh, u + i, 2);
+    double a = lut[g[i]], ud = (double)uh;
+    if (a != a) return narrow_nan64(a);
+    if (ud != ud) return narrow_nan64(ud);
+    double p = a * ud;
+    if (p == p) {
+        _Float16 v = (_Float16)p;
+        uint16_t b;
+        memcpy(&b, &v, 2);
+        return b;
+    }
+    return narrow_nan64(p);
+}
+
+#if defined(__aarch64__) && !defined(QWEN4_BRIDGE_SCALAR)
+#include <arm_neon.h>
+
+/* 2 lanes at a time: gather lut[] scalar (data-dependent indices --
+   no way around it), convert up f16->f64 with one vcvt (exact, and
+   identical to the scalar (double)_Float16 widen), multiply
+   vectorized (IEEE fp64, same as scalar), narrow f64->f16 with one
+   vcvt (round-to-nearest-even, same as the scalar cast). NaN lanes are
+   rare; any pair containing one falls back to the per-lane scalar op
+   so NaN payload narrowing matches the original bit-for-bit. */
+/* GCC's arm_neon.h does not declare the f16<->f64 converts, so emit
+   the same FCVT the scalar casts compile to (round-to-nearest-even)
+   through 64-bit containers. f16->f64 is exact either way, so the
+   widen is bit-identical; f64->f16 must be a single-step RNE cast. */
+/* FCVTL widens f16->f32->f64 in two exact steps (f16 and f32 are both
+   exactly representable in f64), so the vector widen is bit-identical
+   to the scalar (double)_Float16 cast. AArch64 has no vector f64->f16
+   narrowing, so the store stays a per-lane scalar FCVT
+   (round-to-nearest-even, as before). */
+static inline float64x2_t f16_pair_to_f64(const uint16_t* u) {
+    uint16x4_t uv = vld1_u16(u);  /* low 2 lanes are the pair */
+    float32x4_t uf;
+    __asm__("fcvtl %0.4s, %1.4h" : "=w"(uf) : "w"(uv));
+    float64x2_t r;
+    __asm__("fcvtl %0.2d, %1.2s" : "=w"(r) : "w"(vget_low_f32(uf)));
+    return r;
+}
+
+static inline uint16_t f64_to_f16_bits(double p) {
+    _Float16 v = (_Float16)p;
+    uint16_t b;
+    memcpy(&b, &v, 2);
+    return b;
+}
+
+static inline void pair_f64(const uint16_t* g, const uint16_t* u,
+                            const double* lut, uint16_t* o, long i) {
+    float64x2_t a = {lut[g[i]], lut[g[i + 1]]};
+    float64x2_t ud = f16_pair_to_f64(u + i);
+    float64x2_t p = vmulq_f64(a, ud);
+    uint64x2_t ok = vandq_u64(vceqq_f64(a, a),
+                    vandq_u64(vceqq_f64(ud, ud), vceqq_f64(p, p)));
+    if (__builtin_expect(vgetq_lane_u64(ok, 0) == 0
+                          || vgetq_lane_u64(ok, 1) == 0, 0)) {
+        o[i] = lane_f64(g, u, lut, i);
+        o[i + 1] = lane_f64(g, u, lut, i + 1);
+        return;
+    }
+    o[i] = f64_to_f16_bits(vgetq_lane_f64(p, 0));
+    o[i + 1] = f64_to_f16_bits(vgetq_lane_f64(p, 1));
+}
+#endif
+
 void lut_swiglu_bridge_f64(const uint16_t* gu, const double* lut,
                            uint16_t* xp, long rows, long xp_stride) {
     for (long r = 0; r < rows; ++r) {
         const uint16_t* g = gu + r * 1024;
         const uint16_t* u = g + 512;
         uint16_t* o = xp + r * xp_stride;
-        for (int i = 0; i < 512; ++i) {
-            _Float16 uh;
-            memcpy(&uh, u + i, 2);
-            double a = lut[g[i]], ud = (double)uh;
-            if (a != a) {
-                o[i] = narrow_nan64(a);
-                continue;
-            }
-            if (ud != ud) {
-                o[i] = narrow_nan64(ud);
-                continue;
-            }
-            double p = a * ud;
-            if (p == p) {
-                _Float16 v = (_Float16)p;
-                memcpy(o + i, &v, 2);
-            } else {
-                o[i] = narrow_nan64(p);
-            }
-        }
+#if defined(__aarch64__) && !defined(QWEN4_BRIDGE_SCALAR)
+        for (int i = 0; i < 512; i += 2)
+            pair_f64(g, u, lut, o, i);
+#else
+        for (int i = 0; i < 512; ++i)
+            o[i] = lane_f64(g, u, lut, i);
+#endif
     }
 }
 
@@ -78,26 +137,13 @@ void lut_swiglu_bridge_f64s(const uint16_t* gu, const double* lut,
         const uint16_t* g = gu + r * gu_stride;
         const uint16_t* u = g + 512;
         uint16_t* o = xp + r * xp_stride;
-        for (int i = 0; i < 512; ++i) {
-            _Float16 uh;
-            memcpy(&uh, u + i, 2);
-            double a = lut[g[i]], ud = (double)uh;
-            if (a != a) {
-                o[i] = narrow_nan64(a);
-                continue;
-            }
-            if (ud != ud) {
-                o[i] = narrow_nan64(ud);
-                continue;
-            }
-            double p = a * ud;
-            if (p == p) {
-                _Float16 v = (_Float16)p;
-                memcpy(o + i, &v, 2);
-            } else {
-                o[i] = narrow_nan64(p);
-            }
-        }
+#if defined(__aarch64__) && !defined(QWEN4_BRIDGE_SCALAR)
+        for (int i = 0; i < 512; i += 2)
+            pair_f64(g, u, lut, o, i);
+#else
+        for (int i = 0; i < 512; ++i)
+            o[i] = lane_f64(g, u, lut, i);
+#endif
     }
 }
 
