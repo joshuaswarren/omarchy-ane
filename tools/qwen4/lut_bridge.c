@@ -77,7 +77,13 @@ static inline uint16_t lane_f64(const uint16_t* g, const uint16_t* u,
    narrowing, so the store stays a per-lane scalar FCVT
    (round-to-nearest-even, as before). */
 static inline float64x2_t f16_pair_to_f64(const uint16_t* u) {
-    uint16x4_t uv = vld1_u16(u);  /* low 2 lanes are the pair */
+    /* Exact 32-bit load: vld1_u16 reads 8 bytes, which runs 4 bytes
+       past the end of a tightly page-aligned 1024-u16 row at i=510
+       (u16 lanes 510-513 cross the row boundary). The pair only
+       needs lanes 510-511, so load exactly those 4 bytes. */
+    uint32_t w;
+    memcpy(&w, u, 4);
+    uint16x4_t uv = vreinterpret_u16_u32(vdup_n_u32(w));
     float32x4_t uf;
     __asm__("fcvtl %0.4s, %1.4h" : "=w"(uf) : "w"(uv));
     float64x2_t r;

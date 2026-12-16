@@ -311,6 +311,42 @@ def test_scalar_env_compiles_bridge_with_scalar_define(tmp_path, monkeypatch):
     assert cmds[0][cmds[0].index("-o") + 1].endswith("lut_bridge.so")
 
 
+@pytest.mark.parametrize("rows", [128, 144])
+def test_neon_bridge_no_overread_past_guard_page(tmp_path, rows):
+    """aarch64-only: build the lut_bridge guard harness twice (default NEON
+    and -DQWEN4_BRIDGE_SCALAR) and run both under qemu-aarch64. The gu
+    surface ends exactly at a PROT_NONE page, so the NEON pair loader must
+    not read past the final u16 -- the old vld1_u16 faulted here. Both
+    builds must exit 0 with 0 mismatched lanes vs the scalar lane_f64
+    reference and produce bit-identical output."""
+    import shutil
+    import subprocess
+    cc = shutil.which("aarch64-linux-gnu-gcc")
+    qemu = shutil.which("qemu-aarch64") or shutil.which("qemu-aarch64-static")
+    sysroot = "/usr/aarch64-linux-gnu"
+    harness = ROOT / "tests" / "lut_bridge_guard_harness.c"
+    if cc is None or qemu is None or not Path(sysroot).is_dir():
+        pytest.skip("needs aarch64-linux-gnu-gcc + qemu-aarch64 + sysroot")
+
+    outs = []
+    for tag, extra in (("neon", []), ("scalar", ["-DQWEN4_BRIDGE_SCALAR"])):
+        exe = tmp_path / f"guard_{tag}"
+        out = tmp_path / f"out_{tag}.bin"
+        subprocess.run(
+            [cc, "-O2", "-I", str(ROOT / "tools" / "qwen4"), *extra,
+             "-o", str(exe), str(harness), "-lm"],
+            check=True, capture_output=True, timeout=120)
+        r = subprocess.run(
+            [qemu, "-L", sysroot, str(exe), str(rows), str(out)],
+            capture_output=True, timeout=120)
+        assert r.returncode == 0, (
+            f"{tag} build died (rc={r.returncode}): "
+            f"{r.stderr.decode(errors='replace')[:400]}")
+        assert f"S={rows} mism=0".encode() in r.stdout
+        outs.append(out.read_bytes())
+    assert outs[0] == outs[1]
+
+
 def test_exact_pack_flag():
     _, _, exact = swb.parse_dispatch_flags(BASE + ["--exact-pack"])
     assert exact is True

@@ -86,6 +86,13 @@ Set 1 (40 rounds, noisier — concurrent lane compile jobs) pointed the
 same way (serial medians A 1.10-1.17 vs B 1.09-1.15; pipe A 1.00-1.04
 vs B 1.01-1.18).
 
+Pipelined-arm caveat: the -1.3%/+1.3% pipelined numbers are a 0.014 ms
+mean delta on ~1.04 ms blocks — at the 0.01 ms reporting resolution
+and inside the per-run spread (A runs span 1.03-1.07, B runs 1.02-1.07,
+medians overlap at 1.02-1.05). Treat the pipelined delta as rounding
+noise, not a measured gain; the supported result is the serial arm's
+-2.0% ms (+2.0% tok/s) with B winning 6/6 vs the A mean.
+
 Arm-to-arm exactness (direct): QWEN4_DUMP_Y on every run; all 36 dumps
 bit-identical -- 0 mismatches of 36 x 128 x 2048 = 9,437,184 elements,
 max abs diff 0.0. fp64-oracle parity gate: PARITY-OK (maxdiff 0.007935)
@@ -94,10 +101,16 @@ on every run, both arms.
 ## Tests
 
 - `python3 -m pytest tests/test_session_wide_block.py
-  tests/test_verify_batch_k.py tests/test_ane_direct.py -q`: 42 passed
-  (34 in test_session_wide_block.py, incl. the new bit-exactness and
-  scalar-env tests and the stubbed main() smoke on pipelined,
-  --no-pipeline, --exact-pack, and scalar-bridge variants).
+  tests/test_verify_batch_k.py tests/test_ane_direct.py -q`: 44 passed
+  (36 in test_session_wide_block.py, incl. the bit-exactness,
+  scalar-env, guard-page, and stubbed main() smoke tests on
+  pipelined, --no-pipeline, --exact-pack, and scalar-bridge
+  variants). The guard-page test cross-builds
+  tests/lut_bridge_guard_harness.c for aarch64 (NEON and
+  -DQWEN4_BRIDGE_SCALAR) and runs both under qemu-aarch64 with the
+  gu surface ending at a PROT_NONE page at S=128 and S=144: exit 0,
+  0 mismatched lanes vs lane_f64, NEON==scalar bit-exact (the
+  pre-fix vld1_u16 build SIGSEGVs there).
 - `python3 -m py_compile tools/qwen4/session_wide_block.py`: OK.
 - lut_bridge.c builds clean with `cc -O3 -mcpu=native` on jw16
   (aarch64 gcc 16) with and without -DQWEN4_BRIDGE_SCALAR.
