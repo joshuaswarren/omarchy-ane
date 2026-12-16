@@ -1,0 +1,7 @@
+# Direct probes against /dev/accel/accel0 on jw16 (loaded in-tree ane.ko):
+#   SUBMIT_BATCH(0xc010644c) count=0      ret=-1 errno=22 (Invalid argument)
+#   SUBMIT_BATCH(0xc010644c) count=65     ret=-1 errno=22 (Invalid argument)
+#   SUBMIT_BATCH(0xc010644c) count=1,ptr=0 ret=-1 errno=22 (Invalid argument)
+#   nr 0x4d (0x0d) and 0x4b (0x0b) also EINVAL (accel class answers EINVAL for
+#   unknown nrs, so the strace count above is the discriminating evidence:
+#   --batch 8 produced 16x nr-0x43, zero nr-0x4c -> SUBMIT_BATCH unsupported).

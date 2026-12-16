@@ -1,0 +1,10 @@
+# /sys/devices/platform/soc/285c04000.ane/ane_stats around
+#   session_mlp.py tools/ane-session ~/qwen4-ane ~/qwen4-ane/x.npy --rounds 40 --blocks 8
+# (default LINK+CHAIN arm, origin/main a25cd0ad) on jw16 accel0.
+# jobs delta = 466311-459911 = 6400 = 40 rounds x 160 submits (20 programs x 8 blocks)
+# busy delta = 150302677272-149928502702 = 374174570 ns
+# per-submit kernel busy (doorbell push -> completion detected) = 58.5 us
+BEFORE: busy_ns 149928502702
+BEFORE: jobs 459911
+AFTER:  busy_ns 150302677272
+AFTER:  jobs 466311
