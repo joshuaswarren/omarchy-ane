@@ -465,7 +465,10 @@ static inline int is_ane_device(int fd, int *abi_major, int *abi_minor)
 
 	/* Results might not be null-terminated strings */
 	version.name[version.name_len] = '\0';
-	if (strcmp(version.name, "ane") != 0) {
+	/* Accept the in-tree driver ('ane') and any suffixed bring-up module
+	   ('ane_h18', 'ane_t6021', ...). Without this every libane tool reports
+	   'failed to find device' on chips served by a suffixed module. */
+	if (strncmp(version.name, "ane", 3) != 0) {
 		free(version.name);
 		return -EINVAL;
 	}
