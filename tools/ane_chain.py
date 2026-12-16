@@ -108,6 +108,7 @@ DRM_IOCTL_ACCEL_RETAIN = _drm_iowr(0x02, 128)
 DRM_IOCTL_ACCEL_CALL_ONE = _drm_iowr(0x03, 40)
 DRM_IOCTL_ACCEL_FREE = _drm_iowr(0x04, 40)
 DRM_IOCTL_ACCEL_RETAIN_MEM = _drm_iowr(0x05, 80)
+DRM_IOCTL_ACCEL_CALLM = _drm_iowr(0x06, 168)
 
 ONE_REQ = "<IIQQQQ"
 RETAIN_REQ = "<IIQQQQII64sQQ"
@@ -121,6 +122,11 @@ CONST_BYTES = 0x4000
 
 MULTI_REQ = "<IIQII" + "IIQ" * ANE_H18_RES_MAX_USER_IO * 2 + "QQII"
 assert struct.calcsize(MULTI_REQ) == 304
+
+# struct ane_h18_res_callm_io: version, flags, n, reserved0, then
+# ANE_H18_RES_CALLM_MAX handles, then latency_ns, digest, done, reserved1.
+CALLM_REQ = "<IIII" + "Q" * ANE_H18_RES_CALLM_MAX + "QQII"
+assert struct.calcsize(CALLM_REQ) == 168
 
 
 class ChainError(Exception):
@@ -309,6 +315,25 @@ class AccelResident:
         req = self._one(DRM_IOCTL_ACCEL_CALL_ONE, handle)
         _v, _f, _h, latency, digest, _r = struct.unpack(ONE_REQ, req)
         return latency, digest
+
+    def callm(self, handles):
+        """The accel-node form of the debugfs callm verb: one
+        PROCEDURE_CALL per handle submitted front-loaded, one finish
+        drain. Returns (ns, digest, n_done) like Resident.callm. Needs a
+        kernel with ioctl 6 (ane_h18_res_callm_io); older drivers fail
+        the ioctl with EINVAL, which wavefront_calls reads as
+        unsupported and falls back to serial calls."""
+        if not 1 <= len(handles) <= ANE_H18_RES_CALLM_MAX:
+            raise ChainError("callm needs 1..%d handles"
+                             % ANE_H18_RES_CALLM_MAX)
+        fields = [ANE_H18_RES_ABI_VERSION, 0, len(handles), 0]
+        fields += list(handles)
+        fields += [0] * (ANE_H18_RES_CALLM_MAX - len(handles))
+        fields += [0, 0, 0, 0]
+        req = bytearray(struct.pack(CALLM_REQ, *fields))
+        self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_CALLM, req)
+        latency, digest, done, _r1 = struct.unpack_from("<QQII", req, 144)
+        return latency, digest, done
 
     def free(self, handle):
         self._one(DRM_IOCTL_ACCEL_FREE, handle)

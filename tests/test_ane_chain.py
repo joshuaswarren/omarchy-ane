@@ -936,6 +936,10 @@ class FakeAccelDev:
             for (w,) in struct.iter_unpack("<I", emb or bytes(4)):
                 h = ((h ^ w) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
             struct.pack_into("<QQ", buf, 16, 777, h)
+        elif req == ane_chain.DRM_IOCTL_ACCEL_CALLM:
+            n = struct.unpack_from("<I", buf, 8)[0]
+            struct.pack_into("<QQII", buf, 144, 500 * n,
+                             0xBEEF ^ n, n, 0)
 
 
 def _pinned_blob(dev, ptr):
@@ -1152,6 +1156,29 @@ def test_open_resident_picks_the_transport(tmp_path):
                       ane_chain.AccelResident)
     assert isinstance(ane_chain.open_resident("/sys/kernel/debug/ane/resident"),
                       Resident)
+
+
+def test_accel_callm_request_layout_and_roundtrip():
+    """The 168-byte CALLM request matches ane_h18_res_callm_io: n at
+    offset 8, handles[16] at 16, latency/digest/done/reserved1 at
+    144/152/160/164 - and AccelResident.callm returns (ns, digest, done)
+    like the debugfs verb."""
+    dev = FakeAccelDev()
+    eng = ane_chain.AccelResident("/dev/accel/accel0", dev).open()
+    ns, digest, done = eng.callm([0x1111, 0x2222, 0x3333])
+    assert (ns, digest, done) == (1500, 0xBEEF ^ 3, 3)
+    req, buf, _fd = dev.ioctls[0]
+    assert req == ane_chain.DRM_IOCTL_ACCEL_CALLM
+    assert len(buf) == 168
+    ver, flags, n, r0 = struct.unpack_from("<IIII", buf, 0)
+    handles = struct.unpack_from("<16Q", buf, 16)
+    assert (ver, flags, n, r0) == (1, 0, 3, 0)
+    assert handles[:3] == (0x1111, 0x2222, 0x3333)
+    assert handles[3:] == (0,) * 13
+    with pytest.raises(ChainError):
+        eng.callm([])
+    with pytest.raises(ChainError):
+        eng.callm(list(range(ane_chain.ANE_H18_RES_CALLM_MAX + 1)))
 
 
 def test_runner_uses_retain_mem_on_accel_engines(tmp_path):
