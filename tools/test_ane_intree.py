@@ -30,7 +30,10 @@ KERNEL_LINE = f'  dtbs_source=kernel: {oadt.KERNEL_DT}'
 INTREE = 'in-tree kernel: userspace + smoke + firmware fetch only; do not install omarchy-ane-dkms'
 BOARD = {'t8103': 'j293', 't6000': 'j314s', 't6001': 'j316c', 't6002': 'j375d',
          't6020': 'j414s', 't6021': 'j414c', 't6022': 'j180d', 't8112': 'j413',
-         't6040': 'j614s', 't6041': 'j616c'}
+         't6030': 'j516s', 't6031': 'j516c', 't6034': 'j514m',
+         't6040': 'j614s', 't6041': 'j616c', 't6050': 'j714c',
+         't8122': 'j613', 't8132': 'j773g', 't8140': 'j700', 't8142': 'j813',
+         't8152': 'j873g'}
 COMPAT = {'t6001': 't6000', 't6002': 't6000', 't6040': 't6041'}
 rows = [l.split() for l in (repo / 'packaging/dt/overlays').read_text().splitlines() if l and l[0] != '#']
 STATE = {p: state for p, src, state in rows if src == f'{p}-ane.dts'}
@@ -42,7 +45,15 @@ assert ON, STATE
 
 
 def mod_of(soc):
-    return 'ane_t6021' if soc.startswith('t602') or soc in ('t8112', 't6040', 't6041') else 'ane'
+    # Mirror of packaging/omarchy-ane-check's family map: every post-M1 Mac
+    # SoC is served by the in-tree ane_t6021 module on a stock aurora kernel.
+    if soc == 't8103':
+        return 'ane'
+    if (soc.startswith(('t602', 't603', 't604', 't605'))
+            or soc in ('t8112', 't8122', 't8132', 't8152')
+            or soc.startswith('t814')):
+        return 'ane_t6021'
+    return 'ane'
 
 
 # 1. dtbs_source: the last DTBS= line of /etc/default/update-m1n1 decides.
@@ -229,13 +240,18 @@ assert f'  driver_source=intree ({mod}: (builtin)); {INTREE}' in out.splitlines(
 rc, out, _ = check(soc)
 assert rc == 1 and '  driver_source=none' in out.splitlines(), out
 
-# 4h. T6040/T6041 on a kernel whose in-tree ane_t6021 binds the node: the
-#     driver_source line names ane_t6021 (not ane), and the check as a whole
-#     still fails, because omarchy-ane ships no driver for these chips.
-for soc in ('t6040', 't6041'):
-    own = OWN.format('ane_t6021')
+# 4h. Chips on a kernel whose in-tree module binds the node: the
+#     driver_source line names ane_t6021 (the module stock aurora binds on
+#     every post-M1 SoC, not the M1-only ane), and the check as a whole still
+#     fails, because omarchy-ane ships no production driver for these chips.
+for soc, want in (('t6040', 'ane_t6021'), ('t6041', 'ane_t6021'),
+                  ('t8122', 'ane_t6021'), ('t8132', 'ane_t6021'),
+                  ('t8140', 'ane_t6021'), ('t8142', 'ane_t6021'),
+                  ('t6030', 'ane_t6021'), ('t6031', 'ane_t6021'),
+                  ('t6034', 'ane_t6021'), ('t8152', 'ane_t6021')):
+    own = OWN.format(want)
     rc, out, mods = check(soc, files=[(own, 'I')], loaded='I')
-    assert f'  driver_source=intree (ane_t6021: {mods / own}); {INTREE}' in out.splitlines(), (soc, out)
+    assert f'  driver_source=intree ({want}: {mods / own}); {INTREE}' in out.splitlines(), (soc, out)
     assert rc == 1 and f'  FAIL  no omarchy-ane driver supports the {soc} ANE' in out.splitlines(), (soc, out)
 
 # 4g. The running system without --root: modinfo gets no -b, so MODULE_DIR

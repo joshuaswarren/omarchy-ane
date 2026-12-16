@@ -113,3 +113,31 @@ The M6 Mac mini (T8152, H18) is an ASC IOP again, `iop-ane,ascwrap-v8`.
 The experimental bring-up modules for these live in `ane/h15`, `ane/h16` and
 `ane/h18`; each directory's README-bringup.md says what its stages read,
 write and refuse.
+
+## Promotion readiness audit (M3-M6, 2026-12-16)
+
+What stands between each chip family and a default-on row, judged by the
+rules above. No family below is promotable today: the promotion rule needs
+one passing in-tree judged row, and none of these chips has any judged row.
+
+| Chips | Driver that serves it | Device tree | Missing for a judged row |
+|---|---|---|---|
+| T6020/T6021/T6022, T8112 | ane_t6021 | enabled overlay | shipped, default-on |
+| T8122, T8132, T8140, T8142, T6050 | aurora in-tree ane_t6021 (`ane_rtclient_of_match` binds all five compatibles) | nodes enabled in-tree (T8122 in t8122-peripherals.dtsi, T8132 in t8132-peripherals.dtsi, T8142 in t8142-peripherals.dtsi — its `apple,t8142-ane` match entry has existed since aurora 79e1e9f8 — and T6050 on its boards). T8140's node carries `apple,firmware-preloaded` (the loader fills the reservations and the cold-boot flag) and is enabled unconditionally by `t8140-j700.dts` — no m1n1 flip involved. | a smoke fixture the in-tree driver accepts. H13/H14 programs get ENOEXEC at ABI 3; H16-class chips need an H16 program, T6050/T8140/T8142 need an H17/exclave program. T6050's G529 used eight ad-hoc programs, none packaged. |
+| T6030, T6031, T6032, T6034 | aurora in-tree ane_t6021 (T6034 binds the literally shared node — t6034.dtsi includes t6031.dtsi; T6032's own `ultra_ane0`/`ultra_ane1` nodes carry the shared `apple,t6031-ane` compatible — two engines on M3 Ultra to qualify, not one; `ane_h15 optin=SOC` is this repo's opt-in DKMS bring-up, not the bound driver) | T6030's node is `status="okay"` in-tree; T6031/T6032 ship `firmware-preloaded` nodes; T6034 inherits the T6031 node | a verified H15 program on the kit (J615 kit passed r1/r2; J613 stage 2 found the gate closed; T6031 J516C later crashed) |
+| T6040/T6041 | aurora in-tree ane_t6021 (ABI 3, family 16) | node declared in shared `t604x.dtsi` (`status="disabled"`, loader-handoff); `t6040-j773s.dts` flips it okay — j614s/j616s boards leave it to the loader | the same H16 program gap (smoke exits 2 honestly on T604X) |
+| T8152 (M6) | aurora in-tree ane_t6021 binds `apple,t8152-ane`; `ane_h18 optin=t8152` is this repo's opt-in DKMS bring-up (the module bound on m6's union kernel today) | `t8152-j873-ane.dtsi` sets `&ane0` + 4 darts okay; included by the j873g/j804 board dts | judged rows exist but are the two m6 FAILs (`core-not-stopped` engine fault); needs a green run after the fault is fixed |
+
+`packaging/omarchy-ane-check` now names `ane_t6021` — the module a stock
+aurora kernel actually binds — on the `driver_source` line for every
+post-M1 chip above, so a host's "which driver bound" answer is no longer
+the M1-only `ane` guess. (T8150 is the iPhone SoC — out of Mac scope.)
+
+Next concrete steps, in order: (1) package one H16 program for the smoke so
+T8132/T6041 earn their first judged rows on machines that already bind;
+(2) flip `packaging/dt/overlays` rows only after the first clean judged row
+exists, per the promotion rule — the overlay state is the last step, never
+the first; (3) keep `*-ane-experimental.dts` out of the install table until
+their in-tree nodes stop being present; (4) land the Kconfig help refresh
+(aurora fork branch `wG2/ane-kconfig-help`) so `DRM_ACCEL_ANE` documents the
+full M1-M6 coverage instead of M1/M2 only.

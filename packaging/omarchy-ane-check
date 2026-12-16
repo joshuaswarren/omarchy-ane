@@ -103,7 +103,12 @@ if [[ -r $dt/compatible ]]; then
   done <"$dt/compatible"
 fi
 mod=ane
-[[ $soc == t602? || $soc == t8112 || $soc == t6040 || $soc == t6041 || $soc == t6050 ]] && mod=ane_t6021
+# Every post-M1 Mac SoC is served by the in-tree ane_t6021 module on a stock
+# aurora kernel: ane_rtclient_of_match binds t6020-22, t8112, t8122, t8132,
+# t8140, t8142, t8152, t6030, t6031, t6041 and t6050 (plus t6040 via the
+# shared apple,t6041-ane compatible and t6034 via apple,t6031-ane).
+# ane_h15/ane_h18 are this repo's opt-in DKMS bring-ups, not the bound driver.
+[[ $soc == t602? || $soc == t603? || $soc == t604? || $soc == t605? || $soc == t8112 || $soc == t8122 || $soc == t8132 || $soc == t814? || $soc == t8152 ]] && mod=ane_t6021
 dtool=$(tool omarchy-ane-dt)
 dtstatus=""
 [[ -z $dtool ]] || dtstatus=$("$dtool" status ${root:+--root "$root"} 2>/dev/null)
