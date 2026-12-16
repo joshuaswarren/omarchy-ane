@@ -22,9 +22,12 @@ static int fake_major = 1, fake_minor = 0;
 
 static int fake_ioctl(int fd, unsigned long req, ...)
 {
+	va_list ap;
+	drm_version_t *v;
+	unsigned n;
 	(void)fd; (void)req;
-	va_list ap; va_start(ap, req);
-	drm_version_t *v = va_arg(ap, drm_version_t *);
+	va_start(ap, req);
+	v = va_arg(ap, drm_version_t *);
 	va_end(ap);
 	v->version_major = fake_major;
 	v->version_minor = fake_minor;
@@ -33,7 +36,7 @@ static int fake_ioctl(int fd, unsigned long req, ...)
 		v->name_len = strlen(fake_name);
 		return 0;
 	}
-	unsigned n = v->name_len;
+	n = v->name_len;
 	if (n > strlen(fake_name))
 		n = strlen(fake_name);
 	memcpy(v->name, fake_name, n);
@@ -47,9 +50,9 @@ static int fake_ioctl(int fd, unsigned long req, ...)
 
 static int probe(const char *name, int major)
 {
+	int abi = -1;
 	fake_name = name;
 	fake_major = major;
-	int abi = -1;
 	return is_ane_device(0, &abi, NULL) == 0 ? abi : -1;
 }
 

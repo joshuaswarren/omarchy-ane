@@ -66,9 +66,14 @@ test_submit_sync: test_submit_sync.c ../ane/src/uapi/drm/ane_accel.h
 test_ane_timing: test_ane_timing.c ane_timing.h
 	$(CC) $(CFLAGS) -o $@ test_ane_timing.c -lm
 
-# is_ane_device name/ABI gate, fake ioctl, host only (no device).
-test_ane_devname: test_ane_devname.c $(LIB) ../libane/ane.h
-	$(CC) $(CFLAGS) -I /usr/include/libdrm -I ../ane/src/uapi/drm -I . -o $@ test_ane_devname.c $(LIB) -lm
+# is_ane_device name/ABI gate, fake ioctl, host only (no device). The test
+# #includes ane.c (so it supplies ane.o's symbols) and links the sibling
+# objects that ane.c references - everything in libane EXCEPT ane.o.
+test_ane_devname: test_ane_devname.c ../libane/ane.h
+	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -o $@ test_ane_devname.c \
+		../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane_h15.c \
+		../libane/ane_h15_firmware.c ../libane/ane_sha256.c \
+		../libane/ane_h18_resident.c -lm
 	./test_ane_devname
 
 # CPU clock floor (ane_cpu_floor.h): state machine over fake sysfs, host only.
