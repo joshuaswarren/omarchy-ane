@@ -2047,7 +2047,11 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 		s->chain_in_total = in_total;
 		s->chain_armed = 1;
 	} else {
+		/* a buffered CHAIN's execs copy stream bytes into the input
+		 * BOs: the arming CHAIN's bytes are gone, so CHAINR must
+		 * re-arm rather than feed overwritten BOs */
 		free(names_copy);
+		s->chain_armed = 0;
 	}
 	replyf_hold(reuse ? "OK CHAINR %llu %llu\n" : "OK CHAIN %llu %llu\n",
 		    (unsigned long long)us, (unsigned long long)out_total);

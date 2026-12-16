@@ -63,6 +63,21 @@ def test_prog_free_clears_chain_armed():
         "CHAINR re-arms")
 
 
+def test_buffered_chain_clears_the_arming():
+    # a buffered (direct_in == 0) CHAIN's execs copy stream bytes into the
+    # input BOs, so the arming CHAIN's bytes are gone afterwards: the tail's
+    # else arm must clear s->chain_armed, or a later CHAINR feeds overwritten
+    # BOs believing they are the armed payload
+    body = _src()
+    chain = body[body.index("static int cmd_chain_run("):]
+    chain = chain[:chain.index("\nstatic ", 1)]
+    arm = chain.index("s->chain_armed = 1;")
+    tail = chain[arm:]
+    assert "s->chain_armed = 0;" in tail, (
+        "buffered CHAIN must clear s->chain_armed in the direct_in tail's "
+        "else arm so CHAINR re-arms after overwritten BOs")
+
+
 def test_names_copy_freed_on_cmd_chain_error_paths():
     body = _src()
     chain = body[body.index("static int cmd_chain_run("):]
