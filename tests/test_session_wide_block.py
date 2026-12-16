@@ -271,7 +271,8 @@ def test_scalar_env_compiles_bridge_with_scalar_define(tmp_path, monkeypatch):
     cmds = []
     # a previous smoke run may have left the built .so behind -- force
     # the compile path
-    for nm in ("lut_bridge.so", "lut_bridge_scalar.so"):
+    for nm in ("lut_bridge.so", "lut_bridge_scalar.so",
+               "lut_bridge_pair.so"):
         try:
             (swb.HERE / nm).unlink()
         except FileNotFoundError:
@@ -304,11 +305,31 @@ def test_scalar_env_compiles_bridge_with_scalar_define(tmp_path, monkeypatch):
     cmds.clear()
     monkeypatch.setenv("QWEN4_BRIDGE", "numpy")
     assert swb._load_lut_bridge("lut_swiglu_bridge_f64") is None
+    monkeypatch.setenv("QWEN4_BRIDGE", "pair")
+    swb._load_lut_bridge("lut_swiglu_bridge_f64")
+    assert len(cmds) == 1
+    assert "-DQWEN4_BRIDGE_PAIR" in cmds[0]
+    assert cmds[0][cmds[0].index("-o") + 1].endswith("lut_bridge_pair.so")
+    cmds.clear()
     monkeypatch.delenv("QWEN4_BRIDGE")
     swb._load_lut_bridge("lut_swiglu_bridge_f64")
     assert len(cmds) == 1
     assert "-DQWEN4_BRIDGE_SCALAR" not in cmds[0]
+    assert "-DQWEN4_BRIDGE_PAIR" not in cmds[0]
     assert cmds[0][cmds[0].index("-o") + 1].endswith("lut_bridge.so")
+
+
+def test_bridge_rows_skips_pad_by_default(monkeypatch):
+    """bridge_rows returns the S live rows on a covering rung (pad rows
+    are zero end to end, so skipping them is bit-exact) and the full
+    rung under QWEN4_BRIDGE_ROWS=all (the ABBA arm); exact packs and
+    S >= rows are unchanged."""
+    monkeypatch.delenv("QWEN4_BRIDGE_ROWS", raising=False)
+    assert swb.bridge_rows(144, 128) == 128
+    assert swb.bridge_rows(128, 128) == 128
+    assert swb.bridge_rows(256, 128) == 128
+    monkeypatch.setenv("QWEN4_BRIDGE_ROWS", "all")
+    assert swb.bridge_rows(144, 128) == 144
 
 
 @pytest.mark.parametrize("rows", [128, 144])
@@ -329,7 +350,8 @@ def test_neon_bridge_no_overread_past_guard_page(tmp_path, rows):
         pytest.skip("needs aarch64-linux-gnu-gcc + qemu-aarch64 + sysroot")
 
     outs = []
-    for tag, extra in (("neon", []), ("scalar", ["-DQWEN4_BRIDGE_SCALAR"])):
+    for tag, extra in (("neon", []), ("scalar", ["-DQWEN4_BRIDGE_SCALAR"]),
+                       ("pair", ["-DQWEN4_BRIDGE_PAIR"])):
         exe = tmp_path / f"guard_{tag}"
         out = tmp_path / f"out_{tag}.bin"
         subprocess.run(
@@ -344,7 +366,8 @@ def test_neon_bridge_no_overread_past_guard_page(tmp_path, rows):
             f"{r.stderr.decode(errors='replace')[:400]}")
         assert f"S={rows} mism=0".encode() in r.stdout
         outs.append(out.read_bytes())
-    assert outs[0] == outs[1]
+    for o in outs[1:]:
+        assert outs[0] == o
 
 
 def test_exact_pack_flag():
