@@ -107,6 +107,10 @@ _DTYPE = {"fp16": np.float16, "fp32": np.float32, "int32": np.int32,
 def run_op(op, a):
     if op in UNARY:
         return UNARY[op](a["x"])
+    # epsilon defaults match coremltools' MIL reference semantics
+    # (coremltools.converters.mil.mil.ops.defs.*): rsqrt/log clamp the input
+    # by an op-level epsilon before the transform; the defaults below are the
+    # op-spec values (rsqrt 1e-12, log 1e-45), not a shared constant.
     if op == "log":
         return np.log(a["x"] + float(a.get("epsilon", 1e-45)))
     if op == "rsqrt":

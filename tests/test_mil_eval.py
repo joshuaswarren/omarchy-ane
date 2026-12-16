@@ -201,6 +201,9 @@ class TestRunOp:
             me.run_op("rsqrt", {"x": np.array([4.]), "epsilon": 0.0}), [0.5])
         np.testing.assert_allclose(
             me.run_op("rsqrt", {"x": np.array([4.]), "epsilon": 4.}), [1 / np.sqrt(8)])
+        # the op-spec defaults differ per op (rsqrt 1e-12, log 1e-45):
+        np.testing.assert_allclose(me.run_op("log", {"x": np.array([0.])}),
+                                   [np.log(1e-45)], rtol=1e-6)
 
     def test_cast_unknown_dtype_refused(self):
         with pytest.raises(ValueError, match="cast dtype"):
