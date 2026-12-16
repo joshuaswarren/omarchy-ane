@@ -15,7 +15,7 @@ Serial split at S=128 on the default covering lean rung (envpack_guN144 /
 envpack_downK144, 144 rows, 16 pad rows), 60-round medians on jwm1 accel0:
 
     gu exec 0.236 ms | host silu*mul bridge 0.090 ms | dn exec 0.174 ms
-    -> serial block wall 0.504 ms; device-sum 0.41 ms = 82% of wall
+    -> serial block wall 0.504 ms; device-sum 0.41 ms = 81% of wall
 
 The single largest span is the gu envelope exec (constants stream +
 compute at 144 rows; guN144 .anec carries 4.2 MB constants vs the fat
@@ -71,12 +71,15 @@ covering lean rung (envpack_guN144/envpack_downK144). Full log:
   (maxdiff 0.007935). Arm-to-arm bit-exactness: 6x6 final-y dump pairs,
   **0 mismatching lanes**.
 
-Serial arm (`--no-pipeline` both arms, 60 rounds), full log
+Serial arm (paired TRUE serial ABBA: A = `--exact-pack --no-pipeline`,
+B = `--no-pipeline`, 60 rounds, re-run 2026-12-16 after the first serial
+log was found mixed [arm A missing --no-pipeline]), full log
 `jwm1-s128-serial-abba.log`:
 
-- A 0.775 ms vs B 0.572 ms mean = **-26.2% block ms (+35.7% tok/s)**;
-  B wins 6/6; device-sum A 2.0-2.5 ms vs B 0.40-0.49 ms per block (the
-  fat pack's padded-weight DMA). 0 mismatching lanes, all PARITY-OK.
+- A 0.795 ms vs B 0.582 ms mean = **-26.8% block ms (+36.7% tok/s)**;
+  B wins 6/6; device-sum A 0.62-0.78 ms vs B 0.40-0.55 ms per block.
+  0 mismatching lanes (6x6 dump pairs), all 12 runs PARITY-OK
+  (maxdiff 0.007935).
 
 verify_batch_k K=128 S=auto(144) on jwm1 accel0: batched 3.74 us/candidate
 (median block 0.41-0.58 ms, PARITY-OK) vs pipelined 4.45
@@ -94,7 +97,7 @@ verify_batch_k K=128 S=auto(144) on jwm1 accel0: batched 3.74 us/candidate
   No device, no libane build (ane_direct stubbed). All pass.
 - This receipt: the jwm1 accel0 hardware evidence for the already
   default-ON #810/#811/#812 stack (RSI-1 #12799 debt cleared on real
-  T8103 hardware: covering-lean-rung -23%/-26% vs exact-pack, bit-exact).
+  T8103 hardware: covering-lean-rung -23%/-27% vs exact-pack, bit-exact).
 
 No dispatch default is changed: profiling shows the merged defaults are
 already at the jwm1 wall-clock floor for the S=128 wide block (device-
