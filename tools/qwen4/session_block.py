@@ -19,16 +19,19 @@ against <pack>/run/<last>.out.f16 when --verify is given.
 
 Usage:
     session_block.py SESSION_BIN PACK_DIR X_NPY [--rounds N]
-                     [--link|--no-link|--chain|--no-chain] [--verify]
-                     [--stamps FILE] [--save-out PATH]
+                     [--link|--no-link|--chain|--no-chain] [--no-reuse]
+                     [--verify] [--stamps FILE] [--save-out PATH]
 
 --chain implies --link and batches every call of a round into one
 CHAIN command (one round-trip; intermediates are device-carried and
 never cross the host). CHAIN is the DEFAULT: with no transport flag
 the block runs LINKed and chained, which removes the per-CALL pipe
-round-trip from the pass wall (measured on jw16). --no-chain selects
-the LINKed per-CALL ABBA arm; --no-link forces per-CALL with every port
-on the wire.
+round-trip from the pass wall (measured on jw16). With CHAIN, every
+round after the first runs as CHAINR -- no input payload, reusing the
+input BOs the arming CHAIN left in place (bit-exact); --no-reuse
+pins the always-send-payload arm. --no-chain selects the LINKed
+per-CALL ABBA arm; --no-link forces per-CALL with every port on the
+wire.
 """
 import json
 import os
@@ -69,6 +72,15 @@ def transport_flags(argv):
         elif a == "--no-chain":
             chain = False
     return link, chain
+
+
+def reuse_input(argv, chain):
+    """Default ON with CHAIN: passes after the first run as CHAINR (no
+    input payload -- the input BOs are unchanged between passes, so
+    bit-exact). --no-reuse pins the always-send-payload arm."""
+    if not chain:
+        return False
+    return "--no-reuse" not in argv
 
 
 def pack(v):
@@ -129,6 +141,18 @@ class Session:
             raise RuntimeError(
                 f"CHAIN: reply says {m.group(2)} B, want {out_bytes}")
         return int(m.group(1)), self._read(out_bytes, "CHAIN")
+
+    def chainr(self, names, out_bytes):
+        """CHAINR: re-run the armed CHAIN with no input payload; the
+        wire-input BOs still hold the arming CHAIN's bytes (bit-exact)."""
+        reply = self.cmd(f"CHAINR {' '.join(names)}")
+        m = re.match(r"OK CHAINR (\d+) (\d+)", reply)
+        if not m:
+            raise RuntimeError(f"CHAINR: {reply}")
+        if int(m.group(2)) != out_bytes:
+            raise RuntimeError(
+                f"CHAINR: reply says {m.group(2)} B, want {out_bytes}")
+        return int(m.group(1)), self._read(out_bytes, "CHAINR")
 
     def quit(self):
         try:
@@ -231,6 +255,7 @@ def main():
     session_bin, pack_dir, x_path = sys.argv[1:4]
     rounds, verify = 30, False
     link, chain = transport_flags(sys.argv[4:])
+    reuse = reuse_input(sys.argv[4:], chain)
     save_out = None
     stamps_file = os.path.join(pack_dir, "session_block_stamps.json")
     i = 4
@@ -240,6 +265,8 @@ def main():
             rounds = int(sys.argv[i + 1])
             i += 2
         elif a in TRANSPORT_FLAGS:
+            i += 1
+        elif a == "--no-reuse":
             i += 1
         elif a == "--verify":
             verify, i = True, i + 1
@@ -302,9 +329,11 @@ def main():
                        for _n, wi, _o in calls for _k, src, _s, _i in wi):
                     raise RuntimeError(
                         "--chain needs every intermediate LINKed")
-                eu, out = sess.chain(
-                    names, payload,
-                    sum(b for _n, _w, wo in calls for _p, b in wo))
+                n_out = sum(b for _n, _w, wo in calls for _p, b in wo)
+                if reuse and r > 0:
+                    eu, out = sess.chainr(names, n_out)
+                else:
+                    eu, out = sess.chain(names, payload, n_out)
                 dev += eu / 1000.0
                 off = 0
                 for name, _wi, wire_outs in calls:
@@ -334,7 +363,8 @@ def main():
     finally:
         sess.quit()
 
-    json.dump({"link": link, "chain": chain, "stamps": stamps},
+    json.dump({"link": link, "chain": chain, "reuse": reuse,
+               "stamps": stamps},
               open(stamps_file, "w"))
 
     if save_out:
