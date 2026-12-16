@@ -86,7 +86,7 @@ deliverable.
 ## Commands
 
 ```
-# stamps (jw16, worktree synced to /home/joshuawarren/src/omarchy-ane-p0n3)
+# stamps (jw16, worktree synced to ~/src/omarchy-ane-p0n3)
 python3 tools/qwen4/session_mlp.py tools/ane-session ~/qwen4-ane \
     ~/qwen4-ane/x.npy [--no-chain] --rounds 40 --blocks {1,8} \
     --stamps /tmp/n3_*.json --save-out /tmp/n3_*.out
@@ -104,7 +104,7 @@ python3 tools/qwen4/session_block.py tools/ane-session ~/qwen4-ane/mm_gate \
 
 Drivers at origin/main a25cd0ad, built on jw16 (`make -C tools ane-session
 ane-run`). Packs `~/qwen4-ane/mm_{gate,up,down}`, `silu_mul`, `x.npy` on jw16.
-Compiler: `/home/joshuawarren/src/mil-hwx-compiler/build-4515672/mil-hwxc`
+Compiler: `~/src/mil-hwx-compiler/build-4515672/mil-hwxc`
 (x86-64, run on the lane host; artifacts are target bytes). Scratch on jw16
 (`/tmp/n3_*`, `/tmp/bp`, `/tmp/x_packed.f16`, the p0n3 sync dir) removed after
 the run; disk left at >=15G free.
