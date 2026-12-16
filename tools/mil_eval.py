@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 def _gelu(a):
-    if a["mode"] == "TANH_APPROXIMATION":
+    if str(a.get("mode", "EXACT")).upper() == "TANH_APPROXIMATION":
         x = a["x"]
         return 0.5 * x * (1 + np.tanh(np.sqrt(2 / np.pi) * (x + 0.044715 * x ** 3)))
     return a["x"] * (1 + _erf(a["x"] / np.sqrt(2))) / 2
