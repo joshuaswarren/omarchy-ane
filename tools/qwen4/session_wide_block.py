@@ -43,14 +43,15 @@ us/token (clock-dependent), CPU numpy 35-44 us/token, strided-PLAN
 
 Usage:
     session_wide_block.py SESSION_BIN PACK_BASE S [ROUNDS]
-        [--weights DIR] [--matvec] [--pipeline]
+        [--weights DIR] [--matvec] [--no-pipeline]
 
---pipeline double-buffers the gu/down programs (two Prog instances
-each, one submit thread each) and issues gu_{i+1} while the host runs
-block i's silu*mul bridge: on ABI 1 concurrent exec ioctls queue in
-the driver and serialize on the engine, so the bridge hides under
-device work and block wall approaches the device-sum floor. Same
-execs, same surfaces, same bridge -- bit-identical to the serial arm.
+Pipelined dispatch (--pipeline, the DEFAULT) double-buffers the gu/down
+programs (two Prog instances each, one submit thread each) and issues
+gu_{i+1} while the host runs block i's silu*mul bridge: on ABI 1
+concurrent exec ioctls queue in the driver and serialize on the engine,
+so the bridge hides under device work and block wall approaches the
+device-sum floor. Same execs, same surfaces, same bridge -- bit-identical
+to the serial arm selected by --no-pipeline (the ABBA arm).
 
 Scope: the overlap needs an INDEPENDENT next block -- this arm re-runs
 the same block on the same resident input every round, so gu_{i+1}
@@ -135,9 +136,10 @@ def main():
     wdir = Path(sys.argv[sys.argv.index("--weights") + 1]) \
         if "--weights" in sys.argv else Path(".")
     matvec = "--matvec" in sys.argv
-    pipeline = "--pipeline" in sys.argv
-    if matvec and pipeline:
-        raise SystemExit("--pipeline covers the envelope arm only")
+    # Pipelined double-buffered dispatch is the DEFAULT (#803);
+    # --no-pipeline selects the serial arm for ABBA. It covers the
+    # envelope arm only; --matvec stays serial.
+    pipeline = "--no-pipeline" not in sys.argv and not matvec
 
     wg = np.load(wdir / "gate.npy").astype(np.float64)
     wu = np.load(wdir / "up.npy").astype(np.float64)

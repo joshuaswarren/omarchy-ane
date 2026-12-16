@@ -14,7 +14,8 @@ Arms:
            envelope floor (mil-hwxc's apple-parity-matvec table starts
            at 144 rows), the fat envpack_{gu,down}{64,128} rungs are
            the fallback for hosts without the lean packs.
-  pipelined (5th arg): same block, but double-buffered gu/down Prog
+  pipelined (5th arg; the DEFAULT when a single full-S down tile
+           exists, else batched): same block, but double-buffered gu/down Prog
            pairs + one submit thread each keep gu_{i+1} queued on the
            device while the host runs block i's silu*mul bridge, so the
            bridge hides under execs instead of idling the engine. On
@@ -135,7 +136,10 @@ def main():
             sys.exit(f"no minted envelope pack pair covers K={K} under {base}")
     if K > S:
         sys.exit(f"K={K} exceeds envelope rows S={S}; pass a larger S or auto")
-    mode = sys.argv[5] if len(sys.argv) > 5 else "batched"
+    # pipelined is the DEFAULT arm (#803): it hides the host bridge
+    # under device execs and is bit-identical to batched. "batched"
+    # stays as the explicit ABBA arm.
+    mode = sys.argv[5] if len(sys.argv) > 5 else "pipelined"
     if mode not in ("batched", "pipelined"):
         sys.exit(f"arm must be 'batched' or 'pipelined', got {mode}")
 
@@ -176,6 +180,15 @@ def main():
                     for r in range(0, S, 128)]
     else:
         sys.exit(f"no envpack_down{S} pack; S={S} not tileable by 128")
+
+    can_pipeline = (len(dn_specs) == 1 and dn_specs[0][0] == 0
+                    and dn_specs[0][1] == S)
+    if mode == "pipelined" and not can_pipeline:
+        if len(sys.argv) > 5:
+            sys.exit("pipelined arm needs a single full-S down tile")
+        print("pipelined needs a single full-S down tile; "
+              "falling back to batched", file=sys.stderr)
+        mode = "batched"
 
     # silu as a gather: the f16 input has only 2**16 bit patterns, so
     # v / (1 + exp(-v)) is tabled once in fp32 over every pattern.
@@ -220,9 +233,6 @@ def main():
             # The measured gain applies where independent next blocks
             # exist: concurrent sequences/batches/sessions sharing the
             # resident weights, or pipelined verify candidates.
-            if len(dn_specs) != 1 or dn_specs[0][0] != 0 \
-                    or dn_specs[0][1] != S:
-                sys.exit("pipelined arm needs a single full-S down tile")
             guW = [SubmitWorker(gu_path), SubmitWorker(gu_path)]
             dnW = [SubmitWorker(dn_specs[0][2]),
                    SubmitWorker(dn_specs[0][2])]
