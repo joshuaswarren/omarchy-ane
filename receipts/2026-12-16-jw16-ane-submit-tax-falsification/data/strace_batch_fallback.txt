@@ -1,0 +1,9 @@
+# strace -f -e trace=ioctl on jw16 accel0:
+#   tools/ane-run --anec ~/qwen4-ane/mm_gate/out/program-0.anec \
+#     --in 0=/tmp/x_packed.f16 --repeat 16 --batch 8 --time
+# libane ane_v1_exec_batch tried DRM_IOCTL_ANE_SUBMIT_BATCH (nr 0x4c) and fell
+# back: all 16 calls went out as individual DRM_IOCTL_ANE_SUBMIT (nr 0x43):
+#   16 ioctl(3, _IOC(_IOC_READ|_IOC_WRITE, 0x64, 0x43, 0x98), ...) = 0
+#   0  ioctl nr 0x4c  -> the loaded in-tree ane.ko (7.3.0-6-2-egpu-ARCH,
+#      intree: Y) does not implement DRM_ANE_SUBMIT_BATCH (uapi 0x0c).
+# exec ms over 16 calls (2 batch samples): min 0.082 median 0.099 per call.

@@ -1,0 +1,9 @@
+# mil-hwxc build-4515672 (the working H13 compiler) --schedule chain, target H13:
+# matmul->add (the MLP block edge type, gate/up partial-sum tree):
+#   9:5: error [h13.chain-unrepresentable-edge]: h13.chain-unrepresentable-edge:
+#   only a final relu has a decoded single-kernel fusion
+# matmul->relu (the only decoded H13 single-kernel fusion; not in the qwen4
+# MLP graph, which uses silu*mul):
+#   compiled target=H13 artifacts=1 format=anec output=out_relu/
+# => no fusable edge exists in the 20-program qwen4 MLP block on H13; the block
+# cannot be collapsed into fewer programs by the compiler.
