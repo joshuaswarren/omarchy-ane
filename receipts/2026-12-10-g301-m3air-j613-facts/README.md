@@ -58,8 +58,9 @@ are MacBook Air 13-inch M3 2024, `apple,t8122`, board j613.
    "the kernel DT has no ANE node yet".
 10. **No ANE-named reserved-memory nodes at RUN.** The Oct-13 row
     captured all 19 `reserved_memory` children (11 `asc-firmware`,
-    `flash@…adt`, `flash@…m1n1_stage2.log`, `framebuffer`, three `uat-*`,
-    `isp-heap`); none is `themis`- or `ane`-named. iBoot/m1n1 does not
+    `flash@…adt`, `flash@…m1n1_stage2.log`, `framebuffer`, four `uat-*`
+    — `uat-handoff`, `uat-pagetables`, `uat-pagetables-l2`,
+    `uat-ttbs` — `isp-heap`); none is `themis`- or `ane`-named. iBoot/m1n1 does not
     expose a dedicated ANE firmware reservation under an identifiable
     name — the payload, if preloaded, would sit unnamed inside an
     `asc-firmware` blob.
@@ -70,7 +71,10 @@ are MacBook Air 13-inch M3 2024, `apple,t8122`, board j613.
     `mBoot-20457.1.29`, iBoot2 `mBoot-18000.161.10`, m1n1
     `v1.6.2-m3air.stage1` + stage2 `aurora`, stub OS `26.6.2`; Nov-30 —
     iBoot1 `mBoot-20457.60.65.0.1`, iBoot2 `iBoot-10151.140.19.700.2`,
-    m1n1 `v1.6.1-dirty` + `1.0.0b17-g36b6f2bd`, stub OS `14.7`. The
+    m1n1 `v1.6.1-dirty` + `1.0.0b17-g36b6f2bd`, stub OS `14.7`. (The
+    Oct-13 values come from the row's `quick.json` member,
+    `ane_port.devicetree.boot.chosen` / `host.boot.*`; the dataset API's
+    `boot_chain` field leaves its iBoot entries blank.) The
     first m3air run must record its own `/chosen` set: the stub OS
     version selects which `themis_j51y` image iBoot serves, and the
     runbook already refuses a stage-3 boot until a pin matches it.
