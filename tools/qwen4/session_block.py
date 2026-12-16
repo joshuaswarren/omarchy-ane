@@ -19,12 +19,16 @@ against <pack>/run/<last>.out.f16 when --verify is given.
 
 Usage:
     session_block.py SESSION_BIN PACK_DIR X_NPY [--rounds N]
-                     [--link|--no-link|--chain] [--verify] [--stamps FILE]
-                     [--save-out PATH]
+                     [--link|--no-link|--chain|--no-chain] [--verify]
+                     [--stamps FILE] [--save-out PATH]
 
 --chain implies --link and batches every call of a round into one
 CHAIN command (one round-trip; intermediates are device-carried and
-never cross the host).
+never cross the host). CHAIN is the DEFAULT: with no transport flag
+the block runs LINKed and chained, which removes the per-CALL pipe
+round-trip from the pass wall (measured on jw16). --no-chain selects
+the LINKed per-CALL ABBA arm; --no-link forces per-CALL with every port
+on the wire.
 """
 import json
 import os
@@ -36,6 +40,35 @@ import time
 import numpy as np
 
 STRIDE = 32
+
+TRANSPORT_FLAGS = ("--link", "--no-link", "--chain", "--no-chain")
+
+
+def transport_flags(argv):
+    """Resolve (link, chain) from the transport flags in argv.
+
+    With no transport flag at all the block runs LINKed and CHAINed --
+    one pipe round-trip per pass with every intermediate device-carried
+    (the default; measured faster on jw16: the per-CALL round-trip
+    tax is removed from the pass wall). Any explicit transport flag
+    pins both settings so the historical A/B arms are unchanged:
+    --link/--no-chain give LINKed per-CALL, --no-link gives every port
+    on the wire, --chain forces LINK+CHAIN.
+    """
+    flags = [a for a in argv if a in TRANSPORT_FLAGS]
+    if not flags:
+        return True, True
+    link, chain = True, False
+    for a in flags:
+        if a == "--link":
+            link = True
+        elif a == "--no-link":
+            link, chain = False, False
+        elif a == "--chain":
+            chain, link = True, True
+        elif a == "--no-chain":
+            chain = False
+    return link, chain
 
 
 def pack(v):
@@ -196,7 +229,8 @@ def build_plan(manifest, link):
 
 def main():
     session_bin, pack_dir, x_path = sys.argv[1:4]
-    rounds, link, chain, verify = 30, True, False, False
+    rounds, verify = 30, False
+    link, chain = transport_flags(sys.argv[4:])
     save_out = None
     stamps_file = os.path.join(pack_dir, "session_block_stamps.json")
     i = 4
@@ -205,12 +239,8 @@ def main():
         if a == "--rounds":
             rounds = int(sys.argv[i + 1])
             i += 2
-        elif a == "--link":
-            link, i = True, i + 1
-        elif a == "--no-link":
-            link, i = False, i + 1
-        elif a == "--chain":
-            chain, link, i = True, True, i + 1
+        elif a in TRANSPORT_FLAGS:
+            i += 1
         elif a == "--verify":
             verify, i = True, i + 1
         elif a == "--save-out":

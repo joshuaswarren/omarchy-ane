@@ -12,9 +12,14 @@ as session_block.py); the cross-pack seams are explicit:
     silu_mul.product -> mm_down program-N input `x`      (dir out)
 
 --link carries every edge device-side; --no-link round-trips the same
-edges through the host (the matched A/B). --chain implies --link and
+edges through the host. --chain implies --link and
 runs the whole 20-program pass as ONE CHAIN command (one pipe
-round-trip per token's MLP). Verification compares the chained run
+round-trip per token's MLP). CHAIN is the DEFAULT with no transport
+flag: on jw16 the per-CALL pipe round-trip is the last measurable
+host tax on a multi-block pass (~0.07 ms/program, so ~1.3 ms per
+8-block pass), and CHAIN removes it while staying bit-exact.
+--no-chain selects the LINKed per-CALL ABBA arm; --no-link forces
+every port onto the wire. Verification compares the chained run
 against the sequential no-link run byte-for-byte (bit-exact), and
 optionally against a numpy fp16 reference for numeric sanity.
 
@@ -25,8 +30,9 @@ adds 14 device-carried edges and names gain a `b<i>` suffix.
 
 Usage:
     session_mlp.py SESSION_BIN BASE_DIR X_NPY [--rounds N]
-                   [--link|--no-link|--chain] [--verify] [--stamps FILE]
-                   [--save-out PATH] [--ref-out PATH] [--blocks N]
+                   [--link|--no-link|--chain|--no-chain] [--verify]
+                   [--stamps FILE] [--save-out PATH] [--ref-out PATH]
+                   [--blocks N]
 
 BASE_DIR holds mm_gate/ mm_up/ silu_mul/ mm_down/ pack dirs.
 """
@@ -44,6 +50,39 @@ STRIDE = 32
 # (prefix, pack dir)
 PACKS = [("g", "mm_gate"), ("u", "mm_up"), ("s", "silu_mul"),
          ("d", "mm_down")]
+
+TRANSPORT_FLAGS = ("--link", "--no-link", "--chain", "--no-chain")
+
+
+def transport_flags(argv, link_skip=frozenset()):
+    """Resolve (link, chain) from the transport flags in argv.
+
+    With no transport flag at all the pass runs LINKed and CHAINed --
+    one pipe round-trip per pass, every intermediate device-carried (the
+    default; measured faster on jw16). Any explicit transport flag pins
+    both settings so the historical A/B arms are unchanged: --link and
+    --no-chain give LINKed per-CALL, --no-link gives every port on the
+    wire, --chain forces LINK+CHAIN. A non-empty link_skip forces
+    chain off: skipped edges stay on the wire, and CHAIN requires
+    every intermediate LINKed.
+    """
+    flags = [a for a in argv if a in TRANSPORT_FLAGS]
+    if not flags:
+        link, chain = True, True
+    else:
+        link, chain = True, False
+        for a in flags:
+            if a == "--link":
+                link = True
+            elif a == "--no-link":
+                link, chain = False, False
+            elif a == "--chain":
+                chain, link = True, True
+            elif a == "--no-chain":
+                chain = False
+    if link_skip:
+        chain = False
+    return link, chain
 
 
 def pack(v):
@@ -281,7 +320,7 @@ def build_plan(mans, link, blocks=1, link_skip=frozenset()):
 
 def main():
     session_bin, base, x_path = sys.argv[1:4]
-    rounds, link, chain, verify, blocks = 30, True, False, False, 1
+    rounds, verify, blocks = 30, False, 1
     save_out = ref_out = None
     link_skip = set()
     stamps_file = os.path.join(base, "session_mlp_stamps.json")
@@ -291,12 +330,8 @@ def main():
         if a == "--rounds":
             rounds = int(sys.argv[i + 1])
             i += 2
-        elif a == "--link":
-            link, i = True, i + 1
-        elif a == "--no-link":
-            link, i = False, i + 1
-        elif a == "--chain":
-            chain, link, i = True, True, i + 1
+        elif a in TRANSPORT_FLAGS:
+            i += 1
         elif a == "--verify":
             verify, i = True, i + 1
         elif a == "--save-out":
@@ -319,6 +354,7 @@ def main():
         else:
             raise SystemExit(f"bad arg {a}")
 
+    link, chain = transport_flags(sys.argv[4:], link_skip)
     mans = load_manifests(base)
     x = np.load(x_path).astype(np.float16)
     loads, links, calls = build_plan(mans, link, blocks, link_skip)
