@@ -11,7 +11,7 @@ LIB = ../libane/libane.a
 # host shim in ane_stats.h and uses C11 threads (pthread).
 ANE_STATS_CFLAGS = -I.. -Wall -Werror -Wextra -O2 -std=gnu11 -pthread
 
-.PHONY: tools check clean
+.PHONY: tools check clean test_ane_devname
 
 tools: ane-run ane-session ane-selfcheck ane-pingpong
 
@@ -68,13 +68,15 @@ test_ane_timing: test_ane_timing.c ane_timing.h
 
 # is_ane_device name/ABI gate, fake ioctl, host only (no device). The test
 # #includes ane.c (so it supplies ane.o's symbols) and links the sibling
-# objects that ane.c references - everything in libane EXCEPT ane.o.
-test_ane_devname: test_ane_devname.c ../libane/ane.h
-	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -o $@ test_ane_devname.c \
-		../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane_h15.c \
-		../libane/ane_h15_firmware.c ../libane/ane_sha256.c \
-		../libane/ane_h18_resident.c -lm
-	./test_ane_devname
+# objects that ane.c references - everything in libane EXCEPT ane.o. All
+# linked sources are prerequisites so editing any of them rebuilds it; the
+# run itself is a .PHONY step so `make test_ane_devname` always re-runs.
+DEVNAME_SRCS = ../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane_h15.c \
+	../libane/ane_h15_firmware.c ../libane/ane_sha256.c \
+	../libane/ane_h18_resident.c
+test_ane_devname: test_ane_devname.c ../libane/ane.c ../libane/ane.h $(DEVNAME_SRCS)
+	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -o $@ test_ane_devname.c $(DEVNAME_SRCS) -lm
+	./$@
 
 # CPU clock floor (ane_cpu_floor.h): state machine over fake sysfs, host only.
 # The test overrides live behind -DANE_CPU_FLOOR_TESTING: the production
@@ -283,7 +285,7 @@ test_ane_session_cache_lsan: test_ane_session_cache.c ane-session.c ane-run.c an
 
 check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_bind_safety test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_t6021_progtab test_t6021_mring test_t6021_legtab \
 	test_ane_session_cache test_ane_session_state test_ane_session_idx test_ane_session_link test_ane_session_plan test_ane_bo_probe test_tools_hardening test_t6021_prog_lookup test_check_band test_ane_timing test_ane_latency \
-	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan test_input_magic
+	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan test_input_magic test_ane_devname
 	sh test_ane_run_tile_shift.sh ./ane-run
 	./test_input_magic
 	sh test_ane_run_input_magic.sh ./ane-run
