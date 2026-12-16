@@ -56,3 +56,17 @@ def test_last_transport_flag_wins(mod):
     assert mod.transport_flags(["--chain", "--no-chain"]) == (True, False)
     assert mod.transport_flags(["--no-chain", "--chain"]) == (True, True)
     assert mod.transport_flags(["--no-link", "--chain"]) == (True, True)
+
+
+def test_link_skip_forces_per_call():
+    # --link-skip leaves the skipped edge on the wire; CHAIN requires
+    # every intermediate LINKed, so a non-empty skip set must resolve
+    # chain off even under the LINK+CHAIN default.
+    assert session_mlp.transport_flags(
+        [], link_skip={("s", 0)}) == (True, False)
+    assert session_mlp.transport_flags(
+        ["--chain"], link_skip={("s", 0)}) == (True, False)
+    assert session_mlp.transport_flags(
+        ["--link-skip", "s:0"], link_skip={("s", 0)}) == (True, False)
+    # An empty skip set keeps the resolved transport untouched.
+    assert session_mlp.transport_flags([], link_skip=set()) == (True, True)

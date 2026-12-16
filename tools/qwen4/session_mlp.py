@@ -54,7 +54,7 @@ PACKS = [("g", "mm_gate"), ("u", "mm_up"), ("s", "silu_mul"),
 TRANSPORT_FLAGS = ("--link", "--no-link", "--chain", "--no-chain")
 
 
-def transport_flags(argv):
+def transport_flags(argv, link_skip=frozenset()):
     """Resolve (link, chain) from the transport flags in argv.
 
     With no transport flag at all the pass runs LINKed and CHAINed --
@@ -62,21 +62,26 @@ def transport_flags(argv):
     default; measured faster on jw16). Any explicit transport flag pins
     both settings so the historical A/B arms are unchanged: --link and
     --no-chain give LINKed per-CALL, --no-link gives every port on the
-    wire, --chain forces LINK+CHAIN.
+    wire, --chain forces LINK+CHAIN. A non-empty link_skip forces
+    chain off: skipped edges stay on the wire, and CHAIN requires
+    every intermediate LINKed.
     """
     flags = [a for a in argv if a in TRANSPORT_FLAGS]
     if not flags:
-        return True, True
-    link, chain = True, False
-    for a in flags:
-        if a == "--link":
-            link = True
-        elif a == "--no-link":
-            link, chain = False, False
-        elif a == "--chain":
-            chain, link = True, True
-        elif a == "--no-chain":
-            chain = False
+        link, chain = True, True
+    else:
+        link, chain = True, False
+        for a in flags:
+            if a == "--link":
+                link = True
+            elif a == "--no-link":
+                link, chain = False, False
+            elif a == "--chain":
+                chain, link = True, True
+            elif a == "--no-chain":
+                chain = False
+    if link_skip:
+        chain = False
     return link, chain
 
 
@@ -316,7 +321,6 @@ def build_plan(mans, link, blocks=1, link_skip=frozenset()):
 def main():
     session_bin, base, x_path = sys.argv[1:4]
     rounds, verify, blocks = 30, False, 1
-    link, chain = transport_flags(sys.argv[4:])
     save_out = ref_out = None
     link_skip = set()
     stamps_file = os.path.join(base, "session_mlp_stamps.json")
@@ -350,6 +354,7 @@ def main():
         else:
             raise SystemExit(f"bad arg {a}")
 
+    link, chain = transport_flags(sys.argv[4:], link_skip)
     mans = load_manifests(base)
     x = np.load(x_path).astype(np.float16)
     loads, links, calls = build_plan(mans, link, blocks, link_skip)
