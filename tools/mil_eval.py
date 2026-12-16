@@ -21,10 +21,15 @@ from pathlib import Path
 import numpy as np
 
 def _gelu(a):
-    if str(a.get("mode", "EXACT")).upper() == "TANH_APPROXIMATION":
-        x = a["x"]
+    mode = str(a.get("mode", "EXACT")).upper()
+    x = a["x"]
+    if mode == "TANH_APPROXIMATION":
         return 0.5 * x * (1 + np.tanh(np.sqrt(2 / np.pi) * (x + 0.044715 * x ** 3)))
-    return a["x"] * (1 + _erf(a["x"] / np.sqrt(2))) / 2
+    if mode == "SIGMOID_APPROXIMATION":
+        return x / (1 + np.exp(-1.702 * x))
+    if mode == "EXACT":
+        return x * (1 + _erf(x / np.sqrt(2))) / 2
+    raise ValueError(f"unknown gelu mode {mode}")
 
 
 def _erf(x):
@@ -38,9 +43,7 @@ UNARY = {
     "relu": lambda x: np.maximum(x, 0),
     "relu6": lambda x: np.minimum(np.maximum(x, 0), 6),
     "exp": np.exp,
-    "log": np.log,
     "sqrt": np.sqrt,
-    "rsqrt": lambda x: 1 / np.sqrt(x),
     "tanh": np.tanh,
     "sin": np.sin,
     "cos": np.cos,
@@ -104,8 +107,15 @@ _DTYPE = {"fp16": np.float16, "fp32": np.float32, "int32": np.int32,
 def run_op(op, a):
     if op in UNARY:
         return UNARY[op](a["x"])
+    if op == "log":
+        return np.log(a["x"] + float(a.get("epsilon", 1e-45)))
+    if op == "rsqrt":
+        return 1 / np.sqrt(a["x"] + float(a.get("epsilon", 1e-12)))
     if op == "cast":
-        return a["x"].astype(_DTYPE.get(str(a["dtype"]).lower(), np.float64))
+        dtype = str(a["dtype"]).lower()
+        if dtype not in _DTYPE:
+            raise ValueError(f"unknown cast dtype {dtype}")
+        return a["x"].astype(_DTYPE[dtype])
     if op in BINARY:
         return BINARY[op](a["x"], a["y"])
     if op == "reshape":
@@ -164,8 +174,13 @@ def run_op(op, a):
             raise ValueError("concat interleave")
         return np.concatenate(a["values"], axis=int(np.asarray(a["axis"]).item()))
     if op == "pad":
-        pad = np.asarray(a["pad"], dtype=np.int64).reshape(-1, 2)
+        # MIL's pad takes 2*N values for the LAST N dims (N <= rank); prepend
+        # zero-pairs for the untouched leading axes.
         x = a["x"]
+        pairs = np.asarray(a["pad"], dtype=np.int64).reshape(-1, 2)
+        if len(pairs) > x.ndim:
+            raise ValueError(f"pad has {len(pairs)} pairs > rank {x.ndim}")
+        pad = [(0, 0)] * (x.ndim - len(pairs)) + list(map(tuple, pairs))
         mode = str(a["mode"]).lower()
         if mode == "constant":
             return np.pad(x, pad, mode="constant",

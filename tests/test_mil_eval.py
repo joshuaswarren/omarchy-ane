@@ -173,6 +173,41 @@ class TestRunOp:
         np.testing.assert_allclose(me.run_op("relu6", {"x": np.array([-1., 3., 9.])}),
                                    [0., 3., 6.])
 
+    def test_pad_last_n_dims_only(self):
+        # 2*N pad values apply to the LAST N dims; leading axes untouched.
+        x = np.zeros((2, 3, 4))
+        out = me.run_op("pad", {"x": x, "pad": np.array([1, 1]),
+                                "mode": "constant", "constant_val": 0})
+        assert out.shape == (2, 3, 6)
+        out = me.run_op("pad", {"x": x, "pad": np.array([1, 1, 2, 0]),
+                                "mode": "constant", "constant_val": 0})
+        assert out.shape == (2, 5, 6)
+        with pytest.raises(ValueError, match="rank"):
+            me.run_op("pad", {"x": np.zeros((2, 3)), "pad": np.array([0] * 6),
+                              "mode": "constant", "constant_val": 0})
+
+    def test_gelu_sigmoid_and_unknown_mode(self):
+        x = np.array([-3., 3.])
+        sig = me.run_op("gelu", {"x": x, "mode": "SIGMOID_APPROXIMATION"})
+        np.testing.assert_allclose(sig, x / (1 + np.exp(-1.702 * x)), rtol=1e-6)
+        with pytest.raises(ValueError, match="gelu mode"):
+            me.run_op("gelu", {"x": x, "mode": "BOGUS"})
+
+    def test_rsqrt_epsilon_and_zero(self):
+        # rsqrt(0) must be finite: 1/sqrt(0 + eps), not inf/NaN.
+        np.testing.assert_allclose(me.run_op("rsqrt", {"x": np.array([0.])}),
+                                   [1e6], rtol=1e-6)
+        np.testing.assert_allclose(
+            me.run_op("rsqrt", {"x": np.array([4.]), "epsilon": 0.0}), [0.5])
+        np.testing.assert_allclose(
+            me.run_op("rsqrt", {"x": np.array([4.]), "epsilon": 4.}), [1 / np.sqrt(8)])
+
+    def test_cast_unknown_dtype_refused(self):
+        with pytest.raises(ValueError, match="cast dtype"):
+            me.run_op("cast", {"x": np.array([1.]), "dtype": "int64"})
+        np.testing.assert_array_equal(
+            me.run_op("cast", {"x": np.array([1.7]), "dtype": "int32"}), [1])
+
 
 MIL = """program(1.0)
 {
