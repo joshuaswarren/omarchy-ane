@@ -201,6 +201,152 @@ def test_strided_bridge_bit_identical_to_numpy_chain(tmp_path, pitch):
     assert mism == 0
 
 
+@pytest.mark.parametrize("pitch", [1024, 2048])
+def test_f64_bridge_bit_identical_to_numpy_chain(tmp_path, pitch):
+    """CPU-only: compile lut_bridge.c and check lut_swiglu_bridge_f64
+    (and its strided f64s form at a padded pitch) against the numpy
+    fp64 LUT chain on random data plus NaN/inf/denormal lanes -- 0
+    mismatched lanes. On aarch64 this exercises the NEON pair path;
+    elsewhere the scalar path."""
+    import shutil
+    import subprocess
+    import numpy as np
+    cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    if cc is None:
+        pytest.skip("no C compiler available")
+    src = ROOT / "tools" / "qwen4" / "lut_bridge.c"
+    so = tmp_path / "lut_bridge.so"
+    subprocess.run([cc, "-O3", "-shared", "-fPIC", "-o", str(so), str(src)],
+                   check=True, capture_output=True, timeout=120)
+    import ctypes
+    lib = ctypes.CDLL(str(so))
+    lib.lut_swiglu_bridge_f64.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_long, ctypes.c_long]
+    lib.lut_swiglu_bridge_f64s.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_long, ctypes.c_long, ctypes.c_long]
+
+    rng = np.random.default_rng(23)
+    S, W = 37, pitch
+    gu = rng.standard_normal((S, W)).astype("<f2")
+    bits = gu.view(np.uint16)
+    bits[0, 0] = 0x7c00  # +inf gate
+    bits[1, 1] = 0xfc00  # -inf gate
+    bits[2, 512] = 0x7e00  # NaN up
+    bits[3, 2] = 0x0001  # denormal gate
+
+    bits64 = np.arange(65536, dtype=np.uint16)
+    g = bits64.view("<f2").astype(np.float64)
+    lut = np.empty(65536, np.float64)
+    with np.errstate(all="ignore"):
+        np.negative(g, out=lut)
+        np.exp(lut, out=lut)
+        np.add(lut, 1.0, out=lut)
+        np.divide(g, lut, out=lut)
+
+    sig = np.empty((S, 512), np.float64)
+    u64 = np.empty((S, 512), np.float64)
+    np.take(lut, gu[:, :512].view(np.uint16), out=sig)
+    np.copyto(u64, gu[:, 512:1024])
+    ref = np.empty((S, W), "<f2")
+    np.multiply(sig, u64, out=ref[:, :512])
+
+    got = np.zeros((S, W), "<f2")
+    if pitch == 1024:
+        lib.lut_swiglu_bridge_f64(gu.ctypes.data, lut.ctypes.data,
+                                   got.ctypes.data, S, W)
+    else:
+        lib.lut_swiglu_bridge_f64s(gu.ctypes.data, lut.ctypes.data,
+                                   got.ctypes.data, S, W, W)
+    mism = int((got[:, :512].view(np.uint16)
+                != ref[:, :512].view(np.uint16)).sum())
+    assert mism == 0
+
+
+def test_scalar_env_compiles_bridge_with_scalar_define(tmp_path, monkeypatch):
+    """QWEN4_BRIDGE=scalar builds a separate scalar-only .so with
+    -DQWEN4_BRIDGE_SCALAR (the ABBA arm against the default NEON path)."""
+    import numpy as np
+    cmds = []
+    # a previous smoke run may have left the built .so behind -- force
+    # the compile path
+    for nm in ("lut_bridge.so", "lut_bridge_scalar.so"):
+        try:
+            (swb.HERE / nm).unlink()
+        except FileNotFoundError:
+            pass
+
+    class _RecRun:
+        def __call__(self, cmd, **kw):
+            cmds.append(list(cmd))
+            # pretend the build produced the .so
+            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"x")
+
+            class _R:
+                returncode = 0
+            return _R()
+
+    class _FakeLib:
+        def __getattr__(self, nm):
+            f = lambda *a: None
+            f.argtypes = []
+            return f
+
+    monkeypatch.setattr(swb.subprocess, "run", _RecRun())
+    monkeypatch.setattr(swb.ctypes, "CDLL", lambda p: _FakeLib())
+    monkeypatch.setenv("QWEN4_BRIDGE", "scalar")
+    swb._load_lut_bridge("lut_swiglu_bridge_f64")
+    assert len(cmds) == 1
+    assert "-DQWEN4_BRIDGE_SCALAR" in cmds[0]
+    assert cmds[0][cmds[0].index("-o") + 1].endswith("lut_bridge_scalar.so")
+
+    cmds.clear()
+    monkeypatch.setenv("QWEN4_BRIDGE", "numpy")
+    assert swb._load_lut_bridge("lut_swiglu_bridge_f64") is None
+    monkeypatch.delenv("QWEN4_BRIDGE")
+    swb._load_lut_bridge("lut_swiglu_bridge_f64")
+    assert len(cmds) == 1
+    assert "-DQWEN4_BRIDGE_SCALAR" not in cmds[0]
+    assert cmds[0][cmds[0].index("-o") + 1].endswith("lut_bridge.so")
+
+
+@pytest.mark.parametrize("rows", [128, 144])
+def test_neon_bridge_no_overread_past_guard_page(tmp_path, rows):
+    """aarch64-only: build the lut_bridge guard harness twice (default NEON
+    and -DQWEN4_BRIDGE_SCALAR) and run both under qemu-aarch64. The gu
+    surface ends exactly at a PROT_NONE page, so the NEON pair loader must
+    not read past the final u16 -- the old vld1_u16 faulted here. Both
+    builds must exit 0 with 0 mismatched lanes vs the scalar lane_f64
+    reference and produce bit-identical output."""
+    import shutil
+    import subprocess
+    cc = shutil.which("aarch64-linux-gnu-gcc")
+    qemu = shutil.which("qemu-aarch64") or shutil.which("qemu-aarch64-static")
+    sysroot = "/usr/aarch64-linux-gnu"
+    harness = ROOT / "tests" / "lut_bridge_guard_harness.c"
+    if cc is None or qemu is None or not Path(sysroot).is_dir():
+        pytest.skip("needs aarch64-linux-gnu-gcc + qemu-aarch64 + sysroot")
+
+    outs = []
+    for tag, extra in (("neon", []), ("scalar", ["-DQWEN4_BRIDGE_SCALAR"])):
+        exe = tmp_path / f"guard_{tag}"
+        out = tmp_path / f"out_{tag}.bin"
+        subprocess.run(
+            [cc, "-O2", "-I", str(ROOT / "tools" / "qwen4"), *extra,
+             "-o", str(exe), str(harness), "-lm"],
+            check=True, capture_output=True, timeout=120)
+        r = subprocess.run(
+            [qemu, "-L", sysroot, str(exe), str(rows), str(out)],
+            capture_output=True, timeout=120)
+        assert r.returncode == 0, (
+            f"{tag} build died (rc={r.returncode}): "
+            f"{r.stderr.decode(errors='replace')[:400]}")
+        assert f"S={rows} mism=0".encode() in r.stdout
+        outs.append(out.read_bytes())
+    assert outs[0] == outs[1]
+
+
 def test_exact_pack_flag():
     _, _, exact = swb.parse_dispatch_flags(BASE + ["--exact-pack"])
     assert exact is True
@@ -328,12 +474,18 @@ def _ane_direct_stub(weights):
     return _StubProg, _StubWorker
 
 
-@pytest.mark.parametrize("flags", [[], ["--exact-pack"], ["--no-pipeline"],
-                                   ["--no-pipeline", "--exact-pack"]])
-def test_main_all_four_modes_smoke(tmp_path, monkeypatch, capsys, flags):
+@pytest.mark.parametrize("flags,bridge_env", [
+    ([], "numpy"), (["--exact-pack"], "numpy"),
+    (["--no-pipeline"], "numpy"), (["--no-pipeline", "--exact-pack"], "numpy"),
+    ([], "scalar"), (["--no-pipeline"], "scalar"),
+])
+def test_main_all_four_modes_smoke(tmp_path, monkeypatch, capsys, flags,
+                                   bridge_env):
     """Stubbed ane_direct: main() runs clean on all four dispatch modes
     (regression: the serial arm crashed with UnboundLocalError on x_pad)
-    and emits the exact [:S] output slice of the selected rung."""
+    and emits the exact [:S] output slice of the selected rung. The
+    scalar-bridge env runs both the pipelined and the --no-pipeline arm
+    with the scalar C bridge selected (QWEN4_BRIDGE=scalar)."""
     import numpy as np
     rng = np.random.default_rng(3)
     wdir = tmp_path / "weights"
@@ -351,9 +503,10 @@ def test_main_all_four_modes_smoke(tmp_path, monkeypatch, capsys, flags):
     stub_prog, stub_worker = _ane_direct_stub(weights)
     monkeypatch.setattr(swb, "Prog", stub_prog)
     monkeypatch.setattr(swb, "SubmitWorker", stub_worker)
-    monkeypatch.setenv("QWEN4_BRIDGE", "numpy")
+    monkeypatch.setenv("QWEN4_BRIDGE", bridge_env)
     monkeypatch.delenv("QWEN4_DOWN_PACK", raising=False)
     tag = "-".join(f.lstrip("-") for f in flags) or "default"
+    tag += f"-{bridge_env}"
     dump = tmp_path / f"y-{tag}.npy"
     monkeypatch.setenv("QWEN4_DUMP_Y", str(dump))
     monkeypatch.setattr(sys, "argv",
