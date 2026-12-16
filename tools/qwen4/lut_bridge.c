@@ -67,6 +67,40 @@ void lut_swiglu_bridge_f64(const uint16_t* gu, const double* lut,
     }
 }
 
+/* Strided variant: same per-lane op as lut_swiglu_bridge_f64, but the gu
+   rows are gu_stride f16 elements apart, for packs whose output surface
+   is padded wider than the logical 1024-lane row (e.g. envpack_gu128's
+   2048-wide dst). Bit-identical to the numpy fallback on every lane. */
+void lut_swiglu_bridge_f64s(const uint16_t* gu, const double* lut,
+                            uint16_t* xp, long rows, long gu_stride,
+                            long xp_stride) {
+    for (long r = 0; r < rows; ++r) {
+        const uint16_t* g = gu + r * gu_stride;
+        const uint16_t* u = g + 512;
+        uint16_t* o = xp + r * xp_stride;
+        for (int i = 0; i < 512; ++i) {
+            _Float16 uh;
+            memcpy(&uh, u + i, 2);
+            double a = lut[g[i]], ud = (double)uh;
+            if (a != a) {
+                o[i] = narrow_nan64(a);
+                continue;
+            }
+            if (ud != ud) {
+                o[i] = narrow_nan64(ud);
+                continue;
+            }
+            double p = a * ud;
+            if (p == p) {
+                _Float16 v = (_Float16)p;
+                memcpy(o + i, &v, 2);
+            } else {
+                o[i] = narrow_nan64(p);
+            }
+        }
+    }
+}
+
 static inline uint16_t lane_f32(const uint16_t* g, const uint16_t* u,
                                 const float* lut, long i) {
     /* The scalar per-lane op, shared by the fallback and the NEON
