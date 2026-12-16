@@ -193,6 +193,20 @@ test_ane_session_idx: test_ane_session_idx.c ane-session.c ane-run.c ane_chain_p
 		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_ane_session_idx.c ane_chain_plan.c $(LIBANE_SRC) -lm
 
+# ane-session hot-path reply diet over the fake DRM node: one stdout flush
+# per reply (header+payload share the flush), zero allocations in a
+# steady-state resident-state CALL, and CALL payloads bit-exact against the
+# host model of the fake device. Any argument serves the session protocol
+# on stdin/stdout (the ABBA bench drives that mode).
+test_ane_session_reply: test_ane_session_reply.c ane-session.c ane-run.c ane_chain_plan.c ane_cpu_floor.h \
+	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
+	../ane/src/uapi/drm/ane_accel.h
+	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
+		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
+		-Wl,--wrap=fflush,--wrap=vprintf,--wrap=vfprintf,--wrap=malloc,--wrap=calloc,--wrap=realloc \
+		-o $@ test_ane_session_reply.c ane_chain_plan.c $(LIBANE_SRC) -lm
+	./$@
+
 # ane-session LINK over the fake DRM node; the consumer's input borrows
 # the producer's BO, linked ports leave the CALL wire in both
 # directions, and every BO_INIT is matched by exactly one BO_FREE.
