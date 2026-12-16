@@ -1,0 +1,94 @@
+date: 2026-12-16T22:25:35Z
+kernel: 7.3.0-6-2-egpu-ARCH
+module: ane srcversion unknown
+probe sha256: 77d9431858e626e5563180832cdb768d1537ea216d7137f8325fb362d2a6cd38
+command: python3 tools/ane_memory_budget.py --label m1max-16inch-egpu --bo-probe tools/ane-bo-probe --sizes 1024,2048,3500,3600,4000,4095,4096
+{
+ "label": "m1max-16inch-egpu",
+ "model": "Apple MacBook Pro (16-inch, M1 Max, 2021)",
+ "ane": {
+  "node": "soc/ane@285c04000",
+  "compatible": "apple,t6000-ane",
+  "status": "okay",
+  "dart": {
+   "soc/iommu@285800000": {
+    "node": "soc/iommu@285800000",
+    "compatible": "apple,t6000-dart",
+    "reg_windows": 1
+   },
+   "soc/iommu@285810000": {
+    "node": "soc/iommu@285810000",
+    "compatible": "apple,t6000-dart",
+    "reg_windows": 1
+   },
+   "soc/iommu@285820000": {
+    "node": "soc/iommu@285820000",
+    "compatible": "apple,t6000-dart",
+    "reg_windows": 1
+   }
+  },
+  "reserved_carves": []
+ },
+ "driver": {
+  "machine": "aarch64",
+  "kernel": "7.3.0-6-2-egpu-ARCH",
+  "accel_devices": [
+   "accel0"
+  ],
+  "driver": "ane"
+ },
+ "selfcheck": {
+  "ran": false,
+  "reason": "ane-selfcheck not built on this host"
+ },
+ "bo_ladder": {
+  "command": [
+   "ane-bo-probe",
+   "--sizes",
+   "1024,2048,3500,3600,4000,4095,4096"
+  ],
+  "sysfs": "/sys/module/ane/parameters",
+  "mem_available_kb_before": 47320016,
+  "returncode": 0,
+  "stdout": [
+   "r0 1024 MiB (iova class 1024 MiB) ok",
+   "r0 2048 MiB (iova class 2048 MiB) ok",
+   "r0 3500 MiB (iova class 4096 MiB) ok",
+   "r0 3600 MiB (iova class 4096 MiB) ok",
+   "r0 4000 MiB (iova class 4096 MiB) ok",
+   "r0 4095 MiB (iova class 4096 MiB) ok",
+   "r0 4096 MiB (iova class 4096 MiB) fail (Argument list too long)",
+   "r0 largest=4095 MiB",
+   "bo_pool_bytes 0 -> 0",
+   "PROBE DONE largest=4095 MiB net-delta=0"
+  ],
+  "stderr": []
+ }
+}
+dmesg (ane lines, window 25489.90 s to 26547.66 s covers the gpu-lock wait and the ladder;
+no ane allocation lines were logged — the 4096 MiB E2BIG step logs nothing):
+[    0.079136] platform 285c04000.ane: Adding to iommu group 1
+[    0.155828] watchdog: Hard watchdog permanently disabled
+[    2.548526] ane 285c04000.ane: DART containment armed: 0
+[    2.555089] [drm] Initialized ane 1.0.0 for 285c04000.ane on minor 0
+[    2.555861] ane 285c04000.ane: loaded ane
+[    2.658194] apple-dcp 38bc00000.dcp: panel ADT: parsed, panel node absent, dimensions 346x223 mm
+[    2.658210] apple-dcp 38bc00000.dcp: panel EDR headroom up to 16.000
+[    4.660774] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: lane_init.c:181: Entering Phase 1. action=0
+[    4.661197] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: lane_init.c:78: Lane init parmas = 0x00000013
+[    4.710815] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: lane_init.c:343: Entering Phase 2
+[    4.727229] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: lane_init.c:396: Entering Phase 3
+[    4.728283] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: lane_init.c:882: Got AT register 12. 3 bytes. 0x00 0xf3 0x1f
+[    4.729323] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: lane_init.c:1024: Entering Connected
+[    4.730359] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: high_speed_lane.c:2212: RT Broadcast LOCAL: gen=2, legacy=0, rs_fec=1, usb4=1, l0_en=1, l1_en=1
+[    4.731429] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: high_speed_lane.c:2212: RT Broadcast LOCAL: gen=2, legacy=0, rs_fec=1, usb4=1, l0_en=1, l1_en=1
+[    4.770726] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: high_speed_lane.c:2219: RT Broadcast REMOTE: gen=2, legacy=0, rs_fec=1, usb4=1, l0_en=1, l1_en=1
+[    4.771856] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: high_speed_lane.c:2219: RT Broadcast REMOTE: gen=2, legacy=0, rs_fec=1, usb4=1, l0_en=1, l1_en=1
+[    5.137170] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: lane_training_cl0.c:24: Gen2/3 lane=1 entered CL0!
+[    5.137482] thunderbolt-apple-acio b01ac0000.cio: RTKit: syslog message: lane_training_cl0.c:24: Gen2/3 lane=0 entered CL0!
+[11039.785596] ane 285c04000.ane: performance controller not running; running at the firmware's level
+
+rc=0
+filename:       /lib/modules/7.3.0-6-2-egpu-ARCH/kernel/drivers/accel/ane/ane.ko
+author:         Eileen Yoon <eyn@gmx.com>
+description:    Apple Neural Engine driver
