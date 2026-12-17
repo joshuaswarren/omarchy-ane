@@ -1,0 +1,13 @@
+host m1-max  boot 183f8cee  kernel 7.3.0-6-2-egpu-ARCH  head 812ee6ff  n_calls 2000
+floor (repeat, no switching): tax  13.46 us (4 runs)
+ K nres g   nres b    tax s  tax g  tax b  b-g tax  model g  model b b vs g wall change per triple, %            median busy b/g digest
+ 7 25,25,25 15,15,15  96.69  37.74  96.33   +58.59    37.24    37.24  +12.0  +12.2  +11.8  +11.6  +11.8  +11.7    +11.8    0.999 identical
+ 8 25,25,25 15,15,15  96.38  45.21  95.42   +50.21    44.55    34.19  +11.1  +10.5  +10.8  +10.1  +10.5   +9.3    +10.5    0.999 identical
+10 25,25,25 20,20,20  95.30  54.86  94.96   +40.10    54.38    29.83   +8.4   +8.4   +7.9   +7.7   +7.7   +8.4     +8.1    0.998 identical
+12 25,25,25 25,25,25  96.13  62.30  96.98   +34.69    61.69    27.24   +6.8   +7.1   +6.8   +6.9   +7.1   +5.7     +6.8    0.997 identical
+filed predictions (tax gap = group minus block, microseconds):
+  K=7 control, both orders change the set at 2 of 7 switches: |gap| 58.59  limit 5.00  -> MISSED
+  K=8  block tax below group tax: gap -50.21  -> MISSED
+  K=10 block tax below group tax: gap -40.10  -> MISSED
+  K=12 block tax below group tax: gap -34.69  -> MISSED
+  K=12 gap at least 10 us: -34.69 -> MISSED

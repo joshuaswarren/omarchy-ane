@@ -1,0 +1,7 @@
+K  group  block  optimum  unlinked   (programs swapped per cycle; lower is cheaper)
+ 7      4     14        4        14
+ 8      6     16        6        16
+ 9      8     18        8        18
+10     10     20       10        20
+11     12     22       12        22
+12     14     24       14        24

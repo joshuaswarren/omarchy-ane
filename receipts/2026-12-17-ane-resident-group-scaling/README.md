@@ -102,6 +102,11 @@ The table uses medians for the wall change for that reason; the analyzer prints 
   end-to-end figures stay #836's 1.52x (M1) and #837's 1.18x (M1 Max).
 - Past six programs the link order matters (point 3), since programs that run back to back should share a link set. This
   receipt does not test any change to that; it is the hypothesis the numbers point at.
+  **Update:** that hypothesis was tested afterwards (`receipts/2026-12-17-ane-resident-link-order-pin`) and failed on both
+  chips: linking each program only to a contiguous block of at most six programs costs the same as not linking (within
+  2.1 us), and 27 to 59 us more per call than `ane_resident_group`'s order. The cost of a switch follows how many programs' buffers it swaps,
+  not whether the set changes, and `ane_resident_group`'s order is already the minimum under that measure. Point 3's
+  counts and the fit above still describe the group's order correctly; they are not a general rule for other orders.
 
 ## Reproduce
 
