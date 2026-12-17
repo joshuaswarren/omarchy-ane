@@ -1,5 +1,6 @@
 """tools/ane_companion_ab.py: ANE per-pass time under toggled companion load, on a fake clock and fake engine (no hardware)."""
 import importlib.util
+import time
 import random
 import sys
 from pathlib import Path
@@ -101,3 +102,71 @@ def test_sign_test_p_values():
     assert ca.sign_test_p(10, 10) == pytest.approx(2 / 1024)
     assert ca.sign_test_p(5, 10) == pytest.approx(1.0)
     assert ca.sign_test_p(0, 0) == 1.0
+
+
+class TimeWorld(World):
+    """A condition that speeds passes up by 10% only during the first `lock_ms` of its window (a time-locked effect)."""
+
+    def __init__(self, cond, lock_ms, **kw):
+        super().__init__({}, noise=0.02, **kw)
+        self.target, self.lock_ns, self.win_start = cond, lock_ms * MS, 0
+
+    def set_cond(self, c):
+        super().set_cond(c)
+        self.win_start = self.now
+
+    def call_pass(self):
+        mult = 0.9 if (self.cond == self.target and self.now - self.win_start < self.lock_ns) else 1.0
+        self.f = {self.target: mult}
+        return super().call_pass()
+
+
+def test_each_window_records_the_start_offset_of_every_pass():
+    w = World({})
+    win = trials(w, blocks=1)[0]
+    assert len(win["offset_ns"]) == win["n_pass"] and win["offset_ns"][0] == 0
+    assert win["offset_ns"] == sorted(win["offset_ns"]) and win["offset_ns"][-1] < 25 * MS
+
+
+def test_the_timecourse_finds_a_time_locked_effect_in_the_first_bin_only():
+    w = TimeWorld("P1", lock_ms=5)
+    arms = ca.run_companion_trials(w.call_pass, ("OFF", "P1"), w.set_cond, 0.025, 60, seed=3, clock=w.clock)
+    tc = ca.timecourse(arms, ((0, 5), (5, 12), (12, 25)))
+    assert tc["P1"][0]["median"] == pytest.approx(0.9, abs=0.01)
+    assert tc["P1"][1]["median"] == pytest.approx(1.0, abs=0.01) and tc["P1"][2]["median"] == pytest.approx(1.0, abs=0.01)
+
+
+def test_a_null_condition_in_the_schedule_is_a_free_control_near_one():
+    w = World({"E1": 0.9})
+    a = ca.analyze(trials(w, conds=("OFF", "NULL", "E1"), blocks=40))
+    assert a["NULL"]["median_ratio"] == pytest.approx(1.0, abs=0.005) and a["E1"]["median_ratio"] == pytest.approx(0.9, abs=0.005)
+
+
+def _poll(fn, timeout=2.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if fn():
+            return True
+        time.sleep(0.005)
+    return fn()
+
+
+def test_a_pulse_condition_runs_exactly_k_passes_once_per_window_and_c1_runs_one_call():
+    passes, calls = [], []
+    comp = ca.Companions(("OFF", "P3", "C1"), {}, engine1_pass=lambda: passes.append(1), engine1_call=lambda: calls.append(1))
+    try:
+        comp.set_cond("P3")
+        assert _poll(lambda: len(passes) == 3)
+        time.sleep(0.1)
+        assert len(passes) == 3  # not repeated inside the same window
+        comp.set_cond("P3")      # a new window of the same condition pulses again
+        assert _poll(lambda: len(passes) == 6)
+        comp.set_cond("C1")
+        assert _poll(lambda: len(calls) == 1)
+        time.sleep(0.1)
+        assert len(calls) == 1 and len(passes) == 6
+        comp.set_cond("OFF")
+        time.sleep(0.1)
+        assert len(passes) == 6 and len(calls) == 1
+    finally:
+        comp.close()

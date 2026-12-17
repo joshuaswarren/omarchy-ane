@@ -5,11 +5,14 @@
 """Does background activity change the per-pass time of an ANE stream? A randomized, paired A/B.
 
 One stream runs back-to-back passes over a fixed program set the whole time. Every window_ms a condition is switched on for
-that window: OFF (nothing), E1 (the second ANE engine runs its own passes flat out), E1LOW (the second engine runs one pass
-every 2 ms), SPIN (a process spinning on one CPU), SPINE (same on an efficiency-core CPU) or MEM (a process streaming copies of
-a 4 MB buffer). A block is one window of every condition in a random order (seeded). analyze() compares each condition with
-the OFF window of the same block: the ratio of the median pass times, so a slow drift between blocks cancels. It reports the
-median of those ratios, the share of blocks in which the condition was below OFF, and a two-sided sign-test p.
+that window: OFF (nothing), NULL (nothing either: a control that should come out at 1.0), E1 (the second ANE engine runs its own
+passes flat out), E1LOW (the second engine runs one pass, then sleeps 2 ms: about a 58% duty for 8 programs of 0.3 ms), P<k> (k
+passes once at the start of the window), C1 (one call once at the start of the window), SPIN (a process spinning on one CPU),
+SPINE (same on an efficiency-core CPU) or MEM (a process streaming copies of a 4 MB buffer). A block is one window of every
+condition in a random order (seeded). analyze() compares each condition with the OFF window of the same block: the ratio of the
+median pass times, so a slow drift between blocks cancels. It reports the median of those ratios, the share of blocks in which
+the condition was below OFF, and a two-sided sign-test p. timecourse() splits the windows by the offset from the window start
+(0-5, 5-12, 12-25 ms) to tell a time-locked effect from one that lingers after the companion stops.
 
 Backends: resident (M6: engine 0 is the stream, engine 1 the E1 companion; programs from a spec file) and direct (libane through
 ane_direct, one .anec per program; no second engine, so E1 and E1LOW are not available). --main-cpu pins the stream's process;
@@ -60,8 +63,9 @@ def run_companion_trials(call_pass, conds, set_cond, window_s, blocks, seed, clo
             for cond in order:
                 set_cond(cond)
                 t0 = clock()
-                passes = []
+                passes, offsets = [], []
                 while clock() - t0 < window_s * 1e9:
+                    offsets.append(clock() - t0)
                     res = call_pass()
                     total += len(res)
                     if total > max_calls:
@@ -75,7 +79,8 @@ def run_companion_trials(call_pass, conds, set_cond, window_s, blocks, seed, clo
                         raise CompanionError("pass digest %x differs from the first pass %x" % (digest, ref))
                     passes.append(sum(w for w, _, _ in res) / len(res))
                 windows.append({"block": b, "cond": cond, "n_pass": len(passes), "span_ns": clock() - t0,
-                                "median_ns": st.median(passes) if passes else None, "pass_ns": passes})
+                                "median_ns": st.median(passes) if passes else None, "pass_ns": passes,
+                                "offset_ns": offsets})
     finally:
         set_cond(None)
     return windows
@@ -114,6 +119,21 @@ def analyze(windows):
     return out
 
 
+def timecourse(windows, bins_ms=((0, 5), (5, 12), (12, 25))):
+    """Per condition and bin of the offset from the window start: the median pass time divided by the OFF window median of the
+    same block (one number per pass), so a time-locked effect shows in the early bins and a lingering one in the later ones."""
+    off = {w["block"]: w["median_ns"] for w in windows if w["cond"] == "OFF" and w["n_pass"] >= MIN_PASSES}
+    out = {}
+    for c in sorted({w["cond"] for w in windows} - {"OFF"}):
+        rows = []
+        for lo, hi in bins_ms:
+            vals = [p / off[w["block"]] for w in windows if w["cond"] == c and w["block"] in off
+                    for p, o in zip(w["pass_ns"], w["offset_ns"]) if lo * 1e6 <= o < hi * 1e6]
+            rows.append({"lo_ms": lo, "hi_ms": hi, "n": len(vals), "median": st.median(vals) if vals else None})
+        out[c] = rows
+    return out
+
+
 def summarize(result):
     a = analyze(result["windows"])
     lines = ["backend %s, %d windows of %.0f ms, %d programs per pass, main cpu %s" %
@@ -125,6 +145,11 @@ def summarize(result):
             continue
         lines.append("%-6s %5d  %10.4f (%+.1f%%)  %20.2f  %18.4f  %12.1f" % (c, v["blocks"], v["median_ratio"], 100 * (v["median_ratio"] - 1),
                                                                        v["share_below_off"], v["sign_p"], v["pooled_median_ns"] / 1e3))
+    if all("offset_ns" in w for w in result["windows"]):
+        tc = timecourse(result["windows"])
+        lines.append("median pass relative to the OFF window of the same block, by offset from the window start (0-5 / 5-12 / 12-25 ms; n passes):")
+        for c, rows in tc.items():
+            lines.append("%-6s " % c + "  ".join("%.4f (n=%d)" % (r["median"], r["n"]) if r["median"] is not None else "-" for r in rows))
     return "\n".join(lines)
 
 
@@ -135,11 +160,10 @@ def _proc_worker(kind, cpu, active, stop):
         os.sched_setaffinity(0, {cpu})
     copy = None
     if kind == "MEM":
-        import numpy as np
-        src, dst = np.ones(4 << 20, dtype=np.uint8), np.zeros(4 << 20, dtype=np.uint8)
+        src, dst = bytearray(b"\x01" * (4 << 20)), bytearray(4 << 20)
 
         def copy():
-            np.copyto(dst, src)
+            dst[:] = src
     while not stop.is_set():
         if not active.is_set():
             time.sleep(0.0005)
@@ -152,36 +176,47 @@ def _proc_worker(kind, cpu, active, stop):
 
 
 class Companions:
-    """Process companions (SPIN, SPINE, MEM) and an engine-1 thread (E1, E1LOW). set_cond(c) turns exactly c on."""
+    """Process companions (SPIN, SPINE, MEM) and an engine-1 thread (E1, E1LOW, P<k>, C1). set_cond(c) turns exactly c on.
+    E1 runs passes flat out, E1LOW one pass every 2 ms, P<k> k passes once at the start of each window, C1 one call once at the
+    start of each window. NULL and OFF start nothing."""
 
-    def __init__(self, conds, cpus, engine1_pass=None):
-        self.cond, self.procs, self.events, self.stop = None, {}, {}, multiprocessing.Event()
+    def __init__(self, conds, cpus, engine1_pass=None, engine1_call=None):
+        self.state, self.done, self.wid = (None, 0), -1, 0
+        self.procs, self.events, self.stop = {}, {}, multiprocessing.Event()
         for c in conds:
             if c in ("SPIN", "SPINE", "MEM"):
                 ev = multiprocessing.Event()
                 p = multiprocessing.Process(target=_proc_worker, args=("MEM" if c == "MEM" else "SPIN", cpus.get(c), ev, self.stop), daemon=True)
                 p.start()
                 self.procs[c], self.events[c] = p, ev
-        self.e1 = engine1_pass
+        self.e1, self.e1_call = engine1_pass, engine1_call
         self.thread = None
-        if engine1_pass and ("E1" in conds or "E1LOW" in conds):
+        if engine1_pass and any(c in ("E1", "E1LOW", "C1") or (c.startswith("P") and c[1:].isdigit()) for c in conds):
             self.thread = threading.Thread(target=self._e1_loop, daemon=True)
             self.thread.start()
 
     def _e1_loop(self):
-        e1 = self.e1
+        e1, e1_call = self.e1, self.e1_call
         while not self.stop.is_set():
-            c = self.cond
+            c, wid = self.state
             if e1 is not None and c == "E1":
                 e1()
             elif e1 is not None and c == "E1LOW":
                 e1()
                 time.sleep(0.002)
+            elif e1 is not None and c and c.startswith("P") and c[1:].isdigit() and self.done != wid:
+                self.done = wid
+                for _ in range(int(c[1:])):
+                    e1()
+            elif e1_call is not None and c == "C1" and self.done != wid:
+                self.done = wid
+                e1_call()
             else:
                 time.sleep(0.0005)
 
     def set_cond(self, c):
-        self.cond = c
+        self.wid += 1
+        self.state = (c, self.wid)
         for name, ev in self.events.items():
             (ev.set if name == c else ev.clear)()
 
@@ -195,7 +230,7 @@ class Companions:
 
 
 def resident_two(spec, n, tools_dir):
-    """Engine 0 as the stream, engine 1 as the companion: (stream_pass, companion_pass, close, calls_per_pass)."""
+    """Engine 0 as the stream, engine 1 as the companion: (stream_pass, companion_pass, companion_call, close, calls_per_pass)."""
     sys.path.insert(0, str(tools_dir))
     import ane_chain
     import ane_wavefront_bench as bench
@@ -222,7 +257,12 @@ def resident_two(spec, n, tools_dir):
         for i in range(2):
             bench.free_all(sess[i], hs[i])
             sess[i].close()
-    return make(0), make(1), close, n
+
+    def one_call_1():
+        t0 = time.perf_counter_ns()
+        ns, dg = sess[1].call(hs[1][0])
+        return time.perf_counter_ns() - t0, ns, dg
+    return make(0), make(1), one_call_1, close, n
 
 
 def main():
@@ -252,16 +292,16 @@ def main():
         raise SystemExit("--conds must include OFF")
     tools_dir = Path(__file__).resolve().parent
     lock = gap.take_lock(args.no_lock)
-    e1 = None
+    e1 = e1_call = None
     if args.backend == "resident":
-        call_pass, e1, close, per_pass = resident_two(args.spec, args.n, tools_dir)
+        call_pass, e1, e1_call, close, per_pass = resident_two(args.spec, args.n, tools_dir)
     elif args.backend == "direct":
-        if {"E1", "E1LOW"} & set(conds):
-            raise SystemExit("E1 and E1LOW need the resident backend (two engines)")
+        if any(c in ("E1", "E1LOW", "C1") or (c.startswith("P") and c[1:].isdigit()) for c in conds):
+            raise SystemExit("E1, E1LOW, C1 and P<k> need the resident backend (two engines)")
         call_pass, close, per_pass = gap.direct_backend(args.anec, tools_dir)
     else:
         raise SystemExit("--backend is required")
-    comp = Companions(conds, {"SPIN": args.spin_cpu, "SPINE": args.spine_cpu, "MEM": args.mem_cpu}, e1)
+    comp = Companions(conds, {"SPIN": args.spin_cpu, "SPINE": args.spine_cpu, "MEM": args.mem_cpu}, e1, e1_call)
     try:
         with gap.pinned(args.main_cpu):
             windows = run_companion_trials(call_pass, conds, comp.set_cond, args.window_ms / 1e3, args.blocks, args.seed, max_calls=args.max_calls)
