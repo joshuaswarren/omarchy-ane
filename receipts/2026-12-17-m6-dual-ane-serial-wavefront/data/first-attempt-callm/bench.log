@@ -1,0 +1,20 @@
+eng0: retained 16 handles
+Traceback (most recent call last):
+  File "<tree>/tools/ane_wavefront_bench.py", line 188, in <module>
+    main()
+    ~~~~^^
+  File "<tree>/tools/ane_wavefront_bench.py", line 112, in main
+    c0 = callm_wave(res0, h0)
+  File "<tree>/tools/ane_wavefront_bench.py", line 77, in callm_wave
+    ns, dg, n = res.callm(hs)
+                ~~~~~~~~~^^^^
+  File "<tree>/tools/ane_chain.py", line 225, in callm
+    reply = self._cmd("callm " + " ".join("%016x" % h
+                                          for h in handles))
+  File "<tree>/tools/ane_chain.py", line 196, in _cmd
+    self.dev.write(self.fd, text.encode() + b"\n")
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<tree>/tools/ane_chain.py", line 366, in write
+    if os.write(fd, data) != len(data):
+       ~~~~~~~~^^^^^^^^^^
+OSError: [Errno 22] Invalid argument
