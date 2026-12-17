@@ -1,0 +1,49 @@
+r0_0_U: wall 23.660 dev 22.993 eff_share 1.0 sha 0f6f2e98910e
+r0_1_P: wall 40.990 dev 40.329 eff_share 0.0 sha 0f6f2e98910e
+r0_2_P: wall 38.510 dev 37.938 eff_share 0.0 sha 0f6f2e98910e
+r0_3_U: wall 23.350 dev 22.592 eff_share 1.0 sha 0f6f2e98910e
+r0_4_E: wall 22.320 dev 21.801 eff_share 1.0 sha 0f6f2e98910e
+r1_0_U: wall 27.740 dev 26.837 eff_share 1.0 sha 0f6f2e98910e
+r1_1_P: wall 40.910 dev 40.411 eff_share 0.0 sha 0f6f2e98910e
+r1_2_P: wall 41.980 dev 41.608 eff_share 0.0 sha 0f6f2e98910e
+r1_3_U: wall 37.870 dev 37.092 eff_share 0.4580335731414868 sha 0f6f2e98910e
+r1_4_E: wall 31.310 dev 30.574 eff_share 1.0 sha 0f6f2e98910e
+r2_0_U: wall 32.330 dev 31.223 eff_share 0.7272727272727273 sha 0f6f2e98910e
+r2_1_P: wall 41.480 dev 41.059 eff_share 0.0 sha 0f6f2e98910e
+r2_2_P: wall 40.080 dev 39.630 eff_share 0.0 sha 0f6f2e98910e
+r2_3_U: wall 32.390 dev 31.618 eff_share 0.9970588235294118 sha 0f6f2e98910e
+r2_4_E: wall 28.810 dev 28.151 eff_share 1.0 sha 0f6f2e98910e
+r3_0_U: wall 22.320 dev 21.811 eff_share 1.0 sha 0f6f2e98910e
+r3_1_P: wall 39.900 dev 39.588 eff_share 0.0 sha 0f6f2e98910e
+r3_2_P: wall 41.720 dev 41.458 eff_share 0.0 sha 0f6f2e98910e
+r3_3_U: wall 22.600 dev 21.996 eff_share 1.0 sha 0f6f2e98910e
+r3_4_E: wall 26.950 dev 26.322 eff_share 1.0 sha 0f6f2e98910e
+r4_0_U: wall 22.500 dev 21.940 eff_share 1.0 sha 0f6f2e98910e
+r4_1_P: wall 40.700 dev 40.387 eff_share 0.0 sha 0f6f2e98910e
+r4_2_P: wall 41.410 dev 40.817 eff_share 0.0 sha 0f6f2e98910e
+r4_3_U: wall 24.250 dev 23.501 eff_share 1.0 sha 0f6f2e98910e
+r4_4_E: wall 26.060 dev 25.382 eff_share 1.0 sha 0f6f2e98910e
+r5_0_U: wall 22.440 dev 21.909 eff_share 1.0 sha 0f6f2e98910e
+r5_1_P: wall 41.750 dev 41.456 eff_share 0.0 sha 0f6f2e98910e
+r5_2_P: wall 40.720 dev 40.319 eff_share 0.0 sha 0f6f2e98910e
+r5_3_U: wall 26.490 dev 25.595 eff_share 1.0 sha 0f6f2e98910e
+r5_4_E: wall 23.320 dev 22.708 eff_share 1.0 sha 0f6f2e98910e
+{
+ "U": {
+  "wall_med_of_meds": 23.955,
+  "dev_med_of_meds": 23.247,
+  "n": 12
+ },
+ "P": {
+  "wall_med_of_meds": 40.95,
+  "dev_med_of_meds": 40.399,
+  "n": 12
+ },
+ "E": {
+  "wall_med_of_meds": 26.505,
+  "dev_med_of_meds": 25.852,
+  "n": 6
+ },
+ "P_over_U_wall": 1.709455228553538,
+ "bit_exact_all_legs": true
+}
