@@ -151,6 +151,32 @@ def _pin_fast_once():
         print(f"ANE_PIN_FAST: could not pin to CPUs {sorted(cpus)}: {exc}", file=sys.stderr)
 
 
+def colocate_fast_cpu():
+    """Narrow the calling thread's mask to ONE CPU of the fast cluster (the lowest-numbered) and return it, or return None when
+    nothing was done. For a consumer whose own threads hand work to each other: call it before starting them, they inherit the
+    mask, and _pin_fast_once then leaves a narrowed mask alone. The S=128 block (session_wide_block.py) is +7.58 % on the base M1
+    and +2.21 % on the M1 Max against the whole-cluster mask, all of it host gap, output bit-identical
+    (receipts/2026-12-17-ane-pin-distinct-cpu). Not a process-wide default: the one-CPU pin made session_prefill 13 % slower on
+    the M1 Max (receipts/2026-12-17-ane-prefill-pin-ab). ANE_BLOCK_COLOCATE=0 and ANE_PIN_FAST=0 turn it off; it does nothing
+    where there is one CPU class or no cpufreq tree, or where the caller's mask is already narrower than every CPU the cpufreq
+    policies list (taskset, a cpuset, a caller's own pin)."""
+    if not _PIN_FAST or os.environ.get("ANE_BLOCK_COLOCATE") == "0":
+        return None
+    plan = _fast_plan()
+    if plan is None or _sched_setaffinity is None or _sched_getaffinity is None:
+        return None
+    cpus, universe = plan
+    if not universe <= set(_sched_getaffinity(0)):
+        return None
+    cpu = min(cpus)
+    try:
+        _sched_setaffinity(0, {cpu})
+    except OSError as exc:
+        print(f"ANE_PIN_FAST: could not pin to CPU {cpu}: {exc}", file=sys.stderr)
+        return None
+    return cpu
+
+
 class Prog:
     """A loaded .anec: __ane_init once, __ane_send/exec/__ane_read per call.
 

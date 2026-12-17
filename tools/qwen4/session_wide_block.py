@@ -106,7 +106,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-from ane_direct import Prog, SubmitWorker, link_resident, resident_enabled
+from ane_direct import Prog, SubmitWorker, colocate_fast_cpu, link_resident, resident_enabled
 
 LOCK = "/var/tmp/ane-run.lock"
 
@@ -300,6 +300,9 @@ def main():
         if "--weights" in sys.argv else Path(".")
     matvec, pipeline, exact_pack = parse_dispatch_flags(sys.argv)
     rows, covering = S, False  # envelope arm sets these in pick_pack_rung
+    # The submit workers and this thread hand work to each other; on one core the hand-offs are cheaper (host gap 49 to 21 us per
+    # block on the base M1). Before any worker exists, so they inherit the mask. ANE_BLOCK_COLOCATE=0 turns it off.
+    colocate_fast_cpu()
 
     wg = np.load(wdir / "gate.npy").astype(np.float64)
     wu = np.load(wdir / "up.npy").astype(np.float64)

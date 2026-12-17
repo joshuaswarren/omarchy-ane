@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- `tools/qwen4/ane_direct.py` `colocate_fast_cpu`, called by
+  `tools/qwen4/session_wide_block.py` before it starts its submit workers:
+  the block narrows its own mask to one CPU of the fast cluster (the lowest
+  numbered), the workers inherit it, and the per-thread pin leaves a narrowed
+  mask alone. The S=128 block is 8.64 percent faster on a base M1 (294.9 us
+  to 268.2 us per block, 6 of 6 pairs) and 1.26 percent faster on an M1 Max
+  (864.8 us to 853.6 us, 6 of 6), all of it host gap, every output digest
+  identical. Default on; `ANE_BLOCK_COLOCATE=0` (or `ANE_PIN_FAST=0`) turns
+  it off. Only the block narrows: the process-wide default stays the whole
+  fast cluster, because a one-CPU pin made `session_prefill` 13 percent
+  slower on the M1 Max. No-op where there is one CPU class or no cpufreq
+  tree, or where the caller's mask is already narrower.
 - `tools/ane_wavefront.py` `parallel_free`: the teardown half of a dual-ANE
   load. Each engine frees its own handles, newest first, on its own thread;
   every handle is attempted whatever fails and the first error is raised
