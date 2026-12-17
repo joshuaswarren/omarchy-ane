@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `tools/ane_wavefront.py` `parallel_free`: the teardown half of a dual-ANE
+  load. Each engine frees its own handles, newest first, on its own thread;
+  every handle is attempted whatever fails and the first error is raised
+  after all engines finished. Freeing 16 programs on each of the two M6
+  engines takes 49.6 percent less wall with both at once (783.6 ms against
+  395.6 ms, 12 interleaved cycles, 6 of 6 pairs, every output digest
+  identical). `tools/ane_retain_ab.py` times the free wall apart from the
+  retain wall. `ANE_PARALLEL_RETAIN=0` (the loader's switch) frees one engine
+  after the other as before. No loader calls it yet.
 - `tools/ane_wavefront.py` `parallel_retain` and `tools/ane_shexp_layer.py`
   `load_layers`: on a dual-ANE host the shared-expert loader retains each
   engine's programs on its own thread, in the same per-engine order, so

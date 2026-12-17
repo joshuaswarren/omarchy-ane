@@ -3,8 +3,10 @@
 thread per engine (arm D), interleaved S D D S ... and run-paired.
 
 Each cycle: retain every program of every engine (wall timed), call every retained program once serially (digest of each call),
-free everything (always, also after a failure). Every digest of every cycle must equal the first cycle's: concurrent retains
-must not change what a program computes. The wall that is compared is the retain wall only.
+free everything (wall timed; always, also after a failure). Arm S retains and frees one engine after the other, arm D both at once.
+Every digest of every cycle must equal the first cycle's: concurrent retains and frees must not change what a program computes (a
+program retained after a concurrent free must answer as before). The walls compared are the retain wall and the free wall, each
+alone; the calls are in neither.
 
   ane_retain_ab.py --spec spec32.json [--n 16] [--cycles 12] --json out.json      (live; needs both debugfs resident nodes)
   ane_retain_ab.py --summarize out.json
@@ -26,10 +28,12 @@ class RetainError(Exception):
 
 
 def cycle(arm, engines, prog_sets, retain_fn, clock=time.perf_counter_ns):
-    """One cycle; returns {"retain_ns", "digests": [[per program] per engine]}. Both arms go through
-    ane_wavefront.parallel_retain, the function the loaders use: S with parallel=False, D with parallel=True."""
+    """One cycle; returns {"retain_ns", "free_ns", "digests": [[per program] per engine]}. Both arms go through
+    ane_wavefront.parallel_retain and parallel_free, the functions the loaders use: S with parallel=False, D with parallel=True.
+    Every handle is freed after a failure too; a free that fails on an otherwise good cycle raises RetainError."""
     jobs = [((e, i), e, p) for e, progs in enumerate(prog_sets) for i, p in enumerate(progs)]
     handles = [[] for _ in engines]
+    out, free_err = None, None
     try:
         t0 = clock()
         got = ane_wavefront.parallel_retain(engines, jobs, retain_fn, parallel=(arm == "D"))
@@ -37,17 +41,22 @@ def cycle(arm, engines, prog_sets, retain_fn, clock=time.perf_counter_ns):
         for (e, i), (_idx, h) in sorted(got.items()):
             handles[e].append(h)
         digests = [[eng.call(h)[1] for h in handles[i]] for i, eng in enumerate(engines)]
-        return {"retain_ns": wall, "digests": digests}
+        out = {"retain_ns": wall, "digests": digests}
     finally:
-        for i, eng in enumerate(engines):
-            for h in reversed(handles[i]):
-                try:
-                    eng.free(h)
-                except Exception:       # noqa: BLE001  best effort; the original error, if any, is the one that matters
-                    pass
+        t0 = clock()
+        try:
+            ane_wavefront.parallel_free(engines, handles, parallel=(arm == "D"))
+        except Exception as exc:        # noqa: BLE001  after a failure the original error is the one that matters
+            free_err = exc
+        free_ns = clock() - t0
+    if free_err is not None:
+        raise RetainError("free failed on an otherwise good cycle (arm %s): %r" % (arm, free_err)) from free_err
+    out["free_ns"] = free_ns
+    return out
 
 
-def run(engines, prog_sets, retain_fn, order="SDDS" * 3, clock=time.perf_counter_ns):
+def run(engines, prog_sets, retain_fn, order="SDDS" * 3, clock=time.perf_counter_ns, free_out=None):
+    """Returns [(arm, retain_ns)]; with free_out a list, also appends (arm, free_ns) per cycle in the same order."""
     cycles, ref = [], None
     for arm in order:
         c = cycle(arm, engines, prog_sets, retain_fn, clock)
@@ -56,6 +65,8 @@ def run(engines, prog_sets, retain_fn, order="SDDS" * 3, clock=time.perf_counter
         elif c["digests"] != ref:
             raise RetainError("digest of a retained program differs from the first cycle (arm %s, cycle %d)" % (arm, len(cycles) + 1))
         cycles.append((arm, float(c["retain_ns"])))
+        if free_out is not None:
+            free_out.append((arm, float(c["free_ns"])))
     return cycles
 
 
@@ -79,11 +90,12 @@ def summarize(cycles):
             "faster_in": sum(1 for x in pcts if x > 0)}
 
 
-def render(s):
-    return ("retain wall, median over cycles: one engine after the other %.2f ms, both at once %.2f ms\n"
+def render(s, free=None, what="retain"):
+    text = ("%s wall, median over cycles: one engine after the other %.2f ms, both at once %.2f ms\n"
             "both at once faster by %+.1f %% (median over %d paired cycles; faster in %d of %d)\n"
-            "per paired cycle: %s %%" % (s["median_ns"]["S"] / 1e6, s["median_ns"]["D"] / 1e6, s["saving_pct"], s["n_pairs"],
+            "per paired cycle: %s %%" % (what, s["median_ns"]["S"] / 1e6, s["median_ns"]["D"] / 1e6, s["saving_pct"], s["n_pairs"],
                                          s["faster_in"], s["n_pairs"], " ".join("%+.1f" % x for x in s["pairs_pct"])))
+    return text if free is None else text + "\n" + render(free, what="free")
 
 
 def live(args):
@@ -100,10 +112,12 @@ def live(args):
     def retain_fn(eng, p):
         rp = p["runProg"]
         return eng.retain(Path(p["file"]).name, _iv(rp["bufs"]), _iv(rp["text"]), _iv(rp["text_const"]), _iv(rp["kern"]), _iv(rp["kern_slot"]))
-    cycles = run(engines, sets, retain_fn, order=("SDDS" * (args.cycles // 4)))
+    free = []
+    cycles = run(engines, sets, retain_fn, order=("SDDS" * (args.cycles // 4)), free_out=free)
     Path(args.json).write_text(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "n": args.n,
-                                           "engines": paths[:2], "cycles": [[a, w] for a, w in cycles]}, indent=1))
-    print(render(summarize(cycles)))
+                                           "engines": paths[:2], "cycles": [[a, w] for a, w in cycles],
+                                           "free_cycles": [[a, w] for a, w in free]}, indent=1))
+    print(render(summarize(cycles), summarize(free)))
 
 
 def main(argv=None):
@@ -116,7 +130,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.summarize:
         with open(a.summarize) as fh:
-            print(render(summarize([(x, w) for x, w in json.load(fh)["cycles"]])))
+            doc = json.load(fh)
+        free = doc.get("free_cycles")
+        print(render(summarize([(x, w) for x, w in doc["cycles"]]), summarize([(x, w) for x, w in free]) if free else None))
         return 0
     if not (a.spec and a.json) or a.cycles % 4:
         ap.error("--spec and --json are required, and --cycles must be a multiple of 4")

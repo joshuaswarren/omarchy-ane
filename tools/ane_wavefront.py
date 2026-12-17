@@ -87,6 +87,39 @@ def parallel_retain(engines, jobs, retain_fn, parallel=None):
     return got
 
 
+def parallel_free(engines, handles_per_engine, parallel=None):
+    """Free handles_per_engine[i] on engines[i], newest first, one thread per distinct engine session (the same session behind two
+    indices is one thread), so teardown costs the slower engine's frees and not the sum. Every handle is attempted whatever fails:
+    a failed free never leaves the rest behind. Raises the first error after all engines have finished. parallel=False (or
+    ANE_PARALLEL_RETAIN=0, the same switch as the loader) frees one engine after the other."""
+    if len(engines) != len(handles_per_engine):
+        raise ChainError("engines and handle lists must line up")
+    if parallel is None:
+        parallel = parallel_retain_enabled()
+    groups = {}
+    for eng, handles in zip(engines, handles_per_engine):
+        groups.setdefault(id(eng), (eng, []))[1].extend(handles)
+    errors = []
+
+    def work(eng, handles):
+        for h in reversed(handles):
+            try:
+                eng.free(h)
+            except Exception as exc:
+                errors.append(exc)
+    if parallel and len(groups) > 1:
+        threads = [threading.Thread(target=work, args=g) for g in groups.values()]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    else:
+        for eng, handles in groups.values():
+            work(eng, handles)
+    if errors:
+        raise errors[0]
+
+
 class WavefrontResult:
     """mode: "callm" (batched) or "serial" (fallback). results: one
     (ns, digest) entry per submitted handle - batched mode spreads the

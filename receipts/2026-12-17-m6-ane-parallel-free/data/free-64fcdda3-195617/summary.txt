@@ -1,0 +1,7 @@
+retain wall, median over cycles: one engine after the other 86.36 ms, both at once 51.93 ms
+both at once faster by +40.6 % (median over 6 paired cycles; faster in 6 of 6)
+per paired cycle: +38.3 +43.0 +41.2 +38.5 +40.0 +44.5 %
+free wall, median over cycles: one engine after the other 783.60 ms, both at once 395.57 ms
+both at once faster by +49.6 % (median over 6 paired cycles; faster in 6 of 6)
+per paired cycle: +49.6 +49.6 +49.4 +49.3 +49.6 +49.6 %
+rc=0 dmesg_delta_lines=1234 bad_lines=0 out=free-64fcdda3-195617
