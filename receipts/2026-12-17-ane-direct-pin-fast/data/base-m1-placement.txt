@@ -1,5 +1,0 @@
-arm gap_s bursts  slow-cluster share of passes: 0-50 ms median, 0-200 ms (mean of the 0-50 and 50-200 windows) median   bursts over 200 ms to finish 500 passes
-P    0.5    8        0%       0%     2 of 8
-P    3.0    8        0%       0%     4 of 8
-U    0.5    8       92%      73%     7 of 8
-U    3.0    8       88%      66%     8 of 8

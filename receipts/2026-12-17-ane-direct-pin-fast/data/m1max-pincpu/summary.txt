@@ -1,0 +1,5 @@
+pin cpu 6
+time to finish the first 500 passes of a burst (median ms over bursts); saving = pinned against the neighbouring unpinned runs
+gap  0.50 s  unpinned   515.15 ms (4)  pinned   532.30 ms (4)  saving  -2.53 % (pinned faster in 0 of 4 runs)
+gap  3.00 s  unpinned   515.07 ms (4)  pinned   547.63 ms (4)  saving  -6.20 % (pinned faster in 0 of 4 runs)
+rc=0 dmesg_delta_lines=157 bad_lines=0 out=pinburst-183f8cee-171658

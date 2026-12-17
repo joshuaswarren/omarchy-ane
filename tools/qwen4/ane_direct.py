@@ -93,23 +93,26 @@ def link_resident(progs):
     return _resident_group(arr, len(progs))
 
 
-# ANE_PIN_FAST=1 (opt-in): pin each submitting thread, once, to the first CPU of the cpufreq policy with the highest
-# cpuinfo_max_freq. On the base M1 an unpinned submitter wakes on an efficiency core after an idle gap and a 190 ms burst
-# finishes about 10 percent later than a pinned one (receipts/2026-12-17-ane-pin-burst-ab). Off by default: a pinned thread
-# cannot use the other performance cores. sched_setaffinity(0, ...) applies to the calling thread only.
+# Default on; ANE_PIN_FAST=0 is the kill switch. Pin each submitting thread, once, to the first CPU of the cpufreq policy with
+# the highest cpuinfo_max_freq. On the base M1 an unpinned submitter wakes on an efficiency core after an idle gap and a 190 ms
+# burst finishes 6 to 11 percent later than a pinned one, output bit-identical (receipts/2026-12-17-ane-pin-burst-ab and
+# 2026-12-17-ane-direct-pin-fast). A no-op where every cpufreq policy has the same maximum or there is no cpufreq tree, and
+# where the thread's affinity is already narrower than every CPU the cpufreq policies list (taskset, a cpuset, a caller's own pin).
+# sched_setaffinity(0, ...) applies to the calling thread, and threads it starts afterwards inherit the mask.
 def _pin_enabled(env):
-    return env.get("ANE_PIN_FAST") == "1"
+    return env.get("ANE_PIN_FAST") != "0"
 
 
 _PIN_FAST = _pin_enabled(os.environ)
 _CPUFREQ = Path("/sys/devices/system/cpu/cpufreq")
 _sched_setaffinity = getattr(os, "sched_setaffinity", None)
+_sched_getaffinity = getattr(os, "sched_getaffinity", None)
 _pin_state = threading.local()
 
 
-def fast_cluster_cpu(root=None):
-    """The lowest CPU of the cpufreq policies that share the highest cpuinfo_max_freq, or None when the tree is missing or
-    every policy has the same maximum (nothing to prefer)."""
+def _fast_plan(root=None):
+    """(lowest CPU of the cpufreq policies that share the highest cpuinfo_max_freq, every CPU the policies list), or None when the
+    tree is missing or every policy has the same maximum (nothing to prefer)."""
     pols = []
     try:
         for p in sorted(Path(root or _CPUFREQ).glob("policy*")):
@@ -120,15 +123,24 @@ def fast_cluster_cpu(root=None):
     if len({f for f, _ in pols}) < 2:
         return None
     top = max(f for f, _ in pols)
-    return min(c for f, cpus in pols if f == top for c in cpus)
+    return min(c for f, cpus in pols if f == top for c in cpus), {c for _, cpus in pols for c in cpus}
+
+
+def fast_cluster_cpu(root=None):
+    """The CPU _pin_fast_once pins to, or None when there is nothing to prefer."""
+    plan = _fast_plan(root)
+    return None if plan is None else plan[0]
 
 
 def _pin_fast_once():
     if getattr(_pin_state, "done", False):
         return
     _pin_state.done = True
-    cpu = fast_cluster_cpu()
-    if cpu is None or _sched_setaffinity is None:
+    plan = _fast_plan()
+    if plan is None or _sched_setaffinity is None or _sched_getaffinity is None:
+        return
+    cpu, universe = plan
+    if not universe <= set(_sched_getaffinity(0)):
         return
     try:
         _sched_setaffinity(0, {cpu})

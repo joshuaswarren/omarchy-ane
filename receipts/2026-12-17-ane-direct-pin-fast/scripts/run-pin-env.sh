@@ -1,7 +1,9 @@
 #!/bin/bash
-# Matched before/after of the ANE_PIN_FAST opt-in in tools/qwen4/ane_direct.py: eight idle-gap runs of the libane direct backend in
-# the order U P P U U P P U (U = environment untouched, the shipped default; P = ANE_PIN_FAST=1, no --pin-cpu), each with gaps of
-# 0.5, 3, 0.5 and 3 s and 0.8 s bursts, the CPU of every pass recorded. Per run: governor and frequencies before and after, the
+# Matched before/after of the thread pin in tools/qwen4/ane_direct.py (default on, ANE_PIN_FAST=0 is the kill switch): eight
+# idle-gap runs of the libane direct backend in the order U P P U U P P U (U = ANE_PIN_FAST=0, the before; P = environment
+# untouched, the shipped default; no --pin-cpu), each with gaps of 0.5, 3, 0.5 and 3 s and 0.8 s bursts, the CPU of every pass
+# recorded. (The first base-M1 run, data/base-m1, was taken before the default flip with the opt-in code: U = untouched, P =
+# ANE_PIN_FAST=1; the pin code path is the same.) Per run: governor and frequencies before and after, the
 # drivers' ane_stats (busy_ns, jobs) before and after, the result json, and the sha256 of every program's output on fixed inputs
 # (tools/ane_direct_digest.py, run under the same environment as the arm). All digest files must be identical (bit-exact parity
 # between the arms and across runs) or the script fails.
@@ -26,7 +28,7 @@ for arm in ${ORDER:-U P P U U P P U}; do
   cpufreq > "$OUT/$tag.cpufreq-before" 2>&1
   stats > "$OUT/$tag.stats-before" 2>&1
   envarm=()
-  [ "$arm" = P ] && envarm=(env ANE_PIN_FAST=1)
+  [ "$arm" = U ] && envarm=(env ANE_PIN_FAST=0)
   "${envarm[@]}" python3 tools/ane_gap_response.py --backend direct --anec "$GU" --anec "$DN" --record-cpu \
     --gaps "$GAPS" --burst-s 0.8 --max-calls 70000 --out "$OUT/$tag.json" > "$OUT/$tag.log" 2>&1
   trc=$?

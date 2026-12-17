@@ -176,11 +176,12 @@ def _pin_env(monkeypatch, tmp_path, on=True, policies=None):
     monkeypatch.setattr(ane_direct, "_PIN_FAST", on)
     monkeypatch.setattr(ane_direct, "_CPUFREQ", root)
     monkeypatch.setattr(ane_direct, "_sched_setaffinity", lambda pid, cpus: calls.append((pid, set(cpus))))
+    monkeypatch.setattr(ane_direct, "_sched_getaffinity", lambda pid: set(range(8)) if policies is None else set(range(64)))
     monkeypatch.delattr(ane_direct._pin_state, "done", raising=False)   # this thread has not pinned yet
     return calls
 
 
-def test_pin_is_off_by_default(monkeypatch, tmp_path):
+def test_kill_switch_turns_the_pin_off(monkeypatch, tmp_path):
     calls = _pin_env(monkeypatch, tmp_path, on=False)
     _prog([], []).exec_only()
     assert calls == []
@@ -243,5 +244,27 @@ def test_unreadable_policy_files_mean_no_pin(tmp_path):
     assert ane_direct.fast_cluster_cpu(tmp_path) is None
 
 
-def test_env_switch_is_exactly_one():
-    assert [ane_direct._pin_enabled(e) for e in ({}, {"ANE_PIN_FAST": "0"}, {"ANE_PIN_FAST": "1"}, {"ANE_PIN_FAST": "true"})] == [False, False, True, False]
+def test_pin_is_on_unless_the_kill_switch_is_exactly_zero():
+    cases = ({}, {"ANE_PIN_FAST": "1"}, {"ANE_PIN_FAST": ""}, {"ANE_PIN_FAST": "true"}, {"ANE_PIN_FAST": "0"}, {"ANE_PIN_FAST": "00"})
+    assert [ane_direct._pin_enabled(e) for e in cases] == [True, True, True, True, False, True]
+
+
+def test_a_mask_someone_already_narrowed_is_left_alone(monkeypatch, tmp_path):
+    calls = _pin_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(ane_direct, "_sched_getaffinity", lambda pid: {1, 2})      # taskset, a cpuset, or a caller's own pin
+    _prog([], []).exec_only()
+    assert calls == []
+
+
+def test_a_full_mask_is_pinned(monkeypatch, tmp_path):
+    calls = _pin_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(ane_direct, "_sched_getaffinity", lambda pid: set(range(16)))   # a superset of every policy's CPUs
+    _prog([], []).exec_only()
+    assert calls == [(0, {4})]
+
+
+def test_no_getaffinity_means_no_pin(monkeypatch, tmp_path):
+    calls = _pin_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(ane_direct, "_sched_getaffinity", None)
+    _prog([], []).exec_only()
+    assert calls == []

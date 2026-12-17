@@ -1,3 +1,0 @@
-time to finish the first 500 passes of a burst (median ms over bursts); saving = pinned against the neighbouring unpinned runs
-gap  0.50 s  unpinned   211.35 ms (4)  pinned   198.51 ms (4)  saving  +6.01 % (pinned faster in 4 of 4 runs)
-gap  3.00 s  unpinned   213.76 ms (4)  pinned   200.64 ms (4)  saving  +6.65 % (pinned faster in 4 of 4 runs)

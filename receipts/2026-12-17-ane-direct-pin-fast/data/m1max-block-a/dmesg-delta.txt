@@ -1,0 +1,51 @@
+[93616.558059] NVRM: API mismatch: the client 'nvidia-smi' (pid 3921678)
+               NVRM: has the version 615.78.08, but this kernel module has
+               NVRM: the version 620.73.04.  Please make sure that this
+               NVRM: kernel module and all NVIDIA driver components
+               NVRM: have the same version.
+[93616.599167] NVRM: API mismatch: the client 'nvidia-smi' (pid 3921735)
+               NVRM: has the version 615.78.08, but this kernel module has
+               NVRM: the version 620.73.04.  Please make sure that this
+               NVRM: kernel module and all NVIDIA driver components
+               NVRM: have the same version.
+[93616.629828] NVRM: API mismatch: the client 'nvidia-smi' (pid 3921758)
+               NVRM: has the version 615.78.08, but this kernel module has
+               NVRM: the version 620.73.04.  Please make sure that this
+               NVRM: kernel module and all NVIDIA driver components
+               NVRM: have the same version.
+[93624.575913] NVRM: API mismatch: the client 'nvidia-smi' (pid 3923743)
+               NVRM: has the version 615.78.08, but this kernel module has
+               NVRM: the version 620.73.04.  Please make sure that this
+               NVRM: kernel module and all NVIDIA driver components
+               NVRM: have the same version.
+[93627.410223] NVRM: API mismatch: the client 'nvidia-smi' (pid 3928857)
+               NVRM: has the version 615.78.08, but this kernel module has
+               NVRM: the version 620.73.04.  Please make sure that this
+               NVRM: kernel module and all NVIDIA driver components
+               NVRM: have the same version.
+[93627.619944] NVRM: API mismatch: the client 'nvidia-smi' (pid 3929308)
+               NVRM: has the version 615.78.08, but this kernel module has
+               NVRM: the version 620.73.04.  Please make sure that this
+               NVRM: kernel module and all NVIDIA driver components
+               NVRM: have the same version.
+[93627.696917] NVRM: API mismatch: the client 'nvidia-smi' (pid 3929363)
+               NVRM: has the version 615.78.08, but this kernel module has
+               NVRM: the version 620.73.04.  Please make sure that this
+               NVRM: kernel module and all NVIDIA driver components
+               NVRM: have the same version.
+[93633.681182] memlog: free=3778 avail=40293 shmem=4946 unevict=905 mlock=17 anon=13786 cache=43372 swapfree=8048 tmp=1420 shm=2579 psi=0.00/0.00 top=llama-server:5962M llama-server:4743M VLLM::EngineCor:3459M 
+[93637.966337] NVRM: API mismatch: the client 'nvidia-smi' (pid 3934930)
+               NVRM: has the version 615.78.08, but this kernel module has
+               NVRM: the version 620.73.04.  Please make sure that this
+               NVRM: kernel module and all NVIDIA driver components
+               NVRM: have the same version.
+[93638.017613] NVRM: API mismatch: the client 'nvidia-smi' (pid 3934982)
+               NVRM: has the version 615.78.08, but this kernel module has
+               NVRM: the version 620.73.04.  Please make sure that this
+               NVRM: kernel module and all NVIDIA driver components
+               NVRM: have the same version.
+[93638.075113] NVRM: API mismatch: the client 'nvidia-smi' (pid 3935033)
+               NVRM: has the version 615.78.08, but this kernel module has
+               NVRM: the version 620.73.04.  Please make sure that this
+               NVRM: kernel module and all NVIDIA driver components
+               NVRM: have the same version.
