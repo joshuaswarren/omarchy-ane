@@ -1,0 +1,6 @@
+backend direct, 320 windows of 25 ms, 2 programs per pass, main cpu 5
+OFF: median pass 193.7 us over 80 blocks
+cond   blocks  median ratio to OFF  share of blocks below OFF  sign-test p  pooled median pass (us)  passes per second vs OFF
+MEM       80      1.0226 (+2.3%)                  0.07              0.0000         196.6          0.9430
+SPIN      80      0.9788 (-2.1%)                  0.69              0.0011         189.0          1.0126
+SPINE     80      0.9968 (-0.3%)                  0.60              0.0929         193.2          1.0027

@@ -1,0 +1,2 @@
+policy0 cpus=0 7 8 9 10 11 gov=performance cur=4788000 max=4788000
+policy1 cpus=1 2 3 4 5 6 gov=performance cur=2940000 max=2940000

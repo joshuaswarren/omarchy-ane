@@ -1,0 +1,8 @@
+backend resident, 18 windows of 300 ms, 1 programs per pass, main cpu 8
+OFF: median pass 2539.0 us over 6 blocks
+cond   blocks  median ratio to OFF  share of blocks below OFF  sign-test p  pooled median pass (us)
+MEM64      6      1.0041 (+0.4%)                  0.33              0.6875        2534.4
+NULL       6      1.0033 (+0.3%)                  0.33              0.6875        2540.3
+median pass relative to the OFF window of the same block, by offset from the window start (0-5 / 5-12 / 12-25 ms; n passes):
+MEM64  0.8900 (n=16)  0.9302 (n=18)  0.8833 (n=34)
+NULL   0.9983 (n=14)  0.9961 (n=18)  0.9994 (n=30)
