@@ -216,3 +216,46 @@ def test_a_memory_step_copies_then_sleeps_only_when_asked_to():
     assert dst == src and naps == []
     ca.mem_step(dst, src, 0.005, sleep=naps.append)
     assert naps == [0.005]
+
+
+def test_a_dual_pass_runs_both_engines_at_once_and_returns_one_pass_with_both_digests():
+    def slow(nap, digest):
+        def one():
+            time.sleep(nap)
+            return [(int(nap * 1e9), int(nap * 1e9), digest)]
+        return one
+    dual, stop = ca.make_dual_pass(slow(0.03, 0b0101), slow(0.03, 0b0011))
+    try:
+        t0 = time.perf_counter()
+        res = dual()
+        took = time.perf_counter() - t0
+    finally:
+        stop()
+    assert took < 0.05  # two 30 ms passes ran concurrently, not one after the other
+    assert len(res) == 1 and res[0][2] == 0b0110  # one pseudo-call, xor of both digests
+    assert res[0][0] >= 0.03e9 * 0.9
+
+
+def test_a_dual_pass_can_run_many_times_and_an_error_in_the_helper_surfaces():
+    calls = {"n": 0}
+
+    def p0():
+        return [(1000, 1000, 1)]
+
+    def p1():
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise RuntimeError("engine 1 failed")
+        return [(1000, 1000, 2)]
+    dual, stop = ca.make_dual_pass(p0, p1)
+    try:
+        assert dual()[0][2] == 3 and dual()[0][2] == 3
+        with pytest.raises(RuntimeError, match="engine 1 failed"):
+            dual()
+    finally:
+        stop()
+
+
+def test_the_call_cap_counts_real_calls_in_dual_mode():
+    assert ca.pass_cap("single", 45000, 8) == 45000   # a pass reports its 8 calls itself
+    assert ca.pass_cap("dual", 45000, 8) == 45000 // 16  # a dual pass is one pseudo-call but 16 real calls

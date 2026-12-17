@@ -251,6 +251,59 @@ class Companions:
             p.join(timeout=2)
 
 
+def pass_cap(stream, max_calls, programs_per_engine):
+    """The cap in the unit run_companion_trials counts: calls reported by call_pass. A dual pass reports one pseudo-call that stands
+    for two engines' passes, so the real-call cap is divided by the calls of both."""
+    return max_calls // (2 * programs_per_engine) if stream == "dual" else max_calls
+
+
+def make_dual_pass(pass0, pass1):
+    """A stream that drives two engines at once: dual() runs pass1 on a helper thread while pass0 runs here, and returns one
+    pseudo-call [(wall of the pair, longer device time, xor of both digests)]. Returns (dual, stop); an error in the helper is
+    raised from dual(). The pair's wall time includes the hand-off to the helper, the same in every arm of an A/B."""
+    req, done, stop_ev = threading.Event(), threading.Event(), threading.Event()
+    slot = {}
+
+    def helper():
+        while True:
+            req.wait()
+            req.clear()
+            if stop_ev.is_set():
+                return
+            try:
+                slot["res"], slot["err"] = pass1(), None
+            except Exception as exc:  # re-raised in dual()
+                slot["res"], slot["err"] = None, exc
+            done.set()
+
+    th = threading.Thread(target=helper, daemon=True)
+    th.start()
+
+    def reduce(res):
+        dg = 0
+        for _, _, d in res:
+            dg ^= d
+        return sum(dev for _, dev, _ in res), dg
+
+    def dual():
+        t0 = time.perf_counter_ns()
+        done.clear()
+        req.set()
+        r0 = pass0()
+        done.wait()
+        if slot["err"] is not None:
+            raise slot["err"]
+        d0, g0 = reduce(r0)
+        d1, g1 = reduce(slot["res"])
+        return [(time.perf_counter_ns() - t0, max(d0, d1), g0 ^ g1)]
+
+    def stop():
+        stop_ev.set()
+        req.set()
+        th.join(timeout=2)
+    return dual, stop
+
+
 def resident_two(spec, n, tools_dir):
     """Engine 0 as the stream, engine 1 as the companion: (stream_pass, companion_pass, companion_call, close, calls_per_pass)."""
     sys.path.insert(0, str(tools_dir))
@@ -302,6 +355,7 @@ def main():
     ap.add_argument("--spine-cpu", type=int)
     ap.add_argument("--mem-cpu", type=int)
     ap.add_argument("--max-calls", type=int, default=40000)
+    ap.add_argument("--stream", choices=("single", "dual"), default="single", help="dual: the stream is both engines at once (no E1 companions)")
     ap.add_argument("--no-lock", action="store_true")
     ap.add_argument("--out")
     ap.add_argument("--summarize")
@@ -323,17 +377,26 @@ def main():
         call_pass, close, per_pass = gap.direct_backend(args.anec, tools_dir)
     else:
         raise SystemExit("--backend is required")
+    stop_dual = None
+    if args.stream == "dual":
+        if args.backend != "resident" or any(c in ("E1", "E1LOW", "C1") or (c.startswith("P") and c[1:].isdigit()) for c in conds):
+            raise SystemExit("--stream dual needs the resident backend and no engine-1 companions")
+        call_pass, stop_dual = make_dual_pass(call_pass, e1)
+        e1 = e1_call = None
     comp = Companions(conds, {"SPIN": args.spin_cpu, "SPINE": args.spine_cpu, "MEM": args.mem_cpu}, e1, e1_call)
     try:
         with gap.pinned(args.main_cpu):
-            windows = run_companion_trials(call_pass, conds, comp.set_cond, args.window_ms / 1e3, args.blocks, args.seed, max_calls=args.max_calls)
+            windows = run_companion_trials(call_pass, conds, comp.set_cond, args.window_ms / 1e3, args.blocks, args.seed,
+                                           max_calls=pass_cap(args.stream, args.max_calls, per_pass))
     finally:
         comp.close()
+        if stop_dual:
+            stop_dual()
         close()
         if lock is not None:
             lock.close()
     result = {"meta": {"backend": args.backend, "window_s": args.window_ms / 1e3, "blocks": args.blocks, "conds": conds, "seed": args.seed,
-                       "calls_per_pass": per_pass, "main_cpu": args.main_cpu,
+                       "calls_per_pass": 1 if args.stream == "dual" else per_pass, "stream": args.stream, "programs_per_engine": per_pass, "main_cpu": args.main_cpu,
                        "cpus": {"SPIN": args.spin_cpu, "SPINE": args.spine_cpu, "MEM": args.mem_cpu},
                        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, "windows": windows}
     if args.out:

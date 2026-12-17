@@ -1,0 +1,2 @@
+policy0 cpus=0 1 2 3 gov=schedutil cur=2064000 max=2064000
+policy4 cpus=4 5 6 7 gov=schedutil cur=3204000 max=3204000
