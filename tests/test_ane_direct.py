@@ -82,3 +82,61 @@ if __name__ == "__main__":
             fn()
             print(f"ok {name}")
     print("ANE_DIRECT_OK")
+
+
+def _bare_prog(nn):
+    prog = ane_direct.Prog.__new__(ane_direct.Prog)
+    prog.nn = nn
+    return prog
+
+
+def test_share_rides_the_first_progs_fd_and_links_the_group(monkeypatch):
+    """ABI 1: programs that alternate keep each other's buffers in the DART
+    (libane ane_resident_group), which needs one fd for all of them."""
+    import ctypes
+
+    monkeypatch.delenv("QWEN4_ANE_RESIDENT", raising=False)
+    fd = ctypes.c_int(77)  # struct ane_nn begins with `int fd`
+    root = _bare_prog(ctypes.addressof(fd))
+    opened, grouped = [], []
+    monkeypatch.setattr(ane_direct, "_init_on",
+                        lambda path, f: opened.append((path, f)) or 0xB0)
+    monkeypatch.setattr(ane_direct, "_init",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("own fd")))
+    monkeypatch.setattr(ane_direct, "_resident_group",
+                        lambda arr, n: grouped.append(list(arr)[:n]) or 0)
+    other = ane_direct.Prog("dn.anec", share=root)
+    assert opened == [(b"dn.anec", 77)] and other.nn == 0xB0
+    assert ane_direct.link_resident([root, other]) == 0
+    assert grouped == [[root.nn, 0xB0]]
+
+
+def test_kill_switch_keeps_one_fd_per_program(monkeypatch):
+    monkeypatch.setenv("QWEN4_ANE_RESIDENT", "0")
+    own, grouped = [], []
+    monkeypatch.setattr(ane_direct, "_init",
+                        lambda path, dev: own.append((path, dev)) or 0xA0)
+    monkeypatch.setattr(ane_direct, "_init_on",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("shared fd")))
+    monkeypatch.setattr(ane_direct, "_resident_group",
+                        lambda arr, n: grouped.append(n) or 0)
+    root = _bare_prog(0x1)
+    other = ane_direct.Prog("dn.anec", share=root)
+    assert own == [(b"dn.anec", 0)] and other.nn == 0xA0
+    assert ane_direct.link_resident([root, other]) == 0 and grouped == []
+
+
+def test_old_libane_without_the_group_call_changes_nothing(monkeypatch):
+    monkeypatch.delenv("QWEN4_ANE_RESIDENT", raising=False)
+    monkeypatch.setattr(ane_direct, "_resident_group", None)
+    assert not ane_direct.resident_enabled()
+    assert ane_direct.link_resident([_bare_prog(1), _bare_prog(2)]) == 0
+
+
+def test_link_reports_enospc_and_skips_single_prog(monkeypatch):
+    monkeypatch.delenv("QWEN4_ANE_RESIDENT", raising=False)
+    calls = []
+    monkeypatch.setattr(ane_direct, "_resident_group",
+                        lambda arr, n: calls.append(n) or -28)
+    assert ane_direct.link_resident([_bare_prog(1), _bare_prog(2)]) == -28
+    assert ane_direct.link_resident([_bare_prog(1)]) == 0 and calls == [2]

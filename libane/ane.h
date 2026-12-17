@@ -100,6 +100,10 @@ struct ane_nn {
 			      * converter use 0x9 (512-B units). */
 	void *m2; /* ABI-2 (T6021) backend state; NULL on ABI 1/3. */
 	void *v3; /* ABI-3 (in-tree H15/H16/H17) backend state; NULL on ABI 1/2. */
+	/* ABI 1: BO handles of linked peer programs, named in the tile slots
+	 * this program does not use on every submit (ane_resident_link). */
+	uint32_t resident[TILE_COUNT];
+	uint32_t nresident;
 };
 
 /* #define LIBANE_CONFIG_NO_ERR */
@@ -200,6 +204,28 @@ int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
  * not expose mapped surfaces. */
 int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
 		 uint64_t *out_bytes);
+/* ABI 1 (M1 family, in-tree driver): keep a peer program's buffers in the
+ * DART across this program's jobs. The driver puts into the DART only the
+ * buffers a job names and takes every other buffer out, so a loop that
+ * alternates between programs remaps the whole buffer set on every call
+ * (about 55 us for a small program, 85 us for a 200 us one, on a 13-inch M1
+ * -- the same loop repeating one program pays 8 us). A linked submit also
+ * names the peer's buffers, in tile slots this program's descriptors do not
+ * use, so the DART set stays put while the loop runs. Results are bit for
+ * bit the same; the job can then also reach the peer's buffers, which the
+ * process owns anyway (same fd).
+ *
+ * Link in both directions (or use ane_resident_group). Returns 0, -EINVAL
+ * (self, or a peer on another fd: handles are per file), -EOPNOTSUPP (not
+ * ABI 1) or -ENOSPC when the peer's buffers do not fit the free slots (links
+ * made earlier stay). A peer that is freed while linked is harmless: the
+ * driver refuses the stale handle with -EINVAL, the submit retries without
+ * the extras and the links are dropped. */
+int ane_resident_link(struct ane_nn *nn, const struct ane_nn *peer);
+void ane_resident_clear(struct ane_nn *nn);
+/* Link every ordered pair of nns[0..n). 0 when all fit, -ENOSPC when some
+ * did not (the ones that did stay linked), else the first hard error. */
+int ane_resident_group(struct ane_nn *const *nns, uint32_t n);
 int ane_exec_batch(struct ane_nn *nn, uint32_t batch);
 int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,
 		  uint32_t state_src_idx, uint32_t state_dst_idx);

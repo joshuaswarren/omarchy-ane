@@ -260,6 +260,8 @@ static int fake_bo_free(const struct drm_ane_bo_free *a)
 }
 
 static unsigned fake_submit_calls;
+static struct drm_ane_submit fake_last_submit;
+static int fake_submit_einval_on_extras;	/* a stale peer handle: refuse a job that names extra BOs */
 static unsigned fake_batch_calls;
 static int fake_batch_errno;	/* non-zero: SUBMIT_BATCH fails with errno */
 static uint32_t fake_last_batch_count;
@@ -270,6 +272,17 @@ static int fake_submit(const struct drm_ane_submit *a)
 		return refuse("drm_ane_submit.pad", a->pad);
 	}
 	fake_submit_calls++;
+	fake_last_submit = *a;
+	if (fake_submit_einval_on_extras) {
+		int bdx, n = 0;
+
+		for (bdx = 2; bdx < ANE_TILE_COUNT; bdx++)
+			n += a->handles[bdx] != 0;
+		if (n > fake_submit_einval_on_extras - 1) {
+			errno = EINVAL;
+			return -1;
+		}
+	}
 	return 0;
 }
 
@@ -1482,6 +1495,186 @@ static void run_v1_submit_batch(const char *path)
 	       failures == before ? "ok" : "FAIL");
 }
 
+static int submit_names(const struct drm_ane_submit *s, uint32_t handle)
+{
+	int bdx;
+
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++)
+		if (s->handles[bdx] == handle)
+			return 1;
+	return 0;
+}
+
+/* ABI 1 resident peers: the in-tree driver keeps in the DART only the
+ * buffers a job names, so alternating between two programs remaps both
+ * buffer sets on every call. Linking peers makes each submit also name the
+ * peers' buffers, in tile slots the program does not use. The linked submit
+ * must keep its own buffers where they were, never touch slot 1 (the kernel
+ * buffer slot must stay empty) or btsp_handle, stay inside the 32 slots,
+ * refuse peers from another file, and heal itself if the driver refuses a
+ * stale handle. */
+static void run_v1_resident_peers(const char *path)
+{
+	const int before = failures;
+	struct ane_nn *a, *b, *c;
+	struct drm_ane_submit plain;
+	int bdx, own = 0, linked = 0, rc;
+
+	abi_major = ANE_ABI_MAJOR;
+	mmap_countdown = 0;
+	a = ane_init(path);
+	if (!a) {
+		printf("FAIL v1-resident: init failed\n");
+		failures++;
+		return;
+	}
+	b = __ane_init_on(path, a->fd);
+	c = ane_init(path);
+	if (!b || !c) {
+		printf("FAIL v1-resident: peer init failed\n");
+		failures++;
+		return;
+	}
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++)
+		own += a->anec.tiles[bdx] != 0;
+
+	fake_submit_einval_on_extras = 0;
+	if (ane_exec(a)) {
+		printf("FAIL v1-resident: plain exec failed\n");
+		failures++;
+	}
+	plain = fake_last_submit;
+
+	if (ane_resident_link(a, b)) {
+		printf("FAIL v1-resident: link refused\n");
+		failures++;
+	}
+	/* linking the same peer again adds nothing */
+	if (ane_resident_link(a, b) || a->nresident != (uint32_t)own + 1) {
+		printf("FAIL v1-resident: re-link not idempotent (%u handles, want %d)\n", a->nresident, own + 1);
+		failures++;
+	}
+	if (ane_exec(a) || fake_submit_calls == 0) {
+		printf("FAIL v1-resident: linked exec failed\n");
+		failures++;
+	}
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+		if (a->anec.tiles[bdx] && fake_last_submit.handles[bdx] != plain.handles[bdx]) {
+			printf("FAIL v1-resident: own slot %d moved\n", bdx);
+			failures++;
+		}
+		if (!a->anec.tiles[bdx] && fake_last_submit.handles[bdx])
+			linked++;
+	}
+	if (fake_last_submit.handles[1] || fake_last_submit.btsp_handle != plain.btsp_handle) {
+		printf("FAIL v1-resident: slot 1 or btsp changed\n");
+		failures++;
+	}
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++)
+		if (b->anec.tiles[bdx] && !submit_names(&fake_last_submit, b->chans[bdx].handle)) {
+			printf("FAIL v1-resident: peer tile %d not named\n", bdx);
+			failures++;
+		}
+	if (!submit_names(&fake_last_submit, b->btsp_chan.handle)) {
+		printf("FAIL v1-resident: peer btsp not named\n");
+		failures++;
+	}
+	if (linked != own + 1) {
+		printf("FAIL v1-resident: %d extra slots, want %d\n", linked, own + 1);
+		failures++;
+	}
+
+	/* a peer on another file cannot be named: handles are per file */
+	if (ane_resident_link(a, c) != -EINVAL) {
+		printf("FAIL v1-resident: cross-file link accepted\n");
+		failures++;
+	}
+	if (ane_resident_link(a, a) != -EINVAL) {
+		printf("FAIL v1-resident: self link accepted\n");
+		failures++;
+	}
+
+	/* more peers than free slots: refused, earlier links stay */
+	for (bdx = 0, rc = 0; bdx < ANE_TILE_COUNT && !rc; bdx++) {
+		struct ane_nn *p = __ane_init_on(path, a->fd);
+
+		if (!p)
+			break;
+		rc = ane_resident_link(a, p);
+	}
+	if (rc != -ENOSPC) {
+		printf("FAIL v1-resident: overfull link returned %d, want %d\n", rc, -ENOSPC);
+		failures++;
+	}
+	if (ane_exec(a)) {
+		printf("FAIL v1-resident: exec after a full link failed\n");
+		failures++;
+	}
+	for (bdx = 0, linked = 0; bdx < ANE_TILE_COUNT; bdx++)
+		linked += !a->anec.tiles[bdx] && fake_last_submit.handles[bdx];
+	/* every linked handle fits a free slot (resident[] is TILE_COUNT long) and all of them are named */
+	if (a->nresident > (uint32_t)(ANE_TILE_COUNT - 2 - own) || (uint32_t)linked != a->nresident) {
+		printf("FAIL v1-resident: %u linked handles, %d extra slots, %d free\n", a->nresident, linked,
+		       ANE_TILE_COUNT - 2 - own);
+		failures++;
+	}
+
+	/* the driver refuses a job that names a freed peer's handle: one retry
+	 * without the extras, links dropped, and the call succeeds */
+	fake_submit_einval_on_extras = own + 1;
+	fake_submit_calls = 0;
+	if (ane_exec(a) || fake_submit_calls != 2) {
+		printf("FAIL v1-resident: stale handle not healed (calls %u)\n", fake_submit_calls);
+		failures++;
+	}
+	fake_submit_calls = 0;
+	if (ane_exec(a) || fake_submit_calls != 1) {
+		printf("FAIL v1-resident: links not dropped after the retry\n");
+		failures++;
+	}
+	for (bdx = 0, linked = 0; bdx < ANE_TILE_COUNT; bdx++)
+		linked += !a->anec.tiles[bdx] && fake_last_submit.handles[bdx];
+	if (linked) {
+		printf("FAIL v1-resident: %d extras survive the heal\n", linked);
+		failures++;
+	}
+	fake_submit_einval_on_extras = 0;
+
+	ane_resident_link(a, b);
+	ane_resident_clear(a);
+	ane_exec(a);
+	for (bdx = 0, linked = 0; bdx < ANE_TILE_COUNT; bdx++)
+		linked += !a->anec.tiles[bdx] && fake_last_submit.handles[bdx];
+	if (linked) {
+		printf("FAIL v1-resident: ane_resident_clear left %d extras\n", linked);
+		failures++;
+	}
+	/* a group links every ordered pair: each member names the others' buffers */
+	{
+		struct ane_nn *g[3] = { a, b, __ane_init_on(path, a->fd) };
+		int m, o;
+
+		ane_resident_clear(b);
+		if (!g[2] || ane_resident_group(g, 3)) {
+			printf("FAIL v1-resident: group link failed\n");
+			failures++;
+		} else {
+			for (m = 0; m < 3; m++) {
+				ane_exec(g[m]);
+				for (o = 0; o < 3; o++)
+					for (bdx = 0; o != m && bdx < ANE_TILE_COUNT; bdx++)
+						if (g[o]->anec.tiles[bdx] &&
+						    !submit_names(&fake_last_submit, g[o]->chans[bdx].handle)) {
+							printf("FAIL v1-resident: group member %d misses %d\n", m, o);
+							failures++;
+						}
+			}
+		}
+	}
+	printf("  [%s] ABI 1: resident peers name peer buffers in free slots\n",
+	       failures == before ? "ok" : "FAIL");
+}
+
 /* Older ABI-2 kernels (e.g. in-tree linux-aurora 7.3.0) predate
  * DRM_ANE_PROG_RELEASE and return -EINVAL or -ENOTTY; ane_close must stay
  * silent on those while still logging real errors such as -ENODEV. */
@@ -2084,6 +2277,7 @@ int main(int argc, char **argv)
 	run_prog_lookup(path);
 	run_exec_batch(path);
 	run_v1_submit_batch(path);
+	run_v1_resident_peers(path);
 	run_prog_release_compat(path);
 	run_m2_chan_map(path);
 	run_open_error_prog_release(path);
