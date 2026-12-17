@@ -1,0 +1,86 @@
+== base-m1-optin (8 runs)
+time to finish the first 500 passes of a burst (median ms over bursts); saving = pinned against the neighbouring unpinned runs
+gap  0.50 s  unpinned   211.35 ms (4)  pinned   198.51 ms (4)  saving  +6.01 % (pinned faster in 4 of 4 runs)
+gap  3.00 s  unpinned   213.76 ms (4)  pinned   200.64 ms (4)  saving  +6.65 % (pinned faster in 4 of 4 runs)
+  arm P gap  0.5 s  bursts 8  min  191.56  max  216.16  over 200 ms: 2 of 8  slow-cluster share of first-50-ms passes (median)   0 %
+  arm P gap  3.0 s  bursts 8  min  191.38  max  212.93  over 200 ms: 4 of 8  slow-cluster share of first-50-ms passes (median)   0 %
+  arm U gap  0.5 s  bursts 8  min  194.78  max  224.26  over 200 ms: 7 of 8  slow-cluster share of first-50-ms passes (median)  92 %
+  arm U gap  3.0 s  bursts 8  min  208.76  max  224.41  over 200 ms: 8 of 8  slow-cluster share of first-50-ms passes (median)  88 %
+
+== base-m1-default-a (8 runs)
+time to finish the first 500 passes of a burst (median ms over bursts); saving = pinned against the neighbouring unpinned runs
+gap  0.50 s  unpinned   216.85 ms (4)  pinned   191.42 ms (4)  saving +12.10 % (pinned faster in 4 of 4 runs)
+gap  3.00 s  unpinned   217.22 ms (4)  pinned   193.62 ms (4)  saving +11.47 % (pinned faster in 4 of 4 runs)
+  arm P gap  0.5 s  bursts 8  min  181.90  max  205.95  over 200 ms: 1 of 8  slow-cluster share of first-50-ms passes (median)   0 %
+  arm P gap  3.0 s  bursts 8  min  184.79  max  200.36  over 200 ms: 1 of 8  slow-cluster share of first-50-ms passes (median)   0 %
+  arm U gap  0.5 s  bursts 8  min  210.34  max  224.49  over 200 ms: 8 of 8  slow-cluster share of first-50-ms passes (median)  92 %
+  arm U gap  3.0 s  bursts 8  min  200.28  max  238.02  over 200 ms: 8 of 8  slow-cluster share of first-50-ms passes (median)  77 %
+
+== base-m1-default-b (8 runs)
+time to finish the first 500 passes of a burst (median ms over bursts); saving = pinned against the neighbouring unpinned runs
+gap  0.50 s  unpinned   214.85 ms (4)  pinned   195.79 ms (4)  saving  +8.67 % (pinned faster in 4 of 4 runs)
+gap  3.00 s  unpinned   217.36 ms (4)  pinned   194.26 ms (4)  saving +10.82 % (pinned faster in 4 of 4 runs)
+  arm P gap  0.5 s  bursts 8  min  190.00  max  207.25  over 200 ms: 1 of 8  slow-cluster share of first-50-ms passes (median)   0 %
+  arm P gap  3.0 s  bursts 8  min  189.37  max  202.21  over 200 ms: 2 of 8  slow-cluster share of first-50-ms passes (median)   0 %
+  arm U gap  0.5 s  bursts 8  min  196.56  max  225.92  over 200 ms: 7 of 8  slow-cluster share of first-50-ms passes (median)  90 %
+  arm U gap  3.0 s  bursts 8  min  201.49  max  244.96  over 200 ms: 8 of 8  slow-cluster share of first-50-ms passes (median)  88 %
+
+== m1max-default-a (8 runs)
+time to finish the first 500 passes of a burst (median ms over bursts); saving = pinned against the neighbouring unpinned runs
+gap  0.50 s  unpinned   508.12 ms (4)  pinned   501.89 ms (4)  saving  +1.03 % (pinned faster in 4 of 4 runs)
+gap  3.00 s  unpinned   508.38 ms (4)  pinned   503.61 ms (4)  saving  +1.19 % (pinned faster in 3 of 4 runs)
+  arm P gap  0.5 s  bursts 8  min  499.98  max  505.81
+  arm P gap  3.0 s  bursts 8  min  500.76  max  513.02
+  arm U gap  0.5 s  bursts 8  min  502.89  max  510.45
+  arm U gap  3.0 s  bursts 8  min  503.16  max  519.27
+
+== m1max-default-b (8 runs)
+time to finish the first 500 passes of a burst (median ms over bursts); saving = pinned against the neighbouring unpinned runs
+gap  0.50 s  unpinned   508.75 ms (4)  pinned   505.91 ms (4)  saving  +0.46 % (pinned faster in 4 of 4 runs)
+gap  3.00 s  unpinned   508.46 ms (4)  pinned   505.35 ms (4)  saving  +0.63 % (pinned faster in 4 of 4 runs)
+  arm P gap  0.5 s  bursts 8  min  502.40  max  508.57
+  arm P gap  3.0 s  bursts 8  min  502.09  max  508.61
+  arm U gap  0.5 s  bursts 8  min  505.52  max  509.93
+  arm U gap  3.0 s  bursts 8  min  506.19  max  511.66
+
+== m1max-pincpu (8 runs)
+time to finish the first 500 passes of a burst (median ms over bursts); saving = pinned against the neighbouring unpinned runs
+gap  0.50 s  unpinned   515.15 ms (4)  pinned   532.30 ms (4)  saving  -2.53 % (pinned faster in 0 of 4 runs)
+gap  3.00 s  unpinned   515.07 ms (4)  pinned   547.63 ms (4)  saving  -6.20 % (pinned faster in 0 of 4 runs)
+  arm P gap  0.5 s  bursts 8  min  506.50  max  587.83
+  arm P gap  3.0 s  bursts 8  min  509.85  max  594.03
+  arm U gap  0.5 s  bursts 8  min  503.55  max  546.95
+  arm U gap  3.0 s  bursts 8  min  501.41  max  539.23
+
+== base-m1-block-a (8 runs)
+block wall, median over runs: pin off 337.9 us, pin on 266.7 us
+pin on faster by +21.00 % (median over 4 paired runs, positive = pin on faster; faster in 4 of 4)
+per paired run: +19.95 +19.95 +22.08 +22.04 %
+device busy per job, median over runs: P 122.8 us, U 136.6 us
+per run (arm, block wall us): U 335.3 P 266.7 P 266.7 U 331.1 U 344.1 P 266.7 P 266.8 U 340.4
+output digests: 1 distinct over 8 runs (588f60470de838f8)
+
+== base-m1-block-b (8 runs)
+block wall, median over runs: pin off 328.3 us, pin on 264.9 us
+pin on faster by +19.28 % (median over 4 paired runs, positive = pin on faster; faster in 4 of 4)
+per paired run: +16.22 +12.12 +22.53 +22.35 %
+device busy per job, median over runs: P 122.1 us, U 132.2 us
+per run (arm, block wall us): U 315.6 P 265.5 P 278.5 U 318.2 U 342.3 P 263.7 P 264.3 U 338.4
+output digests: 1 distinct over 8 runs (588f60470de838f8)
+
+== m1max-block-a (8 runs)
+block wall, median over runs: pin off 870.6 us, pin on 844.9 us
+pin on faster by +4.33 % (median over 4 paired runs, positive = pin on faster; faster in 4 of 4)
+per paired run: +1.97 +3.24 +5.54 +5.42 %
+device busy per job, median over runs: P 408.9 us, U 412.4 us
+per run (arm, block wall us): U 867.5 P 853.2 P 842.1 U 873.2 U 868.0 P 844.4 P 845.4 U 919.8
+output digests: 1 distinct over 8 runs (588f60470de838f8)
+
+== m1max-block-b (8 runs)
+block wall, median over runs: pin off 869.1 us, pin on 854.0 us
+pin on faster by +1.94 % (median over 4 paired runs, positive = pin on faster; faster in 4 of 4)
+per paired run: +1.55 +1.65 +2.41 +2.23 %
+device busy per job, median over runs: P 413.5 us, U 411.1 us
+per run (arm, block wall us): U 864.6 P 854.4 P 853.5 U 871.1 U 867.1 P 853.7 P 855.2 U 882.4
+output digests: 1 distinct over 8 runs (588f60470de838f8)
+
