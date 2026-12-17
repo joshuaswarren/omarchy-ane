@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright 2026 Joshua Warren
+
+"""Per-call ANE latency right after an idle gap.
+
+A burst is back-to-back passes over a fixed set of programs for --burst-s seconds, started after an idle gap of a chosen length.
+Per call it records the start offset from the burst start, the wall time around the call, and the device time the driver or the
+reply reports. analyze() compares the median call time in four windows after the burst start with the median over the last quarter
+of the same burst, and finds the settle time: the end of the last 25 ms block whose median pass is more than 3% above that final level (0 when none is).
+
+Two backends, one analysis:
+  resident  the debugfs ASCII session of an ane_h18 engine (ane_chain.open_resident), programs from a spec file; the reply ns is
+            the device time and each pass's xor digest must not change.
+  direct    libane through tools/qwen4/ane_direct.Prog, one .anec per program; ane_exec wall time is both numbers, no outputs read.
+
+Under the idle guard the device lock is already held on an inherited fd; the tool takes /var/tmp/ane-run.lock itself only when it
+is not (ane_run_lock.held_lock_fd), or never with --no-lock (a run under sudo, which drops the inherited fd). --max-calls bounds
+the calls of a whole run.
+
+usage: ane_gap_response.py --backend resident --spec spec.json --n 8 --gaps 10,0.2,3 --burst-s 0.8 --out result.json
+       ane_gap_response.py --backend direct --anec gu.anec --anec down.anec --gaps 10,0.2,3 --out result.json
+       ane_gap_response.py --summarize result.json
+"""
+import argparse
+import contextlib
+import glob
+import os
+import json
+import statistics as st
+import sys
+import time
+from pathlib import Path
+
+WINDOWS_MS = ((0, 50), (50, 200), (200, 400), (400, 800))
+FINAL_FRACTION = 0.75  # the final window is the last quarter of the burst
+SETTLE_BLOCK_MS = 25  # settle time = end of the last 25 ms block whose median pass is more than SETTLE_TOL above the final level
+SETTLE_TOL = 0.03
+MS = 1_000_000
+
+
+class GapError(Exception):
+    pass
+
+
+def run_gap_trials(call_pass, gaps_s, burst_s, sleep=time.sleep, clock=time.perf_counter_ns, max_calls=20000, stats=None):
+    """One burst per gap. call_pass() returns [(wall_ns, dev_ns, digest), ...] for one pass over the programs."""
+    bursts, total, ref = [], 0, None
+    for gap in gaps_s:
+        sleep(gap)
+        s0 = stats() if stats else (0, 0)
+        t0 = clock()
+        offsets, walls, devs, per_pass = [], [], [], 1
+        while clock() - t0 < burst_s * 1e9:
+            pass_off = clock() - t0
+            res = call_pass()
+            per_pass = len(res)
+            total += len(res)
+            if total > max_calls:
+                raise GapError("call cap %d reached" % max_calls)
+            digest = 0
+            used = 0
+            for wall, dev, dg in res:
+                offsets.append(pass_off + used)
+                walls.append(wall)
+                devs.append(dev)
+                used += wall
+                digest ^= dg
+            if ref is None:
+                ref = digest
+            elif digest != ref:
+                raise GapError("pass digest %x differs from the first pass %x" % (digest, ref))
+        s1 = stats() if stats else (0, 0)
+        bursts.append({"gap_s": gap, "offset_ns": offsets, "wall_ns": walls, "dev_ns": devs, "per_pass": per_pass,
+                       "busy_ns": s1[0] - s0[0], "jobs": s1[1] - s0[1]})
+    return bursts
+
+
+def analyze(burst, per_pass=None):
+    """Windows, final level and settle time, all on whole passes: a pass is the sum of its calls' walls, so programs of different
+    length inside a pass do not make the medians swing between two levels. per_pass defaults to the burst's own record, else 1."""
+    pp = per_pass or burst.get("per_pass") or 1
+    walls, offs = burst["wall_ns"], burst["offset_ns"]
+    n_pass = len(walls) // pp
+    pw = [sum(walls[i * pp:(i + 1) * pp]) / pp for i in range(n_pass)]  # mean call wall of each pass
+    po = [offs[i * pp] for i in range(n_pass)]
+    final_from = FINAL_FRACTION * po[-1]
+    final = st.median(w for o, w in zip(po, pw) if o >= final_from)
+    windows = []
+    for lo, hi in WINDOWS_MS:
+        sel = [w for o, w in zip(po, pw) if lo * MS <= o < hi * MS]
+        med = st.median(sel) if sel else None
+        windows.append({"lo_ms": lo, "hi_ms": hi, "n": len(sel) * pp, "median_ns": med,
+                        "excess_pct": None if med is None else 100 * (med / final - 1)})
+    blocks = {}
+    for o, w in zip(po, pw):
+        blocks.setdefault(int(o // (SETTLE_BLOCK_MS * MS)), []).append(w)
+    slow = [k for k, v in blocks.items() if st.median(v) > final * (1 + SETTLE_TOL)]
+    settle_ms = 0 if not slow else (max(slow) + 1) * SETTLE_BLOCK_MS
+    return {"gap_s": burst["gap_s"], "n": len(walls), "final_ns": final, "windows": windows, "settle_ms": settle_ms,
+            "busy_per_job_ns": burst["busy_ns"] / burst["jobs"] if burst.get("jobs") else None}
+
+
+def summarize(result):
+    lines = ["backend %s, burst %.2f s, %d programs per pass, gaps %s" %
+             (result["meta"]["backend"], result["meta"]["burst_s"], result["meta"]["calls_per_pass"], result["meta"]["gaps_s"]),
+             "gap_s   calls  final_us  excess% in " + " ".join("%d-%dms" % w for w in WINDOWS_MS) + "   settle_ms  busy/job_us"]
+    for b in result["bursts"]:
+        a = analyze(b, result["meta"]["calls_per_pass"])
+        ex = " ".join("%8s" % ("-" if w["excess_pct"] is None else "%+.1f" % w["excess_pct"]) for w in a["windows"])
+        bj = "-" if a["busy_per_job_ns"] is None else "%.1f" % (a["busy_per_job_ns"] / 1e3)
+        lines.append("%5.2f %7d %9.1f %s %10.0f %11s" % (a["gap_s"], a["n"], a["final_ns"] / 1e3, ex, a["settle_ms"], bj))
+    return "\n".join(lines)
+
+
+def resident_backend(spec, n, tools_dir):
+    sys.path.insert(0, str(tools_dir))
+    import ane_chain
+    import ane_wavefront_bench as bench
+    progs = json.loads(Path(spec).read_text())["programs"]
+    if len(progs) < n:
+        raise GapError("spec has %d programs, need %d" % (len(progs), n))
+    paths = sorted(glob.glob("/sys/kernel/debug/*/resident"))
+    if not paths:
+        raise GapError("no resident debugfs session")
+    res = ane_chain.open_resident(paths[0]).open()
+    hs = bench.retain_all(res, progs[:n])
+
+    def call_pass():
+        out = []
+        for h in hs:
+            t0 = time.perf_counter_ns()
+            ns, dg = res.call(h)
+            out.append((time.perf_counter_ns() - t0, ns, dg))
+        return out
+
+    def close():
+        bench.free_all(res, hs)
+        res.close()
+    return call_pass, close, len(hs)
+
+
+def direct_backend(anecs, tools_dir):
+    sys.path.insert(0, str(Path(tools_dir) / "qwen4"))
+    import ane_direct
+    progs = [ane_direct.Prog(a) for a in anecs]
+
+    def call_pass():
+        out = []
+        for p in progs:
+            ns = int(p.exec_only() * 1e9)
+            out.append((ns, ns, 0))
+        return out
+
+    def close():
+        for p in reversed(progs):
+            p.free()
+    return call_pass, close, len(progs)
+
+
+def take_lock(no_lock, held=None, lock_path=None):
+    """The device lock file to close at the end, or None when the guard's inherited fd already holds it or --no-lock is given.
+
+    --no-lock is for a run under sudo, which closes the guard's inherited fd: held_lock_fd() then reads None and a flock on the
+    lock file would wait on the guard's own lock for ever. Pass it only when a guard or the caller holds the lock."""
+    import fcntl
+    import ane_run_lock
+    if no_lock or (held or ane_run_lock.held_lock_fd)() is not None:
+        return None
+    f = open(lock_path or ane_run_lock.DEFAULT_LOCK_PATH, "w")
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
+@contextlib.contextmanager
+def pinned(cpu, set_aff=os.sched_setaffinity, get_aff=os.sched_getaffinity):
+    """Pin the calling thread's process to one CPU for the block and restore the original mask on every exit; None does nothing."""
+    if cpu is None:
+        yield
+        return
+    orig = get_aff(0)
+    set_aff(0, {cpu})
+    try:
+        yield
+    finally:
+        set_aff(0, orig)
+
+
+def stats_reader(pattern="/sys/devices/platform/soc/*/ane_stats"):
+    nodes = sorted(glob.glob(pattern))
+
+    def read():
+        busy = jobs = 0
+        for node in nodes:
+            d = dict(line.split() for line in Path(node).read_text().split("\n") if line.strip())
+            busy += int(d["busy_ns"])
+            jobs += int(d["jobs"])
+        return busy, jobs
+    return read if nodes else None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--backend", choices=("resident", "direct"))
+    ap.add_argument("--spec")
+    ap.add_argument("--n", type=int, default=8)
+    ap.add_argument("--anec", action="append", default=[])
+    ap.add_argument("--gaps", default="10,0.2,3,10,0.2")
+    ap.add_argument("--burst-s", type=float, default=0.8)
+    ap.add_argument("--max-calls", type=int, default=20000)
+    ap.add_argument("--no-lock", action="store_true", help="do not take /var/tmp/ane-run.lock (the caller or the guard holds it)")
+    ap.add_argument("--pin-cpu", type=int, help="pin the process to this CPU for the whole run")
+    ap.add_argument("--out")
+    ap.add_argument("--summarize")
+    args = ap.parse_args()
+    if args.summarize:
+        print(summarize(json.loads(Path(args.summarize).read_text())))
+        return
+    tools_dir = Path(__file__).resolve().parent
+    sys.path.insert(0, str(tools_dir))
+    lock = take_lock(args.no_lock)
+    gaps = [float(g) for g in args.gaps.split(",")]
+    if args.backend == "resident":
+        call_pass, close, per_pass = resident_backend(args.spec, args.n, tools_dir)
+    elif args.backend == "direct":
+        if not args.anec:
+            raise SystemExit("--backend direct needs --anec")
+        call_pass, close, per_pass = direct_backend(args.anec, tools_dir)
+    else:
+        raise SystemExit("--backend is required")
+    try:
+        with pinned(args.pin_cpu):
+            bursts = run_gap_trials(call_pass, gaps, args.burst_s, max_calls=args.max_calls, stats=stats_reader())
+    finally:
+        close()
+    result = {"meta": {"backend": args.backend, "burst_s": args.burst_s, "gaps_s": gaps, "calls_per_pass": per_pass, "pin_cpu": args.pin_cpu,
+                       "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, "bursts": bursts}
+    if args.out:
+        Path(args.out).write_text(json.dumps(result))
+    print(summarize(result))
+    if lock is not None:
+        lock.close()
+
+
+if __name__ == "__main__":
+    main()

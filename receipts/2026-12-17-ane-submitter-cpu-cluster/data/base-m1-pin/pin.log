@@ -1,0 +1,4 @@
+pinned arms: F median 211.8 us over 20640 calls in 16 arms, S median 246.5 us over 17512 calls in 16 arms, U median 211.8 us over 7840 calls in 1 arms
+S over F: +16.4%; pin held for 100.00% of calls
+arm medians (us): F [212.6, 212.9, 211.1, 211.7, 213.0, 213.2, 211.8, 210.9, 211.6, 212.1, 213.8, 211.8, 211.7, 212.0, 211.8, 211.3]  S [255.9, 253.1, 247.2, 248.7, 247.0, 247.1, 246.7, 246.3, 246.6, 247.2, 246.2, 245.5, 246.7, 244.9, 247.5, 245.8]
+unpinned arm: fast 211.7 us over 7548 calls, slow - us over 0 calls, moved 213.5 us over 292 calls, other - us over 0 calls

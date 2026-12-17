@@ -1,0 +1,2 @@
+policy0 gov=performance cur=4788000 max=4788000
+policy1 gov=performance cur=2940000 max=2940000
