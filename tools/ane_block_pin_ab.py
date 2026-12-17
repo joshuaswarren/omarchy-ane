@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 WALL = re.compile(r"total wall ([\d.]+) ms / (\d+) rounds")
+PASS = re.compile(r"^pass (\d+) layer (\d+): wall ([\d.]+) ms", re.MULTILINE)
 
 
 class BlockError(Exception):
@@ -25,6 +26,17 @@ def wall_us_per_block(text):
     if not m:
         raise BlockError("no total wall line in the run output")
     return float(m.group(1)) * 1000.0 / int(m.group(2))
+
+
+def prefill_ms_per_layer(text):
+    """session_prefill.py output: the median per-layer wall (ms) over every pass after the first (pass 0 touches the surfaces for
+    the first time). The run must have printed ANE-PREFILL-DONE."""
+    if "ANE-PREFILL-DONE" not in text:
+        raise BlockError("the run did not print ANE-PREFILL-DONE")
+    walls = [float(m.group(3)) for m in PASS.finditer(text) if int(m.group(1)) >= 1]
+    if not walls:
+        raise BlockError("no pass lines after the first pass")
+    return st.median(walls)
 
 
 def summarize(runs):
@@ -52,7 +64,7 @@ def summarize(runs):
             "pinned_faster_in": sum(1 for x in pcts if x > 0)}
 
 
-def load(directory):
+def load(directory, parse=wall_us_per_block):
     d = Path(directory)
     runs = []
     digests = dict(re.findall(r"^run (\d+) y_sha256=(\w+)", (d / "runs.txt").read_text(), re.M))
@@ -60,21 +72,24 @@ def load(directory):
         n, arm, rc = m.group(1), m.group(2), int(m.group(3))
         if rc != 0:
             raise BlockError("run %s rc=%d" % (n, rc))
-        runs.append((arm, wall_us_per_block((d / ("run%s-%s.txt" % (n, arm))).read_text()), digests[n]))
+        runs.append((arm, parse((d / ("run%s-%s.txt" % (n, arm))).read_text()), digests[n]))
     return runs
 
 
-def render(s):
-    return ("block wall, median over runs: pin off %.1f us, pin on %.1f us\n"
+def render(s, unit="us"):
+    head = "wall, median over runs: pin off %.1f {u}, pin on %.1f {u}\n".format(u=unit)
+    return (head +
             "pin on faster by %+.2f %% (median over %d paired runs, positive = pin on faster; faster in %d of %d)\n"
-            "per paired run: %s %%" % (
+            "per paired run: %s %%") % (
                 s["median_us"]["U"], s["median_us"]["P"], s["saving_pct"], s["n_pairs"], s["pinned_faster_in"], s["n_pairs"],
-                " ".join("%+.2f" % x for x in s["pairs_pct"])))
+                " ".join("%+.2f" % x for x in s["pairs_pct"]))
 
 
 if __name__ == "__main__":
     try:
-        print(render(summarize(load(sys.argv[1]))))
+        prefill = "--prefill" in sys.argv[1:]
+        args = [a for a in sys.argv[1:] if a != "--prefill"]
+        print(render(summarize(load(args[0], parse=prefill_ms_per_layer if prefill else wall_us_per_block)), unit="ms" if prefill else "us"))
     except BlockError as e:
         print("refused: %s" % e, file=sys.stderr)
         sys.exit(1)

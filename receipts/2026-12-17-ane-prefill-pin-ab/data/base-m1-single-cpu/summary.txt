@@ -1,0 +1,4 @@
+wall, median over runs: pin off 1.0 ms, pin on 1.0 ms
+pin on faster by +0.16 % (median over 4 paired runs, positive = pin on faster; faster in 2 of 4)
+per paired run: +8.92 +8.01 -8.72 -7.69 %
+rc=0 dmesg_delta_lines=0 bad_lines=0 out=prefillpin-11a39461-184659

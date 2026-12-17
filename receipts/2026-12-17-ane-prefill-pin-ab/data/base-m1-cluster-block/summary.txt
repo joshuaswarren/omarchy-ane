@@ -1,0 +1,4 @@
+wall, median over runs: pin off 337.6 us, pin on 290.6 us
+pin on faster by +11.83 % (median over 4 paired runs, positive = pin on faster; faster in 4 of 4)
+per paired run: +11.13 +16.10 +11.06 +12.54 %
+rc=0 dmesg_delta_lines=0 bad_lines=0 out=blockpin-11a39461-185220

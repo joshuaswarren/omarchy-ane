@@ -91,3 +91,59 @@ def test_load_refuses_a_run_that_failed(tmp_path):
         assert "rc=3" in str(e)
     else:
         raise AssertionError("a nonzero rc must be refused")
+
+
+PREFILL = (
+    "envelope fast path: rows 288 as 144+144 block(s)\n"
+    "pass 0 layer 0: wall {a} ms device 1.0 ms (0.9 ms/token, 100 tok/s)\n"
+    "pass 0 layer 1: wall {b} ms device 1.0 ms (0.9 ms/token, 100 tok/s)\n"
+    "pass 1 layer 0: wall {c} ms device 1.0 ms (0.9 ms/token, 100 tok/s)\n"
+    "pass 1 layer 1: wall {d} ms device 1.0 ms (0.9 ms/token, 100 tok/s)\n"
+    "ANE-PREFILL-DONE\n"
+)
+
+
+def test_prefill_value_is_the_median_layer_wall_over_every_pass_after_the_first():
+    # pass 0 is the cold pass (first touch of the surfaces) and is left out; passes 1 onward count
+    text = PREFILL.format(a=99.0, b=99.0, c=10.0, d=14.0)
+    assert bp.prefill_ms_per_layer(text) == 12.0
+
+
+def test_prefill_refuses_output_without_pass_lines_or_with_only_the_cold_pass():
+    for text in ("ANE-PREFILL-DONE\n", "pass 0 layer 0: wall 5.0 ms device 1.0 ms (0.9 ms/token, 100 tok/s)\nANE-PREFILL-DONE\n"):
+        try:
+            bp.prefill_ms_per_layer(text)
+        except bp.BlockError as e:
+            assert "pass" in str(e)
+        else:
+            raise AssertionError("no usable pass lines")
+
+
+def test_prefill_refuses_a_run_that_did_not_finish():
+    try:
+        bp.prefill_ms_per_layer(PREFILL.format(a=1, b=1, c=1, d=1).replace("ANE-PREFILL-DONE\n", ""))
+    except bp.BlockError as e:
+        assert "DONE" in str(e)
+    else:
+        raise AssertionError("a run without ANE-PREFILL-DONE must be refused")
+
+
+def test_load_can_read_prefill_runs(tmp_path):
+    lines = ["rounds 4"]
+    for i, (arm, w) in enumerate((("U", 20.0), ("P", 15.0)), 1):
+        lines += [f"run {i} arm={arm} rc=0 busy_ns=1 jobs=1", f"run {i} y_sha256=abc"]
+        (tmp_path / f"run{i}-{arm}.txt").write_text(PREFILL.format(a=1, b=1, c=w, d=w))
+    (tmp_path / "runs.txt").write_text("\n".join(lines) + "\n")
+    runs = bp.load(tmp_path, parse=bp.prefill_ms_per_layer)
+    assert [(a, v) for a, v, _ in runs] == [("U", 20.0), ("P", 15.0)]
+    assert abs(bp.summarize(runs)["saving_pct"] - 25.0) < 1e-9
+
+
+def test_render_names_the_unit():
+    s = bp.summarize([("U", 20.0, "a"), ("P", 15.0, "a"), ("P", 15.0, "a"), ("U", 20.0, "a")])
+    assert "20.0 ms" in bp.render(s, unit="ms") and "20.0 us" in bp.render(s)
+
+
+def test_prefill_value_is_a_median_not_a_mean():
+    lines = [f"pass 1 layer {i}: wall {w} ms device 1.0 ms (0.9 ms/token, 100 tok/s)" for i, w in enumerate((10.0, 11.0, 100.0))]
+    assert bp.prefill_ms_per_layer("\n".join(lines) + "\nANE-PREFILL-DONE\n") == 11.0

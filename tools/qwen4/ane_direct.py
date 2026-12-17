@@ -93,12 +93,15 @@ def link_resident(progs):
     return _resident_group(arr, len(progs))
 
 
-# Default on; ANE_PIN_FAST=0 is the kill switch. Pin each submitting thread, once, to the first CPU of the cpufreq policy with
-# the highest cpuinfo_max_freq. On the base M1 an unpinned submitter wakes on an efficiency core after an idle gap and a 190 ms
-# burst finishes 6 to 11 percent later than a pinned one, output bit-identical (receipts/2026-12-17-ane-pin-burst-ab and
-# 2026-12-17-ane-direct-pin-fast). A no-op where every cpufreq policy has the same maximum or there is no cpufreq tree, and
-# where the thread's affinity is already narrower than every CPU the cpufreq policies list (taskset, a cpuset, a caller's own pin).
-# sched_setaffinity(0, ...) applies to the calling thread, and threads it starts afterwards inherit the mask.
+# Default on; ANE_PIN_FAST=0 is the kill switch. Pin each submitting thread, once, to the CPUs of the cpufreq policies that share
+# the highest cpuinfo_max_freq (the fast cluster; every tied policy). On the base M1 an unpinned submitter wakes on an efficiency
+# core after an idle gap and a 190 ms burst finishes 6 to 11 percent later than a pinned one, output bit-identical
+# (receipts/2026-12-17-ane-pin-burst-ab and 2026-12-17-ane-direct-pin-fast). The mask is the whole fast cluster and not one CPU:
+# a single-CPU pin made session_prefill 13 percent slower on the M1 Max, where its main thread and the pool threads it starts
+# afterwards (they inherit the mask) all shared one core (receipts/2026-12-17-ane-prefill-pin-ab). A no-op where every cpufreq
+# policy has the same maximum or there is no cpufreq tree, and where the thread's affinity is already narrower than every CPU the
+# cpufreq policies list (taskset, a cpuset, a caller's own pin). sched_setaffinity(0, ...) applies to the calling thread, and
+# threads it starts afterwards inherit the mask.
 def _pin_enabled(env):
     return env.get("ANE_PIN_FAST") != "0"
 
@@ -111,7 +114,7 @@ _pin_state = threading.local()
 
 
 def _fast_plan(root=None):
-    """(lowest CPU of the cpufreq policies that share the highest cpuinfo_max_freq, every CPU the policies list), or None when the
+    """(every CPU of the cpufreq policies that share the highest cpuinfo_max_freq, every CPU the policies list), or None when the
     tree is missing or every policy has the same maximum (nothing to prefer)."""
     pols = []
     try:
@@ -123,11 +126,11 @@ def _fast_plan(root=None):
     if len({f for f, _ in pols}) < 2:
         return None
     top = max(f for f, _ in pols)
-    return min(c for f, cpus in pols if f == top for c in cpus), {c for _, cpus in pols for c in cpus}
+    return {c for f, cpus in pols if f == top for c in cpus}, {c for _, cpus in pols for c in cpus}
 
 
-def fast_cluster_cpu(root=None):
-    """The CPU _pin_fast_once pins to, or None when there is nothing to prefer."""
+def fast_cluster_cpus(root=None):
+    """The CPUs _pin_fast_once pins to, or None when there is nothing to prefer."""
     plan = _fast_plan(root)
     return None if plan is None else plan[0]
 
@@ -139,13 +142,13 @@ def _pin_fast_once():
     plan = _fast_plan()
     if plan is None or _sched_setaffinity is None or _sched_getaffinity is None:
         return
-    cpu, universe = plan
+    cpus, universe = plan
     if not universe <= set(_sched_getaffinity(0)):
         return
     try:
-        _sched_setaffinity(0, {cpu})
+        _sched_setaffinity(0, cpus)
     except OSError as exc:
-        print(f"ANE_PIN_FAST: could not pin to CPU {cpu}: {exc}", file=sys.stderr)
+        print(f"ANE_PIN_FAST: could not pin to CPUs {sorted(cpus)}: {exc}", file=sys.stderr)
 
 
 class Prog:
