@@ -65,6 +65,15 @@ def main() -> int:
             file=sys.stderr,
         )
         return 3
+    if not any(verdict == "passed" for _, verdict in verdicts):
+        # every selected file skipped (and code 0): nothing actually ran,
+        # so the clean code proves nothing - only the full loop can
+        print(
+            "squeal gate: every selected test file skipped; "
+            "falling back to the full lane loop",
+            file=sys.stderr,
+        )
+        return 3
     print(
         f"squeal gate: {len(verdicts)} selected test file(s) passed; "
         "skipping the full lane loop"

@@ -46,6 +46,15 @@ def test_all_passed_skips_the_loop():
     ], "code": 0}) == 0
 
 
+def test_all_skipped_falls_back_even_with_clean_code():
+    # every selected file skipped: nothing actually ran, so a clean code
+    # proves nothing and only the full loop is evidence (wFW finding)
+    assert run_gate({"selected": [
+        {"path": "tests/test_a.py", "verdict": "skipped"},
+        {"path": "tests/test_b.py", "verdict": "skipped"},
+    ], "code": 0}) == 3
+
+
 def test_any_failure_is_fatal_without_fallback():
     assert run_gate({"selected": [
         {"path": "tests/test_a.py", "verdict": "passed"},
