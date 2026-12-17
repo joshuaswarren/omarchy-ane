@@ -1,0 +1,4 @@
+01-100 policy0 held: cur==max 261/261; not held: cur==max 96/477, median cur 600000 kHz | policy4 held: cur==max 261/261; not held: cur==max 84/477, median cur 1056000 kHz
+02-1000 policy0 held: cur==max 477/477; not held: cur==max 56/266, median cur 972000.0 kHz | policy4 held: cur==max 477/477; not held: cur==max 36/266, median cur 1056000.0 kHz
+03-1000 policy0 held: cur==max 483/483; not held: cur==max 34/259, median cur 600000 kHz | policy4 held: cur==max 483/483; not held: cur==max 60/259, median cur 1500000 kHz
+04-100 policy0 held: cur==max 263/263; not held: cur==max 119/476, median cur 972000.0 kHz | policy4 held: cur==max 263/263; not held: cur==max 85/476, median cur 1056000.0 kHz

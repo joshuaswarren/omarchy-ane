@@ -1,0 +1,3 @@
+boost_idle_ms=1000
+policy0 samples 742 held-before-stop 76% holes 42 tail 1024 ms
+policy4 samples 742 held-before-stop 76% holes 42 tail 1024 ms
