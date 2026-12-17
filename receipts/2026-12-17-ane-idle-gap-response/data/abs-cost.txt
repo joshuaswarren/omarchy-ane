@@ -1,0 +1,5 @@
+base-m1-gap                  first 400 ms, ms per burst: +39.4 +42.2 +42.4 +26.4 +30.4 +37.2 +34.8   median +37.2; control 400-800 ms median +10.1
+base-m1-gap-pinned-30s       first 400 ms, ms per burst: +12.2 -4.0 +10.3 +15.2 +5.6   median +10.3; control 400-800 ms median +11.4
+base-m1-gap-pinned-p-core    first 400 ms, ms per burst: +21.7 +6.6 +17.4 +38.5 +29.5 -3.4 +10.3   median +17.4; control 400-800 ms median +9.6
+m1-max-gap                   first 400 ms, ms per burst: -2.4 -0.2 +2.4 +0.2 +3.6 +2.4 +3.1   median +2.4; control 400-800 ms median +1.5
+m6-gap                       first 400 ms, ms per burst: -4.5 +48.1 -6.3 -2.4 -3.8 -18.7 -3.2   median -3.8; control 400-800 ms median -2.4

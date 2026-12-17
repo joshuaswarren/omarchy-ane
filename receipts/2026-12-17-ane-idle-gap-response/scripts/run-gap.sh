@@ -4,6 +4,7 @@
 # ane_chain.py, ane_wavefront.py, ane_wavefront_bench.py and spec32.json for the resident one).
 #   BACKEND=direct   ANE_LIBANE=<libane.so> GU=<anec> DN=<anec> run-gap.sh     (user run; the guard's lock fd is inherited)
 #   BACKEND=resident run-gap.sh                                                (sudo run; spec32.json, 8 programs, --no-lock)
+#   PIN=<cpu>        pins the process to that CPU for the whole run (direct backend only; unset = not pinned)
 # Fails (exit 1) on a nonzero rc or on any oops, BUG, KASAN, "Unable to handle", panic or slab line in the kernel log delta.
 set -u
 cd "$(dirname "$0")" || exit 2
@@ -18,7 +19,7 @@ if [ "${BACKEND:-direct}" = resident ]; then
   sudo -n env PYTHONPATH=tools python3 tools/ane_gap_response.py --backend resident --spec spec32.json --n 8 --no-lock \
     --gaps "$GAPS" --burst-s 0.8 --max-calls 24000 --out "$OUT/result.json" > "$OUT/gap.log" 2>&1
 else
-  python3 tools/ane_gap_response.py --backend direct --anec "$GU" --anec "$DN" \
+  python3 tools/ane_gap_response.py --backend direct --anec "$GU" --anec "$DN" ${PIN:+--pin-cpu "$PIN"} \
     --gaps "$GAPS" --burst-s 0.8 --max-calls 60000 --out "$OUT/result.json" > "$OUT/gap.log" 2>&1
 fi
 rc=$?
