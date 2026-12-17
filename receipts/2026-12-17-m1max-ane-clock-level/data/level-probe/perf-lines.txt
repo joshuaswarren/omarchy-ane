@@ -1,0 +1,1 @@
+[11039.785596] ane 285c04000.ane: performance controller not running; running at the firmware's level
