@@ -1,0 +1,13 @@
+rep 0 arm A wall 0.880 device 0.828
+rep 0 arm B wall 0.620 device 0.546
+rep 0 arm B wall 0.620 device 0.546
+rep 0 arm A wall 0.900 device 0.840
+rep 1 arm A wall 0.870 device 0.834
+rep 1 arm B wall 0.620 device 0.529
+rep 1 arm B wall 0.600 device 0.517
+rep 1 arm A wall 0.880 device 0.795
+rep 2 arm A wall 0.850 device 0.787
+rep 2 arm B wall 0.630 device 0.547
+rep 2 arm B wall 0.640 device 0.548
+rep 2 arm A wall 0.890 device 0.845
+{"A_full7": {"wall": 0.88, "device": 0.831}, "B_matmul4": {"wall": 0.62, "device": 0.546}, "marginal_3adds_wall_ms": 0.26, "marginal_3adds_device_ms": 0.285, "legs_per_arm": 6, "rounds": 40}
