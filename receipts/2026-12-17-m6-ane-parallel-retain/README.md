@@ -1,7 +1,6 @@
 # M6: retaining a program set on both ANE engines at once takes 36 to 37 % less wall than one engine after the other; the shexp loader now does it by default
 
-Stacked on #841 (`tools/ane_wavefront_bench.py`, whose `retain_all` this uses); the diff against main shows that PR's commits until it
-merges.
+Uses `retain_all` and `_iv` from `tools/ane_wavefront_bench.py`, which is on main (the serial-mode bench of #841 arrived with #849).
 
 ## The change
 
