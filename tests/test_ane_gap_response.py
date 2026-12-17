@@ -190,3 +190,15 @@ def test_settle_still_finds_a_slow_start_with_alternating_programs():
     slow = [w * 1.2 if o < 200 * MS else w for o, w in zip(off, wall)]
     b = {"gap_s": 1.0, "offset_ns": off, "wall_ns": slow, "dev_ns": slow, "busy_ns": 0, "jobs": 0, "per_pass": 2}
     assert gap.analyze(b)["settle_ms"] == pytest.approx(200, abs=25)
+
+
+def test_a_single_slow_patch_late_in_a_flat_burst_does_not_move_the_settle_time():
+    # 300 us calls for 800 ms with one 8 ms patch at +20% at 700 ms: the burst never had a slow start
+    off, wall, t = [], [], 0
+    while t < 800 * MS:
+        off.append(t)
+        w = 360_000 if 700 * MS <= t < 708 * MS else 300_000
+        wall.append(w)
+        t += w
+    b = {"gap_s": 1.0, "offset_ns": off, "wall_ns": wall, "dev_ns": wall, "busy_ns": 0, "jobs": 0}
+    assert gap.analyze(b)["settle_ms"] == 0

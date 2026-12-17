@@ -7,7 +7,7 @@
 A burst is back-to-back passes over a fixed set of programs for --burst-s seconds, started after an idle gap of a chosen length.
 Per call it records the start offset from the burst start, the wall time around the call, and the device time the driver or the
 reply reports. analyze() compares the median call time in four windows after the burst start with the median over the last quarter
-of the same burst, and finds the settle time: the first call after which a rolling median stays within 3% of that final median.
+of the same burst, and finds the settle time: the end of the last 25 ms block whose median pass is more than 3% above that final level (0 when none is).
 
 Two backends, one analysis:
   resident  the debugfs ASCII session of an ane_h18 engine (ane_chain.open_resident), programs from a spec file; the reply ns is
@@ -34,7 +34,7 @@ from pathlib import Path
 
 WINDOWS_MS = ((0, 50), (50, 200), (200, 400), (400, 800))
 FINAL_FRACTION = 0.75  # the final window is the last quarter of the burst
-ROLL = 21
+SETTLE_BLOCK_MS = 25  # settle time = end of the last 25 ms block whose median pass is more than SETTLE_TOL above the final level
 SETTLE_TOL = 0.03
 MS = 1_000_000
 
@@ -78,7 +78,7 @@ def run_gap_trials(call_pass, gaps_s, burst_s, sleep=time.sleep, clock=time.perf
 
 def analyze(burst, per_pass=None):
     """Windows, final level and settle time, all on whole passes: a pass is the sum of its calls' walls, so programs of different
-    length inside a pass do not make a rolling median swing between two levels. per_pass defaults to the burst's own record, else 1."""
+    length inside a pass do not make the medians swing between two levels. per_pass defaults to the burst's own record, else 1."""
     pp = per_pass or burst.get("per_pass") or 1
     walls, offs = burst["wall_ns"], burst["offset_ns"]
     n_pass = len(walls) // pp
@@ -92,11 +92,11 @@ def analyze(burst, per_pass=None):
         med = st.median(sel) if sel else None
         windows.append({"lo_ms": lo, "hi_ms": hi, "n": len(sel) * pp, "median_ns": med,
                         "excess_pct": None if med is None else 100 * (med / final - 1)})
-    last_bad = -1
-    for j in range(n_pass - ROLL + 1):
-        if st.median(pw[j:j + ROLL]) > final * (1 + SETTLE_TOL):
-            last_bad = j
-    settle_ms = 0 if last_bad < 0 else po[min(last_bad + ROLL, n_pass - 1)] / MS
+    blocks = {}
+    for o, w in zip(po, pw):
+        blocks.setdefault(int(o // (SETTLE_BLOCK_MS * MS)), []).append(w)
+    slow = [k for k, v in blocks.items() if st.median(v) > final * (1 + SETTLE_TOL)]
+    settle_ms = 0 if not slow else (max(slow) + 1) * SETTLE_BLOCK_MS
     return {"gap_s": burst["gap_s"], "n": len(walls), "final_ns": final, "windows": windows, "settle_ms": settle_ms,
             "busy_per_job_ns": burst["busy_ns"] / burst["jobs"] if burst.get("jobs") else None}
 
