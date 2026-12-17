@@ -66,7 +66,9 @@ bootstrap buffer) and the programs have 4 own tiles, so about 26 slots are free.
    floor-level linked tax. `scripts/link-order-sim.py` replays the group's loop and prints these counts
    (`data/link-order-sim.txt`). Fitting `tax linked = floor + (changing switches / switches) x (tax unlinked - floor)`
    gives, against measured: M1 Max K=7 35.5 vs 36.5, K=8 43.2 vs 43.6; M1 K=7 28.5 vs 27.8, K=8 32.6 vs 34.1. The fit is
-   within 1.5 us in all four cells; it has no free parameter beyond the two switch counts read from the link order.
+   within 1.6 us in all four cells (the largest miss is the M1 at K=8, 1.57 us; the M1 Max's are 1.06 and 0.46 us); it
+   has no free parameter beyond the two switch counts read from the link order. The inputs are the floor (8.64 and 13.30
+   us), the unlinked tax at that K, and the switch counts, so `data/*/runs.txt` is enough to redo it.
 4. Device work does not change: driver busy per job linked over unlinked is 0.951-1.010 on the M1 (medians 0.960-1.003)
    and 0.994-1.000 on the M1 Max.
 
