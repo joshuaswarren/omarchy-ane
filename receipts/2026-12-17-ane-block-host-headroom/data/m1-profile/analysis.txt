@@ -1,0 +1,6 @@
+host base-m1  boot 11a39461  kernel 7.3.0-6-1-ARCH  head 78b49d8675b90212f6afb07bba18d0c825c31800  rounds 400  resident linking on
+arm runs wall/block  median busy/job floor/block printed dev-sum wall/floor above floor  ring busy p50 groups       gap p50
+  P    4      329.2   292.5    132.6       265.1           777.2      1.242     +64.1us          145.6 3:94,5:159      21.8
+  S    4      323.4   300.0    123.6       247.2           265.2      1.308     +76.1us          124.4 3:86,5:144      59.0
+pipelined block is +64.1 us (19.5% of its wall) above the device floor; serial is +76.1 us above it
+decision rule (15% of wall): host side has headroom
