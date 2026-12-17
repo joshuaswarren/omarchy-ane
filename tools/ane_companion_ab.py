@@ -8,7 +8,7 @@ One stream runs back-to-back passes over a fixed program set the whole time. Eve
 that window: OFF (nothing), NULL (nothing either: a control that should come out at 1.0), E1 (the second ANE engine runs its own
 passes flat out), E1LOW (the second engine runs one pass, then sleeps 2 ms: about a 58% duty for 8 programs of 0.3 ms), P<k> (k
 passes once at the start of the window), C1 (one call once at the start of the window), SPIN (a process spinning on one CPU),
-SPINE (same on an efficiency-core CPU) or MEM (a process streaming copies of a 4 MB buffer). A block is one window of every
+SPINE (same on an efficiency-core CPU) or MEM<kb>[_s<ms>][@<cpu>] (a process copying a <kb> KB buffer, 4096 by default, sleeping <ms> between copies, on <cpu> or --mem-cpu). A block is one window of every
 condition in a random order (seeded). analyze() compares each condition with the OFF window of the same block: the ratio of the
 median pass times, so a slow drift between blocks cancels. It reports the median of those ratios, the share of blocks in which
 the condition was below OFF, and a two-sided sign-test p. timecourse() splits the windows by the offset from the window start
@@ -28,6 +28,7 @@ import math
 import multiprocessing
 import os
 import random
+import re
 import statistics as st
 import sys
 import threading
@@ -155,15 +156,34 @@ def summarize(result):
 
 # ---- companions -------------------------------------------------------------------------------------------------------
 
-def _proc_worker(kind, cpu, active, stop):
+def parse_mem(cond):
+    """MEM<kb>[_s<ms>][@<cpu>] -> (buffer KB, sleep seconds between copies, cpu or None); None if cond is not a MEM condition.
+    A bare MEM is a 4096 KB buffer copied flat out on --mem-cpu."""
+    m = re.fullmatch(r"MEM(\d*)(?:_s(\d+))?(?:@(\d+))?", cond)
+    if not m:
+        return None
+    kb = int(m.group(1)) if m.group(1) else 4096
+    if kb == 0:
+        return None
+    return kb, (int(m.group(2)) / 1e3 if m.group(2) else 0.0), (int(m.group(3)) if m.group(3) else None)
+
+
+def mem_step(dst, src, sleep_s, sleep=time.sleep):
+    """One copy of the memory companion, then the pause between copies when there is one."""
+    dst[:] = src
+    if sleep_s:
+        sleep(sleep_s)
+
+
+def _proc_worker(kind, kb, sleep_s, cpu, active, stop):
     if cpu is not None:
         os.sched_setaffinity(0, {cpu})
     copy = None
     if kind == "MEM":
-        src, dst = bytearray(b"\x01" * (4 << 20)), bytearray(4 << 20)
+        src, dst = bytearray(b"\x01" * (kb << 10)), bytearray(kb << 10)
 
         def copy():
-            dst[:] = src
+            mem_step(dst, src, sleep_s)
     while not stop.is_set():
         if not active.is_set():
             time.sleep(0.0005)
@@ -184,9 +204,11 @@ class Companions:
         self.state, self.done, self.wid = (None, 0), -1, 0
         self.procs, self.events, self.stop = {}, {}, multiprocessing.Event()
         for c in conds:
-            if c in ("SPIN", "SPINE", "MEM"):
+            mem = parse_mem(c)
+            if c in ("SPIN", "SPINE") or mem:
                 ev = multiprocessing.Event()
-                p = multiprocessing.Process(target=_proc_worker, args=("MEM" if c == "MEM" else "SPIN", cpus.get(c), ev, self.stop), daemon=True)
+                args = ("SPIN", None, 0.0, cpus.get(c), ev, self.stop) if not mem else ("MEM", mem[0], mem[1], mem[2] if mem[2] is not None else cpus.get("MEM"), ev, self.stop)
+                p = multiprocessing.Process(target=_proc_worker, args=args, daemon=True)
                 p.start()
                 self.procs[c], self.events[c] = p, ev
         self.e1, self.e1_call = engine1_pass, engine1_call

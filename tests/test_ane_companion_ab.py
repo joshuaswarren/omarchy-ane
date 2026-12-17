@@ -170,3 +170,49 @@ def test_a_pulse_condition_runs_exactly_k_passes_once_per_window_and_c1_runs_one
         assert len(passes) == 6 and len(calls) == 1
     finally:
         comp.close()
+
+
+def test_mem_condition_grammar():
+    assert ca.parse_mem("MEM") == (4096, 0.0, None)
+    assert ca.parse_mem("MEM64") == (64, 0.0, None)
+    assert ca.parse_mem("MEM65536") == (65536, 0.0, None)
+    assert ca.parse_mem("MEM4096_s5") == (4096, 0.005, None)
+    assert ca.parse_mem("MEM4096@3") == (4096, 0.0, 3)
+    assert ca.parse_mem("MEM64_s2@7") == (64, 0.002, 7)
+    for bad in ("SPIN", "E1", "MEMx", "MEM_s", "MEM0", "NULL"):
+        assert ca.parse_mem(bad) is None
+
+
+def test_every_mem_condition_gets_its_own_process_with_its_own_cpu_and_size(monkeypatch):
+    started = []
+
+    class FakeProc:
+        def __init__(self, target, args, daemon):
+            started.append(args[:4])
+
+        def start(self):
+            pass
+
+        def join(self, timeout=None):
+            pass
+
+    class FakeEvent:
+        def set(self):
+            pass
+
+        def clear(self):
+            pass
+
+    monkeypatch.setattr(ca.multiprocessing, "Process", FakeProc)
+    monkeypatch.setattr(ca.multiprocessing, "Event", FakeEvent)
+    comp = ca.Companions(("OFF", "MEM64", "MEM4096@3", "MEM4096_s5", "SPIN"), {"MEM": 9, "SPIN": 10})
+    assert sorted(started, key=str) == sorted([("MEM", 64, 0.0, 9), ("MEM", 4096, 0.0, 3), ("MEM", 4096, 0.005, 9), ("SPIN", None, 0.0, 10)], key=str)
+    assert set(comp.events) == {"MEM64", "MEM4096@3", "MEM4096_s5", "SPIN"}
+
+
+def test_a_memory_step_copies_then_sleeps_only_when_asked_to():
+    src, dst, naps = bytearray(b"\x07" * 64), bytearray(64), []
+    ca.mem_step(dst, src, 0.0, sleep=naps.append)
+    assert dst == src and naps == []
+    ca.mem_step(dst, src, 0.005, sleep=naps.append)
+    assert naps == [0.005]
