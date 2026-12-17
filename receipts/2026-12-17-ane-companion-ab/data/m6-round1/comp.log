@@ -6,7 +6,7 @@ Traceback (most recent call last):
   File "/usr/lib/python3.14/multiprocessing/process.py", line 108, in run
     self._target(*self._args, **self._kwargs)
     ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/joshuawarren/scratch/wG2-comp/tools/ane_companion_ab.py", line 138, in _proc_worker
+  File "<staging dir>/tools/ane_companion_ab.py", line 138, in _proc_worker
     import numpy as np
 ModuleNotFoundError: No module named 'numpy'
 backend resident, 350 windows of 25 ms, 8 programs per pass, main cpu 8
