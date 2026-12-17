@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `libane`: `ane_resident_link` / `ane_resident_group` (ABI 1, in-tree M1
+  driver). The driver keeps in the DART only the buffers a job names, so
+  a loop that alternates between programs remaps both buffer sets on every
+  call: 55 us for a small program, 85 us for a 200 us one on a 13-inch M1,
+  against 8 us when the same program repeats. A linked program also names
+  its peers' buffers, in tile slots its descriptors do not use, so the DART
+  set stays put. `session_wide_block` links its gu/down programs by default
+  (`QWEN4_ANE_RESIDENT=0` is the old arm): S=128 block 0.514 -> 0.337 ms mean
+  on a 13-inch M1 (12 interleaved runs, output digest identical in all).
+  `ane-session` links index-mode programs only when `ANE_SESSION_RESIDENT=1`.
 - `tools`: `ane_pool_bench.py` accepts repeated
   `--in-id/--in-len/--out-id/--out-len` pairs so a program that
   declares several io surfaces (mask+feat in, hid+mask out on the

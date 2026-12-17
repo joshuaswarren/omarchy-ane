@@ -1,0 +1,4 @@
+/home/joshuawarren/scratch/wG2-jwm1/res-c8726810/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 198.82 ms / 400 rounds = 0.50 ms mean (3.9 us/token, 257515 tok/s); median block 0.47 ms; device-sum 1.364 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
