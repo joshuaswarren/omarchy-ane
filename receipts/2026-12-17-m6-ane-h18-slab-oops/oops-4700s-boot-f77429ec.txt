@@ -1,0 +1,47 @@
+[ 4700.395589] Unable to handle kernel NULL pointer dereference at virtual address 0000000000000069
+[ 4700.395857] Mem abort info:
+[ 4700.396015]   ESR = 0x0000000096000004
+[ 4700.396173]   EC = 0x25: DABT (current EL), IL = 32 bits
+[ 4700.396358]   SET = 0, FnV = 0
+[ 4700.396517]   EA = 0, S1PTW = 0
+[ 4700.396667]   FSC = 0x04: level 0 translation fault
+[ 4700.396859] Data abort info:
+[ 4700.397084]   ISV = 0, ISS = 0x00000004, ISS2 = 0x00000000
+[ 4700.397315]   CM = 0, WnR = 0, TnD = 0, TagAccess = 0
+[ 4700.397513]   GCS = 0, Overlay = 0, DirtyBit = 0
+[ 4700.397745] user pgtable: 16k pages, 48-bit VAs, pgdp=000001002965e0e0
+[ 4700.398000] [0000000000000069] pgd=0000000000000000, p4d=0000000000000000
+[ 4700.398226] Internal error: Oops: 0000000096000004 [#1]  SMP
+[ 4700.398470] Modules linked in: ane_h18(OE) rfkill amdgpu(OE) i2c_algo_bit(OE) drm_buddy(OE) drm_ttm_helper(OE) ttm(OE) drm_suballoc_helper(OE) drm_panel_backlight_quirks(OE) amdxcp(OE) drm_display_helper(OE) xhci_plat_hcd dwc3 ghash_ce gf128mul sn201202x ulpi i2c_pasemi_platform thunderbolt_apple tps6598x_core i2c_pasemi_core udc_core pinctrl_apple_gpio r8169(OE) realtek(OE) phy_package(OE) pkcs8_key_parser crypto_user aurora appledrm macsmc_power atc_t6050_dp mux_apple_display_crossbar apple_sio drm_kunit_helpers apple_pmp snd_pcm_dmaengine snd_pcm snd_timer snd soundcore dcp_fabric_core drm_dma_helper macsmc_hwmon cec phy_apple_atc nvme_apple of_kunit_helpers kunit nvme_core typec apple_sart nvme_keyring nvme_auth apple_soc_cpufreq
+[ 4700.399609] CPU: 4 UID: 0 PID: 1680488 Comm: h18_parakeet_wo Tainted: G S         OE       7.3.0-m6-union+ #1 PREEMPT(lazy) 
+[ 4700.399946] Tainted: [S]=CPU_OUT_OF_SPEC, [O]=OOT_MODULE, [E]=UNSIGNED_MODULE
+[ 4700.400240] Hardware name: Apple Mac mini (M6) (DT)
+[ 4700.400523] pstate: 83400009 (Nzcv daif +PAN -UAO +TCO +DIT -SSBS BTYPE=--)
+[ 4700.400826] pc : __kvmalloc_node_noprof+0x114/0x6a0
+[ 4700.401123] lr : ane_h18_res_call_kreq+0x124/0x3c4 [ane_h18]
+[ 4700.401396] sp : ffff8001d1667850
+[ 4700.401653] x29: ffff8001d1667860 x28: ffff000054999f40 x27: 0000000000000000
+[ 4700.401958] x26: 000000000000000d x25: 0000000000000002 x24: 0000000000000001
+[ 4700.402264] x23: 0000000000000002 x22: 66cb80007e7ad0d4 x21: 00000000ffffffff
+[ 4700.402578] x20: 00000000d1667a5c x19: 0000000000001770 x18: 0000000000000000
+[ 4700.402896] x17: 0000000000000000 x16: 0000000000000000 x15: 0000ffffd9570000
+[ 4700.403218] x14: 0000000000000000 x13: 0000000000000002 x12: ffff000054b80098
+[ 4700.403539] x11: ffff8001d1667c80 x10: ffff8001d1667a60 x9 : ffff80007e7ad0d4
+[ 4700.403855] x8 : 0000000000000009 x7 : 0000000000000000 x6 : ffff000054999f40
+[ 4700.404163] x5 : ffff8001d1667a5c x4 : 0000000000000002 x3 : 00000000ffffffff
+[ 4700.404481] x2 : 0000000000000007 x1 : 0000000000000020 x0 : 0000000000400100
+[ 4700.404808] Call trace:
+[ 4700.405114]  __kvmalloc_node_noprof+0x114/0x6a0 (P)
+[ 4700.405442]  ane_h18_res_call_kreq+0x124/0x3c4 [ane_h18]
+[ 4700.405815]  ane_h18_res_ioctl_multi+0x1dc/0x2c8 [ane_h18]
+[ 4700.406177]  ane_h18_res_ioctl+0x4c/0x84 [ane_h18]
+[ 4700.406511]  full_proxy_unlocked_ioctl+0x68/0xa8
+[ 4700.406842]  __arm64_sys_ioctl+0xb8/0x118
+[ 4700.407174]  invoke_syscall+0xa4/0x118
+[ 4700.407513]  el0_svc_common.constprop.0+0x48/0xf0
+[ 4700.407867]  do_el0_svc+0x24/0x38
+[ 4700.408213]  el0_svc+0x44/0x2b0
+[ 4700.408544]  el0t_64_sync_handler+0xa0/0xe8
+[ 4700.408874]  el0t_64_sync+0x1d0/0x1d8
+[ 4700.409203] Code: 540029e8 d5384100 b9403400 f90043ff (f87a7b18) 
+[ 4700.409556] ---[ end trace 0000000000000000 ]---
