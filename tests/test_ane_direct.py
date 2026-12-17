@@ -140,3 +140,108 @@ def test_link_reports_enospc_and_skips_single_prog(monkeypatch):
                         lambda arr, n: calls.append(n) or -28)
     assert ane_direct.link_resident([_bare_prog(1), _bare_prog(2)]) == -28
     assert ane_direct.link_resident([_bare_prog(1)]) == 0 and calls == [2]
+
+
+# --- ANE_PIN_FAST: opt-in pin of the submitting thread to the fastest cpufreq cluster ---
+
+def _cpufreq(tmp_path, policies):
+    """policies: {name: (cpuinfo_max_freq, "cpu list")} -> a fake /sys/devices/system/cpu/cpufreq tree."""
+    for name, (freq, cpus) in policies.items():
+        d = tmp_path / name
+        d.mkdir()
+        (d / "cpuinfo_max_freq").write_text(f"{freq}\n")
+        (d / "related_cpus").write_text(f"{cpus}\n")
+    return tmp_path
+
+
+def test_fast_cluster_cpu_is_the_first_cpu_of_the_highest_policy(tmp_path):
+    root = _cpufreq(tmp_path, {"policy0": (2064000, "0 1 2 3"), "policy4": (3204000, "4 5 6 7")})
+    assert ane_direct.fast_cluster_cpu(root) == 4
+
+
+def test_fast_cluster_cpu_ties_take_the_lowest_cpu(tmp_path):
+    root = _cpufreq(tmp_path, {"policy0": (2064000, "0 1"), "policy6": (3228000, "6 7 8 9"), "policy2": (3228000, "2 3 4 5")})
+    assert ane_direct.fast_cluster_cpu(root) == 2
+
+
+def test_fast_cluster_cpu_is_none_when_there_is_nothing_to_prefer(tmp_path):
+    assert ane_direct.fast_cluster_cpu(tmp_path / "missing") is None
+    root = _cpufreq(tmp_path, {"policy0": (3000000, "0 1"), "policy2": (3000000, "2 3")})
+    assert ane_direct.fast_cluster_cpu(root) is None
+
+
+def _pin_env(monkeypatch, tmp_path, on=True, policies=None):
+    root = _cpufreq(tmp_path, policies or {"policy0": (2064000, "0 1 2 3"), "policy4": (3204000, "4 5 6 7")})
+    calls = []
+    monkeypatch.setattr(ane_direct, "_PIN_FAST", on)
+    monkeypatch.setattr(ane_direct, "_CPUFREQ", root)
+    monkeypatch.setattr(ane_direct, "_sched_setaffinity", lambda pid, cpus: calls.append((pid, set(cpus))))
+    monkeypatch.delattr(ane_direct._pin_state, "done", raising=False)   # this thread has not pinned yet
+    return calls
+
+
+def test_pin_is_off_by_default(monkeypatch, tmp_path):
+    calls = _pin_env(monkeypatch, tmp_path, on=False)
+    _prog([], []).exec_only()
+    assert calls == []
+
+
+def test_pin_pins_the_calling_thread_once(monkeypatch, tmp_path):
+    calls = _pin_env(monkeypatch, tmp_path)
+    p = _prog([], [])
+    p.exec_only()
+    p.exec_only()
+    assert calls == [(0, {4})]
+
+
+def test_each_submitting_thread_pins_itself(monkeypatch, tmp_path):
+    import threading
+    calls = _pin_env(monkeypatch, tmp_path)
+    p = _prog([], [])
+    p.exec_only()
+    t = threading.Thread(target=p.exec_only)
+    t.start()
+    t.join()
+    assert calls == [(0, {4}), (0, {4})]
+
+
+def test_a_refused_pin_warns_once_and_the_call_still_runs(monkeypatch, tmp_path, capsys):
+    calls = _pin_env(monkeypatch, tmp_path)
+
+    def refuse(pid, cpus):
+        calls.append(pid)
+        raise OSError(22, "Invalid argument")
+    monkeypatch.setattr(ane_direct, "_sched_setaffinity", refuse)
+    p = _prog([], [])
+    assert p.exec_only() >= 0 and p.exec_only() >= 0
+    assert calls == [0]
+    assert capsys.readouterr().err.count("ANE_PIN_FAST") == 1
+
+
+def test_no_cpufreq_tree_means_no_pin_and_no_noise(monkeypatch, tmp_path, capsys):
+    calls = _pin_env(monkeypatch, tmp_path, policies={"policy0": (3000000, "0 1")})
+    _prog([], []).exec_only()
+    assert calls == [] and capsys.readouterr().err == ""
+
+
+def test_pin_does_not_touch_the_data_path(monkeypatch, tmp_path):
+    sent, read = [], []
+    _pin_env(monkeypatch, tmp_path)
+    p = _prog(sent, read)
+    p.exec([_Buf(4096)], [_Buf(4096)])
+    assert sent == [(0x1000, 0)] and read == [(0x1000, 0)]
+
+
+def test_unreadable_policy_files_mean_no_pin(tmp_path):
+    bad = tmp_path / "policy0"
+    bad.mkdir()
+    (bad / "cpuinfo_max_freq").write_text("not a number\n")
+    (bad / "related_cpus").write_text("0 1\n")
+    assert ane_direct.fast_cluster_cpu(tmp_path) is None
+    (bad / "cpuinfo_max_freq").write_text("3000000\n")
+    (bad / "related_cpus").unlink()          # a policy without related_cpus
+    assert ane_direct.fast_cluster_cpu(tmp_path) is None
+
+
+def test_env_switch_is_exactly_one():
+    assert [ane_direct._pin_enabled(e) for e in ({}, {"ANE_PIN_FAST": "0"}, {"ANE_PIN_FAST": "1"}, {"ANE_PIN_FAST": "true"})] == [False, False, True, False]

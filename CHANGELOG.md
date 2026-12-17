@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `tools/qwen4/ane_direct.py`: opt-in `ANE_PIN_FAST=1` pins each submitting
+  thread, once, to the first CPU of the cpufreq policy with the highest
+  `cpuinfo_max_freq` (no effect when every policy has the same maximum, or
+  there is no cpufreq tree). After an idle gap of 0.2 s or more an unpinned
+  submitter wakes on an efficiency core on a 13-inch M1: the first 500 passes
+  of a burst (about 190 ms of work) finish 6.0 to 6.7 percent sooner with the
+  pin (4 of 4 paired runs at each gap; 10 to 11 percent in the earlier
+  `--pin-cpu` run), output digests identical in all eight runs. Off by
+  default. `tools/ane_direct_digest.py` hashes each program's output on a
+  fixed finite fp16 input for such before/after checks.
 - `libane`: `ane_resident_link` / `ane_resident_group` (ABI 1, in-tree M1
   driver). The driver keeps in the DART only the buffers a job names, so
   a loop that alternates between programs remaps both buffer sets on every

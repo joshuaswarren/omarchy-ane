@@ -16,6 +16,7 @@ see block_direct.py for the pattern.
 """
 import ctypes
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -92,6 +93,49 @@ def link_resident(progs):
     return _resident_group(arr, len(progs))
 
 
+# ANE_PIN_FAST=1 (opt-in): pin each submitting thread, once, to the first CPU of the cpufreq policy with the highest
+# cpuinfo_max_freq. On the base M1 an unpinned submitter wakes on an efficiency core after an idle gap and a 190 ms burst
+# finishes about 10 percent later than a pinned one (receipts/2026-12-17-ane-pin-burst-ab). Off by default: a pinned thread
+# cannot use the other performance cores. sched_setaffinity(0, ...) applies to the calling thread only.
+def _pin_enabled(env):
+    return env.get("ANE_PIN_FAST") == "1"
+
+
+_PIN_FAST = _pin_enabled(os.environ)
+_CPUFREQ = Path("/sys/devices/system/cpu/cpufreq")
+_sched_setaffinity = getattr(os, "sched_setaffinity", None)
+_pin_state = threading.local()
+
+
+def fast_cluster_cpu(root=None):
+    """The lowest CPU of the cpufreq policies that share the highest cpuinfo_max_freq, or None when the tree is missing or
+    every policy has the same maximum (nothing to prefer)."""
+    pols = []
+    try:
+        for p in sorted(Path(root or _CPUFREQ).glob("policy*")):
+            pols.append((int((p / "cpuinfo_max_freq").read_text()),
+                         [int(x) for x in (p / "related_cpus").read_text().split()]))
+    except (OSError, ValueError):
+        return None
+    if len({f for f, _ in pols}) < 2:
+        return None
+    top = max(f for f, _ in pols)
+    return min(c for f, cpus in pols if f == top for c in cpus)
+
+
+def _pin_fast_once():
+    if getattr(_pin_state, "done", False):
+        return
+    _pin_state.done = True
+    cpu = fast_cluster_cpu()
+    if cpu is None or _sched_setaffinity is None:
+        return
+    try:
+        _sched_setaffinity(0, {cpu})
+    except OSError as exc:
+        print(f"ANE_PIN_FAST: could not pin to CPU {cpu}: {exc}", file=sys.stderr)
+
+
 class Prog:
     """A loaded .anec: __ane_init once, __ane_send/exec/__ane_read per call.
 
@@ -119,6 +163,8 @@ class Prog:
 
     def exec_only(self):
         """The ane_exec span alone, matching ane-session's exec_us."""
+        if _PIN_FAST:
+            _pin_fast_once()
         t0 = time.perf_counter()
         if _lib.ane_exec(self.nn) < 0:
             raise RuntimeError("ane_exec failed")
