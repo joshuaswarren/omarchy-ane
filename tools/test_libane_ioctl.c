@@ -1619,26 +1619,42 @@ static void run_v1_resident_peers(const char *path)
 		failures++;
 	}
 
-	/* the driver refuses a job that names a freed peer's handle: one retry
-	 * without the extras, links dropped, and the call succeeds */
+	/* the driver refuses a job that names a freed peer's handle: the error
+	 * reaches the caller after ONE submit (a refused job is never run twice,
+	 * and the links are not silently dropped); clearing the links fixes it */
 	fake_submit_einval_on_extras = own + 1;
 	fake_submit_calls = 0;
-	if (ane_exec(a) || fake_submit_calls != 2) {
-		printf("FAIL v1-resident: stale handle not healed (calls %u)\n", fake_submit_calls);
+	if (!ane_exec(a) || fake_submit_calls != 1 || a->nresident == 0) {
+		printf("FAIL v1-resident: stale handle: %u submits, %u links kept (want 1 and >0)\n", fake_submit_calls,
+		       a->nresident);
 		failures++;
 	}
+	ane_resident_clear(a);
 	fake_submit_calls = 0;
 	if (ane_exec(a) || fake_submit_calls != 1) {
-		printf("FAIL v1-resident: links not dropped after the retry\n");
-		failures++;
-	}
-	for (bdx = 0, linked = 0; bdx < ANE_TILE_COUNT; bdx++)
-		linked += !a->anec.tiles[bdx] && fake_last_submit.handles[bdx];
-	if (linked) {
-		printf("FAIL v1-resident: %d extras survive the heal\n", linked);
+		printf("FAIL v1-resident: exec after ane_resident_clear failed\n");
 		failures++;
 	}
 	fake_submit_einval_on_extras = 0;
+
+	/* a peer's output borrowed into this program's input (exec_map, the
+	 * chaining pattern) is named once, not again as a linked handle */
+	{
+		struct ane_borrow br = { .dir = 0, .pos = 0, .bo_handle = b->chans[b->bind.dst[0]].handle };
+		int seen = 0;
+
+		ane_resident_clear(a);
+		if (ane_resident_link(a, b) || ane_exec_map(a, &br, 1)) {
+			printf("FAIL v1-resident: borrow exec failed\n");
+			failures++;
+		}
+		for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++)
+			seen += fake_last_submit.handles[bdx] == br.bo_handle;
+		if (seen != 1 || fake_last_submit.handles[a->bind.src[0]] != br.bo_handle) {
+			printf("FAIL v1-resident: borrowed handle named %d times\n", seen);
+			failures++;
+		}
+	}
 
 	ane_resident_link(a, b);
 	ane_resident_clear(a);

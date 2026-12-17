@@ -925,20 +925,23 @@ void __ane_free(struct ane_nn *nn)
 	free(nn);
 }
 
-/* Tile slots this program's descriptors do not use: where linked peers'
- * handles go. Slot 0 is the command buffer and slot 1 must stay empty (the
- * driver refuses a job that names it), so neither is free. */
+/* A tile slot a linked peer's handle may take: not the command buffer (0), not
+ * the kernel-buffer slot (1, the driver refuses a job that names it), and not
+ * one of this program's own tiles. Link time and submit time both use this. */
+static int resident_slot_free(const struct ane_nn *nn, int bdx)
+{
+	return bdx >= 2 && bdx < ANE_TILE_COUNT && !nn->anec.tiles[bdx];
+}
+
 static uint32_t resident_free_slots(const struct ane_nn *nn)
 {
 	uint32_t free_slots = 0;
 	int bdx;
 
-	for (bdx = 2; bdx < ANE_TILE_COUNT; bdx++) {
-		if (!nn->anec.tiles[bdx]) {
-			free_slots++;
-		}
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+		free_slots += resident_slot_free(nn, bdx);
 	}
-	return free_slots - nn->nresident;
+	return free_slots > nn->nresident ? free_slots - nn->nresident : 0;
 }
 
 static int resident_has(const struct ane_nn *nn, uint32_t handle)
@@ -1029,26 +1032,38 @@ int ane_resident_group(struct ane_nn *const *nns, uint32_t n)
 	return rc;
 }
 
-/* The ABI-1 SUBMIT, with linked peers' handles in the free tile slots. A
- * freed peer leaves a stale handle the driver refuses with -EINVAL before it
- * touches the DART: drop the links and run the job bare. */
-static int ane_submit_resident(struct ane_nn *nn, struct drm_ane_submit *args)
+static int submit_names(const struct drm_ane_submit *args, uint32_t handle)
 {
-	struct drm_ane_submit bare = *args;
-	uint32_t e = 0;
-	int bdx, ret;
+	int bdx;
 
-	for (bdx = 2; bdx < ANE_TILE_COUNT && e < nn->nresident; bdx++) {
-		if (!args->handles[bdx]) {
-			args->handles[bdx] = nn->resident[e++];
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+		if (args->handles[bdx] == handle) {
+			return 1;
 		}
 	}
-	ret = ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT, args);
-	if (ret && errno == EINVAL && e) {
-		nn->nresident = 0;
-		ret = ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT, &bare);
+	return args->btsp_handle == handle;
+}
+
+/* The ABI-1 SUBMIT, with linked peers' handles in the free tile slots. A handle
+ * the job already names (an exec_map borrow of a peer's output) is not named a
+ * second time. There is no retry: the driver cannot say whether an -EINVAL came
+ * before or after the engine started, and a job must never run twice. Free a
+ * peer only after ane_resident_clear on the programs that link it. */
+static int ane_submit_resident(struct ane_nn *nn, struct drm_ane_submit *args)
+{
+	uint32_t e = 0;
+	int bdx;
+
+	for (bdx = 2; bdx < ANE_TILE_COUNT && e < nn->nresident; bdx++) {
+		if (!resident_slot_free(nn, bdx)) {
+			continue;
+		}
+		if (!args->handles[bdx] && !submit_names(args, nn->resident[e])) {
+			args->handles[bdx] = nn->resident[e];
+		}
+		e++;
 	}
-	return ret;
+	return ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT, args);
 }
 
 static int ane_exec_with_state_swap(struct ane_nn *nn, int swap_state,

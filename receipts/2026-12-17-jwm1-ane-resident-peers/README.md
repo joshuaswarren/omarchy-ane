@@ -39,8 +39,8 @@ it can be removed from userspace. I did not re-measure jw16 with this change.
 names the peers' buffers, in tile slots its own descriptors do not use. Slot 0 (command buffer), slot 1 (the
 kernel refuses a job that names it) and `btsp_handle` are never touched; the program's own slots do not move. The
 peers must be on the same fd (handles are per file). More peers than free slots returns `-ENOSPC` and earlier
-links stay. A freed peer's stale handle is refused by the driver with `-EINVAL` before it reaches the DART; the
-submit retries bare and drops the links.
+links stay. A peer must not be freed while another program links it (`ane_resident_clear` first): the driver refuses
+the stale handle with `-EINVAL` and the call fails; libane does not retry.
 
 Wired in: `tools/qwen4/session_wide_block.py` (both arms, through `ane_direct.Prog(share=...)` and
 `link_resident`) links by default; `QWEN4_ANE_RESIDENT=0` is the old arm. `ane-session` links index-mode programs
@@ -81,6 +81,20 @@ pair (236 -> 243-247 us) while wall still fell 20%. I do not know why; a larger 
   in-flight sets mapped, so an alternating batch would still remap per job. I have not tested that, and did not
   load a module on jwm1.
 - jw16 and the other M1-family chips were not run with this change.
+
+## Test strength
+
+`tools/test_libane_ioctl.c` drives the link against a fake driver (slot placement, own slots and slot 1/btsp untouched,
+re-link idempotent, cross-fd and self refused, `-ENOSPC` with the slot invariant, a stale handle surfacing as one
+failed submit with no retry, a borrowed peer output named once, group). `scripts/mutants.sh` applies six mutants to
+`libane/ane.c`; five fail the test. The sixth counts slot 1 as free in the capacity check: that changes capacity by
+one handle, which cannot show with peers that add five handles each, so it survives here.
+
+A review (w71, same model family) found that the first version retried a refused submit once without the linked
+handles and dropped the links. A refused `-EINVAL` can come after the engine started (the fault-drain path), so a
+job could run twice, and a transient `-EINVAL` would silently turn the 1.52x into 1.0x. The retry is gone; a stale
+handle now reaches the caller. The same review pointed out that a borrowed peer output was named twice (now once),
+and that link time and submit time used two definitions of a free slot (now one predicate).
 
 ## Process notes
 

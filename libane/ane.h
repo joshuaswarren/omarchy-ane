@@ -218,9 +218,12 @@ int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
  * Link in both directions (or use ane_resident_group). Returns 0, -EINVAL
  * (self, or a peer on another fd: handles are per file), -EOPNOTSUPP (not
  * ABI 1) or -ENOSPC when the peer's buffers do not fit the free slots (links
- * made earlier stay). A peer that is freed while linked is harmless: the
- * driver refuses the stale handle with -EINVAL, the submit retries without
- * the extras and the links are dropped. */
+ * made earlier stay). Free a peer only after ane_resident_clear on every
+ * program that links it: a freed peer leaves a stale handle, the driver
+ * refuses the job with -EINVAL, and libane does not retry (the driver cannot
+ * say whether an -EINVAL came before the engine started, and a job must never
+ * run twice). A handle the job already names, such as an exec_map borrow of a
+ * peer's output, is not named a second time. */
 int ane_resident_link(struct ane_nn *nn, const struct ane_nn *peer);
 void ane_resident_clear(struct ane_nn *nn);
 /* Link every ordered pair of nns[0..n). 0 when all fit, -ENOSPC when some
