@@ -1,0 +1,13 @@
+host m1-max  boot 183f8cee  kernel 7.3.0-6-2-egpu-ARCH  head fcce8325  rounds 400  resident linking OFF
+arm runs wall/block  median busy/job floor/block printed dev-sum wall/floor above floor  ring busy p50 groups       gap p50
+  P   30     1026.9  1019.7    413.9       827.8          3310.3      1.240    +199.0us          337.2 3:276,5:547     95.1
+  S   30     1061.2  1056.0    413.0       825.9          1008.0      1.285    +235.2us          340.3 3:278,5:546    130.3
+matched ABBA, 15 blocks of P S S P (30 P runs, 30 S runs):
+  block wall, pipelined vs serial: median -3.00%  mean -3.23%  range -5.57% to -2.25%  pipelined faster in 15 of 15 blocks
+  per-run wall, median of runs: P 1027.7 us  S 1059.1 us
+  driver busy per job, pipelined vs serial: median +0.3%  higher in 12 of 15 blocks
+  ring host gap p50, pipelined minus serial: median -34.4 us
+  tails (median over runs of the ring max): device busy P 572 us  S 575 us; host gap P 162 us  S 215 us
+decision rule (3% of block wall): pipelined default confirmed
+pipelined block is +199.0 us (19.4% of its wall) above the device floor; serial is +235.2 us above it
+decision rule (15% of wall): host side has headroom

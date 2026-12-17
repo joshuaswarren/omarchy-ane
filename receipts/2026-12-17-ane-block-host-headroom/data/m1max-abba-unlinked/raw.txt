@@ -1,0 +1,720 @@
+##RUN 1 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 408.25 ms / 400 rounds = 1.02 ms mean (8.0 us/token, 125414 tok/s); median block 1.01 ms; device-sum 3.302 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 1 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  270.8 p50  311.7 p90  547.8 max  571.5
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.0 p50   85.9 p90   96.5 max  159.5
+busy @ tasks=3                 (us): p10  270.1 p50  272.4 p90  286.5 max  311.7
+busy @ tasks=5                 (us): p10  539.9 p50  546.1 p90  549.6 max  571.5
+##RUN 2 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 421.78 ms / 400 rounds = 1.05 ms mean (8.2 us/token, 121390 tok/s); median block 1.05 ms; device-sum 1.003 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 2 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.4 p50  297.8 p90  548.4 max  568.3
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.3 p50  128.8 p90  142.0 max  222.5
+busy @ tasks=3                 (us): p10  270.8 p50  273.4 p90  286.5 max  297.8
+busy @ tasks=5                 (us): p10  544.9 p50  546.8 p90  549.1 max  568.3
+##RUN 3 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 424.65 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120570 tok/s); median block 1.06 ms; device-sum 1.010 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 3 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.8 p50  537.3 p90  548.5 max  673.3
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   86.3 p50  129.4 p90  145.0 max  198.0
+busy @ tasks=3                 (us): p10  271.0 p50  273.5 p90  287.1 max  673.3
+busy @ tasks=5                 (us): p10  543.3 p50  547.2 p90  549.5 max  577.3
+##RUN 4 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 405.47 ms / 400 rounds = 1.01 ms mean (7.9 us/token, 126274 tok/s); median block 1.00 ms; device-sum 3.311 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 4 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  270.9 p50  300.9 p90  547.6 max  573.0
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.6 p50   88.6 p90  104.0 max  504.7
+busy @ tasks=3                 (us): p10  270.0 p50  273.3 p90  287.5 max  300.9
+busy @ tasks=5                 (us): p10  544.0 p50  546.3 p90  549.2 max  573.0
+##RUN 5 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 412.66 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 124075 tok/s); median block 1.02 ms; device-sum 3.317 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 5 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  273.1 p50  334.9 p90  549.1 max  572.7
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   88.8 p50   95.9 p90  105.8 max  145.8
+busy @ tasks=3                 (us): p10  272.1 p50  274.4 p90  289.2 max  334.9
+busy @ tasks=5                 (us): p10  546.8 p50  548.3 p90  549.7 max  572.7
+##RUN 6 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 423.88 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120788 tok/s); median block 1.06 ms; device-sum 1.009 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 6 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  281.2 p50  308.2 p90  548.6 max  570.4
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.5 p50  129.1 p90  141.9 max  187.6
+busy @ tasks=3                 (us): p10  271.3 p50  284.0 p90  287.6 max  308.2
+busy @ tasks=5                 (us): p10  543.3 p50  547.2 p90  549.5 max  570.4
+##RUN 7 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 422.06 ms / 400 rounds = 1.06 ms mean (8.2 us/token, 121311 tok/s); median block 1.05 ms; device-sum 1.003 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 7 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.8 p50  312.8 p90  547.9 max  711.6
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   83.2 p50  129.1 p90  142.0 max  187.4
+busy @ tasks=3                 (us): p10  270.8 p50  274.3 p90  287.9 max  312.8
+busy @ tasks=5                 (us): p10  540.0 p50  546.0 p90  548.8 max  711.6
+##RUN 8 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 411.68 ms / 400 rounds = 1.03 ms mean (8.0 us/token, 124367 tok/s); median block 1.03 ms; device-sum 3.350 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 8 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.5 p50  334.1 p90  548.3 max  573.5
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   91.8 p50   96.7 p90  109.3 max  196.4
+busy @ tasks=3                 (us): p10  271.9 p50  274.8 p90  284.6 max  334.1
+busy @ tasks=5                 (us): p10  542.0 p50  546.7 p90  548.8 max  573.5
+##RUN 9 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 407.56 ms / 400 rounds = 1.02 ms mean (8.0 us/token, 125627 tok/s); median block 1.01 ms; device-sum 3.309 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 9 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.5 p50  332.4 p90  549.1 max  571.4
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   84.8 p50   92.4 p90  105.9 max  173.4
+busy @ tasks=3                 (us): p10  271.1 p50  277.5 p90  287.4 max  332.4
+busy @ tasks=5                 (us): p10  544.8 p50  547.3 p90  550.8 max  571.4
+##RUN 10 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 423.69 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120843 tok/s); median block 1.06 ms; device-sum 1.008 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 10 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.3 p50  336.7 p90  549.5 max  570.7
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   85.0 p50  129.0 p90  141.5 max  207.8
+busy @ tasks=3                 (us): p10  271.6 p50  281.2 p90  287.8 max  336.7
+busy @ tasks=5                 (us): p10  546.4 p50  548.6 p90  550.8 max  570.7
+##RUN 11 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 423.33 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120946 tok/s); median block 1.05 ms; device-sum 1.007 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 11 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.9 p50  300.5 p90  547.5 max  570.6
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   83.5 p50  129.1 p90  141.1 max  523.3
+busy @ tasks=3                 (us): p10  270.5 p50  283.4 p90  287.5 max  300.5
+busy @ tasks=5                 (us): p10  537.8 p50  543.5 p90  549.5 max  570.6
+##RUN 12 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 405.53 ms / 400 rounds = 1.01 ms mean (7.9 us/token, 126254 tok/s); median block 1.01 ms; device-sum 3.310 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 12 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.4 p50  298.7 p90  547.8 max  569.9
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.2 p50   87.3 p90   95.4 max  130.9
+busy @ tasks=3                 (us): p10  270.4 p50  274.3 p90  287.1 max  298.7
+busy @ tasks=5                 (us): p10  543.8 p50  546.4 p90  551.7 max  569.9
+##RUN 13 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 412.82 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 124025 tok/s); median block 1.03 ms; device-sum 3.351 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 13 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  273.5 p50  335.7 p90  547.5 max  570.2
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   91.9 p50   98.0 p90  108.3 max  162.8
+busy @ tasks=3                 (us): p10  272.0 p50  284.6 p90  289.7 max  335.7
+busy @ tasks=5                 (us): p10  539.4 p50  544.1 p90  548.2 max  570.2
+##RUN 14 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 422.61 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 121151 tok/s); median block 1.05 ms; device-sum 1.005 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 14 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.6 p50  307.5 p90  547.0 max  843.5
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.3 p50  129.6 p90  144.0 max  218.3
+busy @ tasks=3                 (us): p10  270.8 p50  278.2 p90  287.3 max  307.5
+busy @ tasks=5                 (us): p10  540.3 p50  544.9 p90  547.7 max  843.5
+##RUN 15 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 423.56 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120880 tok/s); median block 1.06 ms; device-sum 1.007 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 15 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  273.2 p50  332.5 p90  548.4 max  596.6
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   88.8 p50  129.7 p90  142.8 max  186.7
+busy @ tasks=3                 (us): p10  272.2 p50  284.2 p90  289.5 max  332.5
+busy @ tasks=5                 (us): p10  541.2 p50  547.1 p90  549.1 max  596.6
+##RUN 16 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 414.31 ms / 400 rounds = 1.04 ms mean (8.1 us/token, 123578 tok/s); median block 1.03 ms; device-sum 3.320 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 16 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  273.8 p50  376.3 p90  551.2 max  763.0
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   89.5 p50   96.8 p90  107.2 max  189.5
+busy @ tasks=3                 (us): p10  271.5 p50  283.9 p90  287.5 max  376.3
+busy @ tasks=5                 (us): p10  546.7 p50  548.8 p90  552.4 max  763.0
+##RUN 17 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 413.28 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 123886 tok/s); median block 1.02 ms; device-sum 3.316 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 17 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.8 p50  323.0 p90  548.6 max  796.8
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   90.0 p50   96.4 p90  117.8 max  179.1
+busy @ tasks=3                 (us): p10  270.8 p50  276.4 p90  288.3 max  323.0
+busy @ tasks=5                 (us): p10  543.5 p50  547.3 p90  550.4 max  796.8
+##RUN 18 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 422.30 ms / 400 rounds = 1.06 ms mean (8.2 us/token, 121242 tok/s); median block 1.05 ms; device-sum 1.005 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 18 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.1 p50  308.3 p90  546.5 max  890.3
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.2 p50  128.5 p90  138.2 max  554.3
+busy @ tasks=3                 (us): p10  269.7 p50  280.2 p90  286.8 max  308.3
+busy @ tasks=5                 (us): p10  539.2 p50  545.2 p90  547.4 max  890.3
+##RUN 19 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 424.07 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120736 tok/s); median block 1.05 ms; device-sum 1.008 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 19 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  273.4 p50  539.1 p90  547.7 max  699.3
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   84.4 p50  129.1 p90  141.0 max  245.3
+busy @ tasks=3                 (us): p10  272.3 p50  275.5 p90  288.9 max  565.8
+busy @ tasks=5                 (us): p10  542.6 p50  546.4 p90  548.3 max  699.3
+##RUN 20 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 413.16 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 123923 tok/s); median block 1.03 ms; device-sum 3.343 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 20 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.3 p50  325.0 p90  549.3 max  556.2
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   95.2 p50   99.5 p90  108.2 max  149.4
+busy @ tasks=3                 (us): p10  271.5 p50  282.3 p90  287.5 max  325.0
+busy @ tasks=5                 (us): p10  542.3 p50  548.1 p90  549.7 max  556.2
+##RUN 21 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 407.66 ms / 400 rounds = 1.02 ms mean (8.0 us/token, 125595 tok/s); median block 1.01 ms; device-sum 3.290 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 21 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  270.8 p50  307.0 p90  547.5 max 1091.6
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   87.2 p50   94.3 p90  101.5 max  144.5
+busy @ tasks=3                 (us): p10  270.2 p50  272.0 p90  282.1 max  307.0
+busy @ tasks=5                 (us): p10  544.8 p50  546.7 p90  548.1 max 1091.6
+##RUN 22 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 427.96 ms / 400 rounds = 1.07 ms mean (8.4 us/token, 119637 tok/s); median block 1.07 ms; device-sum 1.018 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 22 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.9 p50  295.9 p90  548.0 max  568.5
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   91.4 p50  134.1 p90  149.9 max  228.5
+busy @ tasks=3                 (us): p10  271.0 p50  273.7 p90  289.5 max  295.9
+busy @ tasks=5                 (us): p10  543.1 p50  546.8 p90  548.9 max  568.5
+##RUN 23 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 427.51 ms / 400 rounds = 1.07 ms mean (8.3 us/token, 119764 tok/s); median block 1.06 ms; device-sum 1.016 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 23 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.9 p50  342.3 p90  548.2 max  737.0
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   90.3 p50  131.9 p90  144.9 max  228.2
+busy @ tasks=3                 (us): p10  271.5 p50  282.9 p90  289.4 max  342.3
+busy @ tasks=5                 (us): p10  541.5 p50  545.9 p90  549.0 max  737.0
+##RUN 24 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 413.54 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 123808 tok/s); median block 1.03 ms; device-sum 3.301 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 24 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.0 p50  306.7 p90  549.1 max  574.9
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   92.5 p50   98.8 p90  107.3 max  161.3
+busy @ tasks=3                 (us): p10  271.1 p50  274.7 p90  288.0 max  306.7
+busy @ tasks=5                 (us): p10  543.1 p50  548.0 p90  549.7 max  574.9
+##RUN 25 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 409.33 ms / 400 rounds = 1.02 ms mean (8.0 us/token, 125083 tok/s); median block 1.02 ms; device-sum 3.271 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 25 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.5 p50  296.4 p90  549.3 max  574.0
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   90.8 p50   95.8 p90  105.5 max  166.3
+busy @ tasks=3                 (us): p10  271.5 p50  274.5 p90  287.3 max  296.4
+busy @ tasks=5                 (us): p10  542.2 p50  547.7 p90  550.5 max  574.0
+##RUN 26 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 424.76 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120540 tok/s); median block 1.06 ms; device-sum 1.011 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 26 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.3 p50  296.9 p90  548.2 max  593.8
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   90.2 p50  132.1 p90  150.3 max  198.5
+busy @ tasks=3                 (us): p10  271.8 p50  273.9 p90  288.0 max  296.9
+busy @ tasks=5                 (us): p10  539.5 p50  545.6 p90  549.2 max  593.8
+##RUN 27 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 424.92 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120492 tok/s); median block 1.06 ms; device-sum 1.011 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 27 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  270.7 p50  333.7 p90  548.8 max  571.1
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   87.2 p50  131.5 p90  141.9 max  242.9
+busy @ tasks=3                 (us): p10  270.3 p50  272.4 p90  284.8 max  333.7
+busy @ tasks=5                 (us): p10  541.5 p50  546.6 p90  550.2 max  571.1
+##RUN 28 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 413.69 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 123765 tok/s); median block 1.03 ms; device-sum 3.337 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 28 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.7 p50  311.2 p90  548.7 max  567.8
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   93.9 p50   99.0 p90  106.3 max  148.5
+busy @ tasks=3                 (us): p10  272.0 p50  274.2 p90  287.4 max  311.2
+busy @ tasks=5                 (us): p10  542.8 p50  547.6 p90  549.2 max  567.8
+##RUN 29 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 410.77 ms / 400 rounds = 1.03 ms mean (8.0 us/token, 124643 tok/s); median block 1.02 ms; device-sum 3.331 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 29 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.8 p50  333.7 p90  549.7 max  569.1
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   93.3 p50   99.4 p90  113.3 max  155.5
+busy @ tasks=3                 (us): p10  271.2 p50  274.4 p90  285.8 max  333.7
+busy @ tasks=5                 (us): p10  545.5 p50  548.3 p90  550.3 max  569.1
+##RUN 30 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 440.26 ms / 400 rounds = 1.10 ms mean (8.6 us/token, 116296 tok/s); median block 1.06 ms; device-sum 1.015 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 30 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  273.8 p50  291.5 p90  549.8 max 1770.6
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   91.5 p50  136.0 p90  312.4 max  348.6
+busy @ tasks=3                 (us): p10  272.0 p50  284.3 p90  288.9 max  291.5
+busy @ tasks=5                 (us): p10  543.2 p50  548.3 p90  550.3 max 1770.6
+##RUN 31 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 429.87 ms / 400 rounds = 1.07 ms mean (8.4 us/token, 119105 tok/s); median block 1.07 ms; device-sum 1.018 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 31 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.6 p50  327.4 p90  547.3 max  575.2
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   97.2 p50  138.1 p90  171.3 max  214.7
+busy @ tasks=3                 (us): p10  271.0 p50  281.8 p90  287.3 max  327.4
+busy @ tasks=5                 (us): p10  539.6 p50  544.6 p90  548.6 max  575.2
+##RUN 32 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 410.93 ms / 400 rounds = 1.03 ms mean (8.0 us/token, 124596 tok/s); median block 1.02 ms; device-sum 3.270 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 32 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.5 p50  298.2 p90  549.3 max  554.2
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   88.5 p50   91.8 p90   97.5 max  156.6
+busy @ tasks=3                 (us): p10  271.1 p50  273.1 p90  286.7 max  298.2
+busy @ tasks=5                 (us): p10  544.3 p50  548.0 p90  549.8 max  554.2
+##RUN 33 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 408.78 ms / 400 rounds = 1.02 ms mean (8.0 us/token, 125250 tok/s); median block 1.02 ms; device-sum 3.264 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 33 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  270.6 p50  291.5 p90  546.1 max  552.2
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   84.5 p50   92.2 p90  100.8 max  122.6
+busy @ tasks=3                 (us): p10  269.8 p50  281.6 p90  286.8 max  291.5
+busy @ tasks=5                 (us): p10  539.9 p50  544.3 p90  547.1 max  552.2
+##RUN 34 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 421.07 ms / 400 rounds = 1.05 ms mean (8.2 us/token, 121596 tok/s); median block 1.05 ms; device-sum 1.002 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 34 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.7 p50  307.2 p90  548.5 max  581.3
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   83.9 p50  129.5 p90  142.3 max  205.9
+busy @ tasks=3                 (us): p10  270.9 p50  273.5 p90  287.2 max  307.2
+busy @ tasks=5                 (us): p10  542.4 p50  546.6 p90  549.2 max  581.3
+##RUN 35 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 423.08 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 121017 tok/s); median block 1.05 ms; device-sum 1.002 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 35 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  270.9 p50  452.9 p90  548.3 max  566.0
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.7 p50  133.1 p90  151.0 max  213.5
+busy @ tasks=3                 (us): p10  270.1 p50  272.2 p90  284.7 max  452.9
+busy @ tasks=5                 (us): p10  545.4 p50  547.3 p90  548.6 max  566.0
+##RUN 36 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 412.76 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 124043 tok/s); median block 1.02 ms; device-sum 3.313 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 36 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.2 p50  506.7 p90  548.0 max  656.8
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   87.2 p50   94.8 p90  111.2 max  193.1
+busy @ tasks=3                 (us): p10  270.4 p50  273.3 p90  287.7 max  506.7
+busy @ tasks=5                 (us): p10  544.9 p50  546.8 p90  549.2 max  656.8
+##RUN 37 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 413.47 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 123830 tok/s); median block 1.03 ms; device-sum 3.313 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 37 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.3 p50  308.0 p90  548.8 max  569.3
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   90.1 p50   98.2 p90  108.0 max  148.7
+busy @ tasks=3                 (us): p10  271.5 p50  274.0 p90  288.6 max  308.0
+busy @ tasks=5                 (us): p10  545.4 p50  547.8 p90  549.3 max  569.3
+##RUN 38 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 422.70 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 121125 tok/s); median block 1.05 ms; device-sum 1.004 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 38 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.5 p50  527.5 p90  547.7 max  550.5
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.5 p50  128.8 p90  145.5 max  218.1
+busy @ tasks=3                 (us): p10  270.6 p50  273.1 p90  287.5 max  527.5
+busy @ tasks=5                 (us): p10  544.6 p50  546.8 p90  548.4 max  550.5
+##RUN 39 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 422.19 ms / 400 rounds = 1.06 ms mean (8.2 us/token, 121274 tok/s); median block 1.05 ms; device-sum 1.004 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 39 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.9 p50  311.5 p90  549.3 max  597.5
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   85.4 p50  129.4 p90  142.8 max  248.3
+busy @ tasks=3                 (us): p10  270.8 p50  274.8 p90  287.2 max  311.5
+busy @ tasks=5                 (us): p10  541.2 p50  548.1 p90  551.0 max  597.5
+##RUN 40 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 411.15 ms / 400 rounds = 1.03 ms mean (8.0 us/token, 124530 tok/s); median block 1.02 ms; device-sum 3.348 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 40 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.4 p50  308.6 p90  550.9 max  603.2
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   88.3 p50   92.3 p90  105.7 max  143.7
+busy @ tasks=3                 (us): p10  271.3 p50  276.4 p90  290.0 max  308.6
+busy @ tasks=5                 (us): p10  544.7 p50  548.3 p90  553.2 max  603.2
+##RUN 41 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 406.64 ms / 400 rounds = 1.02 ms mean (7.9 us/token, 125909 tok/s); median block 1.01 ms; device-sum 3.274 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 41 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  270.9 p50  537.7 p90  547.0 max  722.3
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.0 p50   86.4 p90  100.6 max  587.1
+busy @ tasks=3                 (us): p10  269.6 p50  280.8 p90  285.2 max  722.3
+busy @ tasks=5                 (us): p10  543.0 p50  545.8 p90  548.0 max  569.3
+##RUN 42 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 424.98 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120477 tok/s); median block 1.06 ms; device-sum 1.010 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 42 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  280.4 p50  304.4 p90  549.5 max  886.5
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.4 p50  129.0 p90  140.1 max  193.7
+busy @ tasks=3                 (us): p10  271.1 p50  284.5 p90  287.3 max  304.4
+busy @ tasks=5                 (us): p10  546.1 p50  548.3 p90  550.3 max  886.5
+##RUN 43 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 421.29 ms / 400 rounds = 1.05 ms mean (8.2 us/token, 121531 tok/s); median block 1.05 ms; device-sum 1.002 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 43 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.4 p50  320.4 p90  546.6 max  567.8
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.1 p50  128.8 p90  141.0 max  207.8
+busy @ tasks=3                 (us): p10  270.3 p50  282.8 p90  287.3 max  320.4
+busy @ tasks=5                 (us): p10  540.8 p50  545.0 p90  547.3 max  567.8
+##RUN 44 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 411.01 ms / 400 rounds = 1.03 ms mean (8.0 us/token, 124571 tok/s); median block 1.02 ms; device-sum 3.258 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 44 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.1 p50  313.0 p90  549.1 max  570.7
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   90.2 p50   96.8 p90  103.9 max  150.4
+busy @ tasks=3                 (us): p10  271.4 p50  273.7 p90  288.2 max  313.0
+busy @ tasks=5                 (us): p10  546.2 p50  548.3 p90  549.9 max  570.7
+##RUN 45 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 409.06 ms / 400 rounds = 1.02 ms mean (8.0 us/token, 125164 tok/s); median block 1.02 ms; device-sum 3.273 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 45 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.9 p50  312.7 p90  548.4 max  570.8
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   89.4 p50   95.2 p90  107.1 max  160.2
+busy @ tasks=3                 (us): p10  271.1 p50  273.3 p90  286.3 max  312.7
+busy @ tasks=5                 (us): p10  540.6 p50  546.9 p90  549.6 max  570.8
+##RUN 46 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 422.26 ms / 400 rounds = 1.06 ms mean (8.2 us/token, 121252 tok/s); median block 1.05 ms; device-sum 1.005 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 46 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.1 p50  294.3 p90  548.5 max  569.8
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   83.6 p50  129.0 p90  141.2 max  227.0
+busy @ tasks=3                 (us): p10  271.0 p50  274.2 p90  288.6 max  294.3
+busy @ tasks=5                 (us): p10  542.5 p50  546.5 p90  549.4 max  569.8
+##RUN 47 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 421.82 ms / 400 rounds = 1.05 ms mean (8.2 us/token, 121378 tok/s); median block 1.05 ms; device-sum 1.003 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 47 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  270.8 p50  314.2 p90  546.9 max  572.0
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.3 p50  128.9 p90  141.2 max  596.4
+busy @ tasks=3                 (us): p10  269.8 p50  273.1 p90  286.2 max  314.2
+busy @ tasks=5                 (us): p10  538.6 p50  543.3 p90  547.8 max  572.0
+##RUN 48 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 407.29 ms / 400 rounds = 1.02 ms mean (8.0 us/token, 125709 tok/s); median block 1.01 ms; device-sum 3.328 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 48 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  270.7 p50  535.0 p90  546.8 max  571.6
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   83.5 p50   88.9 p90   97.0 max  168.6
+busy @ tasks=3                 (us): p10  269.4 p50  281.3 p90  285.9 max  553.2
+busy @ tasks=5                 (us): p10  541.5 p50  545.8 p90  547.6 max  571.6
+##RUN 49 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 413.51 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 123818 tok/s); median block 1.03 ms; device-sum 3.383 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 49 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.3 p50  317.1 p90  550.5 max  574.6
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   89.9 p50   98.9 p90  113.1 max  227.1
+busy @ tasks=3                 (us): p10  271.8 p50  274.2 p90  288.0 max  317.1
+busy @ tasks=5                 (us): p10  543.6 p50  547.7 p90  551.3 max  574.6
+##RUN 50 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 425.81 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120241 tok/s); median block 1.06 ms; device-sum 1.012 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 50 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  275.5 p50  342.8 p90  549.0 max  594.5
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.5 p50  129.4 p90  142.5 max  212.3
+busy @ tasks=3                 (us): p10  272.4 p50  286.2 p90  288.9 max  342.8
+busy @ tasks=5                 (us): p10  545.5 p50  547.8 p90  550.0 max  594.5
+##RUN 51 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 423.52 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120891 tok/s); median block 1.06 ms; device-sum 1.007 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 51 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.2 p50  332.3 p90  548.8 max  595.8
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   82.9 p50  129.1 p90  141.0 max  544.9
+busy @ tasks=3                 (us): p10  270.5 p50  273.3 p90  287.1 max  332.3
+busy @ tasks=5                 (us): p10  544.5 p50  547.2 p90  549.6 max  595.8
+##RUN 52 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 410.30 ms / 400 rounds = 1.03 ms mean (8.0 us/token, 124786 tok/s); median block 1.02 ms; device-sum 3.268 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 52 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.8 p50  323.3 p90  549.6 max  559.0
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   91.7 p50   98.8 p90  107.7 max  175.1
+busy @ tasks=3                 (us): p10  271.5 p50  273.7 p90  286.0 max  323.3
+busy @ tasks=5                 (us): p10  544.0 p50  547.8 p90  551.1 max  559.0
+##RUN 53 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 413.21 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 123907 tok/s); median block 1.02 ms; device-sum 3.246 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 53 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.9 p50  327.2 p90  550.1 max  857.8
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   90.9 p50  102.0 p90  128.8 max  192.0
+busy @ tasks=3                 (us): p10  271.3 p50  274.2 p90  285.8 max  327.2
+busy @ tasks=5                 (us): p10  540.5 p50  547.2 p90  551.6 max  857.8
+##RUN 54 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 426.34 ms / 400 rounds = 1.07 ms mean (8.3 us/token, 120091 tok/s); median block 1.06 ms; device-sum 1.011 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 54 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.2 p50  320.8 p90  548.9 max  573.8
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   89.7 p50  129.6 p90  143.8 max  191.3
+busy @ tasks=3                 (us): p10  270.9 p50  282.8 p90  287.6 max  320.8
+busy @ tasks=5                 (us): p10  542.2 p50  547.3 p90  549.8 max  573.8
+##RUN 55 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 425.31 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120382 tok/s); median block 1.06 ms; device-sum 1.012 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 55 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.5 p50  307.7 p90  549.7 max  560.9
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   83.5 p50  129.1 p90  142.1 max  194.0
+busy @ tasks=3                 (us): p10  270.8 p50  284.0 p90  288.4 max  307.7
+busy @ tasks=5                 (us): p10  545.9 p50  548.6 p90  550.2 max  560.9
+##RUN 56 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 413.74 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 123750 tok/s); median block 1.02 ms; device-sum 3.332 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 56 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.4 p50  297.9 p90  549.0 max  597.3
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   93.6 p50   97.8 p90  106.8 max  163.2
+busy @ tasks=3                 (us): p10  271.7 p50  274.0 p90  287.8 max  297.9
+busy @ tasks=5                 (us): p10  542.4 p50  547.7 p90  549.8 max  597.3
+##RUN 57 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 407.69 ms / 400 rounds = 1.02 ms mean (8.0 us/token, 125585 tok/s); median block 1.01 ms; device-sum 3.327 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 57 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  270.8 p50  321.0 p90  547.4 max  565.1
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   88.4 p50   94.1 p90  104.2 max  147.4
+busy @ tasks=3                 (us): p10  269.9 p50  272.5 p90  284.8 max  321.0
+busy @ tasks=5                 (us): p10  541.0 p50  545.8 p90  549.3 max  565.1
+##RUN 58 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 424.26 ms / 400 rounds = 1.06 ms mean (8.3 us/token, 120680 tok/s); median block 1.06 ms; device-sum 1.009 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 58 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.0 p50  294.2 p90  546.4 max  570.7
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   87.2 p50  131.9 p90  141.8 max  215.9
+busy @ tasks=3                 (us): p10  270.2 p50  273.1 p90  285.6 max  294.2
+busy @ tasks=5                 (us): p10  540.3 p50  544.3 p90  547.6 max  570.7
+##RUN 59 S
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 422.02 ms / 400 rounds = 1.06 ms mean (8.2 us/token, 121321 tok/s); median block 1.05 ms; device-sum 1.004 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 59 S
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  272.3 p50  310.5 p90  547.9 max  575.5
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   84.1 p50  129.8 p90  141.2 max  210.2
+busy @ tasks=3                 (us): p10  271.3 p50  273.6 p90  283.0 max  310.5
+busy @ tasks=5                 (us): p10  538.9 p50  545.0 p90  548.7 max  575.5
+##RUN 60 P
+<tree>/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 413.23 ms / 400 rounds = 1.03 ms mean (8.1 us/token, 123902 tok/s); median block 1.02 ms; device-sum 3.354 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
+##RING 60 P
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  271.8 p50  289.7 p90  548.5 max 1009.5
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   93.7 p50   99.3 p90  106.6 max  167.9
+busy @ tasks=3                 (us): p10  271.1 p50  273.8 p90  285.8 max  289.7
+busy @ tasks=5                 (us): p10  541.3 p50  547.0 p90  549.4 max 1009.5

@@ -1,0 +1,13 @@
+host base-m1  boot 11a39461  kernel 7.3.0-6-1-ARCH  head 78b49d8675b90212f6afb07bba18d0c825c31800  rounds 400  resident linking on
+arm runs wall/block  median busy/job floor/block printed dev-sum wall/floor above floor  ring busy p50 groups       gap p50
+  P   30      324.9   292.7    132.8       265.7           788.3      1.223     +59.2us          143.8 3:93,5:158      22.5
+  S   30      328.8   304.7    124.2       248.4           266.7      1.324     +80.4us          128.5 3:87,5:145      59.5
+matched ABBA, 15 blocks of P S S P (30 P runs, 30 S runs):
+  block wall, pipelined vs serial: median -0.52%  mean -1.00%  range -11.07% to +8.56%  pipelined faster in 8 of 15 blocks
+  per-run wall, median of runs: P 322.4 us  S 328.3 us
+  driver busy per job, pipelined vs serial: median +6.2%  higher in 14 of 15 blocks
+  ring host gap p50, pipelined minus serial: median -36.7 us
+  tails (median over runs of the ring max): device busy P 825 us  S 229 us; host gap P 397 us  S 87 us
+decision rule (3% of block wall): no difference worth a change
+pipelined block is +59.2 us (18.2% of its wall) above the device floor; serial is +80.4 us above it
+decision rule (15% of wall): host side has headroom
