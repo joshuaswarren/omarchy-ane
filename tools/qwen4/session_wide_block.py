@@ -106,7 +106,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-from ane_direct import Prog, SubmitWorker
+from ane_direct import Prog, SubmitWorker, link_resident, resident_enabled
 
 LOCK = "/var/tmp/ane-run.lock"
 
@@ -397,8 +397,17 @@ def main():
                 # free to re-bridge once gu_i completes (still waited on
                 # explicitly). BIT-identical: same execs, same surfaces,
                 # same bridge -- only the submit timing changes.
-                guW = [SubmitWorker(gu_path), SubmitWorker(gu_path)]
-                dnW = [SubmitWorker(dn_path), SubmitWorker(dn_path)]
+                # The four programs ride one fd and name each other's
+                # buffers (ane_resident_link): the driver would otherwise
+                # take every buffer a job does not name out of the DART and
+                # put the next job's back, on every switch.
+                # QWEN4_ANE_RESIDENT=0 is the old arm.
+                guW = [SubmitWorker(gu_path)]
+                root = guW[0].prog if resident_enabled() else None
+                guW.append(SubmitWorker(gu_path, share=root))
+                dnW = [SubmitWorker(dn_path, share=root),
+                       SubmitWorker(dn_path, share=root)]
+                link_resident([w.prog for w in guW + dnW])
                 gu_outs, dn_ins, dn_outs = [], [], []
                 for w in guW:
                     iv = w.prog.src_view(0, (rows, 2048))
@@ -453,11 +462,12 @@ def main():
                 dev += dnW[0].wait() + dnW[1].wait()
                 wall_ms = (time.time() - t0) * 1000
                 y = np.array(dn_outs[(rounds - 1) % 2][:S])
-                for w in guW + dnW:
+                for w in reversed(guW + dnW):  # the shared fd's owner last
                     w.free()
             else:
                 gu = Prog(gu_path)
-                dn = Prog(dn_path)
+                dn = Prog(dn_path, share=gu)
+                link_resident([gu, dn])
                 gu_in = gu.src_view(0, (rows, 2048))
                 for w in (2048, 1024):
                     try:

@@ -457,7 +457,7 @@ def _ane_direct_stub(weights):
     import numpy as np
 
     class _StubProg:
-        def __init__(self, path):
+        def __init__(self, path, share=None):
             self.path = str(path)
             self._srcs = {}
             self._dsts = {}
@@ -491,8 +491,8 @@ def _ane_direct_stub(weights):
             return 0.0
 
     class _StubWorker:
-        def __init__(self, path):
-            self.prog = _StubProg(path)
+        def __init__(self, path, share=None):
+            self.prog = _StubProg(path, share)
 
         def submit(self):
             self.prog.exec_only()
@@ -535,6 +535,10 @@ def test_main_all_four_modes_smoke(tmp_path, monkeypatch, capsys, flags,
     stub_prog, stub_worker = _ane_direct_stub(weights)
     monkeypatch.setattr(swb, "Prog", stub_prog)
     monkeypatch.setattr(swb, "SubmitWorker", stub_worker)
+    linked = []
+    monkeypatch.setattr(swb, "resident_enabled", lambda: True)
+    monkeypatch.setattr(swb, "link_resident",
+                        lambda progs: linked.append(len(list(progs))) or 0)
     monkeypatch.setenv("QWEN4_BRIDGE", bridge_env)
     monkeypatch.delenv("QWEN4_DOWN_PACK", raising=False)
     tag = "-".join(f.lstrip("-") for f in flags) or "default"
@@ -546,5 +550,8 @@ def test_main_all_four_modes_smoke(tmp_path, monkeypatch, capsys, flags,
                          "128", "3", "--weights", str(wdir)] + flags)
     swb.main()
     assert "PARITY-OK" in capsys.readouterr().out
+    # the programs that alternate on the device keep each other's buffers in
+    # the DART: four in the pipelined arm (two gu + two down), two otherwise
+    assert linked == ([2] if "--no-pipeline" in flags else [4])
     y = np.load(dump)
     assert y.shape == (128, 2048)  # exact [:S] slice of the rung output

@@ -925,6 +925,147 @@ void __ane_free(struct ane_nn *nn)
 	free(nn);
 }
 
+/* A tile slot a linked peer's handle may take: not the command buffer (0), not
+ * the kernel-buffer slot (1, the driver refuses a job that names it), and not
+ * one of this program's own tiles. Link time and submit time both use this. */
+static int resident_slot_free(const struct ane_nn *nn, int bdx)
+{
+	return bdx >= 2 && bdx < ANE_TILE_COUNT && !nn->anec.tiles[bdx];
+}
+
+static uint32_t resident_free_slots(const struct ane_nn *nn)
+{
+	uint32_t free_slots = 0;
+	int bdx;
+
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+		free_slots += resident_slot_free(nn, bdx);
+	}
+	return free_slots > nn->nresident ? free_slots - nn->nresident : 0;
+}
+
+static int resident_has(const struct ane_nn *nn, uint32_t handle)
+{
+	uint32_t i;
+	int bdx;
+
+	if (nn->btsp_chan.handle == handle) {
+		return 1;
+	}
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+		if (nn->anec.tiles[bdx] && nn->chans[bdx].handle == handle) {
+			return 1;
+		}
+	}
+	for (i = 0; i < nn->nresident; i++) {
+		if (nn->resident[i] == handle) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int ane_resident_link(struct ane_nn *nn, const struct ane_nn *peer)
+{
+	uint32_t want[ANE_TILE_COUNT + 1];
+	uint32_t n = 0, i;
+	int bdx;
+
+	if (nn == peer || nn->fd != peer->fd) {
+		return -EINVAL;
+	}
+	if (nn->m2 || nn->v3 || peer->m2 || peer->v3) {
+		return -EOPNOTSUPP;
+	}
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+		if (peer->anec.tiles[bdx] && peer->chans[bdx].handle) {
+			want[n++] = peer->chans[bdx].handle;
+		}
+	}
+	if (peer->btsp_chan.handle) {
+		want[n++] = peer->btsp_chan.handle;
+	}
+	for (i = 0; i < n; i++) {
+		if (resident_has(nn, want[i])) {
+			want[i] = 0;
+		}
+	}
+	for (i = 0, bdx = 0; i < n; i++) {
+		bdx += want[i] != 0;
+	}
+	if ((uint32_t)bdx > resident_free_slots(nn)) {
+		return -ENOSPC;
+	}
+	for (i = 0; i < n; i++) {
+		if (want[i]) {
+			nn->resident[nn->nresident++] = want[i];
+		}
+	}
+	return 0;
+}
+
+void ane_resident_clear(struct ane_nn *nn)
+{
+	nn->nresident = 0;
+}
+
+int ane_resident_group(struct ane_nn *const *nns, uint32_t n)
+{
+	int rc = 0;
+	uint32_t i, j;
+
+	for (i = 0; i < n; i++) {
+		for (j = 0; j < n; j++) {
+			int r;
+
+			if (i == j) {
+				continue;
+			}
+			r = ane_resident_link(nns[i], nns[j]);
+			if (r == -ENOSPC) {
+				rc = r;
+			} else if (r) {
+				return r;
+			}
+		}
+	}
+	return rc;
+}
+
+static int submit_names(const struct drm_ane_submit *args, uint32_t handle)
+{
+	int bdx;
+
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+		if (args->handles[bdx] == handle) {
+			return 1;
+		}
+	}
+	return args->btsp_handle == handle;
+}
+
+/* The ABI-1 SUBMIT, with linked peers' handles in the free tile slots. A handle
+ * the job already names (an exec_map borrow of a peer's output) is not named a
+ * second time. There is no retry: the driver cannot say whether an -EINVAL came
+ * before or after the engine started, and a job must never run twice. Free a
+ * peer only after ane_resident_clear on the programs that link it. */
+static int ane_submit_resident(struct ane_nn *nn, struct drm_ane_submit *args)
+{
+	uint32_t e = 0;
+	int bdx;
+
+	for (bdx = 2; bdx < ANE_TILE_COUNT && e < nn->nresident; bdx++) {
+		if (!resident_slot_free(nn, bdx)) {
+			continue;
+		}
+		if (!args->handles[bdx] && !submit_names(args, nn->resident[e])) {
+			args->handles[bdx] = nn->resident[e];
+		}
+		e++;
+	}
+	return ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT, args);
+}
+
 static int ane_exec_with_state_swap(struct ane_nn *nn, int swap_state,
 				    uint32_t state_src_idx,
 				    uint32_t state_dst_idx)
@@ -958,7 +1099,7 @@ static int ane_exec_with_state_swap(struct ane_nn *nn, int swap_state,
 	}
 	args.btsp_handle = nn->btsp_chan.handle;
 
-	return ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT, &args);
+	return ane_submit_resident(nn, &args);
 }
 
 int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
@@ -1151,7 +1292,7 @@ int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 		}
 	}
 	args.btsp_handle = nn->btsp_chan.handle;
-	return ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT, &args);
+	return ane_submit_resident(nn, &args);
 }
 
 int ane_bo_create(struct ane_nn *nn, uint64_t size, uint32_t *handle)

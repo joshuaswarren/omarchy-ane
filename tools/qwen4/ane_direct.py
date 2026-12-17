@@ -31,6 +31,16 @@ _send = getattr(_lib, "__ane_send")
 _read = getattr(_lib, "__ane_read")
 _init.restype = ctypes.c_void_p
 _init.argtypes = [ctypes.c_char_p, ctypes.c_int]
+_init_on = getattr(_lib, "__ane_init_on")
+_init_on.restype = ctypes.c_void_p
+_init_on.argtypes = [ctypes.c_char_p, ctypes.c_int]
+# An older libane.so has no ane_resident_group: then nothing is shared or
+# linked and every program keeps its own fd.
+_resident_group = getattr(_lib, "ane_resident_group", None)
+if _resident_group is not None:
+    _resident_group.restype = ctypes.c_int
+    _resident_group.argtypes = [ctypes.POINTER(ctypes.c_void_p),
+                                ctypes.c_uint32]
 _free.argtypes = [ctypes.c_void_p]
 _lib.ane_exec.argtypes = [ctypes.c_void_p]
 _send.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
@@ -61,11 +71,40 @@ def _chan_map(nn, direction, pos):
         nn + _NN_CHANS + bdx * _BO_SIZE).value
 
 
-class Prog:
-    """A loaded .anec: __ane_init once, __ane_send/exec/__ane_read per call."""
+def resident_enabled():
+    """Programs that alternate on the ABI-1 (M1) driver can keep each
+    other's buffers in the DART (libane ane_resident_link): the driver
+    takes every buffer a job does not name out of the DART, so each switch
+    remaps. Bit-exact. QWEN4_ANE_RESIDENT=0 keeps one fd per program and
+    the per-job remap (the ABBA arm)."""
+    return (_resident_group is not None
+            and os.environ.get("QWEN4_ANE_RESIDENT", "1") != "0")
 
-    def __init__(self, anec, dev=0):
-        self.nn = _init(str(anec).encode(), dev)
+
+def link_resident(progs):
+    """Link every pair of progs (all loaded on one fd, see Prog(share=)).
+    Returns 0, or -ENOSPC when some pair did not fit the free tile slots
+    (that pair keeps the remap). A no-op when resident_enabled() is false."""
+    progs = list(progs)
+    if not resident_enabled() or len(progs) < 2:
+        return 0
+    arr = (ctypes.c_void_p * len(progs))(*[p.nn for p in progs])
+    return _resident_group(arr, len(progs))
+
+
+class Prog:
+    """A loaded .anec: __ane_init once, __ane_send/exec/__ane_read per call.
+
+    share: a Prog whose fd this one rides on (__ane_init_on), so the two can
+    name each other's buffers; the shared Prog must be freed last."""
+
+    def __init__(self, anec, dev=0, share=None):
+        if share is not None and resident_enabled():
+            # struct ane_nn begins with `int fd`
+            fd = ctypes.c_int.from_address(share.nn).value
+            self.nn = _init_on(str(anec).encode(), fd)
+        else:
+            self.nn = _init(str(anec).encode(), dev)
         if not self.nn:
             raise RuntimeError(f"ane_init failed on {anec}")
 
@@ -152,8 +191,8 @@ class SubmitWorker:
     workers on double-buffered instances of the same .anec let a loop
     pipeline blocks: submit gu_{i+1} while bridging block i."""
 
-    def __init__(self, anec):
-        self.prog = Prog(anec)
+    def __init__(self, anec, share=None):
+        self.prog = Prog(anec, share=share)
         self.done = threading.Event()
         self.done.set()  # never-submitted: wait() returns a 0.0 span
         self._go = threading.Event()

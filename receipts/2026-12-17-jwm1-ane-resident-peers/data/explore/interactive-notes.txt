@@ -1,0 +1,69 @@
+Interactive runs on jwm1-linux (T8103, boot 11a39461) that led to the change. Not queued; the queued, exact-head
+runs are in data/wide and data/switch. Pasted from the terminal, nothing edited.
+
+== first look: repeat vs alternate (ane-alt v1, gate16 / gu64 / down128 envpacks, 2000 calls) ==
+repeat programs=1 wall_us=224.32 busy_us=215.18 tax_us=9.14 jobs=2000
+alternate programs=2 wall_us=307.71 busy_us=221.31 tax_us=86.40 jobs=2000
+alternate programs=3 wall_us=304.88 busy_us=220.02 tax_us=84.86 jobs=2000
+repeat programs=1 wall_us=223.49 busy_us=214.09 tax_us=9.40 jobs=2000
+alternate programs=2 wall_us=313.30 busy_us=222.74 tax_us=90.55 jobs=2000
+alternate programs=3 wall_us=313.63 busy_us=227.05 tax_us=86.58 jobs=2000
+repeat programs=1 wall_us=223.08 busy_us=213.60 tax_us=9.48 jobs=2000
+alternate programs=2 wall_us=302.56 busy_us=221.37 tax_us=81.18 jobs=2000
+alternate programs=3 wall_us=313.93 busy_us=222.73 tax_us=91.20 jobs=2000
+
+== is it the program or the buffer set? the same gate16 file loaded twice (two buffer sets) vs two different programs ==
+-- round 1
+repeat programs=1 wall_us=227.00 busy_us=217.75 tax_us=9.24 jobs=2000
+same-content-two-BO-sets: alternate programs=2 wall_us=296.16 busy_us=213.43 tax_us=82.72 jobs=2000
+different programs:       alternate programs=2 wall_us=313.41 busy_us=225.40 tax_us=88.01 jobs=2000
+tiny matvec x2 BO sets:   alternate programs=2 wall_us=86.38 busy_us=30.98 tax_us=55.40 jobs=2000
+-- round 2
+repeat programs=1 wall_us=220.06 busy_us=210.98 tax_us=9.07 jobs=2000
+same-content-two-BO-sets: alternate programs=2 wall_us=308.98 busy_us=215.75 tax_us=93.23 jobs=2000
+different programs:       alternate programs=2 wall_us=314.41 busy_us=227.59 tax_us=86.81 jobs=2000
+tiny matvec x2 BO sets:   alternate programs=2 wall_us=86.12 busy_us=30.77 tax_us=55.35 jobs=2000
+-- round 3
+repeat programs=1 wall_us=264.29 busy_us=254.95 tax_us=9.34 jobs=2000
+same-content-two-BO-sets: alternate programs=2 wall_us=306.86 busy_us=219.54 tax_us=87.32 jobs=2000
+different programs:       alternate programs=2 wall_us=306.09 busy_us=220.83 tax_us=85.26 jobs=2000
+tiny matvec x2 BO sets:   alternate programs=2 wall_us=90.51 busy_us=31.59 tax_us=58.92 jobs=2000
+
+== kernel submit timeline (ane_tl.py over the driver's ane_timeline ring, last 256 calls), gate16 + gu64 ==
+repeat programs=1 wall_us=216.52 busy_us=208.62 tax_us=7.90 jobs=1500
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  200.2 p50  202.8 p90  216.7 max  303.8
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10    7.3 p50    7.5 p90    9.0 max   16.1
+======
+alternate programs=2 wall_us=311.54 busy_us=225.74 tax_us=85.81 jobs=1500
+calls 256 (ok 256, failed 0 skipped)
+device busy                    (us): p10  203.2 p50  214.0 p90  231.2 max  337.2
+driver share (submit->start)   (us): p10    0.0 p50    0.0 p90    0.0 max    0.0
+host gap between calls         (us): p10   76.4 p50   78.7 p90   83.4 max  102.2
+
+== first intervention run (ane-alt v2, tiny matvec+add, 1000 calls; k = names the other program's buffers) ==
+repeat programs=2 wall_us=59.45 busy_us=49.88 tax_us=9.56 jobs=1000 extra_handles=0 digest=1d08ce74c4230383
+alternate programs=2 wall_us=94.36 busy_us=33.85 tax_us=60.51 jobs=1000 extra_handles=0 digest=40362e7ac4c197d4
+alternate-1fd programs=2 wall_us=96.91 busy_us=35.98 tax_us=60.94 jobs=1000 extra_handles=0 digest=40362e7ac4c197d4
+keep-resident programs=2 wall_us=44.47 busy_us=34.52 tax_us=9.95 jobs=1000 extra_handles=5 digest=40362e7ac4c197d4
+
+== qwen-scale intervention (gate16 + gu64 and gate16 + gu64 + down128, 1500 calls) ==
+alternate programs=2 wall_us=314.61 busy_us=233.34 tax_us=81.28 jobs=1500 extra_handles=0 digest=946ea85a5542b83b
+keep-resident programs=2 wall_us=249.62 busy_us=239.75 tax_us=9.87 jobs=1500 extra_handles=5 digest=946ea85a5542b83b
+alternate programs=3 wall_us=315.57 busy_us=234.16 tax_us=81.41 jobs=1500 extra_handles=0 digest=bb533d4b85ab1c41
+keep-resident programs=3 wall_us=247.19 busy_us=238.06 tax_us=9.12 jobs=1500 extra_handles=10 digest=bb533d4b85ab1c41
+
+== ane-session daemon, two envelope programs alternating through CALL (session-alt.py, 600 pairs) ==
+resident=0 pair_wall_us=1299.3 replies_sha256=4e8774e2d769985b7cfabb48c04ae89e29543c9448a9aaa6a902bb502b6abd88
+resident=1 pair_wall_us=1482.3 replies_sha256=4e8774e2d769985b7cfabb48c04ae89e29543c9448a9aaa6a902bb502b6abd88
+resident=1 pair_wall_us=955.0 replies_sha256=4e8774e2d769985b7cfabb48c04ae89e29543c9448a9aaa6a902bb502b6abd88
+resident=0 pair_wall_us=1275.5 replies_sha256=4e8774e2d769985b7cfabb48c04ae89e29543c9448a9aaa6a902bb502b6abd88
+resident=0 pair_wall_us=1449.3 replies_sha256=4e8774e2d769985b7cfabb48c04ae89e29543c9448a9aaa6a902bb502b6abd88
+resident=1 pair_wall_us=1009.8 replies_sha256=4e8774e2d769985b7cfabb48c04ae89e29543c9448a9aaa6a902bb502b6abd88
+resident=1 pair_wall_us=1264.0 replies_sha256=4e8774e2d769985b7cfabb48c04ae89e29543c9448a9aaa6a902bb502b6abd88
+resident=0 pair_wall_us=1132.6 replies_sha256=4e8774e2d769985b7cfabb48c04ae89e29543c9448a9aaa6a902bb502b6abd88
+(second batch, 12 runs of 1500 pairs, digest not printed) pair_wall_us per arm in run order:
+arm 0: 1081.1 1275.5 1117.9 1362.6 1230.4 1375.9
+arm 1: 1436.7 1223.8 971.5 981.5 1012.2 1043.5
+-> medians 1252 (off) vs 1028 (on), ranges overlap; the pipe round trip dominates, so the daemon link stays opt-in.

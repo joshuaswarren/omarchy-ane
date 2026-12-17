@@ -543,6 +543,35 @@ static struct ane_nn *session_init_shared_idx(struct session *s,
 	return __ane_init(anec, s->dev);
 }
 
+/* Opt in with ANE_SESSION_RESIDENT=1: keep every index-mode program's
+ * buffers in each other's DART set (libane ane_resident_link). The in-tree
+ * M1 driver drops from the DART every buffer a job does not name, so a
+ * session that alternates between programs remaps the whole buffer set on
+ * every call; naming the peers' buffers removes that. Replies are bit for
+ * bit the same (one sha256 over 8 interleaved runs on a 13-inch M1), but
+ * the pipe cost of a CALL swamps the saving at these payloads, so it stays
+ * off until a decoder loop shows the win through the session. A pair whose
+ * buffers do not fit the free tile slots (-ENOSPC) is skipped and keeps the
+ * remap. */
+static void session_link_resident(struct session *s, struct session_key *added)
+{
+	const char *e = getenv("ANE_SESSION_RESIDENT");
+	uint32_t i;
+
+	if (!e || strcmp(e, "1")) {
+		return;
+	}
+	for (i = 0; i < s->nkeys; i++) {
+		struct session_key *o = &s->keys[i];
+
+		if (o == added || !o->idx_mode) {
+			continue;
+		}
+		(void)ane_resident_link(added->nn, o->nn);
+		(void)ane_resident_link(o->nn, added->nn);
+	}
+}
+
 static int cmd_load(struct session *s, const char *name, const char *anec,
 		    const char *ports_path)
 {
@@ -851,6 +880,7 @@ static int cmd_loadidx(struct session *s, const char *name,
 		k->idx_mode = 1;
 		k->n_in = n_in;
 		k->n_out = n_out;
+		session_link_resident(s, k);
 	}
 	for (i = 0; i < ANE_SESSION_MAX_PROGS; i++) {
 		if (!s->progs[i].name) {
