@@ -1,0 +1,14 @@
+matmul     rc=0 programs=['program-0.anec', 'program-1.anec']
+   op=matmul ins=[('x', [1, 512])] outs=[('product', [512])] td=1
+   op=matmul ins=[('x', [1, 512])] outs=[('product', [512])] td=1
+add        rc=0 programs=['program-0.anec']
+   op=add ins=[('a', [1, 1024]), ('b', [1, 1024])] outs=[('product', [1, 1024])] td=1
+silu_mul   rc=0 programs=['program-0.anec', 'program-1.anec']
+   op=silu ins=[('x', [1, 512])] outs=[('s', [1, 512])] td=1
+   op=mul ins=[('s', [1, 512]), ('x', [1, 512])] outs=[('product', [1, 512])] td=1
+schedule=per-op rc=0 programs=3 ['program-0.anec', 'program-1.anec', 'program-2.anec']
+  program-0.anec op=add td=1 inputs=['p0', 'p1']
+  program-1.anec op=add td=1 inputs=['p2', 'p3']
+  program-2.anec op=add td=1 inputs=['s01', 's23']
+schedule=chain rc=65 programs=0 []
+  5:5: error [h13.chain-outside-envelope]: H13 composed scheduling needs at least two operations and at most two boundary inputs
