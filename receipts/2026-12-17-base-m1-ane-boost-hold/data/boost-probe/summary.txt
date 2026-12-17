@@ -1,0 +1,14 @@
+boost_idle_ms=100
+policy0 samples 738 held-before-stop 51% holes 168 tail 72 ms
+policy4 samples 738 held-before-stop 51% holes 168 tail 72 ms
+boost_idle_ms=1000
+policy0 samples 743 held-before-stop 75% holes 45 tail 988 ms
+policy4 samples 743 held-before-stop 75% holes 45 tail 988 ms
+boost_idle_ms=1000
+policy0 samples 742 held-before-stop 76% holes 42 tail 1024 ms
+policy4 samples 742 held-before-stop 76% holes 42 tail 1024 ms
+boost_idle_ms=100
+policy0 samples 739 held-before-stop 51% holes 169 tail 73 ms
+policy4 samples 739 held-before-stop 51% holes 169 tail 73 ms
+rc=0 dmesg_delta_lines=0 bad_lines=0 out=probe-11a39461-152344
+restored boost_idle_ms=100 (was 100)

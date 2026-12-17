@@ -1,0 +1,4 @@
+01-100 {'first_held_ms': 850, 'span_ms': 4487, 'stretches_ms': [398, 1403], 'stop_after_first_held_ms': 4415, 'tail_ms': 72}
+02-1000 {'first_held_ms': 833, 'span_ms': 5409, 'stretches_ms': [483], 'stop_after_first_held_ms': 4421, 'tail_ms': 988}
+03-1000 {'first_held_ms': 828, 'span_ms': 5444, 'stretches_ms': [452], 'stop_after_first_held_ms': 4420, 'tail_ms': 1024}
+04-100 {'first_held_ms': 848, 'span_ms': 4494, 'stretches_ms': [389, 1399], 'stop_after_first_held_ms': 4421, 'tail_ms': 73}

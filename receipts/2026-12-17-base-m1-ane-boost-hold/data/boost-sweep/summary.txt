@@ -1,0 +1,2 @@
+rc=0 dmesg_delta_lines=0 bad_lines=0 out=boost-11a39461-151927
+restored boost_idle_ms=100 (was 100)
