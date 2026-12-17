@@ -1,0 +1,2 @@
+pass wall, median over blocks: engine 0 5675.9 us, engine 1 5703.5 us
+engine 1 faster than engine 0 by -0.3 % (median of 8 paired blocks, positive = engine 1 faster; engine 1 faster in 2 of 8)
