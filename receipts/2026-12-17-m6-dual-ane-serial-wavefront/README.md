@@ -41,6 +41,10 @@ the bench fails that test, and nothing else.
 
 - One boot, six pairs, 16 programs per engine, an otherwise idle host. The 2026-12-12 wavefront-verify receipt found the host-polled
   finish collapses under a two-thread CPU load; this receipt has no such arm.
+- `callm_supported()` cannot tell a missing verb from a refused burst: EINVAL is also what a malformed burst returns, so a callm-capable
+  kernel rejecting a valid one-handle burst would be reported as serial mode (the JSON says `"mode": "serial"`, so the receipt is not
+  mislabelled, but a real fault would be masked). `ane_wavefront` already reads the same errnos this way. When the probe succeeds it
+  also executes one program once before the parity gate.
 - Plain calls reached about the same ratio as the burst did on 12-15 (2.033x and 2.131x), on a different module build. That does not say
   bursts are unnecessary: this depth hides the per-call cost, and the burst's advantage elsewhere is not tested here.
 - The kernel heap corruption seen on an earlier boot in the multi-IO call path (`receipts/2026-12-17-m6-ane-h18-slab-oops`) is
