@@ -1,0 +1,20 @@
+kernel 7.3.0-6-2-egpu-ARCH
+== sysfs
+performance_level: -r--r--r-- 0
+performance_error: -r--r--r-- 0
+memory_vote: -r--r--r-- unsupported
+attributes: ane_stats memory_vote performance_error performance_level reset wedge_reason wedged 
+== kernel log lines about the performance controller
+[11039.785596] ane 285c04000.ane: performance controller not running; running at the firmware's level
+== loaded module
+/lib/modules/7.3.0-6-2-egpu-ARCH/kernel/drivers/accel/ane/ane.ko
+intree: Y   parameters: boost_idle_ms dart_contain tm_abort map_batch autosuspend_ms stats map_mode 
+has dvfs_level parameter: 0
+== device tree
+ane node properties: apple,performance-controller compatible interrupt-names interrupt-parent interrupts iommus name power-domains reg reg-names status 
+ane reg-names: engine 
+pmp: status=disabled compatible=apple,t6000-pmp-v2 driver=
+pmp_report: status=okay-by-default compatible=apple,t6000-pmp-v2-report driver=apple-pmp-report
+apple-pmp module present: 1
+== build tree for the running kernel
+build symlink: yes  Makefile: missing  Module.symvers: missing
