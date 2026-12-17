@@ -1,4 +1,4 @@
-host jwm1-linux  boot 11a39461  kernel 7.3.0-6-1-ARCH  head 53f310ab  n_calls 2000
+host base-m1  boot 11a39461  kernel 7.3.0-6-1-ARCH  head 53f310ab  n_calls 2000
 floor (repeat, no switching): tax   8.64 us  wall  183.50 us  (4 runs)
  K own group_rc nres per program         tax s   tax g   wall s   wall g g vs s wall (4 pairs, %)        median busy g/s (median) digest
  2   4        0 5,5                      71.17    8.36   207.49   146.09  -31.0  -30.6  -28.4  -28.3      -29.5    1.010    1.003 identical

@@ -1,4 +1,4 @@
-/* wG2: how does libane's resident group (ane_resident_group) scale with the number of programs on one fd?
+/* How does libane's resident group (ane_resident_group) scale with the number of programs on one fd?
  * Derived from ane-alt.c (receipts/2026-12-17-jwm1-ane-resident-peers). Differences: a group that runs out of
  * free tile slots (-ENOSPC) is reported and the loop still runs, and the line also prints group_rc, each
  * program's linked-handle count (nres) and the first program's own tile count.

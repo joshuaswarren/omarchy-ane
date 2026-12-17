@@ -1,5 +1,5 @@
 #!/bin/bash
-# wG2: build libane and the ane-scale harness in a staged tree.
+# Build libane and the ane-scale harness in a staged tree.
 #   usage: build-scale.sh <tree containing libane/, ane/ and scripts/ane-scale.c>
 set -eu
 SRC=${1:?staged tree}

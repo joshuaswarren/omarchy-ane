@@ -1,7 +1,7 @@
 head 53f310ab
 kernel 7.3.0-6-1-ARCH
 boot 11a39461
-host jwm1-linux
+host base-m1
 n_calls 2000
 K=2 arm=r run=f1 rc=0 | repeat programs=2 wall_us=188.64 busy_us=179.62 tax_us=9.01 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
 K=2 arm=r run=f2 rc=0 | repeat programs=2 wall_us=175.17 busy_us=167.24 tax_us=7.92 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
@@ -63,4 +63,4 @@ K=8 arm=g run=7 rc=0 | libane-resident programs=8 wall_us=166.84 busy_us=134.75 
 K=8 arm=s run=8 rc=0 | alternate-1fd programs=8 wall_us=206.11 busy_us=135.70 tax_us=70.41 jobs=2000 extra_handles=0 digest=cc27e9990b9ea037 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0,0,0
 K=2 arm=r run=f3 rc=0 | repeat programs=2 wall_us=184.39 busy_us=175.64 tax_us=8.74 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
 K=2 arm=r run=f4 rc=0 | repeat programs=2 wall_us=185.81 busy_us=176.93 tax_us=8.88 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
-DONE /home/joshuawarren/scratch/wG2-jwm1/scale-11a39461-075646 n=60
+DONE <scratch>/scale-11a39461-075646 n=60

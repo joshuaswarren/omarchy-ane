@@ -1,5 +1,5 @@
 #!/bin/bash
-# wG2: libane resident-group scaling on one ANE host. For K = 2..KMAX programs on ONE fd (the two Qwen4 S=128 envelope
+# libane resident-group scaling on one ANE host. For K = 2..KMAX programs on ONE fd (the two Qwen4 S=128 envelope
 # programs, gate-up then down, cycled to length K, every entry its own ane_nn with its own buffers), compare
 #   s  round-robin, nothing linked      (the driver remaps the DART on every program switch)
 #   g  round-robin after ane_resident_group()   (each program also names its peers' buffers)

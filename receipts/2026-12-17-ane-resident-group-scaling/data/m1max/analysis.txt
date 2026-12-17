@@ -1,4 +1,4 @@
-host jw16-linux  boot 183f8cee  kernel 7.3.0-6-2-egpu-ARCH  head 53f310ab  n_calls 2000
+host m1-max  boot 183f8cee  kernel 7.3.0-6-2-egpu-ARCH  head 53f310ab  n_calls 2000
 floor (repeat, no switching): tax  13.30 us  wall  580.69 us  (4 runs)
  K own group_rc nres per program         tax s   tax g   wall s   wall g g vs s wall (4 pairs, %)        median busy g/s (median) digest
  2   4        0 5,5                      91.39   13.13   525.82   444.77  -15.7  -15.6  -15.9  -14.4      -15.7    0.994    0.993 identical

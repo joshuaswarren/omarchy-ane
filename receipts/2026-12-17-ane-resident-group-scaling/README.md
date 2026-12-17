@@ -4,8 +4,9 @@ Follow-up to #836 (`ane_resident_link`) and #837. Receipts only, no code. #836's
 down), so it never asked how the link behaves with more. This measures K = 2..8 programs on one fd on both M1-family
 ANE hosts.
 
-Hosts: jwm1-linux, 13-inch M1 (T8103, ABI 1), kernel 7.3.0-6-1-ARCH, boot 11a39461; jw16-linux, 16-inch M1 Max
-(T6001, ABI 1), kernel 7.3.0-6-2-egpu-ARCH, boot 183f8cee. Both ran from the idle-guard as one ticket each.
+Hosts: a 13-inch M1 (T8103, ABI 1), kernel 7.3.0-6-1-ARCH, boot 11a39461, and a 16-inch M1 Max (T6001, ABI 1),
+kernel 7.3.0-6-2-egpu-ARCH, boot 183f8cee. Each ran as one guarded-queue ticket. In the raw run files the host name and
+the scratch directory were replaced by a label (`base-m1`, `m1-max`, `<scratch>`); every measured line is unedited.
 The tree was built at `53f310ab`; `libane/` and `ane/` are byte-identical to `1a33f6af`, the #836 merge, so this is the
 shipped code. The harness `scripts/ane-scale.c` is `ane-alt.c` from the #836 receipt with two changes: a group that
 returns `-ENOSPC` is reported and the loop still runs, and each line also prints the group's return code and every
@@ -27,7 +28,7 @@ Microseconds per call. "Wall change" is the median of the four `g`-vs-`s` pair d
 `data/*/analysis.txt`. `nres` is handles each program names from its peers: a peer costs 5 handles (4 tiles plus the
 bootstrap buffer) and the programs have 4 own tiles, so about 26 slots are free.
 
-13-inch M1 (`data/jwm1`), repeat floor 8.6:
+13-inch M1 (`data/m1`), repeat floor 8.6:
 
 | K | group_rc | nres per program | tax unlinked | tax linked | wall change |
 |---|---|---|---|---|---|
@@ -39,7 +40,7 @@ bootstrap buffer) and the programs have 4 own tiles, so about 26 slots are free.
 | 7 | -28 (`ENOSPC`) | 25 | 78.0 | 27.8 | -25.1% |
 | 8 | -28 (`ENOSPC`) | 25 | 72.4 | 34.1 | -18.7% |
 
-16-inch M1 Max (`data/jw16`), repeat floor 13.3:
+16-inch M1 Max (`data/m1max`), repeat floor 13.3:
 
 | K | group_rc | nres per program | tax unlinked | tax linked | wall change |
 |---|---|---|---|---|---|
@@ -58,11 +59,14 @@ bootstrap buffer) and the programs have 4 own tiles, so about 26 slots are free.
    holds exactly 25 handles (5 of its 6 peers). The link still pays: the wall gain falls from about 30% to 25% (K=7) and
    19% (K=8) on the M1, and from about 15% to 10% and 9% on the M1 Max, instead of disappearing.
 3. **Why it degrades that way (post-hoc, derived after seeing the data, not a prediction).** The group links each
-   program to the lowest-index peers first, so with K=7 programs 0-5 all name the same set {0..5} and program 6 names
-   {0..4, 6}; only the switches 5 to 6 and 6 to 0 change the DART set, 2 of 7 switches. With K=8 programs 6 and 7 also
-   differ, 3 of 8. Fitting `tax linked = floor + (changing switches / switches) x (tax unlinked - floor)` gives, against
-   measured: M1 Max K=7 35.5 vs 36.5, K=8 43.2 vs 43.6; M1 K=7 28.5 vs 27.8, K=8 32.6 vs 34.1. The fit is within 1.5 us
-   in all four cells; it has no free parameter beyond the two switch counts read from the link order.
+   program to the lowest-index peers that fit, and a job names its own program's buffers as well as its linked peers'.
+   With K=7, programs 0-5 each end up naming the same six programs' buffers {0..5}, while program 6 names its own plus
+   peers 0-4, {0..4, 6}; only the switches 5 to 6 and 6 to 0 change the set, 2 of 7. With K=8 programs 6 and 7 each name
+   {0..4, self}, so 5 to 6, 6 to 7 and 7 to 0 change it, 3 of 8. For K up to 6 no switch changes it, matching the
+   floor-level linked tax. `scripts/link-order-sim.py` replays the group's loop and prints these counts
+   (`data/link-order-sim.txt`). Fitting `tax linked = floor + (changing switches / switches) x (tax unlinked - floor)`
+   gives, against measured: M1 Max K=7 35.5 vs 36.5, K=8 43.2 vs 43.6; M1 K=7 28.5 vs 27.8, K=8 32.6 vs 34.1. The fit is
+   within 1.5 us in all four cells; it has no free parameter beyond the two switch counts read from the link order.
 4. Device work does not change: driver busy per job linked over unlinked is 0.951-1.010 on the M1 (medians 0.960-1.003)
    and 0.994-1.000 on the M1 Max.
 
@@ -105,8 +109,11 @@ SRC=<tree> ROOT=<scratch dir> bash scripts/run-group-scale.sh
 python3 scripts/analyze-scale.py <ROOT>/scale-*/runs.txt
 ```
 
+The scripts were edited after the runs only to remove a lane name from their header comments; the binary that ran was
+built from the version before that edit.
+
 `run-group-scale.sh` stops on the first nonzero rc and writes its own `DONE` line into `runs.txt`; the analyzer exits 1 on
 a digest mismatch, a nonzero rc, a missing `DONE` or a K with fewer than 8 runs. It was checked against a stub binary with a
-planted digest mismatch and a planted nonzero rc before the hosts ran it. The two tickets ran from the idle-guard
+planted digest mismatch and a planted nonzero rc before the hosts ran it. The two tickets ran from the guarded queue
 (`holds-ane-lock`, so the guard held `/var/tmp/ane-run.lock` and the script does not lock). No kernel module was loaded or
 changed and no host was rebooted.

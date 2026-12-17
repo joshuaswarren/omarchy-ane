@@ -1,7 +1,7 @@
 head 53f310ab
 kernel 7.3.0-6-2-egpu-ARCH
 boot 183f8cee
-host jw16-linux
+host m1-max
 n_calls 2000
 K=2 arm=r run=f1 rc=0 | repeat programs=2 wall_us=579.41 busy_us=566.20 tax_us=13.21 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
 K=2 arm=r run=f2 rc=0 | repeat programs=2 wall_us=580.82 busy_us=567.08 tax_us=13.74 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
@@ -63,4 +63,4 @@ K=8 arm=g run=7 rc=0 | libane-resident programs=8 wall_us=478.73 busy_us=434.10 
 K=8 arm=s run=8 rc=0 | alternate-1fd programs=8 wall_us=527.48 busy_us=434.76 tax_us=92.72 jobs=2000 extra_handles=0 digest=cc27e9990b9ea037 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0,0,0
 K=2 arm=r run=f3 rc=0 | repeat programs=2 wall_us=582.69 busy_us=569.34 tax_us=13.35 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
 K=2 arm=r run=f4 rc=0 | repeat programs=2 wall_us=579.85 busy_us=566.95 tax_us=12.90 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
-DONE /home/joshuawarren/scratch/wG2-jw16/scale-183f8cee-075409 n=60
+DONE <scratch>/scale-183f8cee-075409 n=60
