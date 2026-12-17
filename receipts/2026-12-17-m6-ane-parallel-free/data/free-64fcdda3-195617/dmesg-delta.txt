@@ -1,0 +1,1234 @@
+[34613.584319] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.584559] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-8.anep -> handle=000005ea00000008 slot=8 prog=0x8 proc=0x8
+[34613.584638] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 1 size=0x4000 iova=0x3fff41ec000
+[34613.584644] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 2 size=0x24000 iova=0x3ffe3540000
+[34613.584650] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 3 size=0x8000 iova=0x3ffe3538000
+[34613.584655] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 3 aliased at fixed iova=0x30488000 (dma api iova 0x3ffe3538000)
+[34613.584659] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 4 size=0x4000 iova=0x3fff887c000
+[34613.584661] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 5 size=0x4000 iova=0x3fff8878000
+[34613.584664] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 7 size=0x4000 iova=0x3fff7de4000
+[34613.584669] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe3500000
+[34613.584684] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x304e0000 (dma api iova 0x3ffe3500000)
+[34613.584689] ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 4 size=0x4000 iova=0x3fff7a7c000
+[34613.584692] ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 4 aliased at fixed iova=0x30480000 (dma api iova 0x3fff7a7c000)
+[34613.584695] ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 5 size=0x4000 iova=0x3fff7aac000
+[34613.584699] ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 5 aliased at fixed iova=0x30484000 (dma api iova 0x3fff7aac000)
+[34613.584700] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 8 block iova 0x3ffffbc0400
+[34613.585323] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.585325] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-8.anep -> handle=000004d200000008 slot=8 prog=0x5f proc=0x5f
+[34613.585421] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 1 size=0x4000 iova=0x3fff046c000
+[34613.585434] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 2 size=0x24000 iova=0x3ffe53c0000
+[34613.585449] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 3 size=0x8000 iova=0x3ffe53b8000
+[34613.585455] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 3 aliased at fixed iova=0x30488000 (dma api iova 0x3ffe53b8000)
+[34613.585459] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 4 size=0x4000 iova=0x3fff043c000
+[34613.585463] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 5 size=0x4000 iova=0x3ffefef8000
+[34613.585466] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 7 size=0x4000 iova=0x3fff0434000
+[34613.585472] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5380000
+[34613.585488] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x304e0000 (dma api iova 0x3ffe5380000)
+[34613.585497] ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 4 size=0x4000 iova=0x3fff03b4000
+[34613.585501] ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 4 aliased at fixed iova=0x30480000 (dma api iova 0x3fff03b4000)
+[34613.585505] ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 5 size=0x4000 iova=0x3fff03b0000
+[34613.585509] ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 5 aliased at fixed iova=0x30484000 (dma api iova 0x3fff03b0000)
+[34613.585511] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 14 block iova 0x3ffffbc0400
+[34613.585883] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.585885] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 9 block iova 0x3ffffbc0400
+[34613.586323] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.586325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 15 block iova 0x3ffffbc0400
+[34613.587080] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.587081] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-9.anep -> handle=000005eb00000009 slot=9 prog=0x7 proc=0x7
+[34613.587160] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 1 size=0x4000 iova=0x3ffeb91c000
+[34613.587165] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 2 size=0x24000 iova=0x3ffe23c0000
+[34613.587171] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 3 size=0x8000 iova=0x3ffe23b8000
+[34613.587176] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 3 aliased at fixed iova=0x30508000 (dma api iova 0x3ffe23b8000)
+[34613.587180] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 4 size=0x4000 iova=0x3ffebb74000
+[34613.587183] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 5 size=0x4000 iova=0x3fff2930000
+[34613.587186] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 7 size=0x4000 iova=0x3fffd1f4000
+[34613.587191] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe2380000
+[34613.587206] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30560000 (dma api iova 0x3ffe2380000)
+[34613.587214] ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 4 size=0x4000 iova=0x3fffd1f0000
+[34613.587217] ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 4 aliased at fixed iova=0x30500000 (dma api iova 0x3fffd1f0000)
+[34613.587220] ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 5 size=0x4000 iova=0x3fffd1ec000
+[34613.587224] ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 5 aliased at fixed iova=0x30504000 (dma api iova 0x3fffd1ec000)
+[34613.587225] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 10 block iova 0x3ffffbc0400
+[34613.587320] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.587400] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-9.anep -> handle=000004d300000009 slot=9 prog=0x48 proc=0x48
+[34613.587498] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 1 size=0x4000 iova=0x3fff03ac000
+[34613.587504] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 2 size=0x24000 iova=0x3ffe5340000
+[34613.587514] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 3 size=0x8000 iova=0x3ffe5338000
+[34613.587520] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 3 aliased at fixed iova=0x30508000 (dma api iova 0x3ffe5338000)
+[34613.587529] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 4 size=0x4000 iova=0x3fff037c000
+[34613.587532] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 5 size=0x4000 iova=0x3fff71b4000
+[34613.587536] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 7 size=0x4000 iova=0x3fff7134000
+[34613.587542] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5300000
+[34613.587558] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30560000 (dma api iova 0x3ffe5300000)
+[34613.587567] ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 4 size=0x4000 iova=0x3fff7130000
+[34613.587571] ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 4 aliased at fixed iova=0x30500000 (dma api iova 0x3fff7130000)
+[34613.587574] ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 5 size=0x4000 iova=0x3fff712c000
+[34613.587578] ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 5 aliased at fixed iova=0x30504000 (dma api iova 0x3fff712c000)
+[34613.587580] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 0 block iova 0x3ffffbc0400
+[34613.588323] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.588324] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 11 block iova 0x3ffffbc0400
+[34613.588860] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.588862] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 1 block iova 0x3ffffbc0400
+[34613.589322] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.589324] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-10.anep -> handle=000005ec0000000a slot=10 prog=0x6 proc=0x6
+[34613.589402] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 1 size=0x4000 iova=0x3ffeb03c000
+[34613.589407] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 2 size=0x24000 iova=0x3ffe9840000
+[34613.589412] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 3 size=0x8000 iova=0x3ffeadb8000
+[34613.589418] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 3 aliased at fixed iova=0x30588000 (dma api iova 0x3ffeadb8000)
+[34613.589421] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 4 size=0x4000 iova=0x3ffeb06c000
+[34613.589423] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 5 size=0x4000 iova=0x3ffeb070000
+[34613.589427] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 7 size=0x4000 iova=0x3ffeb074000
+[34613.589432] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe9800000
+[34613.589446] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x305e0000 (dma api iova 0x3ffe9800000)
+[34613.589452] ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 4 size=0x4000 iova=0x3ffeb038000
+[34613.589456] ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 4 aliased at fixed iova=0x30580000 (dma api iova 0x3ffeb038000)
+[34613.589458] ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 5 size=0x4000 iova=0x3ffe9df8000
+[34613.589462] ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 5 aliased at fixed iova=0x30584000 (dma api iova 0x3ffe9df8000)
+[34613.589463] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 12 block iova 0x3ffffbc0400
+[34613.590132] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.590133] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-10.anep -> handle=000004d40000000a slot=10 prog=0x49 proc=0x49
+[34613.590239] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 1 size=0x4000 iova=0x3fff70fc000
+[34613.590245] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 2 size=0x24000 iova=0x3ffe52c0000
+[34613.590255] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 3 size=0x8000 iova=0x3ffe52b8000
+[34613.590262] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 3 aliased at fixed iova=0x30588000 (dma api iova 0x3ffe52b8000)
+[34613.590266] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 4 size=0x4000 iova=0x3fff70f8000
+[34613.590270] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 5 size=0x4000 iova=0x3fffdeb0000
+[34613.590273] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 7 size=0x4000 iova=0x3fffdeac000
+[34613.590279] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5280000
+[34613.590297] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x305e0000 (dma api iova 0x3ffe5280000)
+[34613.590307] ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 4 size=0x4000 iova=0x3fffde7c000
+[34613.590311] ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 4 aliased at fixed iova=0x30580000 (dma api iova 0x3fffde7c000)
+[34613.590317] ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 5 size=0x4000 iova=0x3fffde78000
+[34613.590319] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.590321] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 13 block iova 0x3ffffbc0400
+[34613.590322] ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 5 aliased at fixed iova=0x30584000 (dma api iova 0x3fffde78000)
+[34613.590451] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 2 block iova 0x3ffffbc0400
+[34613.591320] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.591321] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-11.anep -> handle=000005ed0000000b slot=11 prog=0x5 proc=0x5
+[34613.591323] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.591325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 3 block iova 0x3ffffbc0400
+[34613.591397] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 1 size=0x4000 iova=0x3fff7164000
+[34613.591591] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 2 size=0x24000 iova=0x3ffeee40000
+[34613.591597] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 3 size=0x8000 iova=0x3ffeee38000
+[34613.591602] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 3 aliased at fixed iova=0x30608000 (dma api iova 0x3ffeee38000)
+[34613.591606] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 4 size=0x4000 iova=0x3fff8fe8000
+[34613.591608] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 5 size=0x4000 iova=0x3fff87ec000
+[34613.591611] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 7 size=0x4000 iova=0x3fff11fc000
+[34613.591616] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffeee00000
+[34613.591630] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30660000 (dma api iova 0x3ffeee00000)
+[34613.591639] ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 4 size=0x4000 iova=0x3fff122c000
+[34613.591642] ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 4 aliased at fixed iova=0x30600000 (dma api iova 0x3fff122c000)
+[34613.591645] ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 5 size=0x4000 iova=0x3fff1230000
+[34613.591649] ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 5 aliased at fixed iova=0x30604000 (dma api iova 0x3fff1230000)
+[34613.591650] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 14 block iova 0x3ffffbc0400
+[34613.592324] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.592325] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-11.anep -> handle=000004d50000000b slot=11 prog=0x4a proc=0x4a
+[34613.592421] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 1 size=0x4000 iova=0x3fff8d74000
+[34613.592428] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 2 size=0x24000 iova=0x3ffe5240000
+[34613.592437] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 3 size=0x8000 iova=0x3ffe5238000
+[34613.592444] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 3 aliased at fixed iova=0x30608000 (dma api iova 0x3ffe5238000)
+[34613.592448] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 4 size=0x4000 iova=0x3fff8cf4000
+[34613.592451] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 5 size=0x4000 iova=0x3fffdab0000
+[34613.592455] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 7 size=0x4000 iova=0x3fffdaac000
+[34613.592460] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5200000
+[34613.592477] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30660000 (dma api iova 0x3ffe5200000)
+[34613.592488] ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 4 size=0x4000 iova=0x3fffda7c000
+[34613.592492] ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 4 aliased at fixed iova=0x30600000 (dma api iova 0x3fffda7c000)
+[34613.592500] ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 5 size=0x4000 iova=0x3fffda78000
+[34613.592504] ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 5 aliased at fixed iova=0x30604000 (dma api iova 0x3fffda78000)
+[34613.592506] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 4 block iova 0x3ffffbc0400
+[34613.592854] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.592856] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 15 block iova 0x3ffffbc0400
+[34613.593323] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.593325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 5 block iova 0x3ffffbc0400
+[34613.594044] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.594046] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-12.anep -> handle=000005ee0000000c slot=12 prog=0x4 proc=0x4
+[34613.594122] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 1 size=0x4000 iova=0x3ffebbd4000
+[34613.594128] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 2 size=0x24000 iova=0x3fffac00000
+[34613.594133] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 3 size=0x8000 iova=0x3fffabf8000
+[34613.594139] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 3 aliased at fixed iova=0x30688000 (dma api iova 0x3fffabf8000)
+[34613.594142] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 4 size=0x4000 iova=0x3ffebbd0000
+[34613.594145] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 5 size=0x4000 iova=0x3ffebbfc000
+[34613.594147] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 7 size=0x4000 iova=0x3ffebbf8000
+[34613.594152] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffabc0000
+[34613.594167] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x306e0000 (dma api iova 0x3fffabc0000)
+[34613.594172] ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 4 size=0x4000 iova=0x3fff71e4000
+[34613.594175] ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 4 aliased at fixed iova=0x30680000 (dma api iova 0x3fff71e4000)
+[34613.594178] ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 5 size=0x4000 iova=0x3fff7168000
+[34613.594182] ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 5 aliased at fixed iova=0x30684000 (dma api iova 0x3fff7168000)
+[34613.594183] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 0 block iova 0x3ffffbc0400
+[34613.594320] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.594355] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-12.anep -> handle=000004d60000000c slot=12 prog=0x4b proc=0x4b
+[34613.594451] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 1 size=0x4000 iova=0x3fffb1ec000
+[34613.594458] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 2 size=0x24000 iova=0x3ffe51c0000
+[34613.594468] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 3 size=0x8000 iova=0x3ffe51b8000
+[34613.594474] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 3 aliased at fixed iova=0x30688000 (dma api iova 0x3ffe51b8000)
+[34613.594478] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 4 size=0x4000 iova=0x3fffa9f4000
+[34613.594482] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 5 size=0x4000 iova=0x3ffeb070000
+[34613.594485] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 7 size=0x4000 iova=0x3ffeb06c000
+[34613.594491] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5180000
+[34613.594507] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x306e0000 (dma api iova 0x3ffe5180000)
+[34613.594516] ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 4 size=0x4000 iova=0x3ffeb03c000
+[34613.594520] ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 4 aliased at fixed iova=0x30680000 (dma api iova 0x3ffeb03c000)
+[34613.594523] ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 5 size=0x4000 iova=0x3ffeb038000
+[34613.594527] ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 5 aliased at fixed iova=0x30684000 (dma api iova 0x3ffeb038000)
+[34613.594530] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 6 block iova 0x3ffffbc0400
+[34613.595323] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.595323] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.595324] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 1 block iova 0x3ffffbc0400
+[34613.595325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 7 block iova 0x3ffffbc0400
+[34613.596323] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.596323] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.596324] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-13.anep -> handle=000005ef0000000d slot=13 prog=0x3 proc=0x3
+[34613.596326] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-13.anep -> handle=000004d70000000d slot=13 prog=0x4c proc=0x4c
+[34613.596402] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 1 size=0x4000 iova=0x3fff662c000
+[34613.596408] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 2 size=0x24000 iova=0x3ffe34c0000
+[34613.596413] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 3 size=0x8000 iova=0x3ffe34b8000
+[34613.596418] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 3 aliased at fixed iova=0x30708000 (dma api iova 0x3ffe34b8000)
+[34613.596421] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 4 size=0x4000 iova=0x3fff65fc000
+[34613.596424] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 5 size=0x4000 iova=0x3fff4274000
+[34613.596427] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 7 size=0x4000 iova=0x3fff7278000
+[34613.596432] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 1 size=0x4000 iova=0x3ffeb274000
+[34613.596433] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe3480000
+[34613.596440] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 2 size=0x24000 iova=0x3ffe5140000
+[34613.596448] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30760000 (dma api iova 0x3ffe3480000)
+[34613.596450] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 3 size=0x8000 iova=0x3ffe5138000
+[34613.596453] ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 4 size=0x4000 iova=0x3fff727c000
+[34613.596457] ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 4 aliased at fixed iova=0x30700000 (dma api iova 0x3fff727c000)
+[34613.596457] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 3 aliased at fixed iova=0x30708000 (dma api iova 0x3ffe5138000)
+[34613.596459] ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 5 size=0x4000 iova=0x3fff7ab0000
+[34613.596461] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 4 size=0x4000 iova=0x3ffeb1f4000
+[34613.596464] ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 5 aliased at fixed iova=0x30704000 (dma api iova 0x3fff7ab0000)
+[34613.596465] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 2 block iova 0x3ffffbc0400
+[34613.596466] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 5 size=0x4000 iova=0x3fff1d74000
+[34613.596626] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 7 size=0x4000 iova=0x3fff1dfc000
+[34613.596634] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5100000
+[34613.596650] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30760000 (dma api iova 0x3ffe5100000)
+[34613.596659] ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 4 size=0x4000 iova=0x3ffeeffc000
+[34613.596663] ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 4 aliased at fixed iova=0x30700000 (dma api iova 0x3ffeeffc000)
+[34613.596666] ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 5 size=0x4000 iova=0x3ffeef74000
+[34613.596670] ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 5 aliased at fixed iova=0x30704000 (dma api iova 0x3ffeef74000)
+[34613.596672] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 8 block iova 0x3ffffbc0400
+[34613.597319] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.597320] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 3 block iova 0x3ffffbc0400
+[34613.597931] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.597933] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 9 block iova 0x3ffffbc0400
+[34613.598323] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.598324] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-14.anep -> handle=000005f00000000e slot=14 prog=0x2 proc=0x2
+[34613.598402] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 1 size=0x4000 iova=0x3fff522c000
+[34613.598407] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 2 size=0x24000 iova=0x3ffe3440000
+[34613.598413] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 3 size=0x8000 iova=0x3ffe3438000
+[34613.598419] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 3 aliased at fixed iova=0x30788000 (dma api iova 0x3ffe3438000)
+[34613.598422] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 4 size=0x4000 iova=0x3fff51fc000
+[34613.598425] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 5 size=0x4000 iova=0x3fff7a78000
+[34613.598428] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 7 size=0x4000 iova=0x3fff41b8000
+[34613.598433] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe3400000
+[34613.598447] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x307e0000 (dma api iova 0x3ffe3400000)
+[34613.598452] ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 4 size=0x4000 iova=0x3fff41bc000
+[34613.598456] ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 4 aliased at fixed iova=0x30780000 (dma api iova 0x3fff41bc000)
+[34613.598458] ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 5 size=0x4000 iova=0x3fff6630000
+[34613.598462] ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 5 aliased at fixed iova=0x30784000 (dma api iova 0x3fff6630000)
+[34613.598463] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 4 block iova 0x3ffffbc0400
+[34613.599192] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.599194] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-14.anep -> handle=000004d80000000e slot=14 prog=0x4d proc=0x4d
+[34613.599292] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 1 size=0x4000 iova=0x3ffeb0f4000
+[34613.599297] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 2 size=0x24000 iova=0x3ffe50c0000
+[34613.599307] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 3 size=0x8000 iova=0x3ffe50b8000
+[34613.599313] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 3 aliased at fixed iova=0x30788000 (dma api iova 0x3ffe50b8000)
+[34613.599319] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.599319] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 4 size=0x4000 iova=0x3ffeb074000
+[34613.599321] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 5 block iova 0x3ffffbc0400
+[34613.599323] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 5 size=0x4000 iova=0x3fff393c000
+[34613.599448] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 7 size=0x4000 iova=0x3fff3938000
+[34613.599454] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5080000
+[34613.599471] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x307e0000 (dma api iova 0x3ffe5080000)
+[34613.599479] ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 4 size=0x4000 iova=0x3fff3878000
+[34613.599483] ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 4 aliased at fixed iova=0x30780000 (dma api iova 0x3fff3878000)
+[34613.599487] ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 5 size=0x4000 iova=0x3fff387c000
+[34613.599491] ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 5 aliased at fixed iova=0x30784000 (dma api iova 0x3fff387c000)
+[34613.599493] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 10 block iova 0x3ffffbc0400
+[34613.600323] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.600323] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34613.600324] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-15.anep -> handle=000005f10000000f slot=15 prog=0x1 proc=0x1
+[34613.600326] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 11 block iova 0x3ffffbc0400
+[34613.601323] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34613.601324] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-15.anep -> handle=000004d90000000f slot=15 prog=0x4e proc=0x4e
+[34613.612711] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 6 block iova 0x3ffffbc0400
+[34613.612754] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 12 block iova 0x3ffffbc0400
+[34613.613863] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.614124] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.614975] ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc2880 is not in a buffer the firmware was given, slot given back unread
+[34613.614976] ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc1b00 is not in a buffer the firmware was given, slot given back unread
+[34613.614976] ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc1680 is not in a buffer the firmware was given, slot given back unread
+[34613.614977] ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc0d80 is not in a buffer the firmware was given, slot given back unread
+[34613.616088] ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc2d00 is not in a buffer the firmware was given, slot given back unread
+[34613.617433] ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3180 is not in a buffer the firmware was given, slot given back unread
+[34613.618540] ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3600 is not in a buffer the firmware was given, slot given back unread
+[34613.619646] ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3a80 is not in a buffer the firmware was given, slot given back unread
+[34613.620753] ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc1b00 is not in a buffer the firmware was given, slot given back unread
+[34613.621860] ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc2d00 is not in a buffer the firmware was given, slot given back unread
+[34613.624847] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 7 block iova 0x3ffffbc0400
+[34613.625178] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 13 block iova 0x3ffffbc0400
+[34613.626045] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.626321] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.637121] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 8 block iova 0x3ffffbc0400
+[34613.637404] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 14 block iova 0x3ffffbc0400
+[34613.638320] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.638322] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.649320] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 9 block iova 0x3ffffbc0400
+[34613.649321] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 15 block iova 0x3ffffbc0400
+[34613.650319] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.650331] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.661384] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 10 block iova 0x3ffffbc0400
+[34613.661401] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 0 block iova 0x3ffffbc0400
+[34613.662320] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.662874] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.673368] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 11 block iova 0x3ffffbc0400
+[34613.673848] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 1 block iova 0x3ffffbc0400
+[34613.674320] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.675102] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.685429] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 12 block iova 0x3ffffbc0400
+[34613.686153] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 2 block iova 0x3ffffbc0400
+[34613.686320] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.687323] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.697468] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 13 block iova 0x3ffffbc0400
+[34613.698320] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.698322] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 3 block iova 0x3ffffbc0400
+[34613.699321] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.709387] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 14 block iova 0x3ffffbc0400
+[34613.710320] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.710473] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 4 block iova 0x3ffffbc0400
+[34613.711321] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.721369] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 15 block iova 0x3ffffbc0400
+[34613.722320] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.722326] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 5 block iova 0x3ffffbc0400
+[34613.723322] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.733422] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 0 block iova 0x3ffffbc0400
+[34613.734320] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.734409] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 6 block iova 0x3ffffbc0400
+[34613.735321] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.745368] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 1 block iova 0x3ffffbc0400
+[34613.746320] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.746321] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 7 block iova 0x3ffffbc0400
+[34613.747322] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.757426] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 2 block iova 0x3ffffbc0400
+[34613.758320] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.758398] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 8 block iova 0x3ffffbc0400
+[34613.759321] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.769367] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 3 block iova 0x3ffffbc0400
+[34613.770320] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.770321] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 9 block iova 0x3ffffbc0400
+[34613.771320] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.781432] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 4 block iova 0x3ffffbc0400
+[34613.782321] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe5000000
+[34613.782322] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34613.782382] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 10 block iova 0x3ffffbc0400
+[34613.783320] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.783320] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffec600000
+[34613.783321] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34613.784320] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.794369] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 5 block iova 0x3ffffbc0400
+[34613.795320] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 11 block iova 0x3ffffbc0400
+[34613.795320] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.796320] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.806521] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 6 block iova 0x3ffffbc0400
+[34613.807344] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe3e00000
+[34613.807345] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34613.807375] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 12 block iova 0x3ffffbc0400
+[34613.807511] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.808322] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffeb800000
+[34613.808323] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34613.809323] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.818632] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 7 block iova 0x3ffffbc0400
+[34613.819320] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.820323] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 13 block iova 0x3ffffbc0400
+[34613.821323] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.830356] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 8 block iova 0x3ffffbc0400
+[34613.831324] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe3600000
+[34613.831325] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34613.832323] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.832375] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 14 block iova 0x3ffffbc0400
+[34613.833323] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffea000000
+[34613.833324] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34613.834320] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.843403] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 9 block iova 0x3ffffbc0400
+[34613.844323] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.845289] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 15 block iova 0x3ffffbc0400
+[34613.846320] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.855414] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 10 block iova 0x3ffffbc0400
+[34613.856325] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe2c00000
+[34613.856325] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34613.856503] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.857405] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 0 block iova 0x3ffffbc0400
+[34613.858324] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe9800000
+[34613.858324] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34613.859324] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.867578] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 11 block iova 0x3ffffbc0400
+[34613.868324] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.870323] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 1 block iova 0x3ffffbc0400
+[34613.871320] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.879499] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 12 block iova 0x3ffffbc0400
+[34613.880325] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe2800000
+[34613.880325] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34613.881323] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.882414] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 2 block iova 0x3ffffbc0400
+[34613.883323] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe8400000
+[34613.883324] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34613.884323] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.892400] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 13 block iova 0x3ffffbc0400
+[34613.893320] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.895406] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 3 block iova 0x3ffffbc0400
+[34613.896324] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.904383] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 14 block iova 0x3ffffbc0400
+[34613.905325] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe2400000
+[34613.905326] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34613.906324] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.907483] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 4 block iova 0x3ffffbc0400
+[34613.908323] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe7800000
+[34613.908323] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34613.909320] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.917407] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 15 block iova 0x3ffffbc0400
+[34613.918321] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.920413] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 5 block iova 0x3ffffbc0400
+[34613.921322] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.929399] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 0 block iova 0x3ffffbc0400
+[34613.930324] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe2000000
+[34613.930324] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34613.931325] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.932410] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 6 block iova 0x3ffffbc0400
+[34613.933325] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe6800000
+[34613.933325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34613.934321] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.942324] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 1 block iova 0x3ffffbc0400
+[34613.943324] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.945408] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 7 block iova 0x3ffffbc0400
+[34613.946323] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.954408] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 2 block iova 0x3ffffbc0400
+[34613.955324] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe1a00000
+[34613.955325] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34613.955509] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.957476] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 8 block iova 0x3ffffbc0400
+[34613.958321] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe6400000
+[34613.958321] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34613.959324] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.966545] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 3 block iova 0x3ffffbc0400
+[34613.967323] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.970323] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 9 block iova 0x3ffffbc0400
+[34613.971321] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.978490] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 4 block iova 0x3ffffbc0400
+[34613.979325] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe1800000
+[34613.979326] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34613.980321] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.982398] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 10 block iova 0x3ffffbc0400
+[34613.983324] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe6000000
+[34613.983324] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34613.984322] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34613.991321] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 5 block iova 0x3ffffbc0400
+[34613.992324] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34613.995323] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 11 block iova 0x3ffffbc0400
+[34613.996324] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.007655] ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 1 size=0x4000 iova=0x3ffec034000
+[34614.007669] ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 2 size=0x24000 iova=0x3ffebfc0000
+[34614.007683] ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 3 size=0x8000 iova=0x3fff6578000
+[34614.007694] ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 3 aliased at fixed iova=0x30008000 (dma api iova 0x3fff6578000)
+[34614.007700] ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 4 size=0x4000 iova=0x3fff497c000
+[34614.007704] ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 5 size=0x4000 iova=0x3fff4978000
+[34614.007709] ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 7 size=0x4000 iova=0x3fff21f0000
+[34614.007717] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffebf80000
+[34614.007743] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30060000 (dma api iova 0x3ffebf80000)
+[34614.007756] ane_h18 419600000.ane: ane_h18 hs surface RES0 buf 4 size=0x4000 iova=0x3fff1f34000
+[34614.007765] ane_h18 419600000.ane: ane_h18 hs surface RES0 buf 4 aliased at fixed iova=0x30000000 (dma api iova 0x3fff1f34000)
+[34614.007770] ane_h18 419600000.ane: ane_h18 hs surface RES0 buf 5 size=0x4000 iova=0x3fff1f30000
+[34614.007777] ane_h18 419600000.ane: ane_h18 hs surface RES0 buf 5 aliased at fixed iova=0x30004000 (dma api iova 0x3fff1f30000)
+[34614.007780] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 6 block iova 0x3ffffbc0400
+[34614.009184] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.009189] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 7 block iova 0x3ffffbc0400
+[34614.010380] ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe5000000
+[34614.010381] ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe5000000 ordinal 6
+[34614.010382] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[34614.011325] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.011327] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-0.anep -> handle=000005f200000000 slot=0 prog=0x52 proc=0x67
+[34614.011488] ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 1 size=0x4000 iova=0x3fff1f2c000
+[34614.011497] ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 2 size=0x24000 iova=0x3ffee340000
+[34614.011509] ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 3 size=0x8000 iova=0x3fffb9f8000
+[34614.011519] ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 3 aliased at fixed iova=0x30088000 (dma api iova 0x3fffb9f8000)
+[34614.011524] ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 4 size=0x4000 iova=0x3fff1efc000
+[34614.011529] ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 5 size=0x4000 iova=0x3fff1ef8000
+[34614.011535] ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 7 size=0x4000 iova=0x3fff0ff8000
+[34614.011544] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffee300000
+[34614.011570] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x300e0000 (dma api iova 0x3ffee300000)
+[34614.011581] ane_h18 419600000.ane: ane_h18 hs surface RES1 buf 4 size=0x4000 iova=0x3fff0a34000
+[34614.011587] ane_h18 419600000.ane: ane_h18 hs surface RES1 buf 4 aliased at fixed iova=0x30080000 (dma api iova 0x3fff0a34000)
+[34614.011592] ane_h18 419600000.ane: ane_h18 hs surface RES1 buf 5 size=0x4000 iova=0x3fff0a30000
+[34614.011598] ane_h18 419600000.ane: ane_h18 hs surface RES1 buf 5 aliased at fixed iova=0x30084000 (dma api iova 0x3fff0a30000)
+[34614.011600] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 8 block iova 0x3ffffbc0400
+[34614.012992] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.012995] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 9 block iova 0x3ffffbc0400
+[34614.014386] ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe3e00000
+[34614.014387] ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe3e00000 ordinal 7
+[34614.014388] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[34614.015326] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.015328] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-1.anep -> handle=000005f300000001 slot=1 prog=0x51 proc=0x58
+[34614.015464] ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 1 size=0x4000 iova=0x3fff0a2c000
+[34614.015472] ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 2 size=0x24000 iova=0x3ffee2c0000
+[34614.015483] ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 3 size=0x8000 iova=0x3fff50b8000
+[34614.015493] ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 3 aliased at fixed iova=0x30108000 (dma api iova 0x3fff50b8000)
+[34614.015503] ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 4 size=0x4000 iova=0x3fff7964000
+[34614.015508] ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 5 size=0x4000 iova=0x3fff7968000
+[34614.015513] ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 7 size=0x4000 iova=0x3fff79e4000
+[34614.015521] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffee280000
+[34614.015546] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30160000 (dma api iova 0x3ffee280000)
+[34614.015562] ane_h18 419600000.ane: ane_h18 hs surface RES2 buf 4 size=0x4000 iova=0x3fff79e8000
+[34614.015568] ane_h18 419600000.ane: ane_h18 hs surface RES2 buf 4 aliased at fixed iova=0x30100000 (dma api iova 0x3fff79e8000)
+[34614.015573] ane_h18 419600000.ane: ane_h18 hs surface RES2 buf 5 size=0x4000 iova=0x3fff79ec000
+[34614.015579] ane_h18 419600000.ane: ane_h18 hs surface RES2 buf 5 aliased at fixed iova=0x30104000 (dma api iova 0x3fff79ec000)
+[34614.015582] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 10 block iova 0x3ffffbc0400
+[34614.016951] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.016953] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 11 block iova 0x3ffffbc0400
+[34614.018375] ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe3600000
+[34614.018376] ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe3600000 ordinal 8
+[34614.018377] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[34614.019325] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.019326] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-2.anep -> handle=000005f400000002 slot=2 prog=0x50 proc=0x59
+[34614.019453] ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 1 size=0x4000 iova=0x3fff7dec000
+[34614.019461] ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 2 size=0x24000 iova=0x3fff7a00000
+[34614.019479] ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 3 size=0x8000 iova=0x3fff45b8000
+[34614.019489] ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 3 aliased at fixed iova=0x30188000 (dma api iova 0x3fff45b8000)
+[34614.019495] ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 4 size=0x4000 iova=0x3fff6538000
+[34614.019499] ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 5 size=0x4000 iova=0x3fff653c000
+[34614.019505] ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 7 size=0x4000 iova=0x3fff656c000
+[34614.019513] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff79c0000
+[34614.019538] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x301e0000 (dma api iova 0x3fff79c0000)
+[34614.019551] ane_h18 419600000.ane: ane_h18 hs surface RES3 buf 4 size=0x4000 iova=0x3fff6570000
+[34614.019557] ane_h18 419600000.ane: ane_h18 hs surface RES3 buf 4 aliased at fixed iova=0x30180000 (dma api iova 0x3fff6570000)
+[34614.019562] ane_h18 419600000.ane: ane_h18 hs surface RES3 buf 5 size=0x4000 iova=0x3fff6574000
+[34614.019568] ane_h18 419600000.ane: ane_h18 hs surface RES3 buf 5 aliased at fixed iova=0x30184000 (dma api iova 0x3fff6574000)
+[34614.019571] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 12 block iova 0x3ffffbc0400
+[34614.020942] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.020944] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 13 block iova 0x3ffffbc0400
+[34614.022363] ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe2c00000
+[34614.022364] ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe2c00000 ordinal 9
+[34614.022364] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[34614.023325] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.023326] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-3.anep -> handle=000005f500000003 slot=3 prog=0x5f proc=0x5a
+[34614.023453] ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 1 size=0x4000 iova=0x3fff6dec000
+[34614.023462] ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 2 size=0x24000 iova=0x3fff6580000
+[34614.023474] ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 3 size=0x8000 iova=0x3fff35f8000
+[34614.023487] ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 3 aliased at fixed iova=0x30208000 (dma api iova 0x3fff35f8000)
+[34614.023496] ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 4 size=0x4000 iova=0x3fffba74000
+[34614.023500] ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 5 size=0x4000 iova=0x3fffb9f4000
+[34614.023505] ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 7 size=0x4000 iova=0x3fffb9f0000
+[34614.023514] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff6540000
+[34614.023539] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30260000 (dma api iova 0x3fff6540000)
+[34614.023549] ane_h18 419600000.ane: ane_h18 hs surface RES4 buf 4 size=0x4000 iova=0x3fffb9ec000
+[34614.023555] ane_h18 419600000.ane: ane_h18 hs surface RES4 buf 4 aliased at fixed iova=0x30200000 (dma api iova 0x3fffb9ec000)
+[34614.023560] ane_h18 419600000.ane: ane_h18 hs surface RES4 buf 5 size=0x4000 iova=0x3fffb9bc000
+[34614.023566] ane_h18 419600000.ane: ane_h18 hs surface RES4 buf 5 aliased at fixed iova=0x30204000 (dma api iova 0x3fffb9bc000)
+[34614.023569] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 14 block iova 0x3ffffbc0400
+[34614.024942] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.024943] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 15 block iova 0x3ffffbc0400
+[34614.026350] ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe2800000
+[34614.026351] ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe2800000 ordinal 10
+[34614.026352] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[34614.027325] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.027326] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-4.anep -> handle=000005f600000004 slot=4 prog=0x5e proc=0x5b
+[34614.027448] ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 1 size=0x4000 iova=0x3fffb9b8000
+[34614.027459] ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 2 size=0x24000 iova=0x3fffba00000
+[34614.027470] ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 3 size=0x8000 iova=0x3fff2638000
+[34614.027479] ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 3 aliased at fixed iova=0x30288000 (dma api iova 0x3fff2638000)
+[34614.027485] ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 4 size=0x4000 iova=0x3fff53f0000
+[34614.027489] ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 5 size=0x4000 iova=0x3fff50b4000
+[34614.027494] ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 7 size=0x4000 iova=0x3fff50b0000
+[34614.027502] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffb9c0000
+[34614.027527] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x302e0000 (dma api iova 0x3fffb9c0000)
+[34614.027538] ane_h18 419600000.ane: ane_h18 hs surface RES5 buf 4 size=0x4000 iova=0x3fff50ac000
+[34614.027544] ane_h18 419600000.ane: ane_h18 hs surface RES5 buf 4 aliased at fixed iova=0x30280000 (dma api iova 0x3fff50ac000)
+[34614.027554] ane_h18 419600000.ane: ane_h18 hs surface RES5 buf 5 size=0x4000 iova=0x3fff507c000
+[34614.027561] ane_h18 419600000.ane: ane_h18 hs surface RES5 buf 5 aliased at fixed iova=0x30284000 (dma api iova 0x3fff507c000)
+[34614.027563] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 0 block iova 0x3ffffbc0400
+[34614.028942] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.028944] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 1 block iova 0x3ffffbc0400
+[34614.030359] ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe2400000
+[34614.030360] ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe2400000 ordinal 11
+[34614.030361] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[34614.031322] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.031324] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-5.anep -> handle=000005f700000005 slot=5 prog=0x5d proc=0x5c
+[34614.031452] ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 1 size=0x4000 iova=0x3fff5078000
+[34614.031461] ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 2 size=0x24000 iova=0x3fff50c0000
+[34614.031473] ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 3 size=0x8000 iova=0x3fff2178000
+[34614.031483] ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 3 aliased at fixed iova=0x30308000 (dma api iova 0x3fff2178000)
+[34614.031488] ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 4 size=0x4000 iova=0x3fff47ac000
+[34614.031492] ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 5 size=0x4000 iova=0x3fff45b4000
+[34614.031498] ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 7 size=0x4000 iova=0x3fff45b0000
+[34614.031507] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff5080000
+[34614.031532] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30360000 (dma api iova 0x3fff5080000)
+[34614.031544] ane_h18 419600000.ane: ane_h18 hs surface RES6 buf 4 size=0x4000 iova=0x3fff45ac000
+[34614.031551] ane_h18 419600000.ane: ane_h18 hs surface RES6 buf 4 aliased at fixed iova=0x30300000 (dma api iova 0x3fff45ac000)
+[34614.031558] ane_h18 419600000.ane: ane_h18 hs surface RES6 buf 5 size=0x4000 iova=0x3fff457c000
+[34614.031565] ane_h18 419600000.ane: ane_h18 hs surface RES6 buf 5 aliased at fixed iova=0x30304000 (dma api iova 0x3fff457c000)
+[34614.031567] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 2 block iova 0x3ffffbc0400
+[34614.032963] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.032965] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 3 block iova 0x3ffffbc0400
+[34614.034374] ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe2000000
+[34614.034375] ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe2000000 ordinal 12
+[34614.034376] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[34614.035325] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.035326] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-6.anep -> handle=000005f800000006 slot=6 prog=0x5c proc=0x5d
+[34614.035445] ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 1 size=0x4000 iova=0x3fff4578000
+[34614.035453] ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 2 size=0x24000 iova=0x3fff45c0000
+[34614.035465] ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 3 size=0x8000 iova=0x3fff5eb8000
+[34614.035474] ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 3 aliased at fixed iova=0x30388000 (dma api iova 0x3fff5eb8000)
+[34614.035479] ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 4 size=0x4000 iova=0x3fff37f4000
+[34614.035483] ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 5 size=0x4000 iova=0x3fff35f4000
+[34614.035488] ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 7 size=0x4000 iova=0x3fff35f0000
+[34614.035497] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff4580000
+[34614.035522] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x303e0000 (dma api iova 0x3fff4580000)
+[34614.035533] ane_h18 419600000.ane: ane_h18 hs surface RES7 buf 4 size=0x4000 iova=0x3fff35ec000
+[34614.035540] ane_h18 419600000.ane: ane_h18 hs surface RES7 buf 4 aliased at fixed iova=0x30380000 (dma api iova 0x3fff35ec000)
+[34614.035546] ane_h18 419600000.ane: ane_h18 hs surface RES7 buf 5 size=0x4000 iova=0x3fff35bc000
+[34614.035553] ane_h18 419600000.ane: ane_h18 hs surface RES7 buf 5 aliased at fixed iova=0x30384000 (dma api iova 0x3fff35bc000)
+[34614.035555] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 4 block iova 0x3ffffbc0400
+[34614.036918] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.036920] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 5 block iova 0x3ffffbc0400
+[34614.038353] ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe1a00000
+[34614.038354] ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe1a00000 ordinal 13
+[34614.038354] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[34614.039327] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.039328] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-7.anep -> handle=000005f900000007 slot=7 prog=0x5b proc=0x5e
+[34614.039456] ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 1 size=0x4000 iova=0x3fff35b8000
+[34614.039465] ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 2 size=0x24000 iova=0x3fff3600000
+[34614.039476] ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 3 size=0x8000 iova=0x3fff5df8000
+[34614.039486] ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 3 aliased at fixed iova=0x30408000 (dma api iova 0x3fff5df8000)
+[34614.039491] ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 4 size=0x4000 iova=0x3fff2bf8000
+[34614.039495] ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 5 size=0x4000 iova=0x3fff2634000
+[34614.039500] ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 7 size=0x4000 iova=0x3fff2630000
+[34614.039513] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff35c0000
+[34614.039538] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30460000 (dma api iova 0x3fff35c0000)
+[34614.039549] ane_h18 419600000.ane: ane_h18 hs surface RES8 buf 4 size=0x4000 iova=0x3fff262c000
+[34614.039555] ane_h18 419600000.ane: ane_h18 hs surface RES8 buf 4 aliased at fixed iova=0x30400000 (dma api iova 0x3fff262c000)
+[34614.039560] ane_h18 419600000.ane: ane_h18 hs surface RES8 buf 5 size=0x4000 iova=0x3fff25fc000
+[34614.039566] ane_h18 419600000.ane: ane_h18 hs surface RES8 buf 5 aliased at fixed iova=0x30404000 (dma api iova 0x3fff25fc000)
+[34614.039569] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 6 block iova 0x3ffffbc0400
+[34614.040878] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.040880] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 7 block iova 0x3ffffbc0400
+[34614.042258] ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe1800000
+[34614.042259] ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe1800000 ordinal 14
+[34614.042260] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[34614.043325] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.043326] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-8.anep -> handle=000005fa00000008 slot=8 prog=0x5a proc=0x5f
+[34614.043447] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 1 size=0x4000 iova=0x3fff25f8000
+[34614.043455] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 2 size=0x24000 iova=0x3fff2640000
+[34614.043467] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 3 size=0x8000 iova=0x3ffe17f8000
+[34614.043477] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 3 aliased at fixed iova=0x30488000 (dma api iova 0x3ffe17f8000)
+[34614.043482] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 4 size=0x4000 iova=0x3fff21fc000
+[34614.043487] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 5 size=0x4000 iova=0x3fff2174000
+[34614.043491] ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 7 size=0x4000 iova=0x3fff2170000
+[34614.043504] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff2600000
+[34614.043529] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x304e0000 (dma api iova 0x3fff2600000)
+[34614.043540] ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 4 size=0x4000 iova=0x3fff216c000
+[34614.043546] ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 4 aliased at fixed iova=0x30480000 (dma api iova 0x3fff216c000)
+[34614.043551] ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 5 size=0x4000 iova=0x3fff213c000
+[34614.043557] ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 5 aliased at fixed iova=0x30484000 (dma api iova 0x3fff213c000)
+[34614.043559] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 8 block iova 0x3ffffbc0400
+[34614.044848] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.044850] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 9 block iova 0x3ffffbc0400
+[34614.046120] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.046121] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-9.anep -> handle=000005fb00000009 slot=9 prog=0x88 proc=0x118
+[34614.046239] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 1 size=0x4000 iova=0x3fff2138000
+[34614.046247] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 2 size=0x24000 iova=0x3fff2180000
+[34614.046258] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 3 size=0x8000 iova=0x3ffe17f0000
+[34614.046268] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 3 aliased at fixed iova=0x30508000 (dma api iova 0x3ffe17f0000)
+[34614.046273] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 4 size=0x4000 iova=0x3fff5e78000
+[34614.046277] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 5 size=0x4000 iova=0x3fff5e7c000
+[34614.046282] ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 7 size=0x4000 iova=0x3fff5eac000
+[34614.046289] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff2140000
+[34614.046315] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30560000 (dma api iova 0x3fff2140000)
+[34614.046329] ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 4 size=0x4000 iova=0x3fff5eb0000
+[34614.046335] ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 4 aliased at fixed iova=0x30500000 (dma api iova 0x3fff5eb0000)
+[34614.046340] ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 5 size=0x4000 iova=0x3fff5eb4000
+[34614.046346] ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 5 aliased at fixed iova=0x30504000 (dma api iova 0x3fff5eb4000)
+[34614.046348] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 10 block iova 0x3ffffbc0400
+[34614.047321] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.047323] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 11 block iova 0x3ffffbc0400
+[34614.048321] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.048322] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-10.anep -> handle=000005fc0000000a slot=10 prog=0x89 proc=0x119
+[34614.048442] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 1 size=0x4000 iova=0x3fff5f34000
+[34614.048450] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 2 size=0x24000 iova=0x3fff5ec0000
+[34614.048461] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 3 size=0x8000 iova=0x3ffe17e8000
+[34614.048471] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 3 aliased at fixed iova=0x30588000 (dma api iova 0x3ffe17e8000)
+[34614.048476] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 4 size=0x4000 iova=0x3fff5db8000
+[34614.048481] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 5 size=0x4000 iova=0x3fff5dbc000
+[34614.048485] ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 7 size=0x4000 iova=0x3fff5dec000
+[34614.048494] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff5e80000
+[34614.048519] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x305e0000 (dma api iova 0x3fff5e80000)
+[34614.048529] ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 4 size=0x4000 iova=0x3fff5df0000
+[34614.048536] ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 4 aliased at fixed iova=0x30580000 (dma api iova 0x3fff5df0000)
+[34614.048540] ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 5 size=0x4000 iova=0x3fff5df4000
+[34614.048547] ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 5 aliased at fixed iova=0x30584000 (dma api iova 0x3fff5df4000)
+[34614.048549] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 12 block iova 0x3ffffbc0400
+[34614.049855] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.049857] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 13 block iova 0x3ffffbc0400
+[34614.051140] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.051141] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-11.anep -> handle=000005fd0000000b slot=11 prog=0x8a proc=0x11a
+[34614.051265] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 1 size=0x4000 iova=0x3fff5e74000
+[34614.051275] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 2 size=0x24000 iova=0x3fff5e00000
+[34614.051292] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 3 size=0x8000 iova=0x3ffe17e0000
+[34614.051301] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 3 aliased at fixed iova=0x30608000 (dma api iova 0x3ffe17e0000)
+[34614.051307] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 4 size=0x4000 iova=0x3ffeddb0000
+[34614.051312] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 5 size=0x4000 iova=0x3ffeddac000
+[34614.051319] ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 7 size=0x4000 iova=0x3ffedd7c000
+[34614.051331] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff5dc0000
+[34614.051356] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30660000 (dma api iova 0x3fff5dc0000)
+[34614.051370] ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 4 size=0x4000 iova=0x3fff7370000
+[34614.051376] ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 4 aliased at fixed iova=0x30600000 (dma api iova 0x3fff7370000)
+[34614.051381] ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 5 size=0x4000 iova=0x3fff736c000
+[34614.051388] ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 5 aliased at fixed iova=0x30604000 (dma api iova 0x3fff736c000)
+[34614.051390] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 14 block iova 0x3ffffbc0400
+[34614.052324] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.052326] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 15 block iova 0x3ffffbc0400
+[34614.053321] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.053322] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-12.anep -> handle=000005fe0000000c slot=12 prog=0x8b proc=0x11b
+[34614.053441] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 1 size=0x4000 iova=0x3fff733c000
+[34614.053450] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 2 size=0x24000 iova=0x3ffe1780000
+[34614.053467] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 3 size=0x8000 iova=0x3ffe1778000
+[34614.053476] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 3 aliased at fixed iova=0x30688000 (dma api iova 0x3ffe1778000)
+[34614.053481] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 4 size=0x4000 iova=0x3fff7338000
+[34614.053487] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 5 size=0x4000 iova=0x3fffbdbc000
+[34614.053492] ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 7 size=0x4000 iova=0x3fffbdec000
+[34614.053502] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe1740000
+[34614.053527] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x306e0000 (dma api iova 0x3ffe1740000)
+[34614.053538] ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 4 size=0x4000 iova=0x3fff137c000
+[34614.053544] ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 4 aliased at fixed iova=0x30680000 (dma api iova 0x3fff137c000)
+[34614.053549] ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 5 size=0x4000 iova=0x3ffe5dbc000
+[34614.053555] ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 5 aliased at fixed iova=0x30684000 (dma api iova 0x3ffe5dbc000)
+[34614.053557] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 0 block iova 0x3ffffbc0400
+[34614.054867] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.054868] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 1 block iova 0x3ffffbc0400
+[34614.056146] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.056147] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-13.anep -> handle=000005ff0000000d slot=13 prog=0x8c proc=0x11c
+[34614.056266] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 1 size=0x4000 iova=0x3ffe5dec000
+[34614.056274] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 2 size=0x24000 iova=0x3ffe1700000
+[34614.056291] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 3 size=0x8000 iova=0x3ffe16f8000
+[34614.056303] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 3 aliased at fixed iova=0x30708000 (dma api iova 0x3ffe16f8000)
+[34614.056308] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 4 size=0x4000 iova=0x3ffe5df0000
+[34614.056314] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 5 size=0x4000 iova=0x3ffe5df4000
+[34614.056321] ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 7 size=0x4000 iova=0x3ffe5e74000
+[34614.056330] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe16c0000
+[34614.056355] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30760000 (dma api iova 0x3ffe16c0000)
+[34614.056366] ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 4 size=0x4000 iova=0x3fff3438000
+[34614.056372] ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 4 aliased at fixed iova=0x30700000 (dma api iova 0x3fff3438000)
+[34614.056377] ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 5 size=0x4000 iova=0x3fff343c000
+[34614.056383] ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 5 aliased at fixed iova=0x30704000 (dma api iova 0x3fff343c000)
+[34614.056385] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 2 block iova 0x3ffffbc0400
+[34614.057324] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.057326] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 3 block iova 0x3ffffbc0400
+[34614.058320] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.058322] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-14.anep -> handle=000006000000000e slot=14 prog=0x8d proc=0x11d
+[34614.058449] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 1 size=0x4000 iova=0x3fff346c000
+[34614.058459] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 2 size=0x24000 iova=0x3ffe1680000
+[34614.058471] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 3 size=0x8000 iova=0x3ffe1678000
+[34614.058481] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 3 aliased at fixed iova=0x30788000 (dma api iova 0x3ffe1678000)
+[34614.058486] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 4 size=0x4000 iova=0x3fff3470000
+[34614.058491] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 5 size=0x4000 iova=0x3fff43b0000
+[34614.058496] ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 7 size=0x4000 iova=0x3fff3bf4000
+[34614.058507] ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe1640000
+[34614.058533] ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x307e0000 (dma api iova 0x3ffe1640000)
+[34614.058544] ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 4 size=0x4000 iova=0x3ffe5ff8000
+[34614.058550] ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 4 aliased at fixed iova=0x30780000 (dma api iova 0x3ffe5ff8000)
+[34614.058555] ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 5 size=0x4000 iova=0x3ffe5ffc000
+[34614.058561] ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 5 aliased at fixed iova=0x30784000 (dma api iova 0x3ffe5ffc000)
+[34614.058564] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 4 block iova 0x3ffffbc0400
+[34614.059871] ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.059873] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 5 block iova 0x3ffffbc0400
+[34614.061148] ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.061149] ane_h18 419600000.ane: ane_h18 resident retain w7rwf-15.anep -> handle=000006010000000f slot=15 prog=0x8e proc=0x11e
+[34614.061274] ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 1 size=0x4000 iova=0x3ffeb038000
+[34614.061282] ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 2 size=0x24000 iova=0x3ffe51c0000
+[34614.061294] ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 3 size=0x8000 iova=0x3ffe51b8000
+[34614.061304] ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 3 aliased at fixed iova=0x30008000 (dma api iova 0x3ffe51b8000)
+[34614.061309] ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 4 size=0x4000 iova=0x3ffeb03c000
+[34614.061314] ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 5 size=0x4000 iova=0x3ffeb06c000
+[34614.061321] ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 7 size=0x4000 iova=0x3ffeb070000
+[34614.061330] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5180000
+[34614.061356] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30060000 (dma api iova 0x3ffe5180000)
+[34614.061367] ane_h18 481600000.ane: ane_h18 hs surface RES0 buf 4 size=0x4000 iova=0x3fffa9f4000
+[34614.061373] ane_h18 481600000.ane: ane_h18 hs surface RES0 buf 4 aliased at fixed iova=0x30000000 (dma api iova 0x3fffa9f4000)
+[34614.061378] ane_h18 481600000.ane: ane_h18 hs surface RES0 buf 5 size=0x4000 iova=0x3fffb1ec000
+[34614.061384] ane_h18 481600000.ane: ane_h18 hs surface RES0 buf 5 aliased at fixed iova=0x30004000 (dma api iova 0x3fffb1ec000)
+[34614.061386] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 12 block iova 0x3ffffbc0400
+[34614.062325] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.062327] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 13 block iova 0x3ffffbc0400
+[34614.063407] ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffec600000
+[34614.063408] ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffec600000 ordinal 6
+[34614.063409] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[34614.064327] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.064329] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-0.anep -> handle=000004da00000000 slot=0 prog=0x68 proc=0x68
+[34614.064454] ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 1 size=0x4000 iova=0x3ffef634000
+[34614.064462] ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 2 size=0x24000 iova=0x3ffe5840000
+[34614.064473] ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 3 size=0x8000 iova=0x3ffe5838000
+[34614.064483] ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 3 aliased at fixed iova=0x30088000 (dma api iova 0x3ffe5838000)
+[34614.064488] ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 4 size=0x4000 iova=0x3ffef630000
+[34614.064493] ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 5 size=0x4000 iova=0x3ffee56c000
+[34614.064499] ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 7 size=0x4000 iova=0x3ffee53c000
+[34614.064506] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5800000
+[34614.064532] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x300e0000 (dma api iova 0x3ffe5800000)
+[34614.064546] ane_h18 481600000.ane: ane_h18 hs surface RES1 buf 4 size=0x4000 iova=0x3ffee538000
+[34614.064552] ane_h18 481600000.ane: ane_h18 hs surface RES1 buf 4 aliased at fixed iova=0x30080000 (dma api iova 0x3ffee538000)
+[34614.064558] ane_h18 481600000.ane: ane_h18 hs surface RES1 buf 5 size=0x4000 iova=0x3ffeeff4000
+[34614.064564] ane_h18 481600000.ane: ane_h18 hs surface RES1 buf 5 aliased at fixed iova=0x30084000 (dma api iova 0x3ffeeff4000)
+[34614.064566] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 14 block iova 0x3ffffbc0400
+[34614.065873] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.065875] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 15 block iova 0x3ffffbc0400
+[34614.067235] ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffeb800000
+[34614.067236] ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffeb800000 ordinal 7
+[34614.067237] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[34614.068324] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.068326] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-1.anep -> handle=000004db00000001 slot=1 prog=0x67 proc=0x67
+[34614.068445] ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 1 size=0x4000 iova=0x3fff3ff0000
+[34614.068453] ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 2 size=0x24000 iova=0x3fff5840000
+[34614.068470] ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 3 size=0x8000 iova=0x3fff5838000
+[34614.068479] ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 3 aliased at fixed iova=0x30108000 (dma api iova 0x3fff5838000)
+[34614.068485] ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 4 size=0x4000 iova=0x3fff3fec000
+[34614.068494] ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 5 size=0x4000 iova=0x3fff8778000
+[34614.068499] ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 7 size=0x4000 iova=0x3fff877c000
+[34614.068507] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff5800000
+[34614.068532] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30160000 (dma api iova 0x3fff5800000)
+[34614.068543] ane_h18 481600000.ane: ane_h18 hs surface RES2 buf 4 size=0x4000 iova=0x3fff87ac000
+[34614.068549] ane_h18 481600000.ane: ane_h18 hs surface RES2 buf 4 aliased at fixed iova=0x30100000 (dma api iova 0x3fff87ac000)
+[34614.068554] ane_h18 481600000.ane: ane_h18 hs surface RES2 buf 5 size=0x4000 iova=0x3fff87b0000
+[34614.068560] ane_h18 481600000.ane: ane_h18 hs surface RES2 buf 5 aliased at fixed iova=0x30104000 (dma api iova 0x3fff87b0000)
+[34614.068562] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 0 block iova 0x3ffffbc0400
+[34614.069865] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.069867] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 1 block iova 0x3ffffbc0400
+[34614.071231] ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffea000000
+[34614.071232] ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffea000000 ordinal 8
+[34614.071233] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[34614.072321] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.072322] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-2.anep -> handle=000004dc00000002 slot=2 prog=0x66 proc=0x66
+[34614.072439] ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 1 size=0x4000 iova=0x3fffae6c000
+[34614.072447] ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 2 size=0x24000 iova=0x3fff4140000
+[34614.072462] ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 3 size=0x8000 iova=0x3fff4138000
+[34614.072471] ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 3 aliased at fixed iova=0x30188000 (dma api iova 0x3fff4138000)
+[34614.072480] ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 4 size=0x4000 iova=0x3fffae70000
+[34614.072485] ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 5 size=0x4000 iova=0x3fffacf4000
+[34614.072491] ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 7 size=0x4000 iova=0x3fffad74000
+[34614.072499] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff4100000
+[34614.072525] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x301e0000 (dma api iova 0x3fff4100000)
+[34614.072538] ane_h18 481600000.ane: ane_h18 hs surface RES3 buf 4 size=0x4000 iova=0x3fffad78000
+[34614.072544] ane_h18 481600000.ane: ane_h18 hs surface RES3 buf 4 aliased at fixed iova=0x30180000 (dma api iova 0x3fffad78000)
+[34614.072548] ane_h18 481600000.ane: ane_h18 hs surface RES3 buf 5 size=0x4000 iova=0x3fffad7c000
+[34614.072554] ane_h18 481600000.ane: ane_h18 hs surface RES3 buf 5 aliased at fixed iova=0x30184000 (dma api iova 0x3fffad7c000)
+[34614.072556] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 2 block iova 0x3ffffbc0400
+[34614.073325] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.073327] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 3 block iova 0x3ffffbc0400
+[34614.074387] ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe9800000
+[34614.074388] ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe9800000 ordinal 9
+[34614.074389] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[34614.075324] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.075326] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-3.anep -> handle=000004dd00000003 slot=3 prog=0x65 proc=0x65
+[34614.075448] ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 1 size=0x4000 iova=0x3fff0e3c000
+[34614.075458] ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 2 size=0x24000 iova=0x3fff7e40000
+[34614.075465] ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 3 size=0x8000 iova=0x3fff7e38000
+[34614.075474] ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 3 aliased at fixed iova=0x30208000 (dma api iova 0x3fff7e38000)
+[34614.075479] ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 4 size=0x4000 iova=0x3fff0e38000
+[34614.075484] ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 5 size=0x4000 iova=0x3fff7564000
+[34614.075488] ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 7 size=0x4000 iova=0x3fff7568000
+[34614.075496] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff7e00000
+[34614.075526] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30260000 (dma api iova 0x3fff7e00000)
+[34614.075537] ane_h18 481600000.ane: ane_h18 hs surface RES4 buf 4 size=0x4000 iova=0x3fff762c000
+[34614.075542] ane_h18 481600000.ane: ane_h18 hs surface RES4 buf 4 aliased at fixed iova=0x30200000 (dma api iova 0x3fff762c000)
+[34614.075547] ane_h18 481600000.ane: ane_h18 hs surface RES4 buf 5 size=0x4000 iova=0x3fff7630000
+[34614.075553] ane_h18 481600000.ane: ane_h18 hs surface RES4 buf 5 aliased at fixed iova=0x30204000 (dma api iova 0x3fff7630000)
+[34614.075555] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 4 block iova 0x3ffffbc0400
+[34614.076325] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.076327] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 5 block iova 0x3ffffbc0400
+[34614.077386] ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe8400000
+[34614.077386] ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe8400000 ordinal 10
+[34614.077387] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[34614.078320] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.078321] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-4.anep -> handle=000004de00000004 slot=4 prog=0x64 proc=0x64
+[34614.078421] ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 1 size=0x4000 iova=0x3fff2bf0000
+[34614.078429] ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 2 size=0x24000 iova=0x3ffe8780000
+[34614.078436] ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 3 size=0x8000 iova=0x3ffe8778000
+[34614.078445] ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 3 aliased at fixed iova=0x30288000 (dma api iova 0x3ffe8778000)
+[34614.078453] ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 4 size=0x4000 iova=0x3fff33b4000
+[34614.078458] ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 5 size=0x4000 iova=0x3fff3178000
+[34614.078462] ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 7 size=0x4000 iova=0x3fff317c000
+[34614.078470] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe8740000
+[34614.078493] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x302e0000 (dma api iova 0x3ffe8740000)
+[34614.078503] ane_h18 481600000.ane: ane_h18 hs surface RES5 buf 4 size=0x4000 iova=0x3fff31ac000
+[34614.078509] ane_h18 481600000.ane: ane_h18 hs surface RES5 buf 4 aliased at fixed iova=0x30280000 (dma api iova 0x3fff31ac000)
+[34614.078513] ane_h18 481600000.ane: ane_h18 hs surface RES5 buf 5 size=0x4000 iova=0x3fff31b0000
+[34614.078518] ane_h18 481600000.ane: ane_h18 hs surface RES5 buf 5 aliased at fixed iova=0x30284000 (dma api iova 0x3fff31b0000)
+[34614.078520] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 6 block iova 0x3ffffbc0400
+[34614.079323] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.079324] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 7 block iova 0x3ffffbc0400
+[34614.080368] ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe7800000
+[34614.080369] ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe7800000 ordinal 11
+[34614.080370] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[34614.081321] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.081322] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-5.anep -> handle=000004df00000005 slot=5 prog=0x63 proc=0x63
+[34614.081411] ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 1 size=0x4000 iova=0x3fff11fc000
+[34614.081418] ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 2 size=0x24000 iova=0x3ffe7d40000
+[34614.081425] ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 3 size=0x8000 iova=0x3ffe7d38000
+[34614.081434] ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 3 aliased at fixed iova=0x30308000 (dma api iova 0x3ffe7d38000)
+[34614.081438] ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 4 size=0x4000 iova=0x3ffec5fc000
+[34614.081442] ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 5 size=0x4000 iova=0x3ffec574000
+[34614.081446] ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 7 size=0x4000 iova=0x3ffec570000
+[34614.081454] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe7d00000
+[34614.081477] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30360000 (dma api iova 0x3ffe7d00000)
+[34614.081483] ane_h18 481600000.ane: ane_h18 hs surface RES6 buf 4 size=0x4000 iova=0x3fff27b0000
+[34614.081489] ane_h18 481600000.ane: ane_h18 hs surface RES6 buf 4 aliased at fixed iova=0x30300000 (dma api iova 0x3fff27b0000)
+[34614.081493] ane_h18 481600000.ane: ane_h18 hs surface RES6 buf 5 size=0x4000 iova=0x3fff27b4000
+[34614.081498] ane_h18 481600000.ane: ane_h18 hs surface RES6 buf 5 aliased at fixed iova=0x30304000 (dma api iova 0x3fff27b4000)
+[34614.081500] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 8 block iova 0x3ffffbc0400
+[34614.082324] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.082325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 9 block iova 0x3ffffbc0400
+[34614.083373] ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe6800000
+[34614.083374] ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe6800000 ordinal 12
+[34614.083374] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[34614.084322] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.084323] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-6.anep -> handle=000004e000000006 slot=6 prog=0x62 proc=0x62
+[34614.084405] ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 1 size=0x4000 iova=0x3ffee078000
+[34614.084412] ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 2 size=0x24000 iova=0x3ffe7540000
+[34614.084419] ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 3 size=0x8000 iova=0x3ffe7538000
+[34614.084428] ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 3 aliased at fixed iova=0x30388000 (dma api iova 0x3ffe7538000)
+[34614.084432] ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 4 size=0x4000 iova=0x3fff2778000
+[34614.084435] ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 5 size=0x4000 iova=0x3fff277c000
+[34614.084440] ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 7 size=0x4000 iova=0x3fff27ac000
+[34614.084447] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe7500000
+[34614.084470] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x303e0000 (dma api iova 0x3ffe7500000)
+[34614.084480] ane_h18 481600000.ane: ane_h18 hs surface RES7 buf 4 size=0x4000 iova=0x3fff1170000
+[34614.084485] ane_h18 481600000.ane: ane_h18 hs surface RES7 buf 4 aliased at fixed iova=0x30380000 (dma api iova 0x3fff1170000)
+[34614.084489] ane_h18 481600000.ane: ane_h18 hs surface RES7 buf 5 size=0x4000 iova=0x3fff1174000
+[34614.084495] ane_h18 481600000.ane: ane_h18 hs surface RES7 buf 5 aliased at fixed iova=0x30384000 (dma api iova 0x3fff1174000)
+[34614.084496] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 10 block iova 0x3ffffbc0400
+[34614.085324] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.085325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 11 block iova 0x3ffffbc0400
+[34614.086370] ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe6400000
+[34614.086370] ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe6400000 ordinal 13
+[34614.086371] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[34614.087321] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.087322] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-7.anep -> handle=000004e100000007 slot=7 prog=0x61 proc=0x61
+[34614.087405] ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 1 size=0x4000 iova=0x3fff74f0000
+[34614.087411] ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 2 size=0x24000 iova=0x3ffe66c0000
+[34614.087418] ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 3 size=0x8000 iova=0x3ffe66b8000
+[34614.087426] ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 3 aliased at fixed iova=0x30408000 (dma api iova 0x3ffe66b8000)
+[34614.087431] ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 4 size=0x4000 iova=0x3fff71f0000
+[34614.087435] ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 5 size=0x4000 iova=0x3fff71f4000
+[34614.087440] ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 7 size=0x4000 iova=0x3fff7274000
+[34614.087447] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe6680000
+[34614.087470] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30460000 (dma api iova 0x3ffe6680000)
+[34614.087477] ane_h18 481600000.ane: ane_h18 hs surface RES8 buf 4 size=0x4000 iova=0x3ffed734000
+[34614.087482] ane_h18 481600000.ane: ane_h18 hs surface RES8 buf 4 aliased at fixed iova=0x30400000 (dma api iova 0x3ffed734000)
+[34614.087486] ane_h18 481600000.ane: ane_h18 hs surface RES8 buf 5 size=0x4000 iova=0x3ffeddf8000
+[34614.087492] ane_h18 481600000.ane: ane_h18 hs surface RES8 buf 5 aliased at fixed iova=0x30404000 (dma api iova 0x3ffeddf8000)
+[34614.087493] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 12 block iova 0x3ffffbc0400
+[34614.088324] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.088325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 13 block iova 0x3ffffbc0400
+[34614.089369] ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3ffe6000000
+[34614.089369] ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3ffe6000000 ordinal 14
+[34614.089370] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[34614.090321] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.090322] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-8.anep -> handle=000004e200000008 slot=8 prog=0x60 proc=0x60
+[34614.090408] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 1 size=0x4000 iova=0x3fff7430000
+[34614.090414] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 2 size=0x24000 iova=0x3ffe62c0000
+[34614.090425] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 3 size=0x8000 iova=0x3ffe62b8000
+[34614.090433] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 3 aliased at fixed iova=0x30488000 (dma api iova 0x3ffe62b8000)
+[34614.090438] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 4 size=0x4000 iova=0x3fff75ac000
+[34614.090443] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 5 size=0x4000 iova=0x3fff757c000
+[34614.090447] ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 7 size=0x4000 iova=0x3fff7578000
+[34614.090454] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe6280000
+[34614.090477] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x304e0000 (dma api iova 0x3ffe6280000)
+[34614.090488] ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 4 size=0x4000 iova=0x3fff7574000
+[34614.090493] ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 4 aliased at fixed iova=0x30480000 (dma api iova 0x3fff7574000)
+[34614.090497] ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 5 size=0x4000 iova=0x3fff74f4000
+[34614.090502] ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 5 aliased at fixed iova=0x30484000 (dma api iova 0x3fff74f4000)
+[34614.090504] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 14 block iova 0x3ffffbc0400
+[34614.091320] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.091322] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 15 block iova 0x3ffffbc0400
+[34614.092324] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.092325] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-9.anep -> handle=000004e300000009 slot=9 prog=0x50 proc=0x50
+[34614.092407] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 1 size=0x4000 iova=0x3fff7d70000
+[34614.092415] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 2 size=0x24000 iova=0x3ffe5740000
+[34614.092422] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 3 size=0x8000 iova=0x3ffe5738000
+[34614.092430] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 3 aliased at fixed iova=0x30508000 (dma api iova 0x3ffe5738000)
+[34614.092434] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 4 size=0x4000 iova=0x3fff74ec000
+[34614.092439] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 5 size=0x4000 iova=0x3fff74bc000
+[34614.092443] ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 7 size=0x4000 iova=0x3fff74b8000
+[34614.092450] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5700000
+[34614.092474] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30560000 (dma api iova 0x3ffe5700000)
+[34614.092480] ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 4 size=0x4000 iova=0x3fff74b4000
+[34614.092486] ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 4 aliased at fixed iova=0x30500000 (dma api iova 0x3fff74b4000)
+[34614.092490] ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 5 size=0x4000 iova=0x3fff7434000
+[34614.092496] ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 5 aliased at fixed iova=0x30504000 (dma api iova 0x3fff7434000)
+[34614.092498] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 0 block iova 0x3ffffbc0400
+[34614.093324] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.093326] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 1 block iova 0x3ffffbc0400
+[34614.094324] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.094325] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-10.anep -> handle=000004e40000000a slot=10 prog=0x51 proc=0x51
+[34614.094405] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 1 size=0x4000 iova=0x3fff7cb0000
+[34614.094414] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 2 size=0x24000 iova=0x3ffe56c0000
+[34614.094421] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 3 size=0x8000 iova=0x3ffe56b8000
+[34614.094429] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 3 aliased at fixed iova=0x30588000 (dma api iova 0x3ffe56b8000)
+[34614.094434] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 4 size=0x4000 iova=0x3fffb538000
+[34614.094438] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 5 size=0x4000 iova=0x3fffdf3c000
+[34614.094442] ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 7 size=0x4000 iova=0x3fffdeb4000
+[34614.094453] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5680000
+[34614.094476] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x305e0000 (dma api iova 0x3ffe5680000)
+[34614.094486] ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 4 size=0x4000 iova=0x3fff7df4000
+[34614.094492] ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 4 aliased at fixed iova=0x30580000 (dma api iova 0x3fff7df4000)
+[34614.094496] ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 5 size=0x4000 iova=0x3fff7d74000
+[34614.094502] ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 5 aliased at fixed iova=0x30584000 (dma api iova 0x3fff7d74000)
+[34614.094504] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 2 block iova 0x3ffffbc0400
+[34614.095324] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.095325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 3 block iova 0x3ffffbc0400
+[34614.096321] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.096322] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-11.anep -> handle=000004e50000000b slot=11 prog=0x52 proc=0x52
+[34614.096404] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 1 size=0x4000 iova=0x3fff79b0000
+[34614.096411] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 2 size=0x24000 iova=0x3ffe5640000
+[34614.096418] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 3 size=0x8000 iova=0x3ffe5638000
+[34614.096426] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 3 aliased at fixed iova=0x30608000 (dma api iova 0x3ffe5638000)
+[34614.096431] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 4 size=0x4000 iova=0x3fff7d6c000
+[34614.096435] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 5 size=0x4000 iova=0x3fff7d3c000
+[34614.096439] ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 7 size=0x4000 iova=0x3fff7d38000
+[34614.096446] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5600000
+[34614.096470] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30660000 (dma api iova 0x3ffe5600000)
+[34614.096479] ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 4 size=0x4000 iova=0x3fff7d34000
+[34614.096484] ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 4 aliased at fixed iova=0x30600000 (dma api iova 0x3fff7d34000)
+[34614.096488] ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 5 size=0x4000 iova=0x3fff7cb4000
+[34614.096494] ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 5 aliased at fixed iova=0x30604000 (dma api iova 0x3fff7cb4000)
+[34614.096496] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 4 block iova 0x3ffffbc0400
+[34614.097320] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.097321] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 5 block iova 0x3ffffbc0400
+[34614.098324] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.098325] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-12.anep -> handle=000004e60000000c slot=12 prog=0x53 proc=0x53
+[34614.098411] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 1 size=0x4000 iova=0x3fff8d78000
+[34614.098418] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 2 size=0x24000 iova=0x3ffe55c0000
+[34614.098425] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 3 size=0x8000 iova=0x3ffe55b8000
+[34614.098434] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 3 aliased at fixed iova=0x30688000 (dma api iova 0x3ffe55b8000)
+[34614.098438] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 4 size=0x4000 iova=0x3fff7cac000
+[34614.098442] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 5 size=0x4000 iova=0x3fff7c7c000
+[34614.098446] ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 7 size=0x4000 iova=0x3fff7c78000
+[34614.098456] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5580000
+[34614.098488] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x306e0000 (dma api iova 0x3ffe5580000)
+[34614.098498] ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 4 size=0x4000 iova=0x3fff7a34000
+[34614.098504] ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 4 aliased at fixed iova=0x30680000 (dma api iova 0x3fff7a34000)
+[34614.098509] ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 5 size=0x4000 iova=0x3fff79b4000
+[34614.098514] ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 5 aliased at fixed iova=0x30684000 (dma api iova 0x3fff79b4000)
+[34614.098516] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 6 block iova 0x3ffffbc0400
+[34614.099324] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.099325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 7 block iova 0x3ffffbc0400
+[34614.100324] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.100324] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-13.anep -> handle=000004e70000000d slot=13 prog=0x54 proc=0x54
+[34614.100406] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 1 size=0x4000 iova=0x3ffecb74000
+[34614.100414] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 2 size=0x24000 iova=0x3ffe54c0000
+[34614.100421] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 3 size=0x8000 iova=0x3ffe54b8000
+[34614.100429] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 3 aliased at fixed iova=0x30708000 (dma api iova 0x3ffe54b8000)
+[34614.100434] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 4 size=0x4000 iova=0x3fff8d7c000
+[34614.100438] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 5 size=0x4000 iova=0x3fff8dac000
+[34614.100442] ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 7 size=0x4000 iova=0x3fff8db0000
+[34614.100450] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5480000
+[34614.100473] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30760000 (dma api iova 0x3ffe5480000)
+[34614.100483] ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 4 size=0x4000 iova=0x3fff9170000
+[34614.100488] ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 4 aliased at fixed iova=0x30700000 (dma api iova 0x3fff9170000)
+[34614.100494] ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 5 size=0x4000 iova=0x3fff9174000
+[34614.100505] ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 5 aliased at fixed iova=0x30704000 (dma api iova 0x3fff9174000)
+[34614.100507] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 8 block iova 0x3ffffbc0400
+[34614.101324] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.101325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 9 block iova 0x3ffffbc0400
+[34614.102324] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.102325] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-14.anep -> handle=000004e80000000e slot=14 prog=0x55 proc=0x55
+[34614.102404] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 1 size=0x4000 iova=0x3fff2b34000
+[34614.102411] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 2 size=0x24000 iova=0x3ffe5440000
+[34614.102419] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 3 size=0x8000 iova=0x3ffe5438000
+[34614.102428] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 3 aliased at fixed iova=0x30788000 (dma api iova 0x3ffe5438000)
+[34614.102433] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 4 size=0x4000 iova=0x3fffcbf8000
+[34614.102441] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 5 size=0x4000 iova=0x3fffb078000
+[34614.102445] ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 7 size=0x4000 iova=0x3fffb07c000
+[34614.102452] ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3ffe5400000
+[34614.102475] ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x307e0000 (dma api iova 0x3ffe5400000)
+[34614.102485] ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 4 size=0x4000 iova=0x3fffa674000
+[34614.102491] ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 4 aliased at fixed iova=0x30780000 (dma api iova 0x3fffa674000)
+[34614.102495] ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 5 size=0x4000 iova=0x3ffecaf4000
+[34614.102501] ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 5 aliased at fixed iova=0x30784000 (dma api iova 0x3ffecaf4000)
+[34614.102502] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 10 block iova 0x3ffffbc0400
+[34614.103321] ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[34614.103322] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 11 block iova 0x3ffffbc0400
+[34614.104324] ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[34614.104325] ane_h18 481600000.ane: ane_h18 resident retain w7rwf-15.anep -> handle=000004e90000000f slot=15 prog=0x56 proc=0x56
+[34614.116143] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 6 block iova 0x3ffffbc0400
+[34614.117324] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.118433] ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc3f00 is not in a buffer the firmware was given, slot given back unread
+[34614.118434] ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc0480 is not in a buffer the firmware was given, slot given back unread
+[34614.118437] ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc0000 is not in a buffer the firmware was given, slot given back unread
+[34614.118438] ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc3600 is not in a buffer the firmware was given, slot given back unread
+[34614.119549] ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc1f80 is not in a buffer the firmware was given, slot given back unread
+[34614.128324] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 7 block iova 0x3ffffbc0400
+[34614.129320] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.140347] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 8 block iova 0x3ffffbc0400
+[34614.141320] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.152295] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 9 block iova 0x3ffffbc0400
+[34614.153322] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.164502] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 10 block iova 0x3ffffbc0400
+[34614.165322] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.176414] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 11 block iova 0x3ffffbc0400
+[34614.177326] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.188493] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 12 block iova 0x3ffffbc0400
+[34614.189329] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.200402] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 13 block iova 0x3ffffbc0400
+[34614.201325] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.212496] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 14 block iova 0x3ffffbc0400
+[34614.213325] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.224396] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 15 block iova 0x3ffffbc0400
+[34614.225326] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.236416] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 0 block iova 0x3ffffbc0400
+[34614.237324] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.248406] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 1 block iova 0x3ffffbc0400
+[34614.249325] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.260503] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 2 block iova 0x3ffffbc0400
+[34614.261325] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.272401] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 3 block iova 0x3ffffbc0400
+[34614.273325] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.284484] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 4 block iova 0x3ffffbc0400
+[34614.285325] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe5000000
+[34614.285325] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34614.286324] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.297321] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 5 block iova 0x3ffffbc0400
+[34614.298324] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.309436] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 6 block iova 0x3ffffbc0400
+[34614.310326] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe3e00000
+[34614.310327] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34614.311326] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.322322] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 7 block iova 0x3ffffbc0400
+[34614.323325] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.334416] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 8 block iova 0x3ffffbc0400
+[34614.335325] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe3600000
+[34614.335326] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34614.336328] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.347322] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 9 block iova 0x3ffffbc0400
+[34614.348325] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.359415] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 10 block iova 0x3ffffbc0400
+[34614.360324] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe2c00000
+[34614.360325] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34614.361324] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.372322] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 11 block iova 0x3ffffbc0400
+[34614.373324] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.384490] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 12 block iova 0x3ffffbc0400
+[34614.385325] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe2800000
+[34614.385326] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34614.386325] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.397412] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 13 block iova 0x3ffffbc0400
+[34614.398325] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.409416] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 14 block iova 0x3ffffbc0400
+[34614.410325] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe2400000
+[34614.410326] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34614.411324] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.422326] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 15 block iova 0x3ffffbc0400
+[34614.423326] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.434427] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 0 block iova 0x3ffffbc0400
+[34614.435326] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe2000000
+[34614.435327] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34614.436326] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.447322] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 1 block iova 0x3ffffbc0400
+[34614.448322] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.459418] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 2 block iova 0x3ffffbc0400
+[34614.460326] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe1a00000
+[34614.460327] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34614.461327] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.472324] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 3 block iova 0x3ffffbc0400
+[34614.473325] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.484384] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 4 block iova 0x3ffffbc0400
+[34614.485321] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3ffe1800000
+[34614.485322] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[34614.486322] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.497393] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 5 block iova 0x3ffffbc0400
+[34614.498322] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.509465] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 12 block iova 0x3ffffbc0400
+[34614.510325] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.511437] ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc0900 is not in a buffer the firmware was given, slot given back unread
+[34614.511438] ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc0d80 is not in a buffer the firmware was given, slot given back unread
+[34614.511439] ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc1200 is not in a buffer the firmware was given, slot given back unread
+[34614.511439] ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc1680 is not in a buffer the firmware was given, slot given back unread
+[34614.511440] ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc1f80 is not in a buffer the firmware was given, slot given back unread
+[34614.521427] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 13 block iova 0x3ffffbc0400
+[34614.522325] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.533384] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 14 block iova 0x3ffffbc0400
+[34614.534325] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.545325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 15 block iova 0x3ffffbc0400
+[34614.546327] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.557423] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 0 block iova 0x3ffffbc0400
+[34614.558325] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.569325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 1 block iova 0x3ffffbc0400
+[34614.570326] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.581407] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 2 block iova 0x3ffffbc0400
+[34614.582325] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.593403] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 3 block iova 0x3ffffbc0400
+[34614.594325] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.605428] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 4 block iova 0x3ffffbc0400
+[34614.606321] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.617326] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 5 block iova 0x3ffffbc0400
+[34614.618325] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.629412] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 6 block iova 0x3ffffbc0400
+[34614.630326] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.641325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 7 block iova 0x3ffffbc0400
+[34614.642325] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.653417] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 8 block iova 0x3ffffbc0400
+[34614.654326] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.665401] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 9 block iova 0x3ffffbc0400
+[34614.666322] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.677370] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 10 block iova 0x3ffffbc0400
+[34614.678327] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffec600000
+[34614.678328] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34614.679327] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.690322] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 11 block iova 0x3ffffbc0400
+[34614.691323] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.702437] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 12 block iova 0x3ffffbc0400
+[34614.703327] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffeb800000
+[34614.703329] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34614.704327] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.715329] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 13 block iova 0x3ffffbc0400
+[34614.716327] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.727437] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 14 block iova 0x3ffffbc0400
+[34614.728323] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffea000000
+[34614.728324] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34614.729324] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.740323] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 15 block iova 0x3ffffbc0400
+[34614.741327] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.752440] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 0 block iova 0x3ffffbc0400
+[34614.753323] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe9800000
+[34614.753324] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34614.753517] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.764538] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 1 block iova 0x3ffffbc0400
+[34614.765326] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.776553] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 2 block iova 0x3ffffbc0400
+[34614.777327] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe8400000
+[34614.777327] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34614.778323] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.789404] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 3 block iova 0x3ffffbc0400
+[34614.790324] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.801489] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 4 block iova 0x3ffffbc0400
+[34614.802323] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe7800000
+[34614.802324] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34614.803324] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.814378] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 5 block iova 0x3ffffbc0400
+[34614.815324] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.826442] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 6 block iova 0x3ffffbc0400
+[34614.827325] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe6800000
+[34614.827325] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34614.827521] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.838602] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 7 block iova 0x3ffffbc0400
+[34614.839326] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.850386] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 8 block iova 0x3ffffbc0400
+[34614.851326] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe6400000
+[34614.851326] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34614.852326] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.863322] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 9 block iova 0x3ffffbc0400
+[34614.864327] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[34614.875412] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 10 block iova 0x3ffffbc0400
+[34614.876326] ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3ffe6000000
+[34614.876327] ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[34614.877326] ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[34614.888412] ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 11 block iova 0x3ffffbc0400
+[34614.889326] ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0

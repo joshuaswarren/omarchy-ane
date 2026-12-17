@@ -191,3 +191,91 @@ def test_the_compared_wall_is_the_retain_only_not_the_calls():
         e.call = lambda h, real=real: (clock.__setattr__("t", clock.t + 100000), real(h))[1]
     c = ra.cycle("S", engs, [progs(3), progs(3)], retain_fn, clock=clock)
     assert c["retain_ns"] < 1000
+
+
+class FreeGateEngine(FakeEngine):
+    """free passes through its own tracker, so concurrent frees (not retains) show up as a peak of 2."""
+
+    def __init__(self, tracker, free_tracker):
+        super().__init__(tracker)
+        self.free_tracker = free_tracker
+
+    def free(self, h):
+        self.free_tracker.enter()
+        super().free(h)
+        self.free_tracker.leave()
+
+
+def test_the_arm_decides_whether_the_two_engines_free_at_once():
+    peaks = {}
+    for arm in "SD":
+        tr, ftr = Tracker(), Tracker()
+        ftr.use_gate = True
+        engs = [FreeGateEngine(tr, ftr), FreeGateEngine(tr, ftr)]
+        ra.cycle(arm, engs, [progs(3), progs(3)], retain_fn, clock=Clock())
+        peaks[arm] = ftr.peak
+        assert all(not e.live and len(e.freed) == 3 for e in engs)
+    assert peaks == {"S": 1, "D": 2}
+
+
+def test_the_free_wall_is_timed_apart_from_the_retain_and_the_calls():
+    tr, clock = Tracker(), Clock()
+    engs = [FakeEngine(tr), FakeEngine(tr)]
+    for e in engs:
+        real = e.call
+        e.call = lambda h, real=real: (clock.__setattr__("t", clock.t + 100000), real(h))[1]
+    c = ra.cycle("S", engs, [progs(3), progs(3)], retain_fn, clock=clock)
+    assert 0 < c["free_ns"] < 1000 and c["retain_ns"] < 1000
+
+
+def test_a_failed_free_aborts_a_normal_cycle_after_every_handle_was_tried():
+    tr = Tracker()
+    engs = [FakeEngine(tr), FakeEngine(tr)]
+    real = engs[0].free
+
+    def boom(h):
+        real(h)
+        if h[1] == "p1.anep":
+            raise OSError(5, "EIO")
+    engs[0].free = boom
+    try:
+        ra.cycle("D", engs, [progs(3), progs(3)], retain_fn, clock=Clock())
+    except ra.RetainError as e:
+        assert "free" in str(e)
+    else:
+        raise AssertionError("a refused free on a normal cycle is a finding, not noise")
+    assert all(not e.live for e in engs)
+
+
+def test_run_hands_back_every_cycles_free_wall_when_asked():
+    tr = Tracker()
+    engs = [FakeEngine(tr), FakeEngine(tr)]
+    out = []
+    cycles = ra.run(engs, [progs(2), progs(2)], retain_fn, order="SDDS", clock=Clock(), free_out=out)
+    assert [a for a, _w in out] == [a for a, _w in cycles] == list("SDDS") and all(w > 0 for _a, w in out)
+
+
+def test_free_walls_are_summarized_the_same_way_as_retain_walls():
+    free = [("S", 2000.0), ("D", 1100.0), ("D", 1100.0), ("S", 2000.0)]
+    s = ra.summarize(free)
+    assert 44.0 < s["saving_pct"] < 46.0 and s["faster_in"] == s["n_pairs"] == 2
+
+
+def test_cli_prints_the_free_line_when_the_json_has_free_cycles(tmp_path):
+    import json
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"cycles": [["S", 1000.0], ["D", 520.0], ["D", 520.0], ["S", 1000.0]],
+                             "free_cycles": [["S", 2000.0], ["D", 1000.0], ["D", 1000.0], ["S", 2000.0]]}))
+    r = subprocess.run([sys.executable, TOOL, "--summarize", str(p)], capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stderr
+    assert "+48.0" in r.stdout and "free wall" in r.stdout and "+50.0" in r.stdout
+
+
+def test_the_free_wall_carries_what_the_frees_cost():
+    tr, clock = Tracker(), Clock()
+    engs = [FakeEngine(tr), FakeEngine(tr)]
+    for e in engs:
+        real = e.free
+        e.free = lambda h, real=real: (clock.__setattr__("t", clock.t + 10000), real(h))[1]
+    c = ra.cycle("S", engs, [progs(3), progs(3)], retain_fn, clock=clock)
+    assert c["free_ns"] >= 6 * 10000 and c["retain_ns"] < 1000
