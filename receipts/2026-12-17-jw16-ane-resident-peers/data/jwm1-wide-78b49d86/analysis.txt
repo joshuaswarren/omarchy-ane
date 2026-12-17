@@ -1,0 +1,5 @@
+runs 12  digests identical: True  bad: []
+arm O: n=6 mean block ms [0.524, 0.489, 0.498, 0.54, 0.492, 0.548]  avg 0.515  median 0.511  busy/job us avg 136.8
+arm R: n=6 mean block ms [0.319, 0.353, 0.337, 0.323, 0.337, 0.37]  avg 0.340  median 0.337  busy/job us avg 137.8
+R vs O: block time 0.660x  (34.0% less), speedup 1.516x
+slowest R run 0.370 ms vs fastest O run 0.489 ms: arms do not overlap
