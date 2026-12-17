@@ -1,0 +1,11 @@
+arms with device time per job >= 285 us counted slow; last block holding one: 22 of 40
+time spent in blocks up to and including it: 726 ms
+before the last slow arm: 23 blocks
+  device per job: single 325.4 us, dual engine 0 298.2 us, dual engine 1 300.3 us
+  single wall 10719 us (host 306 us, 2.9%); dual wall 5072 us (host over busiest engine 268 us, 5.3%)
+  dual over single, per-block median 2.140, range 1.880 to 2.239
+after it: 17 blocks
+  device per job: single 277.3 us, dual engine 0 274.6 us, dual engine 1 278.0 us
+  single wall 9176 us (host 303 us, 3.3%); dual wall 4698 us (host over busiest engine 250 us, 5.3%)
+  dual over single, per-block median 1.953, range 1.948 to 1.962
+slow/fast changes between neighbouring arms inside a block, before the split: 7
