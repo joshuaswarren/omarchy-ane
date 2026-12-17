@@ -97,7 +97,8 @@ less (59 to 75% of blocks below OFF, p small for two of them: a consistent shift
 | 3, M6 | MEM65536 at least as strong as MEM4096 | 0.9118, weaker | missed |
 | 3, M6 | MEM4096_s5 between 0.97 and 1.0 | 0.9942 | held |
 | 3, M6 | MEM4096@3 within 3% of MEM4096 | 0.8060 against 0.8286 (2.7%) | held |
-| 3, M6 | E1 0.95 or lower; NULL within 1% | 0.9049; +0.1% | held |
+| 3, M6 | E1 0.95 or lower | 0.9049 | held |
+| 3, M6 | NULL within 1% of OFF | +0.1% | held |
 | 3, M6 | falsifier: MEM4096 above 0.92, or NULL 2% off | none | not fired |
 | 4a, M6 | MEM64 0.85 or lower with MEM64 below OFF in all 8 blocks | 0.9892, 62% of blocks | missed |
 | 4a, M6 | NULL within 1% | +0.1% | held |
@@ -108,7 +109,7 @@ less (59 to 75% of blocks below OFF, p small for two of them: a consistent shift
 | 5, M6 | p10_40, p50_50, p5_20 at 1.15 or more of the OFF pass rate, p10_90 at 1.10 or more | 1.047, 1.016, 1.045, 1.030 | missed |
 | 5, M6 | falsifier: all four within 3% of OFF | two patterns at +4.5 and +4.7%; none above 4.7% | not fired (narrowly) |
 
-Of the 25 prediction clauses, 17 held, 7 missed and 1 was not tested; of the 8 falsifiers, 2 fired (the sustained-lever
+Of the 25 prediction rows above (each row is one clause), 17 held, 7 missed and 1 was not tested; of the 8 falsifier rows, 2 fired (the sustained-lever
 predictions of round 4). Rounds 1 to 3 were designed on a 25 ms window that cannot see a boost shorter than the window; the
 round 4 miss is that design error showing, not noise.
 
