@@ -1,0 +1,10 @@
+stream: 2000 requests, 2 srcs, 1 dsts, seed 1337, order zdc
+  src[0] 16384 B
+  src[1] 16384 B
+  dst[0] 16384 B
+classic:   0.044 ms/request (fill 0.006 + send 0.001 + exec 0.031 + read 0.005)
+zero-copy: 0.040 ms/request (fill 0.006 + exec 0.030 + digest 0.004)
+pipe3:     0.062 ms/request wall (exec 0.061, read 0.004 overlapped, fill overlapped)
+fill:      0.006 ms/request classic, 0.006 zero-copy, 0.000 pipeline (input generation; classic and zero-copy include it in the wall, the pipeline overlaps it)
+delta: 0.004 ms/request classic-vs-zc (8.6%); pipe3-vs-zc -0.022 (-55.8%)
+parity: 2000/2000 zc, 0/0 pipeline, 2000/2000 pipe3 digests equal
