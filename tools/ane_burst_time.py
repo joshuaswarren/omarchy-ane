@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Time to finish the first N passes of a burst after an idle gap, pinned against unpinned, from ane_gap_response result files.
+
+Input: result json files in run order, each named NN-<arm>.json with arm U (submitter unpinned) or P (pinned to the fast cluster).
+For each gap length: the median over bursts of the time at which pass N ends (the end of its last call, from the burst's start),
+per arm, and a run-paired saving: each P run against the mean of the nearest U run before it and after it in run order (an ABBA
+order makes those the neighbours), which cancels a slow drift that pooled medians do not.
+"""
+import argparse
+import json
+import os
+import statistics as st
+import sys
+
+
+class BurstError(Exception):
+    pass
+
+
+def time_to_n_ms(burst, n_passes, calls_per_pass):
+    k = n_passes * calls_per_pass
+    if len(burst["wall_ns"]) < k:
+        raise BurstError("gap %s s: only %d calls, need %d for %d passes" % (burst["gap_s"], len(burst["wall_ns"]), k, n_passes))
+    return (burst["offset_ns"][k - 1] + burst["wall_ns"][k - 1]) / 1e6
+
+
+def _per_gap(result, n_passes):
+    pp = result["meta"]["calls_per_pass"]
+    out = {}
+    for b in result["bursts"]:
+        out.setdefault(b["gap_s"], []).append(time_to_n_ms(b, n_passes, pp))
+    return {g: st.median(v) for g, v in out.items()}
+
+
+def summarize(runs, n_passes):
+    """runs: [(arm, result)] in run order -> {"arms": {arm: {gap: {"median_ms", "n"}}}, "paired": {gap: {...}}}."""
+    if not ({"U", "P"} <= {a for a, _ in runs}):
+        raise BurstError("need runs of both arms, U and P")
+    per_run = [(arm, _per_gap(res, n_passes)) for arm, res in runs]
+    arms = {}
+    for arm in ("U", "P"):
+        gaps = {}
+        for a, pg in per_run:
+            if a == arm:
+                for g, v in pg.items():
+                    gaps.setdefault(g, []).append(v)
+        arms[arm] = {g: {"median_ms": st.median(v), "n": len(v)} for g, v in gaps.items()}
+    paired = {}
+    for gap in arms["P"]:
+        savings = []
+        for i, (a, pg) in enumerate(per_run):
+            if a != "P" or gap not in pg:
+                continue
+            refs = []
+            for rng in (range(i - 1, -1, -1), range(i + 1, len(per_run))):
+                for j in rng:
+                    if per_run[j][0] == "U" and gap in per_run[j][1]:
+                        refs.append(per_run[j][1][gap])
+                        break
+            if refs:
+                savings.append(100 * (1 - pg[gap] / st.mean(refs)))
+        if savings:
+            paired[gap] = {"n_pairs": len(savings), "saving_pct": st.median(savings),
+                           "pinned_faster_in": sum(1 for x in savings if x > 0)}
+    return {"n_passes": n_passes, "arms": arms, "paired": paired}
+
+
+def render(s):
+    lines = ["time to finish the first %d passes of a burst (median ms over bursts); saving = pinned against the neighbouring unpinned runs" % s["n_passes"]]
+    for gap in sorted(s["paired"]):
+        u, p, c = s["arms"]["U"][gap], s["arms"]["P"][gap], s["paired"][gap]
+        lines.append("gap %5.2f s  unpinned %8.2f ms (%d)  pinned %8.2f ms (%d)  saving %+6.2f %% (pinned faster in %d of %d runs)" % (
+            gap, u["median_ms"], u["n"], p["median_ms"], p["n"], c["saving_pct"], c["pinned_faster_in"], c["n_pairs"]))
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--passes", type=int, default=500)
+    ap.add_argument("files", nargs="+", help="NN-U.json / NN-P.json in run order")
+    a = ap.parse_args(argv)
+    runs = []
+    for path in a.files:
+        arm = os.path.basename(path).rsplit(".", 1)[0].rsplit("-", 1)[1]
+        with open(path) as fh:
+            runs.append((arm, json.load(fh)))
+    try:
+        print(render(summarize(runs, a.passes)))
+    except BurstError as e:
+        print("refused: %s" % e, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
