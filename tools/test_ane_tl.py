@@ -48,21 +48,23 @@ def with_ring(rows, tail):
 
 
 def main():
+    # submit < start on every row: the submit/start field swap the
+    # reviewers caught is invisible when submit == start
     rows = [
-        (1000, 1000, 3000),   # busy 2000, gap to next submit 2000
-        (5000, 5000, 6500),   # busy 1500, gap 3000
-        (9500, 9500, 10500),  # busy 1000, gap 4000
-        (14500, 14500, 15000),
+        (1000, 1400, 3000),   # busy 1600, turnaround 4000-3000 = 1000
+        (4000, 4500, 6000),   # busy 1500, turnaround 8000-6000 = 2000
+        (8000, 8300, 10500),  # busy 2200, turnaround 12000-10500 = 1500
+        (12000, 12500, 15000),
     ]
     got = with_ring(rows, 10)
-    assert [r[0] for r in got] == [1000, 5000, 9500, 14500], "submit order"
+    assert [r[0] for r in got] == [1000, 4000, 8000, 12000], "submit order"
     execs = sorted(e - s for _, s, e in got)
-    assert execs == [500, 1000, 1500, 2000], execs
-    gaps = sorted(got[i + 1][1] - got[i][2] for i in range(len(got) - 1))
-    assert gaps == [2000, 3000, 4000], gaps
+    assert execs == [1500, 1600, 2200, 2500], execs
+    gaps = sorted(got[i + 1][0] - got[i][2] for i in range(len(got) - 1))
+    assert gaps == [1000, 1500, 2000], gaps
 
     tail = with_ring(rows, 2)
-    assert [r[0] for r in tail] == [9500, 14500], "--last keeps newest"
+    assert [r[0] for r in tail] == [8000, 12000], "--last keeps newest"
 
     empty = with_ring([], 10)
     assert empty == [], "header-only ring yields no rows"

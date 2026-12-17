@@ -45,8 +45,8 @@ def main():
     if len(rows) < 4:
         print("calls", len(rows), "- ring nearly empty; run a workload first")
         return
-    execs = [e - s for s, st, e in rows]
-    gaps = [rows[i + 1][1] - rows[i][2] for i in range(len(rows) - 1)]
+    execs = sorted(e - st for _, st, e in rows)
+    gaps = sorted(rows[i + 1][0] - rows[i][2] for i in range(len(rows) - 1))
     # gap list is one shorter when comparing consecutive rows; pad the tail
     # so percentile math stays simple
     gaps.append(gaps[-1] if gaps else 0)
