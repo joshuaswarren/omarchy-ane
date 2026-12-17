@@ -1,0 +1,193 @@
+"""ane_retain_ab: retaining one program set per engine one engine after the other against both engines at once."""
+import os
+import subprocess
+import sys
+import threading
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import ane_retain_ab as ra  # noqa: E402
+
+TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "ane_retain_ab.py")
+
+
+class Clock:
+    def __init__(self):
+        self.t, self.lock = 0, threading.Lock()
+
+    def __call__(self):
+        with self.lock:
+            self.t += 1
+            return self.t
+
+
+class FakeEngine:
+    """retain returns a handle, free releases it, call(h) returns (ns, digest of the program)."""
+
+    def __init__(self, tracker, dx=0):
+        self.tracker, self.dx, self.live, self.freed = tracker, dx, set(), []
+
+    def retain(self, name, *args):
+        self.tracker.enter()
+        h = (id(self), name)
+        self.live.add(h)
+        self.tracker.leave()
+        return h
+
+    def call(self, h):
+        assert h[0] == id(self), "a handle was called on an engine that did not retain it"
+        return 1, (hash(h[1]) & 0xFFFF) ^ self.dx
+
+    def free(self, h):
+        self.live.discard(h)
+        self.freed.append(h)
+
+
+class Tracker:
+    def __init__(self):
+        self.active = self.peak = 0
+        self.lock = threading.Lock()
+        self.gate = threading.Barrier(2, timeout=0.05)
+        self.use_gate = False
+
+    def enter(self):
+        with self.lock:
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+        if self.use_gate:
+            try:
+                self.gate.wait()
+            except threading.BrokenBarrierError:
+                pass
+
+    def leave(self):
+        with self.lock:
+            self.active -= 1
+
+
+def progs(n):
+    return [{"file": f"/x/p{i}.anep", "runProg": {"bufs": "0x1", "text": "0x2", "text_const": "0x3", "kern": "0x4", "kern_slot": 1}} for i in range(n)]
+
+
+def retain_fn(eng, p):
+    return eng.retain(os.path.basename(p["file"]))
+
+
+def test_sequential_retains_one_engine_at_a_time_and_parallel_retains_both_at_once():
+    tr = Tracker()
+    tr.use_gate = True        # a concurrent retain would meet the other one at the barrier and show peak 2
+    engs = [FakeEngine(tr), FakeEngine(tr)]
+    ra.cycle("S", engs, [progs(2), progs(2)], retain_fn, clock=Clock())
+    assert tr.peak == 1
+    tr2 = Tracker()
+    tr2.use_gate = True
+    engs2 = [FakeEngine(tr2), FakeEngine(tr2)]
+    ra.cycle("D", engs2, [progs(3), progs(3)], retain_fn, clock=Clock())
+    assert tr2.peak == 2
+
+
+def test_every_handle_is_freed_after_a_cycle():
+    tr = Tracker()
+    engs = [FakeEngine(tr), FakeEngine(tr)]
+    ra.cycle("D", engs, [progs(4), progs(4)], retain_fn, clock=Clock())
+    assert all(not e.live and len(e.freed) == 4 for e in engs)
+
+
+def test_handles_are_freed_even_when_a_retain_fails():
+    tr = Tracker()
+    engs = [FakeEngine(tr), FakeEngine(tr)]
+    bad = engs[1]
+    real = bad.retain
+
+    def boom(name, *a):
+        if name == "p2.anep":
+            raise OSError(5, "EIO")
+        return real(name, *a)
+    bad.retain = boom
+    try:
+        ra.cycle("S", engs, [progs(4), progs(4)], retain_fn, clock=Clock())
+    except OSError:
+        pass
+    else:
+        raise AssertionError("a failed retain must propagate")
+    assert all(not e.live for e in engs)
+
+
+def test_a_failure_in_one_parallel_thread_propagates_and_frees_the_other():
+    tr = Tracker()
+    engs = [FakeEngine(tr), FakeEngine(tr)]
+    real = engs[0].retain
+
+    def boom(name, *a):
+        if name == "p1.anep":
+            raise OSError(5, "EIO")
+        return real(name, *a)
+    engs[0].retain = boom
+    try:
+        ra.cycle("D", engs, [progs(3), progs(3)], retain_fn, clock=Clock())
+    except OSError:
+        pass
+    else:
+        raise AssertionError("must propagate")
+    assert all(not e.live for e in engs)
+
+
+def test_digests_are_per_engine_per_program_in_order():
+    tr = Tracker()
+    engs = [FakeEngine(tr), FakeEngine(tr)]
+    c = ra.cycle("S", engs, [progs(3), progs(3)], retain_fn, clock=Clock())
+    assert len(c["digests"][0]) == 3 and len(c["digests"][1]) == 3
+    assert c["digests"][0] == c["digests"][1]          # same program set, same digests
+
+
+def test_run_refuses_a_digest_that_changes_between_cycles():
+    tr = Tracker()
+    engs = [FakeEngine(tr), FakeEngine(tr)]
+    flip = {"n": 0}
+    real = engs[0].call
+
+    def call(h):
+        flip["n"] += 1
+        ns, d = real(h)
+        return ns, d ^ (1 if flip["n"] > 3 else 0)       # from the second cycle on, engine 0 answers differently
+    engs[0].call = call
+    try:
+        ra.run(engs, [progs(3), progs(3)], retain_fn, order="SDDS", clock=Clock())
+    except ra.RetainError as e:
+        assert "digest" in str(e)
+    else:
+        raise AssertionError("a changed digest must abort")
+
+
+def test_summary_pairs_each_parallel_cycle_with_neighbouring_sequential_ones():
+    cycles = [("S", 1000.0), ("D", 560.0), ("D", 540.0), ("S", 1100.0), ("S", 1000.0), ("D", 550.0), ("D", 570.0), ("S", 1100.0)]
+    s = ra.summarize(cycles)
+    assert 45.0 < s["saving_pct"] < 49.0 and s["faster_in"] == s["n_pairs"] == 4
+
+
+def test_summary_needs_both_arms():
+    try:
+        ra.summarize([("S", 1.0), ("S", 2.0)])
+    except ra.RetainError as e:
+        assert "both" in str(e)
+    else:
+        raise AssertionError("one arm only")
+
+
+def test_cli_summarizes_a_json(tmp_path):
+    import json
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"cycles": [["S", 1000.0], ["D", 520.0], ["D", 520.0], ["S", 1000.0]]}))
+    r = subprocess.run([sys.executable, TOOL, "--summarize", str(p)], capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stderr
+    assert "+48.0" in r.stdout
+
+
+def test_the_compared_wall_is_the_retain_only_not_the_calls():
+    tr = Tracker()
+    clock = Clock()
+    engs = [FakeEngine(tr), FakeEngine(tr)]
+    for e in engs:
+        real = e.call
+        e.call = lambda h, real=real: (clock.__setattr__("t", clock.t + 100000), real(h))[1]
+    c = ra.cycle("S", engs, [progs(3), progs(3)], retain_fn, clock=clock)
+    assert c["retain_ns"] < 1000

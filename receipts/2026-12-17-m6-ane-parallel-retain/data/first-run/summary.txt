@@ -1,0 +1,4 @@
+retain wall, median over cycles: one engine after the other 82.41 ms, both at once 52.89 ms
+both at once faster by +35.6 % (median over 6 paired cycles; faster in 6 of 6)
+per paired cycle: +35.6 +45.3 +35.7 +34.4 +34.4 +40.1 %
+rc=0 dmesg_delta_lines=1273 bad_lines=0 out=retain-64fcdda3-182437

@@ -49,6 +49,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ane_chain  # noqa: E402
+import ane_wavefront  # noqa: E402
 
 T = 256
 IN_ID, OUT_ID = 5, 4
@@ -115,14 +116,16 @@ class Layer:
     """The shexp matmul over a [S,2048] activation block, tiled per the
     spec's "tiles" map (default: the 48-tile 256x256 layout)."""
 
-    def __init__(self, nodes, spec, s):
+    def __init__(self, nodes, spec, s, handles=None):
         self.nodes, self.s = nodes, s
         self.topo = topo_of(spec)
         self.down_half = self.topo["down"][0] // 2
-        self.h = {}
-        for name in names_of(self.topo):
-            e = engine_of(name, self.down_half)
-            self.h[name] = (e, nodes[e].retain(spec["programs"][name]))
+        if handles is None:
+            handles = {}
+            for name in names_of(self.topo):
+                e = engine_of(name, self.down_half)
+                handles[name] = (e, nodes[e].retain(spec["programs"][name]))
+        self.h = handles
 
     def matvec(self, m, x8, eng, acc):
         nblocks, kblocks, n_t, k_t = self.topo[m]
@@ -197,6 +200,20 @@ def reference(npy, layer, x64):
     return (silu(x64 @ w["gate"].T) * (x64 @ w["up"].T)) @ w["down"].T
 
 
+def load_layers(nodes, specs, s, parallel=None):
+    """One Layer per spec with every layer's programs retained per engine in parallel (ane_wavefront.parallel_retain; the
+    kill switch is ANE_PARALLEL_RETAIN=0). nodes[e] is the Node for engine index e; a single-engine run passes the same Node
+    twice, and then retains from one thread."""
+    jobs = []
+    for li, spec in enumerate(specs):
+        topo = topo_of(spec)
+        half = topo["down"][0] // 2
+        for name in names_of(topo):
+            jobs.append(((li, name), engine_of(name, half), spec["programs"][name]))
+    got = ane_wavefront.parallel_retain(nodes, jobs, lambda node, entry: node.retain(entry), parallel=parallel)
+    return [Layer(nodes, spec, s, handles={name: v for (i, name), v in got.items() if i == li}) for li, spec in enumerate(specs)]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--spec", required=True, nargs="+",
@@ -224,7 +241,7 @@ def main():
     nodes = nodes * (2 // len(nodes))
 
     t0 = time.perf_counter()
-    layers = [Layer(nodes, sp, s) for sp in specs]
+    layers = load_layers(nodes, specs, s)
     retain_s = time.perf_counter() - t0
     rng = np.random.default_rng(11)
     x8 = (rng.standard_normal((s, 2048)) * 0.5).astype(np.float16)
