@@ -1,0 +1,7 @@
+spin setting (us), median over blocks of the per-block median over pairs
+spin 0     blocks 12  single  11109.2 us  dual   5297.5 us  single/dual 2.097
+spin 512   blocks 12  single  10973.0 us  dual   5213.7 us  single/dual 2.105
+paired against the neighbouring spin 512 blocks (median over blocks; slower = positive)
+paired spin 0     vs 512: single  +1.33 % (slower in 12/12)  dual  +2.10 % (slower in 12/12)
+rc=0 dmesg_delta_lines=0 bad_lines=0 out=spin-64fcdda3-152458
+restored call_spin_us=512 (was 512)

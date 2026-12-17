@@ -1,0 +1,29 @@
+eng0: retained 16 handles
+kernel has no callm verb: serial mode (plain calls in both arms)
+eng1: retained 16 handles
+dual pair0: dual=5047us single=11007us
+dual pair1: dual=5105us single=11112us
+dual pair2: dual=5173us single=10751us
+dual pair3: dual=4999us single=10767us
+dual pair4: dual=4985us single=10954us
+dual pair5: dual=5228us single=10714us
+dual pair6: dual=5265us single=11214us
+dual pair7: dual=5250us single=11173us
+dual pair8: dual=5129us single=11005us
+dual pair9: dual=4762us single=9880us
+dual pair10: dual=4936us single=10612us
+dual pair11: dual=4858us single=10973us
+dual pair12: dual=4961us single=11192us
+dual pair13: dual=5202us single=10730us
+dual pair14: dual=5689us single=10793us
+dual pair15: dual=5123us single=10655us
+dual pair16: dual=5477us single=10989us
+dual pair17: dual=4991us single=11173us
+dual pair18: dual=5261us single=10886us
+dual pair19: dual=5252us single=10839us
+dual pair20: dual=7326us single=10921us
+dual pair21: dual=5096us single=10962us
+dual pair22: dual=5218us single=10891us
+dual pair23: dual=5213us single=11214us
+dual med: 5151us vs single 10937us ratio=2.123
+done

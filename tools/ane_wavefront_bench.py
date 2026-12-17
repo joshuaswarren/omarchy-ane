@@ -24,6 +24,13 @@ the same total work back-to-back on engine 0.
 
 Bit-identity: xor of the serial per-call digests must equal the callm
 burst digest; the bench refuses to report timings when they differ.
+
+A kernel module without the callm verb (it answers the write with
+EINVAL, ENOTTY or ENOSYS) is detected up front. The bench then runs in
+"serial" mode: the burst arms are skipped, both dual-arm sides use plain
+calls, and each engine's xor digest in the dual arm is checked against
+its own solo serial run before any timing is reported. The JSON carries
+"mode": "callm" or "serial" so a receipt names the path it measured.
 """
 
 import argparse
@@ -37,6 +44,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ane_chain  # noqa: E402
+import ane_wavefront  # noqa: E402
 from ane_wavefront import parallel_wavefront  # noqa: E402
 
 
@@ -78,6 +86,68 @@ def callm_wave(res, hs):
     return time.perf_counter_ns() - t0, ns, dg, n
 
 
+def callm_supported(res, hs):
+    """True when the kernel answers a one-handle callm burst. False when it
+    refuses the verb with the errnos ane_wavefront reads as an old kernel
+    (EINVAL, ENOTTY, ENOSYS) or the session has no callm; any other
+    failure propagates."""
+    try:
+        res.callm(hs[:1])
+    except Exception as exc:
+        if ane_wavefront._callm_unsupported(exc):
+            return False
+        raise
+    return True
+
+
+def xor_digest(wave):
+    """xor of the per-call digests of a serial-mode WavefrontResult."""
+    d = 0
+    for _, dg in wave.results:
+        d ^= dg
+    return d
+
+
+def burst_arms(res0, h0, pairs, results):
+    """Serial call vs callm burst on one engine: the parity gate, then
+    ABBA pairs. Fills results["parity"], ["pairs"] and ["med_ns"]."""
+    # parity reference: the burst's xor digest must equal the xor
+    # of the serial per-call digests
+    s0 = serial_wave(res0, h0)
+    c0 = callm_wave(res0, h0)
+    results["parity"] = {"serial_dgxor": "%016x" % s0[2],
+                         "callm_digest": "%016x" % c0[2],
+                         "callm_n": c0[3],
+                         "identical": s0[2] == c0[2]
+                         and c0[3] == len(h0)}
+    print("parity: serial_xor=%016x callm=%016x n=%d identical=%s"
+          % (s0[2], c0[2], c0[3], results["parity"]["identical"]),
+          flush=True)
+    if not results["parity"]["identical"]:
+        raise ane_chain.ChainError(
+            "callm digest does not match serial xor - refusing "
+            "to time a divergent burst")
+
+    for i in range(pairs):
+        pair = {}
+        for fn in (serial_wave, callm_wave, callm_wave, serial_wave):
+            r = fn(res0, h0)
+            key = "serial" if fn is serial_wave else "callm"
+            pair.setdefault(key, []).append(r[0])
+        results.setdefault("pairs", []).append(pair)
+        print("pair%d: %s" % (i, pair), flush=True)
+
+    s_all = [w for p in results["pairs"] for w in p["serial"]]
+    c_all = [w for p in results["pairs"] for w in p["callm"]]
+    results["med_ns"] = {"serial": statistics.median(s_all),
+                         "callm": statistics.median(c_all)}
+    print("eng0 med: serial=%.0fus callm=%.0fus ratio=%.3f"
+          % (results["med_ns"]["serial"] / 1e3,
+             results["med_ns"]["callm"] / 1e3,
+             results["med_ns"]["serial"]
+             / results["med_ns"]["callm"]), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--spec", required=True,
@@ -106,41 +176,13 @@ def main():
     h0 = retain_all(res0, progs[:args.n])
     print("eng0: retained %d handles" % len(h0), flush=True)
     try:
-        # parity reference: the burst's xor digest must equal the xor
-        # of the serial per-call digests
-        s0 = serial_wave(res0, h0)
-        c0 = callm_wave(res0, h0)
-        results["parity"] = {"serial_dgxor": "%016x" % s0[2],
-                             "callm_digest": "%016x" % c0[2],
-                             "callm_n": c0[3],
-                             "identical": s0[2] == c0[2]
-                             and c0[3] == len(h0)}
-        print("parity: serial_xor=%016x callm=%016x n=%d identical=%s"
-              % (s0[2], c0[2], c0[3], results["parity"]["identical"]),
-              flush=True)
-        if not results["parity"]["identical"]:
-            raise ane_chain.ChainError(
-                "callm digest does not match serial xor - refusing "
-                "to time a divergent burst")
-
-        for i in range(args.pairs):
-            pair = {}
-            for fn in (serial_wave, callm_wave, callm_wave, serial_wave):
-                r = fn(res0, h0)
-                key = "serial" if fn is serial_wave else "callm"
-                pair.setdefault(key, []).append(r[0])
-            results.setdefault("pairs", []).append(pair)
-            print("pair%d: %s" % (i, pair), flush=True)
-
-        s_all = [w for p in results["pairs"] for w in p["serial"]]
-        c_all = [w for p in results["pairs"] for w in p["callm"]]
-        results["med_ns"] = {"serial": statistics.median(s_all),
-                             "callm": statistics.median(c_all)}
-        print("eng0 med: serial=%.0fus callm=%.0fus ratio=%.3f"
-              % (results["med_ns"]["serial"] / 1e3,
-                 results["med_ns"]["callm"] / 1e3,
-                 results["med_ns"]["serial"]
-                 / results["med_ns"]["callm"]), flush=True)
+        burst = callm_supported(res0, h0)
+        results["mode"] = "callm" if burst else "serial"
+        if burst:
+            burst_arms(res0, h0, args.pairs, results)
+        else:
+            print("kernel has no callm verb: serial mode (plain calls in "
+                  "both arms)", flush=True)
 
         if len(sessions) > 1:
             if len(progs) < 2 * args.n:
@@ -151,14 +193,30 @@ def main():
             h1 = retain_all(res1, progs[args.n:2 * args.n])
             print("eng1: retained %d handles" % len(h1), flush=True)
             try:
+                # serial mode has exact per-call digests: each engine's
+                # dual-arm xor must equal its own solo serial xor
+                refs = None if burst else [serial_wave(res0, h0)[2],
+                                           serial_wave(res1, h1)[2]]
                 dual, single = [], []
                 for i in range(args.pairs):
                     t0 = time.perf_counter_ns()
-                    parallel_wavefront([res0, res1], [h0, h1])
+                    waves = parallel_wavefront([res0, res1], [h0, h1])
                     dwall = time.perf_counter_ns() - t0
+                    if refs is not None:
+                        got = [xor_digest(w) for w in waves]
+                        if got != refs:
+                            raise ane_chain.ChainError(
+                                "dual-arm digest differs from the solo "
+                                "serial run (%s vs %s) - refusing to time"
+                                % (["%016x" % g for g in got],
+                                   ["%016x" % r for r in refs]))
                     t0 = time.perf_counter_ns()
-                    res0.callm(h0)
-                    res0.callm(h0)
+                    if burst:
+                        res0.callm(h0)
+                        res0.callm(h0)
+                    else:
+                        serial_wave(res0, h0)
+                        serial_wave(res0, h0)
                     swall = time.perf_counter_ns() - t0
                     dual.append(dwall)
                     single.append(swall)
@@ -166,6 +224,9 @@ def main():
                         {"dual_ns": dwall, "single_ns": swall})
                     print("dual pair%d: dual=%.0fus single=%.0fus"
                           % (i, dwall / 1e3, swall / 1e3), flush=True)
+                if refs is not None:
+                    results["dual_parity"] = {"eng0": {"identical": True},
+                                              "eng1": {"identical": True}}
                 results["dual_med_ns"] = {
                     "dual": statistics.median(dual),
                     "single": statistics.median(single)}
