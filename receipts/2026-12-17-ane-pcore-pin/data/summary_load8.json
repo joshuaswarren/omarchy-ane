@@ -1,0 +1,369 @@
+{
+ "load_spinners": 8,
+ "perf_cpus": [
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9
+ ],
+ "eff_cpus": [
+  0,
+  1
+ ],
+ "rounds": 120,
+ "blocks": 8,
+ "reps": 6,
+ "legs": [
+  {
+   "tag": "r0_0_U",
+   "arm": "U",
+   "wall_med": 23.66,
+   "dev_med": 22.993,
+   "wall_min": 22.41,
+   "wall_max": 40.95,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 278,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r0_1_P",
+   "arm": "P",
+   "wall_med": 40.99,
+   "dev_med": 40.329,
+   "wall_min": 36.41,
+   "wall_max": 45.31,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 467,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r0_2_P",
+   "arm": "P",
+   "wall_med": 38.51,
+   "dev_med": 37.938,
+   "wall_min": 36.12,
+   "wall_max": 42.58,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 438,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r0_3_U",
+   "arm": "U",
+   "wall_med": 23.35,
+   "dev_med": 22.592,
+   "wall_min": 22.2,
+   "wall_max": 30.27,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 269,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r0_4_E",
+   "arm": "E",
+   "wall_med": 22.32,
+   "dev_med": 21.801,
+   "wall_min": 22.25,
+   "wall_max": 22.65,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 247,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r1_0_U",
+   "arm": "U",
+   "wall_med": 27.74,
+   "dev_med": 26.837,
+   "wall_min": 22.82,
+   "wall_max": 45.28,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 320,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r1_1_P",
+   "arm": "P",
+   "wall_med": 40.91,
+   "dev_med": 40.411,
+   "wall_min": 36.23,
+   "wall_max": 45.36,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 463,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r1_2_P",
+   "arm": "P",
+   "wall_med": 41.98,
+   "dev_med": 41.608,
+   "wall_min": 34.98,
+   "wall_max": 59.72,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 492,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r1_3_U",
+   "arm": "U",
+   "wall_med": 37.87,
+   "dev_med": 37.092,
+   "wall_min": 22.62,
+   "wall_max": 46.47,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 417,
+   "eff_share": 0.4580335731414868
+  },
+  {
+   "tag": "r1_4_E",
+   "arm": "E",
+   "wall_med": 31.31,
+   "dev_med": 30.574,
+   "wall_min": 22.5,
+   "wall_max": 43.15,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 331,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r2_0_U",
+   "arm": "U",
+   "wall_med": 32.33,
+   "dev_med": 31.223,
+   "wall_min": 22.56,
+   "wall_max": 44.42,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 352,
+   "eff_share": 0.7272727272727273
+  },
+  {
+   "tag": "r2_1_P",
+   "arm": "P",
+   "wall_med": 41.48,
+   "dev_med": 41.059,
+   "wall_min": 35.84,
+   "wall_max": 44.61,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 457,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r2_2_P",
+   "arm": "P",
+   "wall_med": 40.08,
+   "dev_med": 39.63,
+   "wall_min": 35.06,
+   "wall_max": 60.19,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 459,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r2_3_U",
+   "arm": "U",
+   "wall_med": 32.39,
+   "dev_med": 31.618,
+   "wall_min": 22.39,
+   "wall_max": 39.57,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 340,
+   "eff_share": 0.9970588235294118
+  },
+  {
+   "tag": "r2_4_E",
+   "arm": "E",
+   "wall_med": 28.81,
+   "dev_med": 28.151,
+   "wall_min": 22.32,
+   "wall_max": 38.88,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 326,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r3_0_U",
+   "arm": "U",
+   "wall_med": 22.32,
+   "dev_med": 21.811,
+   "wall_min": 22.24,
+   "wall_max": 26.01,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 249,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r3_1_P",
+   "arm": "P",
+   "wall_med": 39.9,
+   "dev_med": 39.588,
+   "wall_min": 36.41,
+   "wall_max": 44.02,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 450,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r3_2_P",
+   "arm": "P",
+   "wall_med": 41.72,
+   "dev_med": 41.458,
+   "wall_min": 36.57,
+   "wall_max": 45.63,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 477,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r3_3_U",
+   "arm": "U",
+   "wall_med": 22.6,
+   "dev_med": 21.996,
+   "wall_min": 22.29,
+   "wall_max": 34.02,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 284,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r3_4_E",
+   "arm": "E",
+   "wall_med": 26.95,
+   "dev_med": 26.322,
+   "wall_min": 22.35,
+   "wall_max": 41.45,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 316,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r4_0_U",
+   "arm": "U",
+   "wall_med": 22.5,
+   "dev_med": 21.94,
+   "wall_min": 22.37,
+   "wall_max": 26.01,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 241,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r4_1_P",
+   "arm": "P",
+   "wall_med": 40.7,
+   "dev_med": 40.387,
+   "wall_min": 36.84,
+   "wall_max": 44.13,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 465,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r4_2_P",
+   "arm": "P",
+   "wall_med": 41.41,
+   "dev_med": 40.817,
+   "wall_min": 36.29,
+   "wall_max": 44.96,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 466,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r4_3_U",
+   "arm": "U",
+   "wall_med": 24.25,
+   "dev_med": 23.501,
+   "wall_min": 22.31,
+   "wall_max": 42.94,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 294,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r4_4_E",
+   "arm": "E",
+   "wall_med": 26.06,
+   "dev_med": 25.382,
+   "wall_min": 22.29,
+   "wall_max": 37.63,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 290,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r5_0_U",
+   "arm": "U",
+   "wall_med": 22.44,
+   "dev_med": 21.909,
+   "wall_min": 22.28,
+   "wall_max": 29.55,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 261,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r5_1_P",
+   "arm": "P",
+   "wall_med": 41.75,
+   "dev_med": 41.456,
+   "wall_min": 36.87,
+   "wall_max": 44.74,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 475,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r5_2_P",
+   "arm": "P",
+   "wall_med": 40.72,
+   "dev_med": 40.319,
+   "wall_min": 34.97,
+   "wall_max": 44.59,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 460,
+   "eff_share": 0.0
+  },
+  {
+   "tag": "r5_3_U",
+   "arm": "U",
+   "wall_med": 26.49,
+   "dev_med": 25.595,
+   "wall_min": 22.33,
+   "wall_max": 32.54,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 294,
+   "eff_share": 1.0
+  },
+  {
+   "tag": "r5_4_E",
+   "arm": "E",
+   "wall_med": 23.32,
+   "dev_med": 22.708,
+   "wall_min": 22.45,
+   "wall_max": 35.4,
+   "sha256": "0f6f2e98910e8f35966db28a1db09b8dffb2ed6a0ec232272ee070d1b9efd330",
+   "samples": 282,
+   "eff_share": 1.0
+  }
+ ],
+ "bit_exact_all_legs": true,
+ "U": {
+  "wall_med_of_meds": 23.955,
+  "dev_med_of_meds": 23.247,
+  "n": 12
+ },
+ "P": {
+  "wall_med_of_meds": 40.95,
+  "dev_med_of_meds": 40.399,
+  "n": 12
+ },
+ "E": {
+  "wall_med_of_meds": 26.505,
+  "dev_med_of_meds": 25.852,
+  "n": 6
+ },
+ "P_over_U_wall": 1.709455228553538
+}

@@ -1,0 +1,49 @@
+r0_0_U: wall 20.330 dev 19.999 eff_share 0.013333333333333334 sha 0f6f2e98910e
+r0_1_P: wall 20.810 dev 20.510 eff_share 0.0 sha 0f6f2e98910e
+r0_2_P: wall 20.180 dev 19.921 eff_share 0.0 sha 0f6f2e98910e
+r0_3_U: wall 20.370 dev 19.922 eff_share 0.030303030303030304 sha 0f6f2e98910e
+r0_4_E: wall 22.410 dev 21.855 eff_share 1.0 sha 0f6f2e98910e
+r1_0_U: wall 20.450 dev 20.046 eff_share 0.032520325203252036 sha 0f6f2e98910e
+r1_1_P: wall 20.170 dev 19.889 eff_share 0.0 sha 0f6f2e98910e
+r1_2_P: wall 20.290 dev 19.999 eff_share 0.0 sha 0f6f2e98910e
+r1_3_U: wall 20.510 dev 20.093 eff_share 0.07111111111111111 sha 0f6f2e98910e
+r1_4_E: wall 22.360 dev 21.844 eff_share 1.0 sha 0f6f2e98910e
+r2_0_U: wall 20.390 dev 19.941 eff_share 0.0136986301369863 sha 0f6f2e98910e
+r2_1_P: wall 20.550 dev 20.259 eff_share 0.0 sha 0f6f2e98910e
+r2_2_P: wall 20.290 dev 20.021 eff_share 0.0 sha 0f6f2e98910e
+r2_3_U: wall 20.340 dev 19.899 eff_share 0.013888888888888888 sha 0f6f2e98910e
+r2_4_E: wall 22.330 dev 21.794 eff_share 1.0 sha 0f6f2e98910e
+r3_0_U: wall 20.920 dev 20.539 eff_share 0.07860262008733625 sha 0f6f2e98910e
+r3_1_P: wall 20.260 dev 19.994 eff_share 0.0 sha 0f6f2e98910e
+r3_2_P: wall 20.220 dev 19.961 eff_share 0.0 sha 0f6f2e98910e
+r3_3_U: wall 20.210 dev 19.926 eff_share 0.009174311926605505 sha 0f6f2e98910e
+r3_4_E: wall 22.380 dev 21.859 eff_share 1.0 sha 0f6f2e98910e
+r4_0_U: wall 20.370 dev 19.925 eff_share 0.004651162790697674 sha 0f6f2e98910e
+r4_1_P: wall 20.180 dev 19.915 eff_share 0.0 sha 0f6f2e98910e
+r4_2_P: wall 20.250 dev 19.982 eff_share 0.0 sha 0f6f2e98910e
+r4_3_U: wall 21.430 dev 20.936 eff_share 0.061371841155234655 sha 0f6f2e98910e
+r4_4_E: wall 22.410 dev 21.894 eff_share 1.0 sha 0f6f2e98910e
+r5_0_U: wall 20.430 dev 19.987 eff_share 0.0045045045045045045 sha 0f6f2e98910e
+r5_1_P: wall 20.780 dev 20.466 eff_share 0.0 sha 0f6f2e98910e
+r5_2_P: wall 20.190 dev 19.932 eff_share 0.0 sha 0f6f2e98910e
+r5_3_U: wall 20.370 dev 19.929 eff_share 0.0 sha 0f6f2e98910e
+r5_4_E: wall 22.320 dev 21.789 eff_share 1.0 sha 0f6f2e98910e
+{
+ "U": {
+  "wall_med_of_meds": 20.380000000000003,
+  "dev_med_of_meds": 19.964,
+  "n": 12
+ },
+ "P": {
+  "wall_med_of_meds": 20.255000000000003,
+  "dev_med_of_meds": 19.988,
+  "n": 12
+ },
+ "E": {
+  "wall_med_of_meds": 22.369999999999997,
+  "dev_med_of_meds": 21.8495,
+  "n": 6
+ },
+ "P_over_U_wall": 0.9938665358194309,
+ "bit_exact_all_legs": true
+}
