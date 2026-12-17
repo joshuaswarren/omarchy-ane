@@ -1,0 +1,66 @@
+head 53f310ab
+kernel 7.3.0-6-2-egpu-ARCH
+boot 183f8cee
+host jw16-linux
+n_calls 2000
+K=2 arm=r run=f1 rc=0 | repeat programs=2 wall_us=579.41 busy_us=566.20 tax_us=13.21 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
+K=2 arm=r run=f2 rc=0 | repeat programs=2 wall_us=580.82 busy_us=567.08 tax_us=13.74 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
+K=2 arm=s run=1 rc=0 | alternate-1fd programs=2 wall_us=526.15 busy_us=434.16 tax_us=91.99 jobs=2000 extra_handles=0 digest=5d86c0e9e6bf0b39 group_rc=0 own_tiles=4 nres=0,0
+K=2 arm=g run=2 rc=0 | libane-resident programs=2 wall_us=443.67 busy_us=430.56 tax_us=13.11 jobs=2000 extra_handles=0 digest=5d86c0e9e6bf0b39 group_rc=0 own_tiles=4 nres=5,5
+K=2 arm=g run=3 rc=0 | libane-resident programs=2 wall_us=444.96 busy_us=431.61 tax_us=13.34 jobs=2000 extra_handles=0 digest=5d86c0e9e6bf0b39 group_rc=0 own_tiles=4 nres=5,5
+K=2 arm=s run=4 rc=0 | alternate-1fd programs=2 wall_us=527.48 busy_us=434.60 tax_us=92.89 jobs=2000 extra_handles=0 digest=5d86c0e9e6bf0b39 group_rc=0 own_tiles=4 nres=0,0
+K=2 arm=s run=5 rc=0 | alternate-1fd programs=2 wall_us=527.36 busy_us=434.26 tax_us=93.10 jobs=2000 extra_handles=0 digest=5d86c0e9e6bf0b39 group_rc=0 own_tiles=4 nres=0,0
+K=2 arm=g run=6 rc=0 | libane-resident programs=2 wall_us=443.55 busy_us=430.81 tax_us=12.74 jobs=2000 extra_handles=0 digest=5d86c0e9e6bf0b39 group_rc=0 own_tiles=4 nres=5,5
+K=2 arm=g run=7 rc=0 | libane-resident programs=2 wall_us=446.90 busy_us=433.58 tax_us=13.33 jobs=2000 extra_handles=0 digest=5d86c0e9e6bf0b39 group_rc=0 own_tiles=4 nres=5,5
+K=2 arm=s run=8 rc=0 | alternate-1fd programs=2 wall_us=522.29 busy_us=434.69 tax_us=87.60 jobs=2000 extra_handles=0 digest=5d86c0e9e6bf0b39 group_rc=0 own_tiles=4 nres=0,0
+K=3 arm=s run=1 rc=0 | alternate-1fd programs=3 wall_us=567.30 busy_us=477.63 tax_us=89.67 jobs=2000 extra_handles=0 digest=da19037240561a33 group_rc=0 own_tiles=4 nres=0,0,0
+K=3 arm=g run=2 rc=0 | libane-resident programs=3 wall_us=486.11 busy_us=472.87 tax_us=13.24 jobs=2000 extra_handles=0 digest=da19037240561a33 group_rc=0 own_tiles=4 nres=10,10,10
+K=3 arm=g run=3 rc=0 | libane-resident programs=3 wall_us=491.29 busy_us=477.37 tax_us=13.92 jobs=2000 extra_handles=0 digest=da19037240561a33 group_rc=0 own_tiles=4 nres=10,10,10
+K=3 arm=s run=4 rc=0 | alternate-1fd programs=3 wall_us=571.41 busy_us=478.08 tax_us=93.33 jobs=2000 extra_handles=0 digest=da19037240561a33 group_rc=0 own_tiles=4 nres=0,0,0
+K=3 arm=s run=5 rc=0 | alternate-1fd programs=3 wall_us=571.80 busy_us=475.81 tax_us=95.99 jobs=2000 extra_handles=0 digest=da19037240561a33 group_rc=0 own_tiles=4 nres=0,0,0
+K=3 arm=g run=6 rc=0 | libane-resident programs=3 wall_us=488.79 busy_us=475.66 tax_us=13.14 jobs=2000 extra_handles=0 digest=da19037240561a33 group_rc=0 own_tiles=4 nres=10,10,10
+K=3 arm=g run=7 rc=0 | libane-resident programs=3 wall_us=489.24 busy_us=475.97 tax_us=13.27 jobs=2000 extra_handles=0 digest=da19037240561a33 group_rc=0 own_tiles=4 nres=10,10,10
+K=3 arm=s run=8 rc=0 | alternate-1fd programs=3 wall_us=573.91 busy_us=479.19 tax_us=94.72 jobs=2000 extra_handles=0 digest=da19037240561a33 group_rc=0 own_tiles=4 nres=0,0,0
+K=4 arm=s run=1 rc=0 | alternate-1fd programs=4 wall_us=522.46 busy_us=433.64 tax_us=88.83 jobs=2000 extra_handles=0 digest=f8fea238704f6ea8 group_rc=0 own_tiles=4 nres=0,0,0,0
+K=4 arm=g run=2 rc=0 | libane-resident programs=4 wall_us=444.97 busy_us=431.45 tax_us=13.52 jobs=2000 extra_handles=0 digest=f8fea238704f6ea8 group_rc=0 own_tiles=4 nres=15,15,15,15
+K=4 arm=g run=3 rc=0 | libane-resident programs=4 wall_us=444.03 busy_us=430.52 tax_us=13.52 jobs=2000 extra_handles=0 digest=f8fea238704f6ea8 group_rc=0 own_tiles=4 nres=15,15,15,15
+K=4 arm=s run=4 rc=0 | alternate-1fd programs=4 wall_us=520.85 busy_us=432.34 tax_us=88.51 jobs=2000 extra_handles=0 digest=f8fea238704f6ea8 group_rc=0 own_tiles=4 nres=0,0,0,0
+K=4 arm=s run=5 rc=0 | alternate-1fd programs=4 wall_us=521.65 busy_us=433.01 tax_us=88.65 jobs=2000 extra_handles=0 digest=f8fea238704f6ea8 group_rc=0 own_tiles=4 nres=0,0,0,0
+K=4 arm=g run=6 rc=0 | libane-resident programs=4 wall_us=445.77 busy_us=432.05 tax_us=13.71 jobs=2000 extra_handles=0 digest=f8fea238704f6ea8 group_rc=0 own_tiles=4 nres=15,15,15,15
+K=4 arm=g run=7 rc=0 | libane-resident programs=4 wall_us=445.67 busy_us=431.70 tax_us=13.97 jobs=2000 extra_handles=0 digest=f8fea238704f6ea8 group_rc=0 own_tiles=4 nres=15,15,15,15
+K=4 arm=s run=8 rc=0 | alternate-1fd programs=4 wall_us=528.03 busy_us=433.70 tax_us=94.33 jobs=2000 extra_handles=0 digest=f8fea238704f6ea8 group_rc=0 own_tiles=4 nres=0,0,0,0
+K=5 arm=s run=1 rc=0 | alternate-1fd programs=5 wall_us=555.53 busy_us=460.64 tax_us=94.89 jobs=2000 extra_handles=0 digest=546da584b7e26ef7 group_rc=0 own_tiles=4 nres=0,0,0,0,0
+K=5 arm=g run=2 rc=0 | libane-resident programs=5 wall_us=472.68 busy_us=458.50 tax_us=14.18 jobs=2000 extra_handles=0 digest=546da584b7e26ef7 group_rc=0 own_tiles=4 nres=20,20,20,20,20
+K=5 arm=g run=3 rc=0 | libane-resident programs=5 wall_us=472.27 busy_us=458.21 tax_us=14.06 jobs=2000 extra_handles=0 digest=546da584b7e26ef7 group_rc=0 own_tiles=4 nres=20,20,20,20,20
+K=5 arm=s run=4 rc=0 | alternate-1fd programs=5 wall_us=556.90 busy_us=460.94 tax_us=95.97 jobs=2000 extra_handles=0 digest=546da584b7e26ef7 group_rc=0 own_tiles=4 nres=0,0,0,0,0
+K=5 arm=s run=5 rc=0 | alternate-1fd programs=5 wall_us=552.97 busy_us=461.60 tax_us=91.37 jobs=2000 extra_handles=0 digest=546da584b7e26ef7 group_rc=0 own_tiles=4 nres=0,0,0,0,0
+K=5 arm=g run=6 rc=0 | libane-resident programs=5 wall_us=472.44 busy_us=458.46 tax_us=13.99 jobs=2000 extra_handles=0 digest=546da584b7e26ef7 group_rc=0 own_tiles=4 nres=20,20,20,20,20
+K=5 arm=g run=7 rc=0 | libane-resident programs=5 wall_us=473.98 busy_us=459.81 tax_us=14.18 jobs=2000 extra_handles=0 digest=546da584b7e26ef7 group_rc=0 own_tiles=4 nres=20,20,20,20,20
+K=5 arm=s run=8 rc=0 | alternate-1fd programs=5 wall_us=556.27 busy_us=460.60 tax_us=95.67 jobs=2000 extra_handles=0 digest=546da584b7e26ef7 group_rc=0 own_tiles=4 nres=0,0,0,0,0
+K=6 arm=s run=1 rc=0 | alternate-1fd programs=6 wall_us=528.46 busy_us=433.64 tax_us=94.81 jobs=2000 extra_handles=0 digest=5b8de3356faa9eb0 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0
+K=6 arm=g run=2 rc=0 | libane-resident programs=6 wall_us=445.03 busy_us=431.26 tax_us=13.77 jobs=2000 extra_handles=0 digest=5b8de3356faa9eb0 group_rc=0 own_tiles=4 nres=25,25,25,25,25,25
+K=6 arm=g run=3 rc=0 | libane-resident programs=6 wall_us=447.08 busy_us=433.09 tax_us=13.99 jobs=2000 extra_handles=0 digest=5b8de3356faa9eb0 group_rc=0 own_tiles=4 nres=25,25,25,25,25,25
+K=6 arm=s run=4 rc=0 | alternate-1fd programs=6 wall_us=529.42 busy_us=433.98 tax_us=95.44 jobs=2000 extra_handles=0 digest=5b8de3356faa9eb0 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0
+K=6 arm=s run=5 rc=0 | alternate-1fd programs=6 wall_us=531.71 busy_us=435.90 tax_us=95.81 jobs=2000 extra_handles=0 digest=5b8de3356faa9eb0 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0
+K=6 arm=g run=6 rc=0 | libane-resident programs=6 wall_us=446.33 busy_us=432.21 tax_us=14.13 jobs=2000 extra_handles=0 digest=5b8de3356faa9eb0 group_rc=0 own_tiles=4 nres=25,25,25,25,25,25
+K=6 arm=g run=7 rc=0 | libane-resident programs=6 wall_us=445.81 busy_us=431.74 tax_us=14.06 jobs=2000 extra_handles=0 digest=5b8de3356faa9eb0 group_rc=0 own_tiles=4 nres=25,25,25,25,25,25
+K=6 arm=s run=8 rc=0 | alternate-1fd programs=6 wall_us=531.59 busy_us=434.04 tax_us=97.55 jobs=2000 extra_handles=0 digest=5b8de3356faa9eb0 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0
+K=7 arm=s run=1 rc=0 | alternate-1fd programs=7 wall_us=540.90 busy_us=453.07 tax_us=87.83 jobs=2000 extra_handles=0 digest=567c78f157246213 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0,0
+K=7 arm=g run=2 rc=0 | libane-resident programs=7 wall_us=490.03 busy_us=453.01 tax_us=37.03 jobs=2000 extra_handles=0 digest=567c78f157246213 group_rc=-28 own_tiles=4 nres=25,25,25,25,25,25,25
+K=7 arm=g run=3 rc=0 | libane-resident programs=7 wall_us=489.06 busy_us=451.80 tax_us=37.26 jobs=2000 extra_handles=0 digest=567c78f157246213 group_rc=-28 own_tiles=4 nres=25,25,25,25,25,25,25
+K=7 arm=s run=4 rc=0 | alternate-1fd programs=7 wall_us=544.87 busy_us=453.01 tax_us=91.86 jobs=2000 extra_handles=0 digest=567c78f157246213 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0,0
+K=7 arm=s run=5 rc=0 | alternate-1fd programs=7 wall_us=542.81 busy_us=452.48 tax_us=90.33 jobs=2000 extra_handles=0 digest=567c78f157246213 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0,0
+K=7 arm=g run=6 rc=0 | libane-resident programs=7 wall_us=489.38 busy_us=453.12 tax_us=36.26 jobs=2000 extra_handles=0 digest=567c78f157246213 group_rc=-28 own_tiles=4 nres=25,25,25,25,25,25,25
+K=7 arm=g run=7 rc=0 | libane-resident programs=7 wall_us=487.99 busy_us=452.37 tax_us=35.62 jobs=2000 extra_handles=0 digest=567c78f157246213 group_rc=-28 own_tiles=4 nres=25,25,25,25,25,25,25
+K=7 arm=s run=8 rc=0 | alternate-1fd programs=7 wall_us=547.15 busy_us=453.42 tax_us=93.73 jobs=2000 extra_handles=0 digest=567c78f157246213 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0,0
+K=8 arm=s run=1 rc=0 | alternate-1fd programs=8 wall_us=524.96 busy_us=433.69 tax_us=91.28 jobs=2000 extra_handles=0 digest=cc27e9990b9ea037 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0,0,0
+K=8 arm=g run=2 rc=0 | libane-resident programs=8 wall_us=477.87 busy_us=434.88 tax_us=42.99 jobs=2000 extra_handles=0 digest=cc27e9990b9ea037 group_rc=-28 own_tiles=4 nres=25,25,25,25,25,25,25,25
+K=8 arm=g run=3 rc=0 | libane-resident programs=8 wall_us=475.75 busy_us=433.06 tax_us=42.69 jobs=2000 extra_handles=0 digest=cc27e9990b9ea037 group_rc=-28 own_tiles=4 nres=25,25,25,25,25,25,25,25
+K=8 arm=s run=4 rc=0 | alternate-1fd programs=8 wall_us=525.65 busy_us=434.14 tax_us=91.51 jobs=2000 extra_handles=0 digest=cc27e9990b9ea037 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0,0,0
+K=8 arm=s run=5 rc=0 | alternate-1fd programs=8 wall_us=530.58 busy_us=434.17 tax_us=96.40 jobs=2000 extra_handles=0 digest=cc27e9990b9ea037 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0,0,0
+K=8 arm=g run=6 rc=0 | libane-resident programs=8 wall_us=478.43 busy_us=434.18 tax_us=44.26 jobs=2000 extra_handles=0 digest=cc27e9990b9ea037 group_rc=-28 own_tiles=4 nres=25,25,25,25,25,25,25,25
+K=8 arm=g run=7 rc=0 | libane-resident programs=8 wall_us=478.73 busy_us=434.10 tax_us=44.62 jobs=2000 extra_handles=0 digest=cc27e9990b9ea037 group_rc=-28 own_tiles=4 nres=25,25,25,25,25,25,25,25
+K=8 arm=s run=8 rc=0 | alternate-1fd programs=8 wall_us=527.48 busy_us=434.76 tax_us=92.72 jobs=2000 extra_handles=0 digest=cc27e9990b9ea037 group_rc=0 own_tiles=4 nres=0,0,0,0,0,0,0,0
+K=2 arm=r run=f3 rc=0 | repeat programs=2 wall_us=582.69 busy_us=569.34 tax_us=13.35 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
+K=2 arm=r run=f4 rc=0 | repeat programs=2 wall_us=579.85 busy_us=566.95 tax_us=12.90 jobs=2000 extra_handles=0 digest=569af076c444467f group_rc=0 own_tiles=4 nres=0,0
+DONE /home/joshuawarren/scratch/wG2-jw16/scale-183f8cee-075409 n=60
