@@ -1,0 +1,5 @@
+--- S against C
+wall, median over runs: arm C 293.9 us, arm S 267.7 us
+arm S faster by +7.58 % (median over 6 paired runs, positive = arm S faster; faster in 6 of 6)
+per paired run: +4.75 +7.39 +10.29 +11.46 +7.06 +7.78 %
+rc=0 dmesg_delta_lines=0 bad_lines=0 out=<run dir>

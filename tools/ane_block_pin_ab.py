@@ -6,7 +6,10 @@ Each run's value is its total wall over its rounds (us per block). Each P run is
 before and after it in run order (an ABBA order makes those the neighbours). A run whose output digest differs from the first
 run's is refused.
 
-  ane_block_pin_ab.py <run dir>
+  ane_block_pin_ab.py <run dir> [--prefill] [--base U] [--test P]
+
+--base and --test name the two arms to compare when a run directory holds more than one pinned arm (the digest check still covers
+every run; runs of other arms are skipped when looking for a neighbour).
 """
 import re
 import statistics as st
@@ -39,23 +42,23 @@ def prefill_ms_per_layer(text):
     return st.median(walls)
 
 
-def summarize(runs):
-    """runs: [(arm, us per block, digest)] in run order."""
-    if not ({"U", "P"} <= {a for a, _, _ in runs}):
-        raise BlockError("need runs of both arms, U and P")
+def summarize(runs, base="U", test="P"):
+    """runs: [(arm, us per block, digest)] in run order. `test` is compared with the nearest `base` runs around it."""
+    if not ({base, test} <= {a for a, _, _ in runs}):
+        raise BlockError("need runs of both arms, %s and %s" % (base, test))
     ref = runs[0][2]
     for i, (_, _, d) in enumerate(runs):
         if d != ref:
             raise BlockError("digest of run %d differs from run 1" % (i + 1))
-    med = {arm: st.median(v for a, v, _ in runs if a == arm) for arm in ("U", "P")}
+    med = {arm: st.median(v for a, v, _ in runs if a == arm) for arm in (base, test)}
     pcts = []
     for i, (a, v, _) in enumerate(runs):
-        if a != "P":
+        if a != test:
             continue
         refs = []
         for rng in (range(i - 1, -1, -1), range(i + 1, len(runs))):
             for j in rng:
-                if runs[j][0] == "U":
+                if runs[j][0] == base:
                     refs.append(runs[j][1])
                     break
         if refs:
@@ -76,20 +79,31 @@ def load(directory, parse=wall_us_per_block):
     return runs
 
 
-def render(s, unit="us"):
-    head = "wall, median over runs: pin off %.1f {u}, pin on %.1f {u}\n".format(u=unit)
+def render(s, unit="us", base="U", test="P"):
+    if (base, test) == ("U", "P"):
+        names = ("pin off", "pin on", "pin on")
+    else:
+        names = ("arm " + base, "arm " + test, "arm " + test)
+    head = "wall, median over runs: %s %.1f {u}, %s %.1f {u}\n".format(u=unit)
     return (head +
-            "pin on faster by %+.2f %% (median over %d paired runs, positive = pin on faster; faster in %d of %d)\n"
+            "%s faster by %+.2f %% (median over %d paired runs, positive = %s faster; faster in %d of %d)\n"
             "per paired run: %s %%") % (
-                s["median_us"]["U"], s["median_us"]["P"], s["saving_pct"], s["n_pairs"], s["pinned_faster_in"], s["n_pairs"],
-                " ".join("%+.2f" % x for x in s["pairs_pct"]))
+                names[0], s["median_us"][base], names[1], s["median_us"][test], names[2], s["saving_pct"], s["n_pairs"], names[2],
+                s["pinned_faster_in"], s["n_pairs"], " ".join("%+.2f" % x for x in s["pairs_pct"]))
 
 
 if __name__ == "__main__":
     try:
-        prefill = "--prefill" in sys.argv[1:]
-        args = [a for a in sys.argv[1:] if a != "--prefill"]
-        print(render(summarize(load(args[0], parse=prefill_ms_per_layer if prefill else wall_us_per_block)), unit="ms" if prefill else "us"))
+        argv = sys.argv[1:]
+        prefill = "--prefill" in argv
+        opts = {}
+        for flag in ("--base", "--test"):
+            if flag in argv:
+                opts[flag[2:]] = argv[argv.index(flag) + 1]
+        skip = {"--prefill", "--base", "--test", *opts.values()}
+        args = [a for a in argv if a not in skip]
+        runs = load(args[0], parse=prefill_ms_per_layer if prefill else wall_us_per_block)
+        print(render(summarize(runs, **opts), unit="ms" if prefill else "us", **opts))
     except BlockError as e:
         print("refused: %s" % e, file=sys.stderr)
         sys.exit(1)

@@ -1,0 +1,146 @@
+diff --git a/tests/test_ane_direct.py b/tests/test_ane_direct.py
+index ef6062ea..4797312d 100644
+--- a/tests/test_ane_direct.py
++++ b/tests/test_ane_direct.py
+@@ -268,3 +268,85 @@ def test_no_getaffinity_means_no_pin(monkeypatch, tmp_path):
+     monkeypatch.setattr(ane_direct, "_sched_getaffinity", None)
+     _prog([], []).exec_only()
+     assert calls == []
++
++
++# ANE_PIN_FAST=distinct: each submitting thread gets its own CPU of the fast cluster, round robin, so the submitter, the device
++# worker and the host worker of a pipelined block do not share a core and none wakes on a cold one.
++def _distinct(monkeypatch, tmp_path, **kw):
++    calls = _pin_env(monkeypatch, tmp_path, **kw)
++    monkeypatch.setattr(ane_direct, "_PIN_DISTINCT", True)
++    monkeypatch.setattr(ane_direct, "_distinct_cpus", set())
++    monkeypatch.setattr(ane_direct, "_distinct_next", 0)
++    return calls
++
++
++def _on_new_thread(fn):
++    import threading
++    t = threading.Thread(target=fn)
++    t.start()
++    t.join()
++
++
++def test_pin_mode_reads_the_environment():
++    cases = ({}, {"ANE_PIN_FAST": "1"}, {"ANE_PIN_FAST": "0"}, {"ANE_PIN_FAST": "distinct"}, {"ANE_PIN_FAST": "Distinct"})
++    assert [ane_direct._pin_mode(e) for e in cases] == ["cluster", "cluster", "off", "distinct", "cluster"]
++
++
++def test_distinct_pins_each_thread_to_its_own_cpu_round_robin(monkeypatch, tmp_path):
++    calls = _distinct(monkeypatch, tmp_path)
++    p = _prog([], [])
++    p.exec_only()
++    p.exec_only()                                   # the same thread pins once
++    for _ in range(5):
++        _on_new_thread(p.exec_only)
++    assert [c for _, c in calls] == [{4}, {5}, {6}, {7}, {4}, {5}]
++
++
++def test_distinct_repins_a_mask_inherited_from_its_own_pin(monkeypatch, tmp_path):
++    calls = _distinct(monkeypatch, tmp_path)
++    p = _prog([], [])
++    p.exec_only()                                   # the main thread takes CPU 4 and its workers would inherit {4}
++    monkeypatch.setattr(ane_direct, "_sched_getaffinity", lambda pid: {4})
++    _on_new_thread(p.exec_only)
++    assert [c for _, c in calls] == [{4}, {5}]
++
++
++def test_distinct_repins_the_inherited_cluster_mask_too(monkeypatch, tmp_path):
++    calls = _distinct(monkeypatch, tmp_path)
++    monkeypatch.setattr(ane_direct, "_sched_getaffinity", lambda pid: {4, 5, 6, 7})
++    _prog([], []).exec_only()
++    assert [c for _, c in calls] == [{4}]
++
++
++def test_distinct_leaves_a_callers_own_mask_alone(monkeypatch, tmp_path):
++    calls = _distinct(monkeypatch, tmp_path)
++    p = _prog([], [])
++    for mask in ({1, 2}, {5}, {4, 5}):              # taskset to slow CPUs, to one fast CPU it did not assign, to part of the cluster
++        monkeypatch.setattr(ane_direct, "_sched_getaffinity", lambda pid, m=mask: m)
++        _on_new_thread(p.exec_only)
++    assert calls == []
++
++
++def test_distinct_refused_pin_warns_once_and_the_call_still_runs(monkeypatch, tmp_path, capsys):
++    calls = _distinct(monkeypatch, tmp_path)
++
++    def refuse(pid, cpus):
++        calls.append(pid)
++        raise OSError(22, "Invalid argument")
++    monkeypatch.setattr(ane_direct, "_sched_setaffinity", refuse)
++    p = _prog([], [])
++    assert p.exec_only() >= 0 and p.exec_only() >= 0
++    assert calls == [0]
++    assert capsys.readouterr().err.count("ANE_PIN_FAST") == 1
++
++
++def test_distinct_is_a_no_op_without_two_cpu_classes(monkeypatch, tmp_path, capsys):
++    calls = _distinct(monkeypatch, tmp_path, policies={"policy0": (3000000, "0 1")})
++    _prog([], []).exec_only()
++    assert calls == [] and capsys.readouterr().err == ""
++
++
++def test_the_kill_switch_beats_distinct(monkeypatch, tmp_path):
++    calls = _distinct(monkeypatch, tmp_path, on=False)
++    _prog([], []).exec_only()
++    assert calls == []
+diff --git a/tools/qwen4/ane_direct.py b/tools/qwen4/ane_direct.py
+index 22dc707b..3979326a 100644
+--- a/tools/qwen4/ane_direct.py
++++ b/tools/qwen4/ane_direct.py
+@@ -106,7 +106,18 @@ def _pin_enabled(env):
+     return env.get("ANE_PIN_FAST") != "0"
+ 
+ 
++def _pin_mode(env):
++    """off (ANE_PIN_FAST=0), distinct (ANE_PIN_FAST=distinct: one CPU of the fast cluster per submitting thread, round robin), or
++    cluster, the default: every submitting thread gets the whole fast cluster."""
++    v = env.get("ANE_PIN_FAST")
++    return "off" if v == "0" else "distinct" if v == "distinct" else "cluster"
++
++
+ _PIN_FAST = _pin_enabled(os.environ)
++_PIN_DISTINCT = _pin_mode(os.environ) == "distinct"
++_distinct_lock = threading.Lock()
++_distinct_cpus = set()      # the CPUs this process has handed out; a one-CPU mask on that list was inherited from our own pin
++_distinct_next = 0
+ _CPUFREQ = Path("/sys/devices/system/cpu/cpufreq")
+ _sched_setaffinity = getattr(os, "sched_setaffinity", None)
+ _sched_getaffinity = getattr(os, "sched_getaffinity", None)
+@@ -143,7 +154,14 @@ def _pin_fast_once():
+     if plan is None or _sched_setaffinity is None or _sched_getaffinity is None:
+         return
+     cpus, universe = plan
+-    if not universe <= set(_sched_getaffinity(0)):
++    cur = set(_sched_getaffinity(0))
++    if _PIN_DISTINCT:
++        # Ours to narrow: an unrestricted mask, the whole fast cluster, or the one CPU a thread we pinned handed to its children.
++        # Anything else is the caller's own mask. shortcut: a caller's taskset to exactly the fast cluster is narrowed too.
++        if not (universe <= cur or cur == cpus or (len(cur) == 1 and cur <= _distinct_cpus)):
++            return
++        cpus = _next_distinct_cpu(cpus)
++    elif not universe <= cur:
+         return
+     try:
+         _sched_setaffinity(0, cpus)
+@@ -151,6 +169,16 @@ def _pin_fast_once():
+         print(f"ANE_PIN_FAST: could not pin to CPUs {sorted(cpus)}: {exc}", file=sys.stderr)
+ 
+ 
++def _next_distinct_cpu(cluster):
++    global _distinct_next
++    order = sorted(cluster)
++    with _distinct_lock:
++        cpu = order[_distinct_next % len(order)]
++        _distinct_next += 1
++        _distinct_cpus.add(cpu)
++    return {cpu}
++
++
+ class Prog:
+     """A loaded .anec: __ane_init once, __ane_send/exec/__ane_read per call.
+ 

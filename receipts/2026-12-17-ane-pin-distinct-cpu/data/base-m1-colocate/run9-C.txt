@@ -1,0 +1,4 @@
+blocktree/tools/qwen4/session_wide_block.py:124: RuntimeWarning: invalid value encountered in cast
+  g = bits.view("<f2").astype(np.float64)
+S=128 [lean rung 144, 16 pad rows]: total wall 1159.11 ms / 4000 rounds = 0.29 ms mean (2.3 us/token, 441716 tok/s); median block 0.28 ms; device-sum 0.790 ms/block
+block vs fp64 oracle maxdiff: 0.007935 PARITY-OK
