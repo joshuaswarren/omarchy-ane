@@ -8,7 +8,7 @@ One stream runs back-to-back passes over a fixed program set the whole time. Eve
 that window: OFF (nothing), NULL (nothing either: a control that should come out at 1.0), E1 (the second ANE engine runs its own
 passes flat out), E1LOW (the second engine runs one pass, then sleeps 2 ms: about a 58% duty for 8 programs of 0.3 ms), P<k> (k
 passes once at the start of the window), C1 (one call once at the start of the window), SPIN (a process spinning on one CPU),
-SPINE (same on an efficiency-core CPU) or MEM<kb>[_s<ms>][@<cpu>] (a process copying a <kb> KB buffer, 4096 by default, sleeping <ms> between copies, on <cpu> or --mem-cpu). A block is one window of every
+SPINE (same on an efficiency-core CPU) or MEM<kb>[_s<ms>][_p<on>_<off>][@<cpu>] (a process copying a <kb> KB buffer, 4096 by default, sleeping <ms> between copies, optionally copying <on> ms then pausing <off> ms, on <cpu> or --mem-cpu). A block is one window of every
 condition in a random order (seeded). analyze() compares each condition with the OFF window of the same block: the ratio of the
 median pass times, so a slow drift between blocks cancels. It reports the median of those ratios, the share of blocks in which
 the condition was below OFF, and a two-sided sign-test p. timecourse() splits the windows by the offset from the window start
@@ -106,14 +106,16 @@ def analyze(windows):
     for c in conds:
         if c == "OFF":
             continue
-        ratios = []
+        ratios, thr = [], []
         for b in by_block.values():
             o, x = b.get("OFF"), b.get(c)
             if o and x and o["n_pass"] >= MIN_PASSES and x["n_pass"] >= MIN_PASSES:
                 ratios.append(x["median_ns"] / o["median_ns"])
+                thr.append((x["n_pass"] / x["span_ns"]) / (o["n_pass"] / o["span_ns"]))
         below = sum(1 for r in ratios if r < 1)
         above = sum(1 for r in ratios if r > 1)
         out[c] = {"blocks": len(ratios), "median_ratio": st.median(ratios) if ratios else None,
+                  "median_throughput_ratio": st.median(thr) if thr else None,
                   "share_below_off": below / len(ratios) if ratios else None,
                   "sign_p": sign_test_p(below, below + above),
                   "pooled_median_ns": st.median(w["median_ns"] for w in windows if w["cond"] == c and w["n_pass"] >= MIN_PASSES)}
@@ -140,12 +142,12 @@ def summarize(result):
     lines = ["backend %s, %d windows of %.0f ms, %d programs per pass, main cpu %s" %
              (result["meta"]["backend"], len(result["windows"]), 1e3 * result["meta"]["window_s"], result["meta"]["calls_per_pass"], result["meta"].get("main_cpu")),
              "OFF: median pass %.1f us over %d blocks" % (a["OFF"]["median_ns"] / 1e3, a["OFF"]["blocks"]),
-             "cond   blocks  median ratio to OFF  share of blocks below OFF  sign-test p  pooled median pass (us)"]
+             "cond   blocks  median ratio to OFF  share of blocks below OFF  sign-test p  pooled median pass (us)  passes per second vs OFF"]
     for c, v in a.items():
         if c == "OFF":
             continue
-        lines.append("%-6s %5d  %10.4f (%+.1f%%)  %20.2f  %18.4f  %12.1f" % (c, v["blocks"], v["median_ratio"], 100 * (v["median_ratio"] - 1),
-                                                                       v["share_below_off"], v["sign_p"], v["pooled_median_ns"] / 1e3))
+        lines.append("%-6s %5d  %10.4f (%+.1f%%)  %20.2f  %18.4f  %12.1f  %14.4f" % (c, v["blocks"], v["median_ratio"], 100 * (v["median_ratio"] - 1),
+                                                                                v["share_below_off"], v["sign_p"], v["pooled_median_ns"] / 1e3, v["median_throughput_ratio"]))
     if all("offset_ns" in w for w in result["windows"]):
         tc = timecourse(result["windows"])
         lines.append("median pass relative to the OFF window of the same block, by offset from the window start (0-5 / 5-12 / 12-25 ms; n passes):")
@@ -157,15 +159,32 @@ def summarize(result):
 # ---- companions -------------------------------------------------------------------------------------------------------
 
 def parse_mem(cond):
-    """MEM<kb>[_s<ms>][@<cpu>] -> (buffer KB, sleep seconds between copies, cpu or None); None if cond is not a MEM condition.
-    A bare MEM is a 4096 KB buffer copied flat out on --mem-cpu."""
-    m = re.fullmatch(r"MEM(\d*)(?:_s(\d+))?(?:@(\d+))?", cond)
+    """MEM<kb>[_s<ms>][_p<on>_<off>][@<cpu>] -> (buffer KB, sleep seconds between copies, cpu or None, (on seconds, off seconds) or
+    None); None if cond is not a MEM condition. A bare MEM is a 4096 KB buffer copied flat out on --mem-cpu; _p<on>_<off> copies
+    for <on> ms then pauses <off> ms, repeating from the start of the window."""
+    m = re.fullmatch(r"MEM(\d*)(?:_s(\d+))?(?:_p(\d+)_(\d+))?(?:@(\d+))?", cond)
     if not m:
         return None
     kb = int(m.group(1)) if m.group(1) else 4096
     if kb == 0:
         return None
-    return kb, (int(m.group(2)) / 1e3 if m.group(2) else 0.0), (int(m.group(3)) if m.group(3) else None)
+    pulse = None
+    if m.group(3) is not None:
+        on, off = int(m.group(3)), int(m.group(4))
+        if on == 0 or off == 0:
+            return None
+        pulse = (on / 1e3, off / 1e3)
+    return kb, (int(m.group(2)) / 1e3 if m.group(2) else 0.0), (int(m.group(5)) if m.group(5) else None), pulse
+
+
+def pulse_phase(elapsed, on_s, off_s):
+    """"on" or "off" at elapsed seconds into a repeating on_s / off_s cycle that starts on."""
+    return "on" if elapsed % (on_s + off_s) < on_s else "off"
+
+
+def should_run(pulse, elapsed):
+    """Whether a companion with this pulse (or None for flat out) runs elapsed seconds after its window started."""
+    return pulse is None or pulse_phase(elapsed, *pulse) == "on"
 
 
 def mem_step(dst, src, sleep_s, sleep=time.sleep):
@@ -175,7 +194,7 @@ def mem_step(dst, src, sleep_s, sleep=time.sleep):
         sleep(sleep_s)
 
 
-def _proc_worker(kind, kb, sleep_s, cpu, active, stop):
+def _proc_worker(kind, kb, sleep_s, pulse, cpu, active, stop):
     if cpu is not None:
         os.sched_setaffinity(0, {cpu})
     copy = None
@@ -184,8 +203,15 @@ def _proc_worker(kind, kb, sleep_s, cpu, active, stop):
 
         def copy():
             mem_step(dst, src, sleep_s)
+    t_on = None
     while not stop.is_set():
         if not active.is_set():
+            t_on = None
+            time.sleep(0.0005)
+            continue
+        if t_on is None:
+            t_on = time.perf_counter()
+        if not should_run(pulse, time.perf_counter() - t_on):
             time.sleep(0.0005)
         elif copy is not None:
             copy()
@@ -207,7 +233,8 @@ class Companions:
             mem = parse_mem(c)
             if c in ("SPIN", "SPINE") or mem:
                 ev = multiprocessing.Event()
-                args = ("SPIN", None, 0.0, cpus.get(c), ev, self.stop) if not mem else ("MEM", mem[0], mem[1], mem[2] if mem[2] is not None else cpus.get("MEM"), ev, self.stop)
+                args = (("SPIN", None, 0.0, None, cpus.get(c), ev, self.stop) if not mem
+                        else ("MEM", mem[0], mem[1], mem[3], mem[2] if mem[2] is not None else cpus.get("MEM"), ev, self.stop))
                 p = multiprocessing.Process(target=_proc_worker, args=args, daemon=True)
                 p.start()
                 self.procs[c], self.events[c] = p, ev

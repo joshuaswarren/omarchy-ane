@@ -173,22 +173,30 @@ def test_a_pulse_condition_runs_exactly_k_passes_once_per_window_and_c1_runs_one
 
 
 def test_mem_condition_grammar():
-    assert ca.parse_mem("MEM") == (4096, 0.0, None)
-    assert ca.parse_mem("MEM64") == (64, 0.0, None)
-    assert ca.parse_mem("MEM65536") == (65536, 0.0, None)
-    assert ca.parse_mem("MEM4096_s5") == (4096, 0.005, None)
-    assert ca.parse_mem("MEM4096@3") == (4096, 0.0, 3)
-    assert ca.parse_mem("MEM64_s2@7") == (64, 0.002, 7)
-    for bad in ("SPIN", "E1", "MEMx", "MEM_s", "MEM0", "NULL"):
+    assert ca.parse_mem("MEM") == (4096, 0.0, None, None)
+    assert ca.parse_mem("MEM64") == (64, 0.0, None, None)
+    assert ca.parse_mem("MEM65536") == (65536, 0.0, None, None)
+    assert ca.parse_mem("MEM4096_s5") == (4096, 0.005, None, None)
+    assert ca.parse_mem("MEM4096@3") == (4096, 0.0, 3, None)
+    assert ca.parse_mem("MEM64_s2@7") == (64, 0.002, 7, None)
+    assert ca.parse_mem("MEM64_p10_90") == (64, 0.0, None, (0.010, 0.090))
+    assert ca.parse_mem("MEM64_p50_50@3") == (64, 0.0, 3, (0.050, 0.050))
+    for bad in ("SPIN", "E1", "MEMx", "MEM_s", "MEM0", "NULL", "MEM64_p10", "MEM64_p0_10", "MEM64_p10_0"):
         assert ca.parse_mem(bad) is None
 
 
+def test_pulse_phase_alternates_on_and_off_from_the_start_of_the_window():
+    assert ca.pulse_phase(0.0, 0.010, 0.090) == "on" and ca.pulse_phase(0.0099, 0.010, 0.090) == "on"
+    assert ca.pulse_phase(0.010, 0.010, 0.090) == "off" and ca.pulse_phase(0.0999, 0.010, 0.090) == "off"
+    assert ca.pulse_phase(0.100, 0.010, 0.090) == "on" and ca.pulse_phase(0.215, 0.010, 0.090) == "off"
+
+
 def test_every_mem_condition_gets_its_own_process_with_its_own_cpu_and_size(monkeypatch):
-    started = []
+    started, cpus_seen = [], []
 
     class FakeProc:
         def __init__(self, target, args, daemon):
-            started.append(args[:4])
+            started.append(args[:4]); cpus_seen.append(args[4])
 
         def start(self):
             pass
@@ -205,9 +213,10 @@ def test_every_mem_condition_gets_its_own_process_with_its_own_cpu_and_size(monk
 
     monkeypatch.setattr(ca.multiprocessing, "Process", FakeProc)
     monkeypatch.setattr(ca.multiprocessing, "Event", FakeEvent)
-    comp = ca.Companions(("OFF", "MEM64", "MEM4096@3", "MEM4096_s5", "SPIN"), {"MEM": 9, "SPIN": 10})
-    assert sorted(started, key=str) == sorted([("MEM", 64, 0.0, 9), ("MEM", 4096, 0.0, 3), ("MEM", 4096, 0.005, 9), ("SPIN", None, 0.0, 10)], key=str)
-    assert set(comp.events) == {"MEM64", "MEM4096@3", "MEM4096_s5", "SPIN"}
+    comp = ca.Companions(("OFF", "MEM64", "MEM4096@3", "MEM4096_s5", "MEM64_p10_90", "SPIN"), {"MEM": 9, "SPIN": 10})
+    assert sorted(started, key=str) == sorted([("MEM", 64, 0.0, None), ("MEM", 4096, 0.0, None), ("MEM", 4096, 0.005, None), ("SPIN", None, 0.0, None), ("MEM", 64, 0.0, (0.010, 0.090))], key=str)
+    assert sorted(cpus_seen, key=str) == sorted([9, 3, 9, 9, 10], key=str)
+    assert set(comp.events) == {"MEM64", "MEM4096@3", "MEM4096_s5", "MEM64_p10_90", "SPIN"}
 
 
 def test_a_memory_step_copies_then_sleeps_only_when_asked_to():
@@ -259,3 +268,15 @@ def test_a_dual_pass_can_run_many_times_and_an_error_in_the_helper_surfaces():
 def test_the_call_cap_counts_real_calls_in_dual_mode():
     assert ca.pass_cap("single", 45000, 8) == 45000   # a pass reports its 8 calls itself
     assert ca.pass_cap("dual", 45000, 8) == 45000 // 16  # a dual pass is one pseudo-call but 16 real calls
+
+
+def test_throughput_ratio_counts_passes_per_window_against_the_off_window_of_the_block():
+    w = World({"E1": 0.8}, noise=0.0)
+    a = ca.analyze(trials(w, blocks=10))
+    assert a["E1"]["median_throughput_ratio"] == pytest.approx(1 / 0.8, abs=0.02)
+    assert a["SPIN"]["median_throughput_ratio"] == pytest.approx(1.0, abs=0.02)
+
+
+def test_a_companion_without_a_pulse_always_runs_and_one_with_a_pulse_follows_its_phases():
+    assert all(ca.should_run(None, e) for e in (0.0, 0.05, 3.0))
+    assert ca.should_run((0.010, 0.090), 0.005) and not ca.should_run((0.010, 0.090), 0.05) and ca.should_run((0.010, 0.090), 0.101)
