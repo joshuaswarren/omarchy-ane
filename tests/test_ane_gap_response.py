@@ -144,3 +144,49 @@ def test_an_unguarded_run_takes_the_lock_and_a_second_taker_would_block(tmp_path
             fcntl.flock(g, fcntl.LOCK_EX | fcntl.LOCK_NB)
     finally:
         f.close()
+
+
+def test_pinned_sets_one_cpu_and_restores_the_original_mask_even_on_error():
+    log = []
+    orig = {2, 3, 4}
+
+    def set_aff(pid, cpus):
+        log.append(set(cpus))
+
+    with pytest.raises(RuntimeError):
+        with gap.pinned(5, set_aff=set_aff, get_aff=lambda pid: orig):
+            assert log == [{5}]
+            raise RuntimeError("boom")
+    assert log == [{5}, orig]
+
+
+def test_pinned_none_does_not_touch_affinity():
+    def boom(*a):
+        raise AssertionError("touched")
+    with gap.pinned(None, set_aff=boom, get_aff=boom):
+        pass
+
+
+def test_settle_is_zero_for_a_flat_burst_whose_passes_alternate_two_programs():
+    # one pass = a 160 us call then a 220 us call; a rolling median over an odd number of calls would swing by more than 3%
+    n = 4000
+    wall = [160_000 if i % 2 == 0 else 220_000 for i in range(n)]
+    off, t = [], 0
+    for w in wall:
+        off.append(t)
+        t += w
+    b = {"gap_s": 1.0, "offset_ns": off, "wall_ns": wall, "dev_ns": wall, "busy_ns": 0, "jobs": 0, "per_pass": 2}
+    assert gap.analyze(b)["settle_ms"] == 0
+    assert gap.analyze(b, per_pass=2)["settle_ms"] == 0
+
+
+def test_settle_still_finds_a_slow_start_with_alternating_programs():
+    n = 4000
+    wall = [160_000 if i % 2 == 0 else 220_000 for i in range(n)]
+    off, t = [], 0
+    for w in wall:
+        off.append(t)
+        t += w
+    slow = [w * 1.2 if o < 200 * MS else w for o, w in zip(off, wall)]
+    b = {"gap_s": 1.0, "offset_ns": off, "wall_ns": slow, "dev_ns": slow, "busy_ns": 0, "jobs": 0, "per_pass": 2}
+    assert gap.analyze(b)["settle_ms"] == pytest.approx(200, abs=25)

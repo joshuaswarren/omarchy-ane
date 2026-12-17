@@ -23,7 +23,9 @@ usage: ane_gap_response.py --backend resident --spec spec.json --n 8 --gaps 10,0
        ane_gap_response.py --summarize result.json
 """
 import argparse
+import contextlib
 import glob
+import os
 import json
 import statistics as st
 import sys
@@ -48,10 +50,11 @@ def run_gap_trials(call_pass, gaps_s, burst_s, sleep=time.sleep, clock=time.perf
         sleep(gap)
         s0 = stats() if stats else (0, 0)
         t0 = clock()
-        offsets, walls, devs = [], [], []
+        offsets, walls, devs, per_pass = [], [], [], 1
         while clock() - t0 < burst_s * 1e9:
             pass_off = clock() - t0
             res = call_pass()
+            per_pass = len(res)
             total += len(res)
             if total > max_calls:
                 raise GapError("call cap %d reached" % max_calls)
@@ -68,28 +71,33 @@ def run_gap_trials(call_pass, gaps_s, burst_s, sleep=time.sleep, clock=time.perf
             elif digest != ref:
                 raise GapError("pass digest %x differs from the first pass %x" % (digest, ref))
         s1 = stats() if stats else (0, 0)
-        bursts.append({"gap_s": gap, "offset_ns": offsets, "wall_ns": walls, "dev_ns": devs,
+        bursts.append({"gap_s": gap, "offset_ns": offsets, "wall_ns": walls, "dev_ns": devs, "per_pass": per_pass,
                        "busy_ns": s1[0] - s0[0], "jobs": s1[1] - s0[1]})
     return bursts
 
 
-def analyze(burst):
-    off, wall = burst["offset_ns"], burst["wall_ns"]
-    n = len(wall)
-    final_from = FINAL_FRACTION * off[-1]
-    final = st.median(w for o, w in zip(off, wall) if o >= final_from)
+def analyze(burst, per_pass=None):
+    """Windows, final level and settle time, all on whole passes: a pass is the sum of its calls' walls, so programs of different
+    length inside a pass do not make a rolling median swing between two levels. per_pass defaults to the burst's own record, else 1."""
+    pp = per_pass or burst.get("per_pass") or 1
+    walls, offs = burst["wall_ns"], burst["offset_ns"]
+    n_pass = len(walls) // pp
+    pw = [sum(walls[i * pp:(i + 1) * pp]) / pp for i in range(n_pass)]  # mean call wall of each pass
+    po = [offs[i * pp] for i in range(n_pass)]
+    final_from = FINAL_FRACTION * po[-1]
+    final = st.median(w for o, w in zip(po, pw) if o >= final_from)
     windows = []
     for lo, hi in WINDOWS_MS:
-        sel = [w for o, w in zip(off, wall) if lo * MS <= o < hi * MS]
+        sel = [w for o, w in zip(po, pw) if lo * MS <= o < hi * MS]
         med = st.median(sel) if sel else None
-        windows.append({"lo_ms": lo, "hi_ms": hi, "n": len(sel), "median_ns": med,
+        windows.append({"lo_ms": lo, "hi_ms": hi, "n": len(sel) * pp, "median_ns": med,
                         "excess_pct": None if med is None else 100 * (med / final - 1)})
     last_bad = -1
-    for j in range(n - ROLL + 1):
-        if st.median(wall[j:j + ROLL]) > final * (1 + SETTLE_TOL):
+    for j in range(n_pass - ROLL + 1):
+        if st.median(pw[j:j + ROLL]) > final * (1 + SETTLE_TOL):
             last_bad = j
-    settle_ms = 0 if last_bad < 0 else off[min(last_bad + ROLL, n - 1)] / MS
-    return {"gap_s": burst["gap_s"], "n": n, "final_ns": final, "windows": windows, "settle_ms": settle_ms,
+    settle_ms = 0 if last_bad < 0 else po[min(last_bad + ROLL, n_pass - 1)] / MS
+    return {"gap_s": burst["gap_s"], "n": len(walls), "final_ns": final, "windows": windows, "settle_ms": settle_ms,
             "busy_per_job_ns": burst["busy_ns"] / burst["jobs"] if burst.get("jobs") else None}
 
 
@@ -98,7 +106,7 @@ def summarize(result):
              (result["meta"]["backend"], result["meta"]["burst_s"], result["meta"]["calls_per_pass"], result["meta"]["gaps_s"]),
              "gap_s   calls  final_us  excess% in " + " ".join("%d-%dms" % w for w in WINDOWS_MS) + "   settle_ms  busy/job_us"]
     for b in result["bursts"]:
-        a = analyze(b)
+        a = analyze(b, result["meta"]["calls_per_pass"])
         ex = " ".join("%8s" % ("-" if w["excess_pct"] is None else "%+.1f" % w["excess_pct"]) for w in a["windows"])
         bj = "-" if a["busy_per_job_ns"] is None else "%.1f" % (a["busy_per_job_ns"] / 1e3)
         lines.append("%5.2f %7d %9.1f %s %10.0f %11s" % (a["gap_s"], a["n"], a["final_ns"] / 1e3, ex, a["settle_ms"], bj))
@@ -164,6 +172,20 @@ def take_lock(no_lock, held=None, lock_path=None):
     return f
 
 
+@contextlib.contextmanager
+def pinned(cpu, set_aff=os.sched_setaffinity, get_aff=os.sched_getaffinity):
+    """Pin the calling thread's process to one CPU for the block and restore the original mask on every exit; None does nothing."""
+    if cpu is None:
+        yield
+        return
+    orig = get_aff(0)
+    set_aff(0, {cpu})
+    try:
+        yield
+    finally:
+        set_aff(0, orig)
+
+
 def stats_reader(pattern="/sys/devices/platform/soc/*/ane_stats"):
     nodes = sorted(glob.glob(pattern))
 
@@ -187,6 +209,7 @@ def main():
     ap.add_argument("--burst-s", type=float, default=0.8)
     ap.add_argument("--max-calls", type=int, default=20000)
     ap.add_argument("--no-lock", action="store_true", help="do not take /var/tmp/ane-run.lock (the caller or the guard holds it)")
+    ap.add_argument("--pin-cpu", type=int, help="pin the process to this CPU for the whole run")
     ap.add_argument("--out")
     ap.add_argument("--summarize")
     args = ap.parse_args()
@@ -206,10 +229,11 @@ def main():
     else:
         raise SystemExit("--backend is required")
     try:
-        bursts = run_gap_trials(call_pass, gaps, args.burst_s, max_calls=args.max_calls, stats=stats_reader())
+        with pinned(args.pin_cpu):
+            bursts = run_gap_trials(call_pass, gaps, args.burst_s, max_calls=args.max_calls, stats=stats_reader())
     finally:
         close()
-    result = {"meta": {"backend": args.backend, "burst_s": args.burst_s, "gaps_s": gaps, "calls_per_pass": per_pass,
+    result = {"meta": {"backend": args.backend, "burst_s": args.burst_s, "gaps_s": gaps, "calls_per_pass": per_pass, "pin_cpu": args.pin_cpu,
                        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, "bursts": bursts}
     if args.out:
         Path(args.out).write_text(json.dumps(result))
