@@ -125,16 +125,6 @@ def summarize(result):
     return "\n".join(lines)
 
 
-def cpu_clusters():
-    """{policy name: [cpus]} from cpufreq related_cpus, ordered fastest max frequency first."""
-    pols = []
-    for p in sorted(Path("/sys/devices/system/cpu/cpufreq").glob("policy*")):
-        cpus = [int(x) for x in (p / "related_cpus").read_text().split()]
-        pols.append((int((p / "cpuinfo_max_freq").read_text()), p.name, cpus))
-    pols.sort(reverse=True)
-    return {name: cpus for _, name, cpus in pols}
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--backend", choices=("resident", "direct"))
@@ -156,9 +146,7 @@ def main():
         return
     fast = [int(x) for x in args.fast_cpus.split(",") if x]
     slow = [int(x) for x in args.slow_cpus.split(",") if x]
-    pols = cpu_clusters()
-    names = list(pols)
-    clusters = {"fast": pols[names[0]], "slow": [c for n in names[1:] for c in pols[n]]}
+    clusters = gap.fast_slow_clusters()
     for c in fast:
         if c not in clusters["fast"]:
             raise SystemExit("cpu %d is not in the fastest cluster %s" % (c, clusters["fast"]))
