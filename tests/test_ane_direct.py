@@ -154,20 +154,20 @@ def _cpufreq(tmp_path, policies):
     return tmp_path
 
 
-def test_fast_cluster_cpu_is_the_first_cpu_of_the_highest_policy(tmp_path):
+def test_fast_cluster_cpus_are_every_cpu_of_the_highest_policy(tmp_path):
     root = _cpufreq(tmp_path, {"policy0": (2064000, "0 1 2 3"), "policy4": (3204000, "4 5 6 7")})
-    assert ane_direct.fast_cluster_cpu(root) == 4
+    assert ane_direct.fast_cluster_cpus(root) == {4, 5, 6, 7}
 
 
-def test_fast_cluster_cpu_ties_take_the_lowest_cpu(tmp_path):
+def test_fast_cluster_cpus_ties_take_every_tied_policy(tmp_path):
     root = _cpufreq(tmp_path, {"policy0": (2064000, "0 1"), "policy6": (3228000, "6 7 8 9"), "policy2": (3228000, "2 3 4 5")})
-    assert ane_direct.fast_cluster_cpu(root) == 2
+    assert ane_direct.fast_cluster_cpus(root) == {2, 3, 4, 5, 6, 7, 8, 9}
 
 
-def test_fast_cluster_cpu_is_none_when_there_is_nothing_to_prefer(tmp_path):
-    assert ane_direct.fast_cluster_cpu(tmp_path / "missing") is None
+def test_fast_cluster_cpus_is_none_when_there_is_nothing_to_prefer(tmp_path):
+    assert ane_direct.fast_cluster_cpus(tmp_path / "missing") is None
     root = _cpufreq(tmp_path, {"policy0": (3000000, "0 1"), "policy2": (3000000, "2 3")})
-    assert ane_direct.fast_cluster_cpu(root) is None
+    assert ane_direct.fast_cluster_cpus(root) is None
 
 
 def _pin_env(monkeypatch, tmp_path, on=True, policies=None):
@@ -192,7 +192,7 @@ def test_pin_pins_the_calling_thread_once(monkeypatch, tmp_path):
     p = _prog([], [])
     p.exec_only()
     p.exec_only()
-    assert calls == [(0, {4})]
+    assert calls == [(0, {4, 5, 6, 7})]
 
 
 def test_each_submitting_thread_pins_itself(monkeypatch, tmp_path):
@@ -203,7 +203,7 @@ def test_each_submitting_thread_pins_itself(monkeypatch, tmp_path):
     t = threading.Thread(target=p.exec_only)
     t.start()
     t.join()
-    assert calls == [(0, {4}), (0, {4})]
+    assert calls == [(0, {4, 5, 6, 7}), (0, {4, 5, 6, 7})]
 
 
 def test_a_refused_pin_warns_once_and_the_call_still_runs(monkeypatch, tmp_path, capsys):
@@ -238,10 +238,10 @@ def test_unreadable_policy_files_mean_no_pin(tmp_path):
     bad.mkdir()
     (bad / "cpuinfo_max_freq").write_text("not a number\n")
     (bad / "related_cpus").write_text("0 1\n")
-    assert ane_direct.fast_cluster_cpu(tmp_path) is None
+    assert ane_direct.fast_cluster_cpus(tmp_path) is None
     (bad / "cpuinfo_max_freq").write_text("3000000\n")
     (bad / "related_cpus").unlink()          # a policy without related_cpus
-    assert ane_direct.fast_cluster_cpu(tmp_path) is None
+    assert ane_direct.fast_cluster_cpus(tmp_path) is None
 
 
 def test_pin_is_on_unless_the_kill_switch_is_exactly_zero():
@@ -260,7 +260,7 @@ def test_a_full_mask_is_pinned(monkeypatch, tmp_path):
     calls = _pin_env(monkeypatch, tmp_path)
     monkeypatch.setattr(ane_direct, "_sched_getaffinity", lambda pid: set(range(16)))   # a superset of every policy's CPUs
     _prog([], []).exec_only()
-    assert calls == [(0, {4})]
+    assert calls == [(0, {4, 5, 6, 7})]
 
 
 def test_no_getaffinity_means_no_pin(monkeypatch, tmp_path):

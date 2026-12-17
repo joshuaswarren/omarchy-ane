@@ -1,0 +1,7 @@
+digests (8 files, all must match):
+envpack_guN144/out/program-0.anec 59cb9578cb2f793e1d25c89696f1173d37f4a2575662abf9f010f44a4733a66c
+envpack_downK144/out/program-0.anec e3208b12c868a746111e1cd490e38a5b8bf5228f9f134f07feb78bbb7409c34a
+time to finish the first 500 passes of a burst (median ms over bursts); saving = pinned against the neighbouring unpinned runs
+gap  0.50 s  unpinned   215.77 ms (4)  pinned   192.87 ms (4)  saving +10.20 % (pinned faster in 4 of 4 runs)
+gap  3.00 s  unpinned   215.26 ms (4)  pinned   199.62 ms (4)  saving  +6.32 % (pinned faster in 4 of 4 runs)
+rc=0 dmesg_delta_lines=0 bad_lines=0 out=pinenv-11a39461-185456

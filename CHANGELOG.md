@@ -3,20 +3,22 @@
 ## Unreleased
 
 - `tools/qwen4/ane_direct.py`: each submitting thread pins itself, once, to
-  the first CPU of the cpufreq policy with the highest `cpuinfo_max_freq`.
-  Default on; `ANE_PIN_FAST=0` turns it off. It does nothing when every
-  policy has the same maximum, when there is no cpufreq tree, or when the
-  thread's affinity is already narrower than every CPU the policies list
-  (`taskset`, a cpuset, a caller's own pin). A thread started afterwards
-  inherits the mask. On a 13-inch M1 an unpinned submitter wakes on an
-  efficiency core after an idle gap: the S=128 Qwen4 block is 19 to 21
-  percent faster per block with the pin (8 interleaved runs, 4 of 4 paired
-  runs, twice), and the first 500 passes of a burst after a 0.5 s or 3 s gap
-  finish 8.7 to 12.1 percent sooner; output digests identical in every run.
-  On a 16-inch M1 Max the same runs gain 0.5 to 1.2 percent per burst and
-  1.9 to 4.3 percent per block. A whole-process pin on the M1 Max
-  (`ane_gap_response.py --pin-cpu`) was 2.5 to 6.2 percent slower. Tools that
-  want an unpinned arm (`ane_gap_response.py` direct backend,
+  the fast cluster, the CPUs of the cpufreq policies that share the highest
+  `cpuinfo_max_freq` (it was one CPU of that cluster, which made
+  `session_prefill.py` 13 percent slower on a 16-inch M1 Max: its main
+  thread pins at warm-up and the pool threads it starts afterwards inherit
+  the one-CPU mask). Default on; `ANE_PIN_FAST=0` turns it off. It does
+  nothing when every policy has the same maximum, when there is no cpufreq
+  tree, or when the thread's affinity is already narrower than every CPU the
+  policies list (`taskset`, a cpuset, a caller's own pin). A thread started
+  afterwards inherits the mask. On a 13-inch M1 an unpinned submitter wakes
+  on an efficiency core after an idle gap: with the cluster mask the S=128
+  Qwen4 block is 11.8 percent faster per block (the one-CPU pin gave 19 to
+  21), the first 500 passes of a burst after a 0.5 s or 3 s gap finish 6.3 to
+  10.2 percent sooner, and `session_prefill.py` is unchanged (-0.9 percent,
+  inside the noise); on a 16-inch M1 Max the same three runs are within 0.6
+  percent of the unpinned ones. Output digests identical in every run.
+  Tools that want an unpinned arm (`ane_gap_response.py` direct backend,
   `ane_cpu_pin_ab.py`) need `ANE_PIN_FAST=0`. `tools/ane_direct_digest.py`
   hashes each program's output on a fixed finite fp16 input for before/after
   checks.

@@ -1,0 +1,21 @@
+kernel 7.3.0-6-2-egpu-ARCH
+boot 183f8cee
+rows 288
+layers 6
+rounds 6
+run 1 arm=U rc=0 busy_ns=61882223 jobs=148
+run 1 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 2 arm=P rc=0 busy_ns=61018549 jobs=148
+run 2 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 3 arm=P rc=0 busy_ns=60952012 jobs=148
+run 3 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 4 arm=U rc=0 busy_ns=60969726 jobs=148
+run 4 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 5 arm=U rc=0 busy_ns=61284606 jobs=148
+run 5 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 6 arm=P rc=0 busy_ns=61226428 jobs=148
+run 6 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 7 arm=P rc=0 busy_ns=61128639 jobs=148
+run 7 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 8 arm=U rc=0 busy_ns=61566966 jobs=148
+run 8 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b

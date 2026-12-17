@@ -1,0 +1,21 @@
+kernel 7.3.0-6-1-ARCH
+boot 11a39461
+rows 288
+layers 6
+rounds 6
+run 1 arm=U rc=0 busy_ns=20367497 jobs=148
+run 1 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 2 arm=P rc=0 busy_ns=18887721 jobs=148
+run 2 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 3 arm=P rc=0 busy_ns=21288986 jobs=148
+run 3 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 4 arm=U rc=0 busy_ns=18646392 jobs=148
+run 4 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 5 arm=U rc=0 busy_ns=22318971 jobs=148
+run 5 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 6 arm=P rc=0 busy_ns=18782149 jobs=148
+run 6 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 7 arm=P rc=0 busy_ns=18528604 jobs=148
+run 7 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b
+run 8 arm=U rc=0 busy_ns=18894272 jobs=148
+run 8 y_sha256=179f981bdb619fbc8e83e9c7125d47e549c1798ccc6c2c0ebdabcd040212c36b

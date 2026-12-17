@@ -1,0 +1,11 @@
+backend direct, burst 0.80 s, 2 programs per pass, gaps [0.5, 3.0, 0.5, 3.0]
+gap_s   calls  final_us  excess% in 0-50ms 50-200ms 200-400ms 400-800ms   settle_ms  busy/job_us
+ 0.50    1578     506.7     -1.4     -1.5     +0.2     -0.4          0       412.5
+ 3.00    1578     504.5     -1.0     -0.6     +0.2     -0.0          0       412.4
+ 0.50    1568     507.1     -0.4     +0.4     -0.3     -0.3          0       414.9
+ 3.00    1562     508.1     +0.5     +0.3     +0.1     -0.1          0       414.1
+share of passes on the slow cluster (slow-over-fast median pass %) by window, per burst:
+ 0.50 100%(-)  97%(-)  38%(-1)  64%(-2)
+ 3.00 100%(-)  99%(-)  44%(-2)  60%(-2)
+ 0.50  14%(-2)  22%(-2)  34%(-2)  39%(-2)
+ 3.00   0%(-)  27%(-2)  28%(-2)  38%(-2)
