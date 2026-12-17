@@ -1,0 +1,5 @@
+spin   blocks  blocks with a fast pair  fast pairs / pairs
+512         4            2                  6 / 96
+64          4            0                  0 / 96
+0           4            0                  0 / 96
+Fisher exact two-sided on blocks with a fast pair, spin 512 (2 of 4) vs all other settings pooled (0 of 8): p = 0.0909
