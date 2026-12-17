@@ -1,0 +1,92 @@
+"""ane_burst_time: time to finish N passes after an idle gap, pinned against unpinned, block-paired."""
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import ane_burst_time as bt  # noqa: E402
+
+TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "ane_burst_time.py")
+
+
+def burst(gap, pass_us, n_calls=400, pp=2, first_slow_ms=0.0, slow_us=None, slow_until_ms=0.0):
+    """Calls of pass_us/pp each; calls that start before slow_until_ms take slow_us/pp instead; the first call carries first_slow_ms."""
+    walls, offs, t = [], [], 0
+    for i in range(n_calls):
+        per = (slow_us if slow_us and t / 1e6 < slow_until_ms else pass_us) / pp * 1000
+        w = int(per + (first_slow_ms * 1e6 if i == 0 else 0))
+        offs.append(int(t))
+        walls.append(w)
+        t += w
+    return {"gap_s": gap, "wall_ns": walls, "offset_ns": offs}
+
+
+def result(bursts, pp=2):
+    return {"meta": {"calls_per_pass": pp}, "bursts": bursts}
+
+
+def test_time_to_n_is_the_end_of_the_nth_pass():
+    b = burst(0.5, 400, n_calls=20)          # 200 us per call, 2 calls per pass
+    assert abs(bt.time_to_n_ms(b, 5, 2) - 2.0) < 1e-6     # 5 passes = 10 calls = 2 ms
+    assert abs(bt.time_to_n_ms(b, 1, 2) - 0.4) < 1e-6
+
+
+def test_time_to_n_refuses_a_burst_that_is_too_short():
+    b = burst(0.5, 400, n_calls=10)
+    try:
+        bt.time_to_n_ms(b, 100, 2)
+    except bt.BurstError as e:
+        assert "only" in str(e)
+    else:
+        raise AssertionError("a burst with fewer passes than N must be refused")
+
+
+def runs_abba(speedup, drift=0.0, n_calls=2000):
+    """U P P U U P P U; the pinned arm is faster by `speedup`, every run creeps up by `drift` per run."""
+    out = []
+    for i, arm in enumerate("UPPUUPPU"):
+        f = (1 - speedup if arm == "P" else 1.0) * (1 + drift * i)
+        out.append((arm, result([burst(0.5, 400 * f, n_calls), burst(3.0, 400 * f, n_calls)])))
+    return out
+
+
+def test_paired_speedup_per_gap():
+    s = bt.summarize(runs_abba(0.15), n_passes=500)
+    for gap in (0.5, 3.0):
+        assert 14.0 < s["paired"][gap]["saving_pct"] < 16.0, s
+        assert s["paired"][gap]["pinned_faster_in"] == s["paired"][gap]["n_pairs"]
+
+
+def test_drift_is_cancelled_by_pairing():
+    s = bt.summarize(runs_abba(0.0, drift=0.04), n_passes=500)
+    for gap in (0.5, 3.0):
+        assert abs(s["paired"][gap]["saving_pct"]) < 3.0, s
+
+
+def test_the_slow_start_is_what_pinning_removes():
+    # unpinned: the first 40 ms run 20 % slow; pinned: none. Time to 500 passes then differs by about 40 * 0.2 / 1.2 ms.
+    u = result([burst(0.5, 400, 4000, slow_us=480, slow_until_ms=40)])
+    p = result([burst(0.5, 400, 4000)])
+    s = bt.summarize([("U", u), ("P", p), ("P", p), ("U", u)], n_passes=500)
+    assert 1.5 < s["arms"]["U"][0.5]["median_ms"] - s["arms"]["P"][0.5]["median_ms"] < 8.5, s
+
+
+def test_missing_arm_is_refused():
+    try:
+        bt.summarize([("U", result([burst(0.5, 400, 2000)]))], n_passes=500)
+    except bt.BurstError as e:
+        assert "both" in str(e)
+    else:
+        raise AssertionError("one arm only")
+
+
+def test_cli_prints_a_table(tmp_path):
+    import json
+    paths = []
+    for i, (arm, res) in enumerate(runs_abba(0.15)):
+        p = tmp_path / f"{i + 1:02d}-{arm}.json"
+        p.write_text(json.dumps(res))
+        paths.append(str(p))
+    r = subprocess.run([sys.executable, TOOL, "--passes", "500", *paths], capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stderr
+    assert "gap  0.50 s" in r.stdout and "gap  3.00 s" in r.stdout and "saving +15" in r.stdout
