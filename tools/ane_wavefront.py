@@ -28,9 +28,63 @@ and report mode="serial" so receipts name the path honestly.
 """
 
 import errno
+import os
 import threading
 
 from ane_chain import ANE_H18_RES_CALLM_MAX, ChainError
+
+
+def parallel_retain_enabled(env=None):
+    """On unless ANE_PARALLEL_RETAIN is exactly "0"."""
+    return (os.environ if env is None else env).get("ANE_PARALLEL_RETAIN") != "0"
+
+
+def parallel_retain(engines, jobs, retain_fn, parallel=None):
+    """Retain jobs [(key, engine_index, item), ...] with one thread per distinct engine session, each retaining its own jobs in
+    their original order, so every engine hands out the same handles as a plain loop would. engines[i] is the session for engine
+    index i; the same session behind two indices (a single-engine run) is one thread. Returns {key: (engine_index, handle)}.
+    A failure on any engine frees every handle retained so far on every engine, newest first, and raises the first error.
+    parallel=False (or ANE_PARALLEL_RETAIN=0) retains one after the other in job order."""
+    if parallel is None:
+        parallel = parallel_retain_enabled()
+    groups = {}
+    for key, idx, item in jobs:
+        groups.setdefault(id(engines[idx]), []).append((key, idx, item))
+    got, retained, errors = {}, {}, []
+
+    def work(gid, group):
+        for key, idx, item in group:
+            handle = retain_fn(engines[idx], item)
+            retained.setdefault(gid, []).append((engines[idx], handle))
+            got[key] = (idx, handle)
+
+    def guarded(gid, group):
+        try:
+            work(gid, group)
+        except Exception as exc:
+            errors.append(exc)
+    if parallel and len(groups) > 1:
+        threads = [threading.Thread(target=guarded, args=(g, grp)) for g, grp in groups.items()]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    else:
+        for key, idx, item in jobs:
+            try:
+                work(id(engines[idx]), [(key, idx, item)])
+            except Exception as exc:
+                errors.append(exc)
+                break
+    if errors:
+        for pairs in retained.values():
+            for eng, handle in reversed(pairs):
+                try:
+                    eng.free(handle)
+                except Exception:   # noqa: S110  best effort; the retain error is the one to report
+                    pass
+        raise errors[0]
+    return got
 
 
 class WavefrontResult:

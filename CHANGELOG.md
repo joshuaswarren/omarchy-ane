@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `tools/ane_wavefront.py` `parallel_retain` and `tools/ane_shexp_layer.py`
+  `load_layers`: on a dual-ANE host the shared-expert loader retains each
+  engine's programs on its own thread, in the same per-engine order, so
+  every engine hands out the same handles as before. A failure on either
+  engine frees everything retained so far. Retaining 16 programs on each of
+  the two M6 engines takes 36 to 37 percent less wall with both at once
+  (12 interleaved cycles, twice, every output digest identical).
+  `ANE_PARALLEL_RETAIN=0` retains one engine after the other as before.
 - `tools/qwen4/ane_direct.py`: each submitting thread pins itself, once, to
   the first CPU of the cpufreq policy with the highest `cpuinfo_max_freq`.
   Default on; `ANE_PIN_FAST=0` turns it off. It does nothing when every
