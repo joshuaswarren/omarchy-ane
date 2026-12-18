@@ -12,6 +12,9 @@ is counted from that engine's own previous call (a priming call opens each cell)
   W  the persistent main thread, spinning through the gap (its CPU stays warm; the engine is idle)
   F  a new thread for every burst, the main thread asleep through the gap
   N  the persistent main thread asleep through the gap while the OTHER engine keeps making calls until the burst starts (opt-in, --modes)
+  C  as N, but the burst is two fresh threads started together, one per engine, the cold engine's thread first (what the dual profile's
+     last arm does; opt-in)
+  R  as C with the other engine's thread started first (opt-in)
 The cost of a call is its wall time minus the reply ns the engine reports. Late in P and W as well as F: the engine. Late only in F: the
 thread. Cells are visited in a seeded shuffled order every round, so a drift in the machine cannot line up with a cell. Each call's
 digest is checked against a solo reference and the run aborts on a difference.
@@ -71,18 +74,37 @@ def neighbor_busy(session, handles, refs, gap_s):
         raise errors[0]
 
 
+def pair_start(mode, session, handles, neighbor, seq):
+    """Two fresh threads started together, one per engine; the thread started first is wake-pair-1, the second wake-pair-2."""
+    other_session, other_handles, _ = neighbor
+    jobs = [("e", session, handles), ("o", other_session, other_handles)]
+    if mode == "R":
+        jobs.reverse()
+    box = {}
+    threads = [threading.Thread(target=lambda k=k, s=s, h=h: box.__setitem__(k, timed_calls(s, h)), name=f"wake-pair-{n}-{seq}")
+               for n, (k, s, h) in enumerate(jobs, 1)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return box["e"], box["o"]
+
+
 def burst(mode, session, handles, gap_s, seq, neighbor=None):
-    if mode == "N" and gap_s > 0:
+    """(calls on the engine under test, calls on the other engine or None)"""
+    if mode in ("N", "C", "R") and gap_s > 0:
         neighbor_busy(*neighbor, gap_s)
     else:
         wait(mode, gap_s)
+    if mode in ("C", "R"):
+        return pair_start(mode, session, handles, neighbor, seq)
     if mode != "F":
-        return timed_calls(session, handles)  # P, W and N: the persistent main thread
+        return timed_calls(session, handles), None  # P, W and N: the persistent main thread
     box = []
     t = threading.Thread(target=lambda: box.extend(timed_calls(session, handles)), name=f"wake-{seq}")
     t.start()
     t.join()
-    return box
+    return box, None
 
 
 def run(sessions, handles, refs, gaps_ms, rounds, seed, modes=MODES):
@@ -97,12 +119,16 @@ def run(sessions, handles, refs, gaps_ms, rounds, seed, modes=MODES):
             seq += 1
             session, hs = sessions[e], handles[e]
             prime = timed_calls(session, hs[:1])
-            calls = burst(mode, session, hs, gap / 1000.0, seq, (sessions[1 - e], handles[1 - e], refs[1 - e]))
-            for i, (_, _, digest) in enumerate(calls):
-                if digest != refs[e][i]:
-                    raise RuntimeError("engine %d call %d: digest differs from its solo reference" % (e, i))
-            records.append({"round": rnd, "mode": mode, "engine": e, "gap_ms": gap, "prime_wall_ns": prime[0][0],
-                            "wall_ns": [c[0] for c in calls], "reply_ns": [c[1] for c in calls]})
+            calls, other = burst(mode, session, hs, gap / 1000.0, seq, (sessions[1 - e], handles[1 - e], refs[1 - e]))
+            for eng, cs in ((e, calls), (1 - e, other)):
+                for i, (_, _, digest) in enumerate(cs or ()):
+                    if digest != refs[eng][i]:
+                        raise RuntimeError("engine %d call %d: digest differs from its solo reference" % (eng, i))
+            rec = {"round": rnd, "mode": mode, "engine": e, "gap_ms": gap, "prime_wall_ns": prime[0][0],
+                   "wall_ns": [c[0] for c in calls], "reply_ns": [c[1] for c in calls]}
+            if other:
+                rec["other_wall_ns"], rec["other_reply_ns"] = [c[0] for c in other], [c[1] for c in other]
+            records.append(rec)
     return records
 
 
@@ -114,9 +140,13 @@ def analyze(records):
     for (mode, engine, gap), rs in sorted(cells.items()):
         first = sorted((r["wall_ns"][0] - r["reply_ns"][0]) / 1e3 for r in rs)
         second = [(r["wall_ns"][1] - r["reply_ns"][1]) / 1e3 for r in rs if len(r["wall_ns"]) > 1]
-        rows.append({"mode": mode, "engine": engine, "gap_ms": gap, "n": len(rs), "first_med_us": st.median(first),
-                     "first_p90_us": first[int(0.9 * (len(first) - 1))], "frac_gt100": sum(x > 100 for x in first) / len(first),
-                     "second_med_us": st.median(second) if second else 0.0})
+        row = {"mode": mode, "engine": engine, "gap_ms": gap, "n": len(rs), "first_med_us": st.median(first),
+               "first_p90_us": first[int(0.9 * (len(first) - 1))], "frac_gt100": sum(x > 100 for x in first) / len(first),
+               "second_med_us": st.median(second) if second else 0.0}
+        others = [(r["other_wall_ns"][0] - r["other_reply_ns"][0]) / 1e3 for r in rs if "other_wall_ns" in r]
+        if others:  # a pair mode: the other engine's first call, started with this one's
+            row["other_frac_gt100"] = sum(x > 100 for x in others) / len(others)
+        rows.append(row)
     return rows
 
 

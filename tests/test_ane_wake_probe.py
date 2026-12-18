@@ -42,6 +42,12 @@ class FakeEngine:
             # "neighbor": this engine was idle while the other one was busy until just now
             if self.model == "neighbor" and time.perf_counter() - self.peer.last_end < 0.003:
                 late = True
+        # "second thread": of two fresh threads started together, the one started second is late, whichever engine it serves
+        if self.model == "second-thread" and me.startswith("wake-pair-2"):
+            late = True
+        # "cold engine": the engine that was idle while the other ran is late when both start together
+        if self.model == "cold-engine" and me.startswith("wake-pair") and idle >= IDLE_S:
+            late = True
         t0 = time.perf_counter()
         time.sleep(BASE_S)
         served = time.perf_counter() - t0  # the reply ns is the device's own view of its service time: the lateness is not in it
@@ -152,6 +158,35 @@ def test_the_neighbor_is_idle_again_when_the_burst_starts():
     assert any(name == "wake-neighbor" for _, name in seen)
     # the last three calls of every cell are the burst, made by the main thread
     assert all(name != "wake-neighbor" for _, name in seen[-3:])
+
+
+def test_a_pair_start_reports_the_cold_engines_cost_and_the_neighbors_own():
+    rows = wp.analyze(probe("cold-engine", modes=("C", "R"), gaps=(GAP,)))
+    for mode in ("C", "R"):
+        for engine in (0, 1):
+            r = cell(rows, mode, engine, GAP)
+            assert r["frac_gt100"] >= 0.8        # the engine that was idle is late whichever thread starts first
+            assert r["other_frac_gt100"] <= NOISE  # the warm neighbor, started with it, is not
+
+
+def test_a_second_started_thread_is_late_in_both_orders_but_on_the_other_engine():
+    rows = wp.analyze(probe("second-thread", modes=("C", "R"), gaps=(GAP,)))
+    for engine in (0, 1):
+        # C starts the cold engine's thread first, so the neighbor's thread is the second one; R the other way round
+        assert cell(rows, "C", engine, GAP)["frac_gt100"] <= NOISE and cell(rows, "C", engine, GAP)["other_frac_gt100"] >= 0.8
+        assert cell(rows, "R", engine, GAP)["frac_gt100"] >= 0.8 and cell(rows, "R", engine, GAP)["other_frac_gt100"] <= NOISE
+
+
+def test_the_pair_runs_both_engines_calls_at_once_and_checks_both_digests():
+    class Bad(FakeEngine):
+        def call(self, h):
+            ns, d = super().call(h)
+            # in mode C the cold engine's thread is wake-pair-1 and the neighbor's wake-pair-2: engine 1 is wrong only as the neighbor
+            return ns, d + (threading.current_thread().name.startswith("wake-pair-2") and self.index == 1)
+    engines = [FakeEngine(0, "engine"), Bad(1, "engine")]
+    engines[0].peer, engines[1].peer = engines[1], engines[0]
+    with pytest.raises(RuntimeError, match="digest"):
+        wp.run(engines, [[0, 1, 2]] * 2, [[0, 1, 2]] * 2, gaps_ms=[GAP], rounds=1, seed=1, modes=("C",))
 
 
 def test_the_summary_names_every_cell():
