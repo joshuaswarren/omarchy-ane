@@ -1,0 +1,2 @@
+LIBANE: ERR: accel node declares no submit ABI (resident-call module); drive it with the resident ioctls, not __ane_init
+ane_init failed on /nonexistent.anec

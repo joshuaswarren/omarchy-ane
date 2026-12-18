@@ -469,10 +469,18 @@ static inline int is_ane_device(int fd, int *abi_major, int *abi_minor)
 
 	/* ABI 1 is the M1 submit path; ABI 2 is the T6021 program path; ABI 3
 	 * is the in-tree H15 (T8122), H16 and H17 line on the aurora node
-	 * (ane_accel.h). Anything else is not this driver. */
+	 * (ane_accel.h). ABI 0 is a suffixed bring-up module that declares
+	 * no submit ABI: the ane_h18 resident-call module on T8152 registers
+	 * no .major and reports 0.0, so without this admission every libane
+	 * tool reports 'failed to find device' on chips it serves. The node
+	 * opens cleanly here; its driver-private resident ioctls work on the
+	 * fd, and the submit paths below refuse abi_major 0 with a named
+	 * error. A versioned ABI this libane does not know is still
+	 * rejected. */
 	if (version.version_major != ANE_ABI_MAJOR &&
 	    version.version_major != ANE_ABI_M2_MAJOR &&
-	    version.version_major != ANE_ABI_V3_MAJOR) {
+	    version.version_major != ANE_ABI_V3_MAJOR &&
+	    version.version_major != 0) {
 		return -EINVAL;
 	}
 
@@ -845,6 +853,20 @@ static struct ane_nn *ane_init_common(const char *path, int dev_id,
 		timing_end("v3_open", t, 0);
 		timing_end("init_total", total, 0);
 		return nn;
+	}
+
+	/* ABI 0: an ane_* bring-up node that declares no submit ABI (the
+	 * ane_h18 resident-call module on T8152). It has no program path
+	 * for __ane_init; the resident ioctls (ane_h18_resident_*) drive
+	 * it. Refuse here so the M1 channel machinery below does not take
+	 * it for an ABI-1 node. */
+	if (abi_major == 0) {
+		ane_err("accel node declares no submit ABI (resident-call "
+			"module); drive it with the resident ioctls, not "
+			"__ane_init\n");
+		ane_device_close(nn);
+		free(nn);
+		return NULL;
 	}
 
 	if (ports) {

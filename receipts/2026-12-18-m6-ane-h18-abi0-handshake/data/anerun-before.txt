@@ -1,0 +1,3 @@
+LIBANE: ERR: failed to find device with dev_id 0
+LIBANE: ERR: failed to open device with dev_id 0
+ane_init failed on /nonexistent.anec

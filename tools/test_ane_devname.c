@@ -2,7 +2,9 @@
 /* Copyright 2026 Joshua Warren */
 
 /* libane/ane.c is_ane_device(): a driver must be 'ane' or 'ane_'-prefixed,
-   and its DRM ABI major must be one of the known ANE ABIs (1/2/3). The name
+   and its DRM ABI major must be one of the known ANE ABIs (1/2/3) or 0,
+   which a suffixed bring-up module reports when it declares no submit ABI
+   (the ane_h18 resident-call node on T8152 registers no .major). The name
    check runs before the ABI check so a non-ANE node reporting a colliding
    ABI never masquerades as this driver.
 
@@ -62,8 +64,16 @@ int main(void)
 	assert(probe("ane", 1) == 1);
 	assert(probe("ane_h18", 3) == 3);
 	assert(probe("ane_t6021", 3) == 3);
-	/* a suffixed module at ABI 0 is still rejected by the ABI gate */
-	assert(probe("ane_h18", 0) < 0);
+	/* a suffixed module that declares no ABI is admitted as ABI 0:
+	 * the node opens for enumeration and its driver-private ioctls;
+	 * the submit paths refuse it later (the M6 t8152 case) */
+	assert(probe("ane_h18", 0) == 0);
+	assert(probe("ane_t6021", 0) == 0);
+	assert(probe("ane", 0) == 0);
+	/* an ANE-named node reporting an ABI this libane does not know is
+	 * still rejected */
+	assert(probe("ane_h18", 4) < 0);
+	assert(probe("ane", 9) < 0);
 	/* a name that is not an ANE is rejected first, whatever its ABI */
 	assert(probe("nvidia", 1) < 0);
 	assert(probe("amdgpu", 3) < 0);
