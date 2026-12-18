@@ -1,0 +1,27 @@
+== 01-ON
+windows 98 of 1 s, 217536 calls; per-call wall us p10 460.2 p50 470.0 p90 476.7
+two levels: lo 389.2 us in 4 windows, hi 469.9 us in 94 windows, gap 17.2%; device share lo 0.974 hi 0.978; device-time gap 80.3 us of a 80.7 us wall gap
+sensor test: 128 sensors, max |rho| 0.322 at temp106 (SMC Tp0g), circular-shift p 0.089 over 89 shifts
+top: temp106 -0.322, temp97 -0.311, temp96 -0.289, temp10 -0.288, temp27 -0.288
+constant over the run: freq_policy0 freq_policy1
+pm0_active min 1 max 1
+pm0_suspended_ms min 0 max 0
+pm1_active min 1 max 1
+pm1_suspended_ms min 0 max 0
+== 02-OFF
+windows 98 of 1 s, 216664 calls; per-call wall us p10 464.2 p50 470.2 p90 475.6
+two levels: lo 393.4 us in 3 windows, hi 470.5 us in 95 windows, gap 16.4%; device share lo 0.977 hi 0.978; device-time gap 75.8 us of a 77.1 us wall gap
+== 03-OFF
+windows 98 of 1 s, 216928 calls; per-call wall us p10 466.9 p50 470.0 p90 473.2
+two levels: lo 400.3 us in 1 windows, hi 470.1 us in 97 windows, gap 14.9%; device share lo 0.977 hi 0.978; device-time gap 68.4 us of a 69.9 us wall gap
+== 04-ON
+windows 98 of 1 s, 217544 calls; per-call wall us p10 465.4 p50 468.8 p90 476.4
+two levels: lo 402.0 us in 2 windows, hi 469.5 us in 96 windows, gap 14.4%; device share lo 0.977 hi 0.978; device-time gap 66.2 us of a 67.5 us wall gap
+sensor test: 128 sensors, max |rho| 0.201 at temp50 (SMC TVN0), circular-shift p 0.722 over 89 shifts
+top: temp50 +0.201, temp8 +0.201, temp37 -0.189, temp102 -0.159, temp35 -0.141
+constant over the run: freq_policy0 freq_policy1
+pm0_active min 1 max 1
+pm0_suspended_ms min 0 max 0
+pm1_active min 1 max 1
+pm1_suspended_ms min 0 max 0
+rc=0 dmesg_delta_lines=14 bad_lines=0 out=level-97b1f67b-005641
