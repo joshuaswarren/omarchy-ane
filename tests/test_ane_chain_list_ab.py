@@ -30,8 +30,12 @@ while True:
         break
     w = line.split()
     log.write(("serial " if serial else "list ") + line + "\n"); log.flush()
-    if w[0] in ("LOADIDX", "LINK"):
-        # the real replies carry more fields: OK LOADIDX <name> <n_in> <n_out>, OK LINK <cons> <in_pos>
+    if w[0] == "LINK":
+        # which "<dir> <pos>" edges the fake accepts; the real session refuses an edge whose tile sizes differ
+        ok = f"{w[4]} {w[5]}" in os.environ.get("FAKE_LINK_OK", "out 0").split(",")
+        out.write((f"OK LINK {w[1]} {w[2]}\n" if ok else f"ERR LINK {w[1]} tile-bytes-differ\n").encode()); out.flush()
+    elif w[0] == "LOADIDX":
+        # the real reply carries more fields: OK LOADIDX <name> <n_in> <n_out>
         out.write(f"OK {w[0]} {w[1]} 2 1\n".encode()); out.flush()
     elif w[0] == "CHAIN":
         payload = inp.read(int(os.environ["FAKE_IN"]))
@@ -94,10 +98,46 @@ def test_a_load_reply_with_extra_fields_is_not_mistaken_for_a_payload_length(fak
     assert s["exec_us"] == [115]
 
 
+def test_probe_takes_the_first_edge_the_session_accepts(fake, monkeypatch):
+    p, log = fake
+    monkeypatch.setenv("FAKE_LINK_OK", "in 0,in 1")
+    edge, replies = ab.probe_edges([str(p)])
+    assert edge == "in 0"
+    assert replies["out 0"].startswith("ERR LINK") and replies["in 0"].startswith("OK LINK")
+
+
+def test_probe_finding_no_edge_returns_none_with_every_refusal_recorded(fake, monkeypatch):
+    p, _ = fake
+    monkeypatch.setenv("FAKE_LINK_OK", "none")
+    edge, replies = ab.probe_edges([str(p)])
+    assert edge is None
+    assert set(replies) == {"out 0", "in 0", "in 1"} and all("tile-bytes-differ" in r for r in replies.values())
+
+
+def test_a_link_arm_uses_the_probed_edge(fake, monkeypatch):
+    p, log = fake
+    monkeypatch.setenv("FAKE_LINK_OK", "in 1")
+    ab.run_arm([str(p)], ab.Cfg(reuse=False, link=True), serial=False, repeats=1, edge="in 1")
+    assert any(x.endswith("LINK b 0 a in 1") for x in lines(log))
+
+
+def test_cli_without_a_valid_edge_times_only_the_unlinked_configs_and_records_why(fake, tmp_path, monkeypatch):
+    p, _ = fake
+    monkeypatch.setenv("FAKE_LINK_OK", "none")
+    out = tmp_path / "r.json"
+    r = subprocess.run([sys.executable, str(ROOT / "tools/ane_chain_list_ab.py"), "--session", str(p), "--repeats", "3",
+                        "--rounds", "1", "--out", str(out)], capture_output=True, text=True, env=os.environ)
+    assert r.returncode == 0, r.stdout + r.stderr
+    d = json.loads(out.read_text())
+    assert set(d["configs"]) == {"chain", "chainr"}
+    assert d["link_edge"] is None and "tile-bytes-differ" in d["link_probe"]["out 0"]
+
+
 def test_a_link_arm_sends_the_link_command_before_the_first_chain(fake):
     p, log = fake
     ab.run_arm([str(p)], ab.Cfg(reuse=False, link=True), serial=False, repeats=1)
     assert [x.split()[1] for x in lines(log)][:4] == ["LOADIDX", "LOADIDX", "LINK", "CHAIN"]
+    assert any(x.endswith("LINK b 0 a out 0") for x in lines(log))  # the default edge
     ab.run_arm([str(p)], ab.Cfg(reuse=False, link=False), serial=False, repeats=1)
     assert [x.split()[1] for x in lines(log)].count("LINK") == 1
 

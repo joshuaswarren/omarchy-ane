@@ -50,6 +50,9 @@ class Cfg:
 
 
 CONFIGS = [Cfg(False, False), Cfg(False, True), Cfg(True, False), Cfg(True, True)]
+# candidate device-side edges "<dir> <pos>" for LINK b 0 a <dir> <pos>, best first: carry a's output into b's input, else share a's input.
+# The session accepts an edge only when the two ports' tile sizes match, which the two fixtures decide.
+EDGES = ["out 0", "in 0", "in 1"]
 
 
 def arm_order(cfg, repeats):
@@ -61,7 +64,40 @@ def schedule(configs, rounds):
     return [(c, m) for c in configs for m in ["serial", "list", "list", "serial"] * rounds]
 
 
-def run_arm(session_argv, cfg, serial, repeats, cwd=None, hang_s=60):
+def _load_pair(p, cmd):
+    for line in (f"LOADIDX a {ADD} 0,1 0", f"LOADIDX b {MV} 0 0"):
+        hdr, _, _ = cmd(line)
+        if not hdr.startswith("OK"):
+            raise RuntimeError(f"{line}: {hdr}")
+
+
+def probe_edges(session_argv, cwd=None):
+    """Ask a fresh session about each candidate edge: (first accepted edge or None, {edge: reply})."""
+    replies = {}
+    for edge in EDGES:
+        p = subprocess.Popen(session_argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=cwd or REPO)
+        dog = threading.Timer(60, p.kill)
+        dog.start()
+        try:
+            def cmd(line):
+                p.stdin.write(line.encode() + b"\n")
+                p.stdin.flush()
+                return p.stdout.readline().decode().strip(), b"", 0
+            _load_pair(p, cmd)
+            replies[edge] = cmd(f"LINK b 0 a {edge}")[0]
+        finally:
+            dog.cancel()
+            try:
+                p.stdin.write(b"QUIT\n")
+                p.stdin.close()
+            except (BrokenPipeError, ValueError):
+                pass
+            p.wait(timeout=10)
+    ok = [e for e in EDGES if replies[e].startswith("OK LINK")]
+    return (ok[0] if ok else None), replies
+
+
+def run_arm(session_argv, cfg, serial, repeats, cwd=None, hang_s=60, edge="out 0"):
     env = dict(os.environ)
     env.pop("ANE_SESSION_CHAIN_SERIAL", None)
     if serial:
@@ -82,7 +118,9 @@ def run_arm(session_argv, cfg, serial, repeats, cwd=None, hang_s=60):
         return hdr, data, (time.perf_counter() - t0) * 1e6
 
     try:
-        for line in (f"LOADIDX a {ADD} 0,1 0", f"LOADIDX b {MV} 0 0") + (("LINK b 0 a out 0",) if cfg.link else ()):
+        _load_pair(p, cmd)
+        if cfg.link:
+            line = f"LINK b 0 a {edge}"
             hdr, _, _ = cmd(line)
             if not hdr.startswith("OK"):
                 raise RuntimeError(f"{line}: {hdr}")
@@ -131,10 +169,10 @@ def analyze(results):
     return out
 
 
-def collect(session_argv, configs, repeats, rounds):
+def collect(session_argv, configs, repeats, rounds, edge="out 0"):
     acc = {c: {"serial": {"wall_us": [], "exec_us": [], "sha": []}, "list": {"wall_us": [], "exec_us": [], "sha": []}} for c in configs}
     for c, mode in schedule(configs, rounds):
-        s = run_arm(session_argv, c, mode == "serial", repeats)
+        s = run_arm(session_argv, c, mode == "serial", repeats, edge=edge)
         for k in s:
             acc[c][mode][k].extend(s[k])
         print(f"{c.name:12s} {mode:6s} wall median {statistics.median(s['wall_us']):7.1f} us  exec median {statistics.median(s['exec_us']):7.1f} us", flush=True)
@@ -148,13 +186,20 @@ def main(argv=None):
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--out")
     a = ap.parse_args(argv)
-    acc = collect([a.session], CONFIGS, a.repeats, a.rounds)
+    edge, probe = probe_edges([a.session])
+    for e, r in probe.items():
+        print(f"LINK probe {e}: {r}", flush=True)
+    configs = CONFIGS if edge else [c for c in CONFIGS if not c.link]
+    if not edge:
+        print("no candidate edge is valid for this program pair: the LINK configurations are not timed", flush=True)
+    acc = collect([a.session], configs, a.repeats, a.rounds, edge=edge or "out 0")
     res = analyze(acc)
     for name, r in res.items():
         print(f"== {name}: serial {r['serial_wall_median']:.1f} us wall ({r['serial_exec_median']:.1f} exec), list {r['list_wall_median']:.1f} us wall "
               f"({r['list_exec_median']:.1f} exec): wall speedup {r['wall_speedup']:.3f}x, host share {r['host_share_serial']:.1%} / {r['host_share_list']:.1%}")
     if a.out:
-        Path(a.out).write_text(json.dumps({"configs": res, "raw": {c.name: v for c, v in acc.items()}}, indent=1))
+        Path(a.out).write_text(json.dumps({"configs": res, "link_edge": edge, "link_probe": probe,
+                                           "raw": {c.name: v for c, v in acc.items()}}, indent=1))
     return 0
 
 
