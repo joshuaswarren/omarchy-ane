@@ -383,6 +383,10 @@ int main(int argc, char **argv)
 	int pair, fail_s = -2, fail_z = -2, ret = 0;
 	uint32_t mismatch = 0;
 	double edge_s = 0, edge_z = 0, rest_s = 0, rest_z = 0;
+	/* ANE_CHAIN_ORDER=zs runs the zero-copy arm first, so a caller can
+	 * counterbalance the fixed staged-first order across runs (ABBA). */
+	const char *order = getenv("ANE_CHAIN_ORDER");
+	int zc_first = order && !strcmp(order, "zs");
 
 	if (argc < 2) {
 		fprintf(stderr, "usage: ane-chain <producer.anec> "
@@ -501,9 +505,10 @@ int main(int argc, char **argv)
 			}
 		}
 
-	printf("chain: %s, %u hops, seed %llu, edge %llu B\n",
+	printf("chain: %s, %u hops, seed %llu, edge %llu B, order %s\n",
 	       pair ? "cross-program" : "self", hops,
-	       (unsigned long long)seed, (unsigned long long)dst_na[0]);
+	       (unsigned long long)seed, (unsigned long long)dst_na[0],
+	       zc_first ? "zc-first" : "staged-first");
 
 	/* warm both programs */
 	for (uint32_t i = 0; i < nsrc_a; i++) {
@@ -528,21 +533,45 @@ int main(int argc, char **argv)
 			ret = 2;
 			goto out;
 		}
-		fail_s = chain_self_staged(na, staging, aux_a, src_na,
-					   dst_na, nsrc_a, ndst_a, hops, seed,
-					   dig_s, &edge_s, &rest_s);
-		fail_z = chain_self_zc(na, db, sm_a, dm_a, src_na, dst_na,
-				       nsrc_a, ndst_a, hops, seed, dig_z,
-				       &edge_z, &rest_z);
+		if (zc_first) {
+			fail_z = chain_self_zc(na, db, sm_a, dm_a, src_na,
+					       dst_na, nsrc_a, ndst_a, hops,
+					       seed, dig_z, &edge_z, &rest_z);
+			fail_s = chain_self_staged(na, staging, aux_a, src_na,
+						   dst_na, nsrc_a, ndst_a, hops,
+						   seed, dig_s, &edge_s,
+						   &rest_s);
+		} else {
+			fail_s = chain_self_staged(na, staging, aux_a, src_na,
+						   dst_na, nsrc_a, ndst_a, hops,
+						   seed, dig_s, &edge_s,
+						   &rest_s);
+			fail_z = chain_self_zc(na, db, sm_a, dm_a, src_na,
+					       dst_na, nsrc_a, ndst_a, hops,
+					       seed, dig_z, &edge_z, &rest_z);
+		}
 	} else {
-		fail_s = chain_pair_staged(na, nb, staging, aux_a, aux_b,
-					   src_na, src_nb, dst_nb, nsrc_a,
-					   nsrc_b, ndst_b, hops, seed, dig_s,
-					   &edge_s, &rest_s);
-		fail_z = chain_pair_zc(na, nb, sm_a, sm_b, dm_b, src_na,
-				       src_nb, dst_nb, nsrc_a, nsrc_b,
-				       ndst_b, hops, seed, dig_z, &edge_z,
-				       &rest_z);
+		if (zc_first) {
+			fail_z = chain_pair_zc(na, nb, sm_a, sm_b, dm_b,
+					       src_na, src_nb, dst_nb, nsrc_a,
+					       nsrc_b, ndst_b, hops, seed, dig_z,
+					       &edge_z, &rest_z);
+			fail_s = chain_pair_staged(na, nb, staging, aux_a, aux_b,
+						   src_na, src_nb, dst_nb,
+						   nsrc_a, nsrc_b, ndst_b, hops,
+						   seed, dig_s, &edge_s,
+						   &rest_s);
+		} else {
+			fail_s = chain_pair_staged(na, nb, staging, aux_a, aux_b,
+						   src_na, src_nb, dst_nb,
+						   nsrc_a, nsrc_b, ndst_b, hops,
+						   seed, dig_s, &edge_s,
+						   &rest_s);
+			fail_z = chain_pair_zc(na, nb, sm_a, sm_b, dm_b,
+					       src_na, src_nb, dst_nb, nsrc_a,
+					       nsrc_b, ndst_b, hops, seed, dig_z,
+					       &edge_z, &rest_z);
+		}
 	}
 	if (fail_s >= 0 || fail_z >= 0) {
 		if (fail_s >= 0)
