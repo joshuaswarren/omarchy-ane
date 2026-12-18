@@ -1,0 +1,1 @@
+# 1 firewall (UFW BLOCK) line removed: it names LAN addresses; no other line was in the delta

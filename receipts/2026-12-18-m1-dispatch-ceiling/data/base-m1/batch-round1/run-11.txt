@@ -1,0 +1,2 @@
+exec ms over 4000 calls (500 samples): min 0.021 p10 0.021 p25 0.021 median 0.022 p75 0.023 p90 0.025 p99 0.035 max 0.043 mean 0.0228 (batched: per-call = batch wall/K)
+256/256 lanes bit-exact vs the add reference, padding lanes zero: PASS

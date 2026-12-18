@@ -1,0 +1,8 @@
+stats=/sys/bus/platform/devices/26bc04000.ane/ane_stats cpu=4 hops=5000 runs=3 rounds=4
+add: 12 runs  wall 22.9 us/job  busy 14.9 us/job  host 8.0 us  host share 35.0% (runs 34.7-35.5%)
+  list-submit ceiling: n=2 17.5%  n=4 26.2%  n=8 30.6%  n=16 32.8%
+matvec: 12 runs  wall 34.4 us/job  busy 26.9 us/job  host 7.6 us  host share 22.0% (runs 21.8-23.2%)
+  list-submit ceiling: n=2 11.0%  n=4 16.5%  n=8 19.3%  n=16 20.6%
+ABI batch2: ret 0 0
+ABI sync_out_fence: ret -1 EINVAL
+rc=0 klog_delta_lines=1 bad_lines=1 out=hs-11a39461-164844

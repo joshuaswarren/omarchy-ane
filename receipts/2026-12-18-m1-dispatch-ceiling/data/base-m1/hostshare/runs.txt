@@ -1,0 +1,26 @@
+RUN fixture=add hops=5000 jobs=5000 wall_us=23.370 busy_us=15.167 call_med_us=22.417 call_min_us=20.125
+RUN fixture=add hops=5000 jobs=5000 wall_us=23.148 busy_us=15.048 call_med_us=21.917 call_min_us=20.459
+RUN fixture=add hops=5000 jobs=5000 wall_us=22.096 busy_us=14.429 call_med_us=21.292 call_min_us=20.500
+ABI batch2 ret=0 errno=0
+ABI sync_out_fence ret=-1 errno=22
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=34.914 busy_us=27.123 call_med_us=33.792 call_min_us=29.958
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=34.033 busy_us=26.356 call_med_us=33.292 call_min_us=30.459
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=34.354 busy_us=26.750 call_med_us=33.667 call_min_us=30.001
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=34.200 busy_us=26.725 call_med_us=33.751 call_min_us=29.875
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=34.341 busy_us=26.833 call_med_us=33.792 call_min_us=29.875
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=34.285 busy_us=26.782 call_med_us=33.792 call_min_us=29.833
+RUN fixture=add hops=5000 jobs=5000 wall_us=22.286 busy_us=14.518 call_med_us=21.375 call_min_us=19.333
+RUN fixture=add hops=5000 jobs=5000 wall_us=23.416 busy_us=15.177 call_med_us=21.959 call_min_us=19.250
+RUN fixture=add hops=5000 jobs=5000 wall_us=22.932 busy_us=14.911 call_med_us=21.292 call_min_us=19.375
+RUN fixture=add hops=5000 jobs=5000 wall_us=22.844 busy_us=14.831 call_med_us=21.958 call_min_us=19.792
+RUN fixture=add hops=5000 jobs=5000 wall_us=23.751 busy_us=15.333 call_med_us=22.375 call_min_us=20.625
+RUN fixture=add hops=5000 jobs=5000 wall_us=24.082 busy_us=15.534 call_med_us=22.833 call_min_us=20.209
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=35.757 busy_us=27.446 call_med_us=33.792 call_min_us=30.375
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=34.370 busy_us=26.873 call_med_us=33.667 call_min_us=30.333
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=34.378 busy_us=26.872 call_med_us=33.709 call_min_us=30.375
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=34.321 busy_us=26.847 call_med_us=33.958 call_min_us=30.167
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=35.419 busy_us=27.500 call_med_us=34.167 call_min_us=30.583
+RUN fixture=matvec hops=5000 jobs=5000 wall_us=35.355 busy_us=27.308 call_med_us=34.084 call_min_us=31.167
+RUN fixture=add hops=5000 jobs=5000 wall_us=22.151 busy_us=14.423 call_med_us=21.250 call_min_us=20.376
+RUN fixture=add hops=5000 jobs=5000 wall_us=22.386 busy_us=14.626 call_med_us=21.292 call_min_us=20.500
+RUN fixture=add hops=5000 jobs=5000 wall_us=22.628 busy_us=14.747 call_med_us=21.334 call_min_us=19.792

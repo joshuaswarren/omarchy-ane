@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- `tools/ane_hostshare.py` and `tools/ane_batch_ab.py`: the host share of a
+  repeated one-program ANE loop (the bound on a list submit), and `ane-run`
+  serial against `--batch K` exec, run-paired with output parity. The batch
+  analysis reads the driver's jobs delta as calls/K (took the batch ioctl) or
+  calls (libane fell back to single submits after the ioctl was refused; it
+  returns 0 either way) and refuses anything else. Receipt
+  `receipts/2026-12-18-m1-dispatch-ceiling`: the host cost is flat per call
+  (8.0 us base M1, 13.6 us M1 Max), so tiny programs are 35% host and the
+  bound at n=8 is 30%, but a same-program batch saves -0.6 to +0.9% on the
+  base M1 (the driver refuses the batch ioctl) and 2.4 to 4.7% on the M1 Max
+  (the ioctl is real; the cost moves into the driver path). The lever is
+  closed for same-program batching. The receipt scores each filed prediction,
+  misses included.
+- `tools/klog_delta.py`: `delta` and `bad` printed one blank line when there
+  was nothing to report, so a script counting lines (`wc -l`) read 1 and a
+  clean run was marked failed. They print nothing now; the exit code is
+  unchanged.
 - `tools/klog_delta.py`: the kernel-log lines added during a run, by journal
   cursor (or last dmesg timestamp plus a tie count), so it still works when the
   ring is full. The old `dmesg | wc -l` diff is empty on a full ring: on the M6

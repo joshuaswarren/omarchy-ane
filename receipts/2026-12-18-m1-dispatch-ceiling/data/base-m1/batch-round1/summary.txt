@@ -1,0 +1,6 @@
+stats=/sys/bus/platform/devices/26bc04000.ane/ane_stats cpu=4 k=8 repeat=4000 order=S B B S S B B S S B B S
+wall, median over runs: serial 21.7 us, batched 21.8 us
+batched faster by +0.23 % (median over 6 paired runs, positive = batched faster; faster in 3 of 6)
+per paired run: +0.68 +1.59 -0.69 -0.23 +2.91 -2.01 %
+device busy per job: serial 14.2 us, batched 14.2 us; host share: serial 34.5 %, batched 34.8 %
+rc=0 klog_delta_lines=0 klog_bad_rc=0 out=ab-11a39461-165129

@@ -1,0 +1,3 @@
+stats=/sys/bus/platform/devices/285c04000.ane/ane_stats cpu=6 k=8 repeat=4000 order=S B B S S B B S S B B S
+refused: run 2: jobs delta 500 != calls 4000; busy time is not attributable
+rc=1 klog_delta_lines=0 klog_bad_rc=0 out=ab-99295d7e-165059
