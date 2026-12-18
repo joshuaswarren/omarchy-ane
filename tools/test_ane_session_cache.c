@@ -13,6 +13,8 @@
 // returning NULL) fails the counts.
 */
 
+/* ane_cpu_affinity.h (via ane-session.c) needs _GNU_SOURCE before any libc include */
+#define _GNU_SOURCE
 #include <drm.h>
 #include <errno.h>
 #include <fcntl.h>

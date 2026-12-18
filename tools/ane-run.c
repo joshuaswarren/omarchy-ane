@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 /* Copyright 2026 Joshua Warren */
 
+/* ane_cpu_affinity.h uses sched_setaffinity and CPU_*: GNU extensions the
+ * gnu99 default hides unless _GNU_SOURCE precedes every libc header. */
+#define _GNU_SOURCE
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -11,6 +14,7 @@
 #include "ane.h"
 #include "ane_m2.h"
 #include "ane_cpu_floor.h"
+#include "ane_cpu_affinity.h"
 
 /* Populate the nchw shadow for one channel. Used by --check OP in
  * ane-run.c to attach the proven oracle layout to an island ANEC
@@ -1968,6 +1972,12 @@ int main(int argc, char **argv)
 	uint32_t tile_shift = 0;
 	const char *expect_bind = NULL;
 	int is_hwx = 0;
+
+	/* Pin the fast cluster before threads and children spawn: a stray
+	 * efficiency-core placement costs ~0.7 ms per ANE call and every
+	 * thread and child created later inherits this mask. No-op on a
+	 * uniform cpufreq tree; never widens a narrower mask. */
+	ane_cpu_affinity_pin();
 
 	/* --in/--out mean NAME=FILE under --ports and IDX=FILE without it,
 	 * wherever --ports stands on the command line. */

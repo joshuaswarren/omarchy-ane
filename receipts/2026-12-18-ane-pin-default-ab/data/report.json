@@ -1,0 +1,149 @@
+{
+  "boot_id": "c1f06401-910b-439a-b7e4-5bada271979a",
+  "order": [
+    "base",
+    "cand",
+    "cand",
+    "base"
+  ],
+  "repeat": 200000,
+  "fast_cpus": "4-11",
+  "base_sha": "a274d5fd841b3efe7e24a3f47e03141b54f9b93b8203066db605bf7dbcb65a35",
+  "cand_sha": "d6f5ddb52cf61898466c701ad713470bda37933e18d8160b4aee9a3455a89d23",
+  "arms": [
+    {
+      "arm": "base",
+      "binary": "base/tools/ane-run",
+      "binary_sha": "a274d5fd841b3efe7e24a3f47e03141b54f9b93b8203066db605bf7dbcb65a35",
+      "output": "abba/y-base-0.f16",
+      "output_sha": "e6f67d3cb152e6b91381b9761af61c48bb15f33cc37ca5f2ad6562d3bd2b2d28",
+      "walls_n": 200000,
+      "median_ms": 0.256,
+      "p99_ms": 0.481,
+      "wall_s": 58.28,
+      "mask_hist": {
+        "0-11": 1163
+      },
+      "cpu_hist": {
+        "0": 11,
+        "8": 157,
+        "1": 6,
+        "2": 5,
+        "9": 310,
+        "3": 2,
+        "10": 62,
+        "11": 281,
+        "5": 32,
+        "6": 135,
+        "4": 6,
+        "7": 156
+      },
+      "samples": 1163,
+      "fast": "4-11",
+      "rc": 0,
+      "stderr_tail": ""
+    },
+    {
+      "arm": "cand",
+      "binary": "src/tools/ane-run",
+      "binary_sha": "d6f5ddb52cf61898466c701ad713470bda37933e18d8160b4aee9a3455a89d23",
+      "output": "abba/y-cand-0.f16",
+      "output_sha": "e6f67d3cb152e6b91381b9761af61c48bb15f33cc37ca5f2ad6562d3bd2b2d28",
+      "walls_n": 200000,
+      "median_ms": 0.256,
+      "p99_ms": 0.481,
+      "wall_s": 58.19,
+      "mask_hist": {
+        "4-11": 1161
+      },
+      "cpu_hist": {
+        "5": 48,
+        "6": 237,
+        "10": 106,
+        "11": 99,
+        "9": 222,
+        "7": 126,
+        "4": 190,
+        "8": 133
+      },
+      "samples": 1161,
+      "fast": "4-11",
+      "rc": 0,
+      "stderr_tail": ""
+    },
+    {
+      "arm": "cand",
+      "binary": "src/tools/ane-run",
+      "binary_sha": "d6f5ddb52cf61898466c701ad713470bda37933e18d8160b4aee9a3455a89d23",
+      "output": "abba/y-cand-1.f16",
+      "output_sha": "e6f67d3cb152e6b91381b9761af61c48bb15f33cc37ca5f2ad6562d3bd2b2d28",
+      "walls_n": 200000,
+      "median_ms": 0.256,
+      "p99_ms": 0.481,
+      "wall_s": 58.23,
+      "mask_hist": {
+        "0-11": 1,
+        "4-11": 1160
+      },
+      "cpu_hist": {
+        "1": 1,
+        "5": 234,
+        "10": 216,
+        "8": 126,
+        "7": 110,
+        "6": 353,
+        "4": 39,
+        "11": 47,
+        "9": 35
+      },
+      "samples": 1161,
+      "fast": "4-11",
+      "rc": 0,
+      "stderr_tail": ""
+    },
+    {
+      "arm": "base",
+      "binary": "base/tools/ane-run",
+      "binary_sha": "a274d5fd841b3efe7e24a3f47e03141b54f9b93b8203066db605bf7dbcb65a35",
+      "output": "abba/y-base-1.f16",
+      "output_sha": "e6f67d3cb152e6b91381b9761af61c48bb15f33cc37ca5f2ad6562d3bd2b2d28",
+      "walls_n": 200000,
+      "median_ms": 0.253,
+      "p99_ms": 0.479,
+      "wall_s": 57.7,
+      "mask_hist": {
+        "0-11": 1151
+      },
+      "cpu_hist": {
+        "9": 199,
+        "10": 59,
+        "6": 140,
+        "11": 231,
+        "7": 165,
+        "8": 171,
+        "5": 12,
+        "4": 19,
+        "0": 3,
+        "1": 95,
+        "2": 57
+      },
+      "samples": 1151,
+      "fast": "4-11",
+      "rc": 0,
+      "stderr_tail": ""
+    }
+  ],
+  "base_walls": {
+    "n": 400000,
+    "mean_ms": 0.2892,
+    "p50_ms": 0.255335,
+    "p99_ms": 0.480128
+  },
+  "cand_walls": {
+    "n": 400000,
+    "mean_ms": 0.2905,
+    "p50_ms": 0.255876,
+    "p99_ms": 0.481002
+  },
+  "fails": []
+}
