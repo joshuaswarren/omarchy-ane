@@ -38,6 +38,16 @@ def test_the_5_ms_gap_belongs_to_the_long_band_and_the_22_ms_group_starts_at_22(
     assert t["mode P, gaps 22 ms and up"] == {"n": 1, "share": 0.0, "late_median_us": 0.0}
 
 
+def test_a_result_with_both_stats_settings_is_pooled_separately_and_one_without_is_not():
+    both = [dict(rec("P", 0, 22, 5), stats=False)] * 2 + [dict(rec("P", 0, 22, 500), stats=True)] * 2  # the first record is a no-read one
+    t = pooled.wake_tables(both)
+    assert t["mode P, gaps 5 ms and up, stats read"]["share"] == 100.0
+    assert t["mode P, gaps 5 ms and up, no stats read"]["share"] == 0.0
+    assert not any(label.endswith("gaps 5 ms and up") and label.startswith("mode P") for label in t)  # no pooled-over-both row
+    plain = pooled.wake_tables([rec("P", 0, 22, 500), rec("P", 0, 22, 5)])
+    assert plain["mode P, gaps 5 ms and up"]["share"] == 50.0 and not any("stats" in label for label in plain)
+
+
 def test_a_mode_with_no_record_in_a_group_is_absent_not_zero():
     t = pooled.wake_tables([rec("P", 0, 22, 5)])
     assert "mode N, gaps 5 ms and up" not in t

@@ -1,4 +1,4 @@
-# M6 Mac mini, fresh boot: the dual-ANE profile again, and a late first call after about 5 ms of idle
+# M6 Mac mini, fresh boot: the dual-ANE profile again, and a late first call after about 5 ms of idle that is certain when the gap repeats
 
 Question: after the M6's reboot both ANE engines came back healthy. Does the dual-engine profile of the earlier M6 receipt (PR 842) reproduce on
 this boot, and if not, where does the difference sit?
@@ -6,11 +6,16 @@ this boot, and if not, where does the difference sit?
 Answer: the dual scaling reproduces (dual over single per-run median 1.90 to 2.01 in six runs), the device time per job is a different level
 (single arm 320 to 341 us, the earlier boot 277 to 325), and the dual arm's host share is 13 to 17 percent where it was 5 to 6 percent. **The whole
 difference in host share is one event**: engine 1's first call in the last dual arm of every block is 0.85 to 0.96 ms slower in wall time than the
-reply ns it reports, in 40 of 40 blocks in all six runs. A series of probes on the same boot shows what that event is and is not. It is a late first
-call of an engine that has been idle for about 5 ms or more; it is not specific to engine 1, not the submitting thread, not the order two threads
-start in, not a busy neighbor engine, and not a switch of program. How often it happens depends on how many programs an engine cycles through
-(about 40 percent of bursts at 3 programs, about 77 percent at 8 and at 16) and it does not reach the profile's 100 percent in any probe. The cause
-of that last gap is not found. No default is changed and no lever is established.
+reply ns it reports, in 40 of 40 blocks in all six runs. Eight probe rows on the same boot show what that event is and is not. It is a late first
+call of an engine that has been idle for about 5 ms or more. It is not specific to engine 1, not the submitting thread, not the order two threads
+start in, not a busy neighbor engine, not a switch of program, and not the profile's own reads of `ane_stats`. **Whether a given burst is late
+depends on the engine's idle history.** With the same gap repeated back to back, which is the profile's own pattern, the first call is late in 100
+percent of bursts at every gap from 5 ms to 50 ms (12 of 12 cells, 720 bursts) and in 0 percent at 0 ms; with the gaps visited in a shuffled
+mix it is late in about 40 percent of bursts at 3 programs per engine and about 77 percent at 8 and at 16. The cost when late grows with the gap
+(median 0.96 ms at 5 ms, 1.14 at 22, 1.37 at 50). That reproduces the profile's 100 percent. It says the dual arm's extra 0.85 to 0.96 ms is the
+wake of an engine that sat idle, which the harness did not cause. It does not say why the engine behaves so (the driver or the hardware's idle
+handling), and it does not say whether the product path pays it in a real dual run. No default is changed. A pre-wake of the idle engine ahead of a
+dual burst, overlapped with the other engine's work, is the candidate lever; it is untested here.
 
 ## The boot
 
@@ -57,12 +62,13 @@ previous block's last dual arm directly.
 
 ## The probes
 
-`tools/ane_wake_probe.py` (new, 18 tests, mutants killed): bursts of K plain calls on one engine after an idle gap counted from that engine's own
-previous call (a priming call opens each cell), cost = call wall minus reply ns, cells visited in a seeded shuffled order each round, every call's
-digest checked against a solo reference. Submitters: P a persistent thread asleep through the gap, W the same spinning, F a new thread per burst, N
-the other engine kept busy through the gap, C and R two fresh threads started together (the cold engine's first, or the neighbor's first). The
-priming call runs the burst's own first program (prime +0) or the engine's last (prime -1). Share of bursts with a first call over 100 us late,
-pooled over both engines:
+`tools/ane_wake_probe.py` (new, 24 tests, 51 mutants killed): bursts of K plain calls on one engine after an idle gap counted from that engine's own
+previous call (a priming call opens each cell), cost = call wall minus reply ns, every call's digest checked against a solo reference. Cells are
+visited in a seeded shuffled order each round, or with `--blocked` all rounds of a cell back to back. Submitters: P a persistent thread asleep
+through the gap, W the same spinning, F a new thread per burst, N the other engine kept busy through the gap, C and R two fresh threads started
+together (the cold engine's first, or the neighbor's first). The priming call runs the burst's own first program (prime +0) or the engine's last
+(prime -1). `--stats-paths` runs every cell with and without both `ane_stats` nodes read just before the burst, as the profile does. Share of
+bursts with a first call over 100 us late, pooled over both engines:
 
 | time (UTC) | structure | K | gaps 0 and 2 ms | gaps 5 ms and up | late median (gaps 5 ms and up) |
 |---|---|---|---|---|---|
@@ -73,6 +79,8 @@ pooled over both engines:
 | 23:21 | P / R, prime -1 and +0 | 3 | 0.5 / 1.8% | **39.2 / 40.6%** (prime -1 against +0 at 22 and 50 ms: 41.5 against 39.8%) | 1110 / 1404 us |
 | 23:27 | P / R, prime -1 | 16 | 0.0 / 2.5% | **78.6 / 80.0%** (per cell 72 to 87%) | 890 / 1249 us |
 | 23:29 | P / R, prime -1 | 8 | 0.0 / 6.7% | **77.8 / 80.0%** (per cell 72 to 87%) | 1171 / 1407 us |
+| 23:46 | P / R, prime -1, no stats read / stats read | 16 | P 0.8 / 0.8, R 2.5 / 8.3% | **P 79.2 / 75.6, R 78.3 / 77.5%** | P 897 / 923, R 1228 / 1246 us |
+| 23:54 | P / R, prime -1, **blocked** (one cell's 60 rounds back to back) | 16 | 0.0 / 0.0% | **100.0 / 100.0%** (every cell: 12 of 12 at 5, 22 and 50 ms) | P 1003, R 1286 us |
 
 What the probes say:
 
@@ -91,9 +99,13 @@ What the probes say:
   K=16 (P). K between 3 and 8 was not measured, and the late cost does not follow K either (1171 us at K=8, 890 at K=16 for P).
 - **Neither its share nor its cost is stable over time.** Mode P at K=3 and gaps of 5 ms and up: 25.7 percent at 22:46Z, 50.2 at 22:58Z, 47.0 at
   23:15Z, 39.2 at 23:21Z; the late median 863 us, 703, 1261, 1110. Something outside the probe moves them; it is not identified.
-- **None of it reproduces 100 percent.** The profile's last dual arm has the event in 40 of 40 blocks in six runs, run twice 33 minutes apart. The
-  nearest probe (K=16, the profile's own 16 programs per engine, priming on the last program, two fresh threads) is at 72 to 87 percent per cell. The
-  remaining difference known to me is that the profile reads both `ane_stats` nodes just before every arm; no probe did that.
+- **Not the profile's `ane_stats` reads.** Reading both nodes just before the burst, as the profile does, gives P 75.6 and R 77.5 percent at gaps of 5
+  ms and up against 79.2 and 78.3 without the read (23:46Z, K=16; at 22 and 50 ms P 77.9 against 80.8, R 77.9 against 75.0).
+- **It is the engine's idle history.** The same cells as the 23:46Z row, visited blocked (all 60 rounds of a cell back to back, so the engine sees
+  the same gap 60 times running), give 100 percent late at every gap from 5 ms to 50 ms in both modes and on both engines, and 0 percent at gap 0.
+  Shuffled, the same cells give 63 to 87 percent. The profile repeats a 22 ms gap on the idle engine every other arm for 40 blocks in a row; that is
+  the blocked case. The late cost in the blocked row grows with the gap: median 956 us at 5 ms, 1137 at 22, 1368 at 50. The row does not say how
+  many repeats or what mix of gaps it takes, or what in the engine or its driver keeps track.
 
 ## Predictions as filed
 
@@ -109,16 +121,21 @@ Each row's label carries its prediction and falsifiers, written before the row r
 | switch, 23:21Z | 7 | mode P same program pooled 20 to 60% (38%); switch at gap 0 under 10% (0 to 1%); second call; digests, rc, log | switch at 22 and 50 ms at least 90% (41.5%); late median after a switch 700 to 1100 us (1266); mode R with the switch cold engine at least 90% (27 to 44%; the neighbor at most 20% held, 0 to 2%). The falsifier (under 60%) fired |
 | K=16, 23:27Z | 6 | gap 0 under 10% (0 to 3%); second call; digests, rc, log; neighbor at most 20% (0 to 2%) | mode P at 22 and 50 ms at least 90% (77.1%); mode R cold engine at least 90% (72 to 85%); late median 700 to 1100 us (P 1036 held, R 1301). The falsifier (P under 60%) did not fire |
 | K=8, 23:29Z | 6 | R within 10 points of P at 22 and 50 ms (78.8 against 76.2%); second call (at most 16.6 us); digests, rc, log | P at 22 and 50 ms 50 to 70% (76.2%); late median 800 to 1000 us (P 1359 at 22 and 50 ms). Gap 0 under 10% held pooled (3.3%) but one cell, R on engine 0, read 10%. The falsifier (under 35% or over 85%) did not fire |
+| stats read, 23:46Z | 7 | without the read P at 22 and 50 ms 65 to 90% (80.8%); the warm neighbor at most 20% with and without the read (at most 8%); second call (at most 16.0 us); digests, rc, log | with the read P at 22 and 50 ms at least 90% (77.9%); the read raises the share by at least 10 points in P and in R (-2.9 and +2.9); gap 0 under 10% in every cell (one cell, R engine 1 with the read, at 10%). The falsifier (under 10 points in P) fired |
+| blocked, 23:54Z | 6 | P at 22 and 50 ms at least 95% (100%); R cold engine at least 95% (100%) and the neighbor at most 20% (at most 7%); gap 0 under 10% (0%); second call (at most 19.2 us); digests, rc, log | late median 700 to 1400 us: P 1102 held, R 1410 at 22 and 50 ms is 10 us over (1286 over all gaps of 5 ms and up). The falsifier (P under 87%) did not fire |
 
 The label of the profile row at 22:33Z did not say which arm its "host share over 15 percent" falsifier meant. I read it as the single arm, as the
 earlier receipt did; read for the dual arm it fires in run 2 (15.7%) and, at 15.0%, is at its edge in run 3.
 
 ## What this closes and what it does not
 
-- It closes the guess that the extra dual-arm host time is a property of engine 1 or of how two threads are started. It is the first call of an
-  engine that has been idle, on either engine, and the warm neighbor in the same arm does not have it.
-- It does not find why the profile has it every time. The shares in the probes are 27 to 52 percent at K=3 and 72 to 87 per cell at K=8 and 16, and
-  at K=3 they moved with time.
+- It closes the guess that the extra dual-arm host time is a property of engine 1, of how two threads are started, of the profile's `ane_stats`
+  reads, or of a program switch. It is the first call of an engine that has been idle, on either engine, the warm neighbor in the same arm does not
+  have it, and with a repeated gap it is certain.
+- It explains why the probes under shuffled gaps showed 27 to 87 percent and moved with time: the share depends on the mix of gaps the engine has just
+  seen (and on the programs it cycles through), so a run's share is a property of its schedule as much as of the machine.
+- It does not say what in the engine, its firmware or the driver keeps the idle history, and it does not say whether the late call is a power-state
+  exit (nothing here reads one).
 - The product path `ane_wavefront.parallel_wavefront` starts a fresh thread per engine in engine order on every call, as the profile's dual arm
   does; whether it pays this cost in a real dual run is not measured here.
 - The kernel's side is not looked at: nothing here reads a runtime power state, an interrupt count or a clock of the engines (no sysfs node reports
@@ -131,6 +148,7 @@ earlier receipt did; read for the dual arm it fires in run 2 (15.7%) and, at 15.
 - Rows ran in the order listed over about 55 minutes and the share and the cost drifted between them, so a comparison between rows is a comparison
   at different times; within a row the cells are interleaved and steady (the K=3 neighbor row's late share by thirds of the run: 50, 52, 51 percent).
 - The probe's K=8 and K=16 bursts make 8 and 16 calls; only the first and second call are analysed.
+- The blocked row ran once, at K=16, with one repeated gap per cell; a mixed schedule that keeps the engine unpredictable was only run shuffled.
 - GPU jobs queued by others were held by the guard while each row ran (the rows carry `quiet-gpu`); nothing else on the machine was controlled.
   Other activity could explain the drift in the share and the cost over time; the probe does not measure it.
 
@@ -140,6 +158,6 @@ earlier receipt did; read for the dual arm it fires in run 2 (15.7%) and, at 15.
   after each run, and marks and checks the kernel log with `tools/klog_delta.py`; refuses a row whose pinned build-id does not match.
 - `scripts/pooled.py`, `scripts/call-overhead.py`: every pooled number above. `python3 scripts/pooled.py wake <result.json>`, `... profile <result.json>`.
 - `tools/ane_wake_probe.py`; `python3 tools/ane_wake_probe.py --summarize <result.json>` prints a row's table.
-- `data/fresh-f4149273-223323` and `-230608`: the two profile sets. `-224549`, `-225751`, `-231528`, `-232123`, `-232704`, `-232852`: the probe rows in
-  the order of the table. Each holds `steps.txt`, `module-identity.txt`, the kernel-log delta and check, and `run*/result.json`.
+- `data/fresh-f4149273-223323` and `-230608`: the two profile sets. `-224549`, `-225751`, `-231528`, `-232123`, `-232704`, `-232852`, `-234605`,
+  `-235354`: the probe rows in the order of the table. Each holds `steps.txt`, `module-identity.txt`, the kernel-log delta and check, and `run*/result.json`.
 - The profile's analysis: `python3 receipts/2026-12-17-m6-dual-ane-profile/scripts/analyze-regimes.py <result.json>`.

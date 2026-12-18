@@ -26,8 +26,12 @@ def summarize(costs):
 
 def wake_tables(records):
     groups = {}
+    # a result that ran every cell with and without the stats nodes read is pooled for each setting, never over both
+    split = any(r.get("stats") for r in records)
 
     def add(label, r):
+        if split:
+            label += ", stats read" if r.get("stats") else ", no stats read"
         groups.setdefault(label, []).append(cost_us(r["wall_ns"][0], r["reply_ns"][0]))
     for r in records:
         band = "gaps 0 and 2 ms" if r["gap_ms"] <= 2 else "gaps 5 ms and up"
