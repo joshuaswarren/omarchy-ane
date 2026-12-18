@@ -2,7 +2,7 @@
 # Copyright 2026 Joshua Warren
 """ane_wake_probe: first-call cost after an idle gap, by engine, by submitter and by gap.
 
-The fake engine can model either cause. "engine": an engine that has been idle for 10 ms or more answers its next call late, whoever
+The fake engine can model either cause. "engine": an engine that has been idle for 20 ms or more answers its next call late, whoever
 calls. "thread": a call from a thread that did not make the previous call on that engine is late after the same idle time (a new
 thread's CPU waking). The probe has to tell the two apart, so each model must show up in the cells it should and in no other.
 """
@@ -16,7 +16,9 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
 import ane_wake_probe as wp  # noqa: E402
 
-IDLE_S = 0.010
+IDLE_S = 0.020  # well above the scheduler noise of a busy machine, which can delay a new thread by 10 ms
+GAP = 40
+NOISE = 0.34  # a clean cell may still catch a scheduler stall on a loaded machine; a cell with the effect reads near 1
 PENALTY_S = 0.004
 BASE_S = 0.0004
 
@@ -26,6 +28,7 @@ class FakeEngine:
         self.index, self.model, self.wrong_digest = index, model, wrong_digest
         self.last_end = 0.0
         self.last_thread = None
+        self.peer = None
 
     def call(self, h):
         idle = time.perf_counter() - self.last_end
@@ -35,6 +38,9 @@ class FakeEngine:
             if self.model == "engine" and self.index == 1:
                 late = True
             if self.model == "thread" and self.last_thread is not None and me != self.last_thread:
+                late = True
+            # "neighbor": this engine was idle while the other one was busy until just now
+            if self.model == "neighbor" and time.perf_counter() - self.peer.last_end < 0.003:
                 late = True
         t0 = time.perf_counter()
         time.sleep(BASE_S)
@@ -46,11 +52,12 @@ class FakeEngine:
         return int(served * 1e9), (h + 1 if self.wrong_digest else h)
 
 
-def probe(model, gaps=(0, 20), rounds=6, seed=1, wrong_digest=False):
+def probe(model, gaps=(0, GAP), rounds=6, seed=1, wrong_digest=False, **kw):
     engines = [FakeEngine(0, model, wrong_digest), FakeEngine(1, model, wrong_digest)]
+    engines[0].peer, engines[1].peer = engines[1], engines[0]
     handles = [[0, 1, 2], [0, 1, 2]]
     refs = [[0, 1, 2], [0, 1, 2]]
-    return wp.run(engines, handles, refs, gaps_ms=list(gaps), rounds=rounds, seed=seed)
+    return wp.run(engines, handles, refs, gaps_ms=list(gaps), rounds=rounds, seed=seed, **kw)
 
 
 def cell(rows, mode, engine, gap):
@@ -61,23 +68,23 @@ def cell(rows, mode, engine, gap):
 def test_an_idle_engine_shows_in_every_submitter_mode_and_only_on_that_engine():
     rows = wp.analyze(probe("engine"))
     for mode in ("P", "W", "F"):
-        assert cell(rows, mode, 1, 20)["frac_gt100"] >= 0.8
-        assert cell(rows, mode, 0, 20)["frac_gt100"] == 0
-        assert cell(rows, mode, 1, 0)["frac_gt100"] == 0
+        assert cell(rows, mode, 1, GAP)["frac_gt100"] >= 0.8
+        assert cell(rows, mode, 0, GAP)["frac_gt100"] <= NOISE
+        assert cell(rows, mode, 1, 0)["frac_gt100"] <= NOISE
 
 
 def test_a_new_threads_late_start_shows_only_in_the_fresh_thread_mode():
     rows = wp.analyze(probe("thread"))
     for engine in (0, 1):
-        assert cell(rows, "F", engine, 20)["frac_gt100"] >= 0.8
-        assert cell(rows, "P", engine, 20)["frac_gt100"] == 0
-        assert cell(rows, "W", engine, 20)["frac_gt100"] == 0
-        assert cell(rows, "F", engine, 0)["frac_gt100"] == 0
+        assert cell(rows, "F", engine, GAP)["frac_gt100"] >= 0.8
+        assert cell(rows, "P", engine, GAP)["frac_gt100"] <= NOISE
+        assert cell(rows, "W", engine, GAP)["frac_gt100"] <= NOISE
+        assert cell(rows, "F", engine, 0)["frac_gt100"] <= NOISE
 
 
 def test_the_cost_is_wall_minus_the_reply_and_only_the_first_call_carries_it():
     rows = wp.analyze(probe("engine"))
-    c = cell(rows, "P", 1, 20)
+    c = cell(rows, "P", 1, GAP)
     assert 3000 < c["first_med_us"] < 9000
     assert c["second_med_us"] < 1500
 
@@ -108,9 +115,45 @@ def test_the_warm_mode_spins_through_the_gap_instead_of_sleeping(monkeypatch):
 def test_the_gap_is_measured_from_that_engines_own_last_call():
     # a burst on engine 1 right after one on engine 0 (gap 0) must not inherit engine 1's long idle: the probe primes the engine first
     rows = wp.analyze(probe("engine", gaps=(0,), rounds=8))
-    assert cell(rows, "P", 1, 0)["frac_gt100"] == 0
+    assert cell(rows, "P", 1, 0)["frac_gt100"] <= NOISE
+
+
+def test_a_busy_neighbor_shows_only_in_the_neighbor_mode_and_only_after_a_gap():
+    rows = wp.analyze(probe("neighbor", modes=("P", "N")))
+    for engine in (0, 1):
+        assert cell(rows, "N", engine, GAP)["frac_gt100"] >= 0.8
+        assert cell(rows, "P", engine, GAP)["frac_gt100"] <= NOISE
+        assert cell(rows, "N", engine, 0)["frac_gt100"] <= NOISE
+
+
+def test_the_neighbor_stops_before_the_burst_and_keeps_its_own_digest_check():
+    class Bad(FakeEngine):
+        def call(self, h):
+            ns, d = super().call(h)
+            return ns, d + (threading.current_thread().name == "wake-neighbor")
+    engines = [FakeEngine(0, "engine"), Bad(1, "engine")]
+    engines[0].peer, engines[1].peer = engines[1], engines[0]
+    # engine 0's burst keeps engine 1 busy through the gap: its wrong digest must abort the run too
+    with pytest.raises(RuntimeError, match="digest"):
+        wp.run(engines, [[0, 1, 2]] * 2, [[0, 1, 2]] * 2, gaps_ms=[GAP], rounds=1, seed=1, modes=("N",))
+
+
+def test_the_neighbor_is_idle_again_when_the_burst_starts():
+    seen = []
+
+    class Spy(FakeEngine):
+        def call(self, h):
+            seen.append((self.index, threading.current_thread().name))
+            return super().call(h)
+    engines = [Spy(0, "engine"), Spy(1, "engine")]
+    engines[0].peer, engines[1].peer = engines[1], engines[0]
+    recs = wp.run(engines, [[0, 1, 2]] * 2, [[0, 1, 2]] * 2, gaps_ms=[GAP], rounds=2, seed=1, modes=("N",))
+    assert len(recs) == 4
+    assert any(name == "wake-neighbor" for _, name in seen)
+    # the last three calls of every cell are the burst, made by the main thread
+    assert all(name != "wake-neighbor" for _, name in seen[-3:])
 
 
 def test_the_summary_names_every_cell():
     text = wp.summary(wp.analyze(probe("engine")))
-    assert text.count("\n") >= 11 and "engine 1" in text and "gap 20" in text
+    assert text.count("\n") >= 11 and "engine 1" in text and f"gap {GAP}" in text

@@ -11,6 +11,7 @@ is counted from that engine's own previous call (a priming call opens each cell)
   P  the persistent main thread, asleep through the gap
   W  the persistent main thread, spinning through the gap (its CPU stays warm; the engine is idle)
   F  a new thread for every burst, the main thread asleep through the gap
+  N  the persistent main thread asleep through the gap while the OTHER engine keeps making calls until the burst starts (opt-in, --modes)
 The cost of a call is its wall time minus the reply ns the engine reports. Late in P and W as well as F: the engine. Late only in F: the
 thread. Cells are visited in a seeded shuffled order every round, so a drift in the machine cannot line up with a cell. Each call's
 digest is checked against a solo reference and the run aborts on a difference.
@@ -51,10 +52,32 @@ def wait(mode, gap_s):
         _sleep(gap_s)
 
 
-def burst(mode, session, handles, gap_s, seq):
-    wait(mode, gap_s)
+def neighbor_busy(session, handles, refs, gap_s):
+    """Keep the other engine calling for gap_s, then stop it before the burst; a wrong digest on it aborts the run."""
+    stop, errors = threading.Event(), []
+
+    def work():
+        while not stop.is_set():
+            for i, (_, _, digest) in enumerate(timed_calls(session, handles)):
+                if digest != refs[i]:
+                    errors.append(RuntimeError("neighbor call %d: digest differs from its solo reference" % i))
+                    return
+    t = threading.Thread(target=work, name="wake-neighbor")
+    t.start()
+    _sleep(gap_s)
+    stop.set()
+    t.join()
+    if errors:
+        raise errors[0]
+
+
+def burst(mode, session, handles, gap_s, seq, neighbor=None):
+    if mode == "N" and gap_s > 0:
+        neighbor_busy(*neighbor, gap_s)
+    else:
+        wait(mode, gap_s)
     if mode != "F":
-        return timed_calls(session, handles)
+        return timed_calls(session, handles)  # P, W and N: the persistent main thread
     box = []
     t = threading.Thread(target=lambda: box.extend(timed_calls(session, handles)), name=f"wake-{seq}")
     t.start()
@@ -74,7 +97,7 @@ def run(sessions, handles, refs, gaps_ms, rounds, seed, modes=MODES):
             seq += 1
             session, hs = sessions[e], handles[e]
             prime = timed_calls(session, hs[:1])
-            calls = burst(mode, session, hs, gap / 1000.0, seq)
+            calls = burst(mode, session, hs, gap / 1000.0, seq, (sessions[1 - e], handles[1 - e], refs[1 - e]))
             for i, (_, _, digest) in enumerate(calls):
                 if digest != refs[e][i]:
                     raise RuntimeError("engine %d call %d: digest differs from its solo reference" % (e, i))
@@ -112,6 +135,7 @@ def main():
     ap.add_argument("--k", type=int, default=3)
     ap.add_argument("--rounds", type=int, default=25)
     ap.add_argument("--gaps", default="0,2,5,10,22,50,100,500")
+    ap.add_argument("--modes", default="P,W,F")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out")
     ap.add_argument("--summarize")
@@ -133,7 +157,7 @@ def main():
         for _ in range(3):  # warm-up passes, not recorded
             for i in range(2):
                 timed_calls(sessions[i], handles[i])
-        records = run(sessions, handles, refs, [int(g) for g in args.gaps.split(",")], args.rounds, args.seed)
+        records = run(sessions, handles, refs, [int(g) for g in args.gaps.split(",")], args.rounds, args.seed, modes=tuple(args.modes.split(",")))
     finally:
         for i in range(2):
             bench.free_all(sessions[i], handles[i])
