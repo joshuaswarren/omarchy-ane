@@ -1,0 +1,11 @@
+fast cpus: 4-11; base a274d5fd841b; cand d6f5ddb52cf6
+arm 1 base: rc=0 med=0.256 p99=0.481 walls=200000 samples=1163 masks={'0-11': 1163}
+idle 60s before arm 2...
+arm 2 cand: rc=0 med=0.256 p99=0.481 walls=200000 samples=1161 masks={'4-11': 1161}
+idle 60s before arm 3...
+arm 3 cand: rc=0 med=0.256 p99=0.481 walls=200000 samples=1161 masks={'0-11': 1, '4-11': 1160}
+idle 60s before arm 4...
+arm 4 base: rc=0 med=0.253 p99=0.479 walls=200000 samples=1151 masks={'0-11': 1151}
+base: {'n': 400000, 'mean_ms': 0.2892, 'p50_ms': 0.255335, 'p99_ms': 0.480128}
+cand: {'n': 400000, 'mean_ms': 0.2905, 'p50_ms': 0.255876, 'p99_ms': 0.481002}
+all gates hold
