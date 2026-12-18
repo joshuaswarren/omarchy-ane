@@ -184,6 +184,25 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 		}
 		n_execs++;
 		return 0;
+	case DRM_IOCTL_ANE_SUBMIT_BATCH: {
+		struct drm_ane_submit_batch *b = arg;
+		struct drm_ane_submit *subs =
+			(void *)(uintptr_t)b->submits_ptr;
+		uint32_t i;
+
+		if (!b->count || b->count > DRM_ANE_SUBMIT_BATCH_MAX ||
+		    !subs)
+			return refuse("SUBMIT_BATCH bad array", request);
+		for (i = 0; i < b->count; i++) {
+			if (n_execs < 8) {
+				memcpy(exec_handles[n_execs],
+				       subs[i].handles,
+				       sizeof(exec_handles[n_execs]));
+			}
+			n_execs++;
+		}
+		return 0;
+	}
 	case DRM_IOCTL_ANE_PROG_LOOKUP:
 		((struct drm_ane_prog_lookup *)arg)->found_out = 0;
 		((struct drm_ane_prog_lookup *)arg)->prog_id_out = 0;

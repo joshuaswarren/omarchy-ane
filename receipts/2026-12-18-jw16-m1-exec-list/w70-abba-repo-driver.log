@@ -1,0 +1,18 @@
+serial n= 18 median=  118.0us min=   114 max=   203
+list   n= 18 median=  113.0us min=   110 max=   122
+list   n= 18 median=  113.0us min=   108 max=   121
+serial n= 18 median=  114.0us min=   111 max=   117
+serial n= 18 median=  115.5us min=   111 max=   121
+list   n= 18 median=  113.0us min=   107 max=   115
+list   n= 18 median=  113.0us min=   109 max=   119
+serial n= 18 median=  118.0us min=   113 max=   165
+serial n= 18 median=  114.0us min=   109 max=   116
+list   n= 18 median=  112.0us min=   110 max=   116
+list   n= 18 median=  113.0us min=   107 max=   116
+serial n= 18 median=  119.0us min=   113 max=   125
+serial n= 18 median=  119.0us min=   113 max=   128
+list   n= 18 median=  113.5us min=   110 max=   119
+list   n= 18 median=  113.0us min=   109 max=   117
+serial n= 18 median=  114.0us min=   110 max=   458
+== serial: n=144 median=116.0us p10=112 p90=121
+== list: n=144 median=113.0us p10=110 p90=116
