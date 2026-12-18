@@ -107,24 +107,26 @@ def burst(mode, session, handles, gap_s, seq, neighbor=None):
     return box, None
 
 
-def run(sessions, handles, refs, gaps_ms, rounds, seed, modes=MODES):
-    cells = [(m, e, g) for m in modes for e in range(len(sessions)) for g in gaps_ms]
+def run(sessions, handles, refs, gaps_ms, rounds, seed, modes=MODES, primes=(0,)):
+    """primes: the index of the handle the priming call runs. 0 is the burst's own first program (the earlier rows); -1 is the engine's
+    last program, so the burst's first call is a different resident program than the engine's last call, as in the dual profile."""
+    cells = [(m, e, g, pr) for m in modes for e in range(len(sessions)) for g in gaps_ms for pr in primes]
     rng = random.Random(seed)
     records = []
     seq = 0
     for rnd in range(rounds):
         order = cells[:]
         rng.shuffle(order)
-        for mode, e, gap in order:
+        for mode, e, gap, pr in order:
             seq += 1
             session, hs = sessions[e], handles[e]
-            prime = timed_calls(session, hs[:1])
+            prime = timed_calls(session, [hs[pr]])
             calls, other = burst(mode, session, hs, gap / 1000.0, seq, (sessions[1 - e], handles[1 - e], refs[1 - e]))
             for eng, cs in ((e, calls), (1 - e, other)):
                 for i, (_, _, digest) in enumerate(cs or ()):
                     if digest != refs[eng][i]:
                         raise RuntimeError("engine %d call %d: digest differs from its solo reference" % (eng, i))
-            rec = {"round": rnd, "mode": mode, "engine": e, "gap_ms": gap, "prime_wall_ns": prime[0][0],
+            rec = {"round": rnd, "mode": mode, "engine": e, "gap_ms": gap, "prime": pr, "prime_wall_ns": prime[0][0],
                    "wall_ns": [c[0] for c in calls], "reply_ns": [c[1] for c in calls]}
             if other:
                 rec["other_wall_ns"], rec["other_reply_ns"] = [c[0] for c in other], [c[1] for c in other]
@@ -135,12 +137,12 @@ def run(sessions, handles, refs, gaps_ms, rounds, seed, modes=MODES):
 def analyze(records):
     cells = {}
     for r in records:
-        cells.setdefault((r["mode"], r["engine"], r["gap_ms"]), []).append(r)
+        cells.setdefault((r["mode"], r["engine"], r["gap_ms"], r.get("prime", 0)), []).append(r)
     rows = []
-    for (mode, engine, gap), rs in sorted(cells.items()):
+    for (mode, engine, gap, prime), rs in sorted(cells.items()):
         first = sorted((r["wall_ns"][0] - r["reply_ns"][0]) / 1e3 for r in rs)
         second = [(r["wall_ns"][1] - r["reply_ns"][1]) / 1e3 for r in rs if len(r["wall_ns"]) > 1]
-        row = {"mode": mode, "engine": engine, "gap_ms": gap, "n": len(rs), "first_med_us": st.median(first),
+        row = {"mode": mode, "engine": engine, "gap_ms": gap, "prime": prime, "n": len(rs), "first_med_us": st.median(first),
                "first_p90_us": first[int(0.9 * (len(first) - 1))], "frac_gt100": sum(x > 100 for x in first) / len(first),
                "second_med_us": st.median(second) if second else 0.0}
         others = [(r["other_wall_ns"][0] - r["other_reply_ns"][0]) / 1e3 for r in rs if "other_wall_ns" in r]
@@ -153,9 +155,11 @@ def analyze(records):
 def summary(rows):
     lines = ["cost = call wall minus reply ns; first call of a burst, after a gap counted from that engine's previous call",
              "mode engine gap_ms     n  first median   first p90   share over 100 us   second call median"]
+    several = len({r.get("prime", 0) for r in rows}) > 1  # the prime is a column only when the run had more than one
     for r in rows:
-        lines.append("  %s   engine %d  gap %-4d %3d  %9.1f us %9.1f us   %6.0f%%   %9.1f us"
-                     % (r["mode"], r["engine"], r["gap_ms"], r["n"], r["first_med_us"], r["first_p90_us"], 100 * r["frac_gt100"], r["second_med_us"]))
+        tag = ("  prime %+d" % r["prime"]) if several else ""
+        lines.append("  %s   engine %d  gap %-4d %3d  %9.1f us %9.1f us   %6.0f%%   %9.1f us%s"
+                     % (r["mode"], r["engine"], r["gap_ms"], r["n"], r["first_med_us"], r["first_p90_us"], 100 * r["frac_gt100"], r["second_med_us"], tag))
     return "\n".join(lines)
 
 
@@ -166,6 +170,7 @@ def main():
     ap.add_argument("--rounds", type=int, default=25)
     ap.add_argument("--gaps", default="0,2,5,10,22,50,100,500")
     ap.add_argument("--modes", default="P,W,F")
+    ap.add_argument("--primes", default="0")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out")
     ap.add_argument("--summarize")
@@ -187,7 +192,8 @@ def main():
         for _ in range(3):  # warm-up passes, not recorded
             for i in range(2):
                 timed_calls(sessions[i], handles[i])
-        records = run(sessions, handles, refs, [int(g) for g in args.gaps.split(",")], args.rounds, args.seed, modes=tuple(args.modes.split(",")))
+        records = run(sessions, handles, refs, [int(g) for g in args.gaps.split(",")], args.rounds, args.seed, modes=tuple(args.modes.split(",")),
+                      primes=tuple(int(p) for p in args.primes.split(",")))
     finally:
         for i in range(2):
             bench.free_all(sessions[i], handles[i])

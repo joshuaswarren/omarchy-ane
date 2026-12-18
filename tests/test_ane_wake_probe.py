@@ -28,6 +28,7 @@ class FakeEngine:
         self.index, self.model, self.wrong_digest = index, model, wrong_digest
         self.last_end = 0.0
         self.last_thread = None
+        self.last_handle = None
         self.peer = None
 
     def call(self, h):
@@ -42,6 +43,9 @@ class FakeEngine:
             # "neighbor": this engine was idle while the other one was busy until just now
             if self.model == "neighbor" and time.perf_counter() - self.peer.last_end < 0.003:
                 late = True
+        # "switch": after an idle gap a call for a different program than the engine's last one is late
+        if self.model == "switch" and idle >= IDLE_S and self.last_handle is not None and h != self.last_handle:
+            late = True
         # "second thread": of two fresh threads started together, the one started second is late, whichever engine it serves
         if self.model == "second-thread" and me.startswith("wake-pair-2"):
             late = True
@@ -55,6 +59,7 @@ class FakeEngine:
             time.sleep(PENALTY_S)
         self.last_end = time.perf_counter()
         self.last_thread = me
+        self.last_handle = h
         return int(served * 1e9), (h + 1 if self.wrong_digest else h)
 
 
@@ -66,8 +71,8 @@ def probe(model, gaps=(0, GAP), rounds=6, seed=1, wrong_digest=False, **kw):
     return wp.run(engines, handles, refs, gaps_ms=list(gaps), rounds=rounds, seed=seed, **kw)
 
 
-def cell(rows, mode, engine, gap):
-    (r,) = [r for r in rows if (r["mode"], r["engine"], r["gap_ms"]) == (mode, engine, gap)]
+def cell(rows, mode, engine, gap, prime=0):
+    (r,) = [r for r in rows if (r["mode"], r["engine"], r["gap_ms"], r.get("prime", 0)) == (mode, engine, gap, prime)]
     return r
 
 
@@ -187,6 +192,31 @@ def test_the_pair_runs_both_engines_calls_at_once_and_checks_both_digests():
     engines[0].peer, engines[1].peer = engines[1], engines[0]
     with pytest.raises(RuntimeError, match="digest"):
         wp.run(engines, [[0, 1, 2]] * 2, [[0, 1, 2]] * 2, gaps_ms=[GAP], rounds=1, seed=1, modes=("C",))
+
+
+def test_a_program_switch_after_a_gap_is_late_only_when_the_priming_call_was_another_program():
+    rows = wp.analyze(probe("switch", modes=("P",), gaps=(0, GAP), primes=(0, -1)))
+    for engine in (0, 1):
+        assert cell(rows, "P", engine, GAP, prime=-1)["frac_gt100"] >= 0.8   # last call was handle 2, the burst starts with handle 0
+        assert cell(rows, "P", engine, GAP, prime=0)["frac_gt100"] <= NOISE  # last call was handle 0 again
+        assert cell(rows, "P", engine, 0, prime=-1)["frac_gt100"] <= NOISE   # no gap, no cost
+
+
+def test_every_prime_is_a_cell_of_its_own_in_every_round():
+    recs = probe("engine", modes=("P",), gaps=(0, GAP), primes=(0, -1), rounds=3)
+    assert len(recs) == 3 * 1 * 2 * 2 * 2
+    assert {r["prime"] for r in recs} == {0, -1}
+
+
+def test_the_default_prime_is_the_first_handle_as_before():
+    recs = probe("engine", modes=("P",), gaps=(0,), rounds=1)
+    assert {r["prime"] for r in recs} == {0}
+
+
+def test_the_summary_shows_the_prime_only_when_a_run_had_more_than_one():
+    one = wp.summary(wp.analyze(probe("engine", modes=("P",), gaps=(0,), rounds=1)))
+    two = wp.summary(wp.analyze(probe("engine", modes=("P",), gaps=(0,), rounds=1, primes=(0, -1))))
+    assert "prime" not in one and "prime +0" in two and "prime -1" in two
 
 
 def test_the_summary_names_every_cell():
