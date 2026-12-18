@@ -422,11 +422,17 @@ static int take_ok(const struct sbuf *r, size_t *pos, const char *prefix)
 }
 
 static const char *ANEC = "../fixtures/h14-anec/add/program-0.anec";
+static const char *ANEC2 = "../fixtures/h14-anec/mul/program-0.anec";
 static const char *PORTS = "../tests/fixtures/prog000-ports.json";
+
+static void load_prog(struct sbuf *c, const char *name, const char *anec)
+{
+	sprintf_buf(c, "LOAD %s %s %s\n", name, anec, PORTS);
+}
 
 static void load(struct sbuf *c, const char *name)
 {
-	sprintf_buf(c, "LOAD %s %s %s\n", name, ANEC, PORTS);
+	load_prog(c, name, ANEC);
 }
 
 static void scenario_chain(void)
@@ -476,6 +482,84 @@ static void scenario_chain(void)
 		check(!memcmp(got, want, sizeof(got)), "chain: second prompt starts from a zero state and equals the model");
 	}
 	check(!take_ok(&r, &pos, "OK QUIT"), "chain: OK QUIT directly after the last reply (no state bytes on the wire)");
+	free(c.p);
+	free(r.p);
+}
+
+/* One fresh-program step: state input tile all zeros, no model carry. */
+static void model_step_plain(const uint8_t lane[LANE],
+			     uint8_t outs[NLANE_OUT][LANE])
+{
+	static uint8_t o[NLANE_OUT][LANE], conv_out[CONV], zero[CONV];
+	const uint8_t *in[2] = { lane, zero };
+	uint64_t in_n[2] = { LANE, CONV };
+	uint8_t *out[7];
+	uint64_t out_n[7];
+	unsigned i;
+
+	for (i = 0; i < NLANE_OUT; i++) {
+		out[i] = o[i];
+		out_n[i] = LANE;
+	}
+	out[6] = conv_out;
+	out_n[6] = CONV;
+	device_f(in, in_n, 2, out, out_n, 7);
+	for (i = 0; i < NLANE_OUT; i++) {
+		memcpy(outs[i], o[i], LANE);
+	}
+}
+
+static void scenario_exec_list_fallback(void)
+{
+	struct sbuf c = { 0 }, r = { 0 };
+	uint8_t lane_a[LANE], lane_b[LANE];
+	uint8_t want[NLANE_OUT][LANE], got[NLANE_OUT][LANE];
+	size_t pos = 0;
+	int rc;
+
+	/* a and b are different programs (different anec bytes, so
+	 * different session keys and different nns): CHAIN tries the
+	 * EXEC_LIST ioctl first and the fake answers -EINVAL, the same
+	 * as a kernel whose ioctl table ends before the nr. The session
+	 * must fall back to serial EXECs and answer, not die. */
+	load_prog(&c, "a", ANEC);
+	load_prog(&c, "b", ANEC2);
+	add_state_cmd(&c, "a");
+	add_state_cmd(&c, "b");
+	sprintf_buf(&c, "CHAIN a b\n");
+	make_lane(lane_a, 41);
+	make_lane(lane_b, 42);
+	sput(&c, lane_a, LANE);
+	sput(&c, lane_b, LANE);
+	sprintf_buf(&c, "QUIT\n");
+	rc = run_session_bin(&c, &r);
+	check(rc == 0, "execlist-fallback: session exit 0");
+	check(!take_ok(&r, &pos, "OK LOAD a") &&
+		      !take_ok(&r, &pos, "OK LOAD b") &&
+		      !take_ok(&r, &pos, "OK STATE a") &&
+		      !take_ok(&r, &pos, "OK STATE b"),
+	      "execlist-fallback: both names loaded and stated");
+	check(!take_ok(&r, &pos, "OK CHAIN "),
+	      "execlist-fallback: CHAIN answered OK after the EINVAL fallback");
+	model_step_plain(lane_a, want);
+	check(r.n - pos >= sizeof(got),
+	      "execlist-fallback: a's output wired");
+	if (r.n - pos >= sizeof(got)) {
+		memcpy(got, r.p + pos, sizeof(got));
+	}
+	check(!memcmp(got, want, sizeof(got)),
+	      "execlist-fallback: a's output equals the fresh-program model");
+	pos += sizeof(got);
+	model_step_plain(lane_b, want);
+	check(r.n - pos >= sizeof(got),
+	      "execlist-fallback: b's output wired");
+	if (r.n - pos >= sizeof(got)) {
+		memcpy(got, r.p + pos, sizeof(got));
+	}
+	check(!memcmp(got, want, sizeof(got)),
+	      "execlist-fallback: b's output equals the fresh-program model");
+	pos += sizeof(got);
+	check(!take_ok(&r, &pos, "OK QUIT"), "execlist-fallback: OK QUIT after the chain");
 	free(c.p);
 	free(r.p);
 }
@@ -687,6 +771,7 @@ int main(int argc, char **argv)
 		return ane_session_main(argc, argv);
 	}
 	scenario_chain();
+	scenario_exec_list_fallback();
 	scenario_isolation_and_reset();
 	scenario_refusals();
 	scenario_bad_fields();

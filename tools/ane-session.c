@@ -220,6 +220,8 @@ struct session {
 			* precondition for LINK borrows. -1 until the first
 			* load opens it, or always -1 on a run with no
 			* device. */
+	int no_list_exec; /* 1 after EXEC_LIST answered ENOTTY (old driver)
+			   * or ANE_SESSION_CHAIN_SERIAL asked for serial */
 	int failed;
 	int lock_fd;
 	int lock_held; /* 1 once ANE_LOCK_HELD_FD proved the caller holds the lock file */
@@ -1689,21 +1691,18 @@ static int wire_out_write(struct session_prog *p)
 	return 0;
 }
 
-/* One call's device half: send p's wire inputs from `in` (in_wire
- * bytes; NULL when the caller already read them straight into the BOs),
- * exec, read its wire outputs into `out` (out_wire bytes; NULL when the
- * caller pulls the BO maps itself), and carry any resident state.
- * exec_us gets the device span. -1 with the session failed and the
- * reply already written on error. */
-static int call_one(struct session *s, struct session_prog *p,
-		    uint8_t *in, uint8_t *out, uint64_t *exec_us)
+/* Send every host-carried input port of p: wire bytes from `in` (the
+ * caller's running input offset; NULL when the caller already read
+ * them straight into the BOs), resident-state ports from their state
+ * buffers. Device-carried (link) ports are skipped. Cannot fail: the
+ * sends are memcpys into always-mapped BOs. Returns the wire bytes
+ * consumed. */
+static uint64_t call_prep_in(struct session_prog *p, uint8_t *in)
 {
 	struct session_key *k = p->key;
 	uint64_t off = 0;
 	uint32_t k2, pos;
-	struct timespec t0, t1;
 	struct session_state *rs;
-	int rc;
 
 	for (k2 = 0; k2 < k->pr.count; k2++) {
 		if (k->pr.ports[k2].dir != 0) {
@@ -1733,52 +1732,59 @@ static int call_one(struct session *s, struct session_prog *p,
 		}
 		off += k->pr.ports[k2].tile_bytes;
 	}
-	clock_gettime(CLOCK_MONOTONIC, &t0);
-	if (p->nlink_in || p->npriv_out) {
-		struct ane_borrow borrows[2 * ANE_SESSION_MAX_LINKS];
-		uint32_t nb = 0;
-		uint32_t b;
+	return off;
+}
 
-		for (b = 0; b < p->nlink_in; b++) {
-			uint32_t io_pos;
+/* Build p's exec borrow pairs into `borrows` (cap
+ * 2*ANE_SESSION_MAX_LINKS): link inputs plus private producer
+ * outputs. Returns the pair count, or -1 with the session failed and
+ * the reply already written. */
+static int call_borrows(struct session *s, struct session_prog *p,
+			struct ane_borrow *borrows)
+{
+	struct session_key *k = p->key;
+	uint32_t nb = 0, b;
 
-			if (io_pos_for_port(k, 0, p->link_in[b], &io_pos)) {
-				replyf("ERR CALL %s exec-failed\n", p->name);
-				s->failed = 1;
-				return -1;
-			}
-			borrows[nb].dir = 0;
-			borrows[nb].pos = io_pos;
-			borrows[nb].bo_handle = p->link_handle[b];
-			nb++;
+	for (b = 0; b < p->nlink_in; b++) {
+		uint32_t io_pos;
+
+		if (io_pos_for_port(k, 0, p->link_in[b], &io_pos)) {
+			replyf("ERR CALL %s exec-failed\n", p->name);
+			s->failed = 1;
+			return -1;
 		}
-		for (b = 0; b < p->npriv_out; b++) {
-			uint32_t io_pos;
+		borrows[nb].dir = 0;
+		borrows[nb].pos = io_pos;
+		borrows[nb].bo_handle = p->link_handle[b];
+		nb++;
+	}
+	for (b = 0; b < p->npriv_out; b++) {
+		uint32_t io_pos;
 
-			if (io_pos_for_port(k, 1, p->priv_out[b].pos,
-					    &io_pos)) {
-				replyf("ERR CALL %s exec-failed\n", p->name);
-				s->failed = 1;
-				return -1;
-			}
-			borrows[nb].dir = 1;
-			borrows[nb].pos = io_pos;
-			borrows[nb].bo_handle = p->priv_out[b].handle;
-			nb++;
+		if (io_pos_for_port(k, 1, p->priv_out[b].pos, &io_pos)) {
+			replyf("ERR CALL %s exec-failed\n", p->name);
+			s->failed = 1;
+			return -1;
 		}
-		rc = ane_exec_map(k->nn, borrows, nb);
-	} else {
-		rc = k->idx_mode ? ane_exec(k->nn) : ane_m2_exec(k->nn);
+		borrows[nb].dir = 1;
+		borrows[nb].pos = io_pos;
+		borrows[nb].bo_handle = p->priv_out[b].handle;
+		nb++;
 	}
-	if (rc < 0) {
-		replyf("ERR CALL %s exec-failed\n", p->name);
-		s->failed = 1;
-		return -1;
-	}
-	clock_gettime(CLOCK_MONOTONIC, &t1);
-	*exec_us = (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000ll +
-			      (t1.tv_nsec - t0.tv_nsec) / 1000);
-	off = 0;
+	return (int)nb;
+}
+
+/* Read every host-carried output port of p into `out` at the caller's
+ * running output offset (NULL when the caller pulls the BO maps
+ * itself), then carry resident-state ports into their state buffers.
+ * Cannot fail: the reads are memcpys out of always-mapped BOs. */
+static int call_finish_out(struct session_prog *p, uint8_t *out)
+{
+	struct session_key *k = p->key;
+	uint64_t off = 0;
+	uint32_t k2, pos;
+	struct session_state *rs;
+
 	for (k2 = 0; k2 < k->pr.count; k2++) {
 		if (k->pr.ports[k2].dir != 1) {
 			continue;
@@ -1844,6 +1850,42 @@ static int call_one(struct session *s, struct session_prog *p,
 			}
 		}
 	}
+	return 0;
+}
+
+/* One call's device half: send p's wire inputs from `in` (in_wire
+ * bytes), exec, read its wire outputs into `out` (out_wire bytes),
+ * and carry any resident state. exec_us gets the device span. -1 with
+ * the session failed and the reply already written on error. */
+static int call_one(struct session *s, struct session_prog *p,
+		    uint8_t *in, uint8_t *out, uint64_t *exec_us)
+{
+	struct session_key *k = p->key;
+	struct timespec t0, t1;
+	int rc;
+
+	call_prep_in(p, in);
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	if (p->nlink_in || p->npriv_out) {
+		struct ane_borrow borrows[2 * ANE_SESSION_MAX_LINKS];
+		int nb = call_borrows(s, p, borrows);
+
+		if (nb < 0) {
+			return -1;
+		}
+		rc = ane_exec_map(k->nn, borrows, (uint32_t)nb);
+	} else {
+		rc = k->idx_mode ? ane_exec(k->nn) : ane_m2_exec(k->nn);
+	}
+	if (rc < 0) {
+		replyf("ERR CALL %s exec-failed\n", p->name);
+		s->failed = 1;
+		return -1;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	*exec_us = (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000ll +
+			      (t1.tv_nsec - t0.tv_nsec) / 1000);
+	call_finish_out(p, out);
 	return 0;
 }
 
@@ -1927,6 +1969,90 @@ static int cmd_call(struct session *s, const char *name)
 	return s->failed ? -1 : 0;
 }
 
+/* The channel-1 ring depth EXEC_LIST posts into (uapi
+ * ANE_M2_EXEC_LIST_MAX). */
+#define ANE_SESSION_LIST_MAX 16
+
+/* Every member's inputs sent, one EXEC_LIST ioctl, every member's
+ * outputs read. Runs the members in array order device-side, so a
+ * link or priv_out borrow edge carries exactly as the serial loop
+ * carries it. `in` is NULL on the zero-copy path: each member's wire
+ * inputs then come straight off the stream into its BO maps before
+ * the ioctl (all inputs are placed before any exec, so the caller
+ * gates this to distinct nns), or are skipped entirely on a CHAINR
+ * reuse. Returns 0, -1 with the session failed and the reply
+ * written, or -2 when the driver lacks the ioctl (nothing posted). */
+static int chain_exec_list(struct session *s, struct session_prog **progs,
+			   uint32_t n, uint8_t *in, uint8_t *out, int reuse,
+			   uint64_t *exec_us)
+{
+	struct ane_nn *nns[ANE_SESSION_LIST_MAX];
+	struct ane_borrow *borrows;
+	const struct ane_borrow *bp[ANE_SESSION_LIST_MAX];
+	uint32_t nborrows[ANE_SESSION_LIST_MAX];
+	struct timespec t0, t1;
+	uint64_t in_off = 0, out_off = 0;
+	uint32_t i;
+	int rc;
+
+	borrows = calloc((size_t)n * 2 * ANE_SESSION_MAX_LINKS,
+			 sizeof(*borrows));
+	if (!borrows) {
+		replyf("ERR CHAIN no-mem\n");
+		s->failed = 1;
+		return -1;
+	}
+	for (i = 0; i < n; i++) {
+		struct session_prog *p = progs[i];
+		struct ane_borrow *b = borrows + (size_t)i * 2 *
+			ANE_SESSION_MAX_LINKS;
+		int nb;
+
+		nns[i] = p->key->nn;
+		if (in) {
+			in_off += call_prep_in(p, in + in_off);
+		} else {
+			if (!reuse && wire_bytes(p, 0) &&
+			    wire_in_read(p)) {
+				replyf("ERR CHAIN short-input\n");
+				s->failed = 1;
+				free(borrows);
+				return -1;
+			}
+			call_prep_in(p, NULL);
+		}
+		nb = (p->nlink_in || p->npriv_out) ?
+			call_borrows(s, p, b) : 0;
+		if (nb < 0) {
+			free(borrows);
+			return -1;
+		}
+		bp[i] = b;
+		nborrows[i] = (uint32_t)nb;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	rc = ane_exec_list(nns, bp, nborrows, n);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	free(borrows);
+	/* A kernel without EXEC_LIST answers -ENOTTY, or -EINVAL when the
+	 * nr sits past its ioctl table; both mean nothing was posted. */
+	if (rc == -ENOTTY || rc == -EINVAL) {
+		return -2;
+	}
+	if (rc < 0) {
+		replyf("ERR CHAIN exec-failed\n");
+		s->failed = 1;
+		return -1;
+	}
+	*exec_us = (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000ll +
+			      (t1.tv_nsec - t0.tv_nsec) / 1000);
+	for (i = 0; i < n; i++) {
+		call_finish_out(progs[i], out + out_off);
+		out_off += wire_bytes(progs[i], 1);
+	}
+	return 0;
+}
+
 /* CHAIN <n1> <n2> ... <nk>: every named program's CALL in order, one
  * round-trip. The payload is their in_wire bytes concatenated in name
  * order; the reply is OK CHAIN <exec_us total> <out_bytes> followed by
@@ -1941,7 +2067,7 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 	uint64_t in_total = 0, out_total = 0, us = 0;
 	uint32_t n = 0, i;
 	uint64_t off;
-	int direct_in = 1;
+	int direct_in = 1, wire_in_done = 0;
 
 	if (s->failed) {
 		replyf("ERR CHAIN session-failed\n");
@@ -2029,6 +2155,50 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 		free(names_copy);
 		return -1;
 	}
+	/* EXEC_LIST fast path: n in 2..16, every member on the shared
+	 * m2 fd (no idx_mode program), one ioctl posts the whole chain
+	 * back-to-back. A driver without the ioctl falls back to the
+	 * serial loop below; ANE_SESSION_CHAIN_SERIAL pins serial for
+	 * A/B measurement. */
+	if (n > 1 && n <= ANE_SESSION_LIST_MAX && !s->no_list_exec) {
+		uint32_t i, j;
+		int can_list = !getenv("ANE_SESSION_CHAIN_SERIAL");
+
+		for (i = 0; can_list && i < n; i++) {
+			if (progs[i]->key->idx_mode) {
+				can_list = 0;
+			}
+			/* Same-key members share one nn's BOs: the list
+			 * path preps all inputs before any exec, so a
+			 * repeated program would read the last member's
+			 * input and write one output. Serial keeps the
+			 * per-call input/exec/read order. */
+			for (j = 0; j < i; j++) {
+				if (progs[j]->key->nn == progs[i]->key->nn) {
+					can_list = 0;
+					break;
+				}
+			}
+		}
+		if (can_list) {
+			int rc = chain_exec_list(s, progs, n, inbuf, outbuf,
+						 reuse, &us);
+
+			if (!rc) {
+				goto chained;
+			}
+			if (rc == -2) {
+				/* Old driver: nothing posted. Any direct_in
+				 * wire bytes are already in the BOs, so the
+				 * serial loop must not re-read the stream. */
+				s->no_list_exec = 1;
+				wire_in_done = 1;
+			} else {
+				free(names_copy);
+				return -1;
+			}
+		}
+	}
 	off = 0;
 	/* Output offsets as a prefix sum: one pass, not O(n^2) wire_bytes
 	 * calls (a 250-program chain re-walked the name list per program). */
@@ -2047,9 +2217,11 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 
 			if (direct_in) {
 				/* CHAINR feeds the BO bytes the arming CHAIN
-				 * left behind; re-reading the wire would
-				 * block on a payload that never comes. */
-				if (!reuse && wire_bytes(progs[i], 0) &&
+				 * left behind, and a failed list attempt
+				 * already consumed them; re-reading the wire
+				 * would block on a payload that never comes. */
+				if (!reuse && !wire_in_done &&
+				    wire_bytes(progs[i], 0) &&
 				    wire_in_read(progs[i])) {
 					replyf("ERR CHAIN short-input\n");
 					s->failed = 1;
@@ -2069,6 +2241,7 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 			off += wire_bytes(progs[i], 0);
 		}
 	}
+chained:
 	/* Same single-flush reply as CALL: header and payload in one
 	 * write() when they fit the stdio buffer. */
 	if (direct_in) {

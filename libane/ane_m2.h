@@ -204,6 +204,14 @@ int ane_m2_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
 		     uint32_t *handle);
 int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 		    uint32_t nborrows);
+/* n independent m2 calls in one ioctl (t6021 only). Every nn must be
+ * an m2 program opened on the same fd; borrows[k]/nborrows[k] are the
+ * borrow pairs of element k (either array may be NULL for plain
+ * execs). Returns 0, -ENOTTY or -EINVAL when the driver lacks the
+ * ioctl, or a negative errno. */
+int ane_m2_exec_list(struct ane_nn **nns,
+		     const struct ane_borrow *const *borrows,
+		     const uint32_t *nborrows, uint32_t n);
 /* The DART guard page added behind every ABI-2 BO -- ane_bo_create
  * sizes to match. ane_m2_bo_size computes logical_size + guard with
  * strict env parsing and overflow checking. */

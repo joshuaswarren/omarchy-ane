@@ -133,3 +133,17 @@ Working notes. Mistakes first, then conventions that cost time to learn.
 - TRAP: ~/qwen4-ane/envpack_exp{gu,down}144 and envpack_{gu,down}_t0e*_144 are another lane's sweep packs with synthetic weights — PARITY-FAIL ~7.4 under the guN144/mm_downK144 names. Always check model/weights.bin payload vs gate.npy/up.npy/mm_down.npy before trusting an envpack dir.
 - verify_batch_k deploy = ~/qwen4-ane/verify_batch_k.py on jw16 (scp); ANE_LIBANE=~/scratch/w7s-ane2/libane/libane.so. run as `python3 verify_batch_k.py K . . [S|auto]` from ~/qwen4-ane.
 - git stash pop on this repo: "theirs" = the STASH, not upstream. To keep upstream during a pop conflict use `git checkout origin/main -- <file>` after.
+
+## w7s pipelined dispatch (#803)
+- h13 ABI-1 has NO async submit: SUBMIT_SYNC's out-fence is guaranteed already-signaled on return (ane/src/uapi/drm/ane_accel.h). But concurrent exec ioctls on SEPARATE Prog handles queue in the driver and serialize on-engine -- SubmitWorker (per-Prog thread) is the async mechanism. Double-buffer gu+dn, submit order gu0,gu1,dn0,gu2,dn1,... -> bridge hides under execs. -5..8% jw16 at S>=256; S=144 LOSES ~3% (prologue dominates). Under host CPU load the threads starve and it can invert (jwm1).
+- SUBMIT_BATCH on h13 works but identical-submit-only gains are 0.5-1.8% -- per-job turnaround is small. Hetero submits in one batch (different tsk/td/handles per element) is legal by the uapi but UNPROBED.
+- ane_nn struct offsets (libane/ane.h): anec embedded at nn+16; tsk_size=+32, td_size=+24, td_count=+28; chans[i].handle at nn+1720+i*32+16; btsp_chan.handle at nn+2760; bind src/dst at 2776/2808.
+- verify_batch_k loop-var trap: `for wd in (...)` shadows the down.npy weight matrix `wd` -- use wdt.
+- jw16 ssh alias is `jw16mbp1-linux` (not jw16); jwm1 libane at ~/w7s-ane-build/libane/libane.so, jw16 at ~/scratch/w7s-ane2/libane/libane.so.
+
+## w70 t6021 EXEC_LIST (hetero batched exec)
+- ane-session session_key dedups by raw (anec bytes, ports bytes): two LOAD names of the same files share ONE ane_nn + one BO set. CHAIN repeating a program is only correct serially (input write -> exec -> read per call). exec-list CHAIN MUST gate on all member nns distinct -- same-key members read the last writer's input.
+- Distinct ports.json byte variants (trailing spaces) force distinct session keys with identical layout -- how the n>2 ABBA gets distinct nns.
+- m2 ssh alias: m2-linux-lan (LAN 192.168.10.218; tailnet alias may not resolve). Bootloader is Limine (/boot/efi/limine.conf, default_entry), NOT grub. kexec fails on Apple SMP ("CPUs are stuck in the kernel").
+- ane_t6021 firmware pins the module once booted: rmmod impossible, only reboot unloads. Patched .ko goes in /usr/lib/modules/<kver>/updates/ (depmod); needs a matching-kernel boot to test.
+- Lease before ANY m2 reboot/kexec: python3 ~/src/omarchy-mplus-private/tools/host-lease.py acquire m2 <lane>.

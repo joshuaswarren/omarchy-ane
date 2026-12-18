@@ -1758,24 +1758,27 @@ static int ane_rtclient_build_call_cmd(struct ane_rtclient *ane,
 	return ret;
 }
 
-/* Batched PROCEDURE_CALL (drm_ane_exec.pad 2..ANE_T6021_CALL_BATCH_MAX):
- * post every call back-to-back on the channel-1 IO ring (one slot per
- * call, each pointing at its own command buffer), then reap one finish
- * event per call and validate its ack. The firmware runs its task
- * manager serially, so call k+1 executes after call k; the win is that
- * the host posts and reaps in bulk instead of paying a full
- * exchange-wait-drain round trip per call. All calls bind the same BOs
- * and the caller may read outputs only after the ioctl returns. Under
- * trace_td the EVENT records of a batch carry the batch's last call
- * id; the CALL/ACK pairs stay per call. The batch waits do not take
- * TD/PS samples (the traced single-call wait does); per-task timelines
- * need the sync path. */
-static int ane_rtclient_procedure_call_batch(struct ane_rtclient *ane,
+/* Multi-element PROCEDURE_CALL: post every call back-to-back on the
+ * channel-1 IO ring (one slot per call, each pointing at its own
+ * command buffer), then reap one finish event per call and validate
+ * its ack. The firmware runs its task manager serially, so element
+ * k+1 executes after element k; the win is that the host posts and
+ * reaps in bulk instead of paying a full exchange-wait-drain round
+ * trip per call. elems[k] and elem_ios[k] describe element k (the
+ * same-program batch repeats one exec; EXEC_LIST gives each element
+ * its own prog_id/proc_id/io set) and the caller may read outputs
+ * only after the ioctl returns. A SHAREDMALLOC buffer the firmware
+ * asks for while the batch runs stamps to the most recently posted
+ * element's program. Under trace_td the EVENT records of a batch
+ * carry the batch's last call id; the CALL/ACK pairs stay per call.
+ * The batch waits do not take TD/PS samples (the traced single-call
+ * wait does); per-task timelines need the sync path. */
+static int ane_rtclient_procedure_call_multi(struct ane_rtclient *ane,
 					     struct drm_file *file,
-					     const struct drm_ane_exec *user,
-					     const struct drm_ane_exec_io *ios,
-					     size_t cmd_size,
-					     unsigned int batch)
+					     const struct drm_ane_exec **elems,
+					     const struct drm_ane_exec_io **elem_ios,
+					     const size_t *elem_cmd_size,
+					     unsigned int n)
 {
 	unsigned int channel = 1, start, cursor, served_cursor, seen = 0;
 	unsigned int done = 0, begun = 0, j;
@@ -1785,7 +1788,6 @@ static int ane_rtclient_procedure_call_batch(struct ane_rtclient *ane,
 	struct ane_t6021_fd *fd = file->driver_priv;
 	bool stats_call = stats && ane->fw;
 	bool tracing;
-	unsigned int timeout_ms = user->timeout_ms ? user->timeout_ms : 5000;
 	int ret = 0, k;
 
 	mutex_lock(&ane_t6021_fw_lock);
@@ -1793,16 +1795,17 @@ static int ane_rtclient_procedure_call_batch(struct ane_rtclient *ane,
 		ret = -ETIMEDOUT;
 		goto out;
 	}
-	if (!ane->cmd_buf) {
+	if (!ane->cmd_buf || !fd) {
 		ret = -ENODEV;
 		goto out;
 	}
-	if (!fd || !ane_t6021_fdprogs_has(&fd->progs, user->prog_id)) {
-		ret = -ENOENT;
-		goto out;
-	}
-	for (k = 0; k < batch; k++) {
+	for (k = 0; k < n; k++) {
+		if (!ane_t6021_fdprogs_has(&fd->progs, elems[k]->prog_id)) {
+			ret = -ENOENT;
+			goto out;
+		}
 		if (!ane->batch_cmd[k]) {
+			ane->legacy_owner = elems[k]->prog_id + 1;
 			ret = ane_rtclient_legacy_alloc(ane, SZ_16K);
 			if (ret)
 				goto out;
@@ -1811,17 +1814,17 @@ static int ane_rtclient_procedure_call_batch(struct ane_rtclient *ane,
 						     ane->legacy_buffers];
 		}
 		cmd[k] = ane->batch_cmd[k];
-		ret = ane_rtclient_build_call_cmd(ane, file, cmd[k], user,
-						  ios);
+		ret = ane_rtclient_build_call_cmd(ane, file, cmd[k],
+						  elems[k], elem_ios[k]);
 		if (ret)
 			goto out;
 	}
 	tracing = trace_td && ane->soc->trace_td_off;
 	ane_t6021_tracing = tracing;
-	ane->legacy_owner = user->prog_id + 1;
 	start = cursor = ane->legacy_cmd_cursor[channel];
 	/* The sync exchange answers any SHAREDMALLOC entry that arrived
 	 * since the last command before it posts; so does the batch. */
+	ane->legacy_owner = elems[0]->prog_id + 1;
 	served_cursor = ane->legacy_malloc_cursor;
 	for (j = 0; j < ane_t6021_chman_layout[5].size; j++) {
 		int served = ane_rtclient_malloc_service(ane,
@@ -1838,8 +1841,9 @@ static int ane_rtclient_procedure_call_batch(struct ane_rtclient *ane,
 		if (!served)
 			break;
 	}
-	for (k = 0; k < batch; k++) {
-		int slot = ane_rtclient_legacy_post(ane, cmd[k], cmd_size,
+	for (k = 0; k < n; k++) {
+		int slot = ane_rtclient_legacy_post(ane, cmd[k],
+						    elem_cmd_size[k],
 						    CSNE_CMD_PROCEDURE_CALL,
 						    channel, &cursor);
 
@@ -1851,6 +1855,7 @@ static int ane_rtclient_procedure_call_batch(struct ane_rtclient *ane,
 			atomic_set(&ane_t6021_quarantined, 1);
 			goto out_owner;
 		}
+		ane->legacy_owner = elems[k]->prog_id + 1;
 		if (stats_call) {
 			submits[k] = ktime_get_ns();
 			tickets[k] = ane_stats_begin(&ane->fw->stats_ctrs,
@@ -1863,7 +1868,10 @@ static int ane_rtclient_procedure_call_batch(struct ane_rtclient *ane,
 			ane_t6021_trace_add(ANE_TR_CALL, 0);
 		}
 	}
-	for (k = 0; k < batch; k++) {
+	for (k = 0; k < n; k++) {
+		unsigned int timeout_ms = elems[k]->timeout_ms ?
+			elems[k]->timeout_ms : 5000;
+
 		ret = ane_rtclient_call_wait_n(ane, timeout_ms, &seen, k + 1,
 					       &served_cursor);
 		if (ret) {
@@ -1874,10 +1882,10 @@ static int ane_rtclient_procedure_call_batch(struct ane_rtclient *ane,
 			atomic_set(&ane_t6021_quarantined, 1);
 			dev_err(ane->dev,
 				"batch call %d completion wait failed %d: %u of %u finish events\n",
-				k, ret, seen, batch);
+				k, ret, seen, n);
 			goto out_owner;
 		}
-		ret = ane_rtclient_legacy_ackok(ane, cmd[k], cmd_size,
+		ret = ane_rtclient_legacy_ackok(ane, cmd[k], elem_cmd_size[k],
 						CSNE_CMD_PROCEDURE_CALL,
 						channel,
 						(start + k) %
@@ -1914,9 +1922,38 @@ out_owner:
 	ane->legacy_owner = ANE_LEGTAB_NO_OWNER;
 	ane->legacy_malloc_cursor = served_cursor;
 out:
+	/* A build-loop exit can leave the per-element stamp set; the
+	 * owner is only meaningful between a post and its reap. */
+	ane->legacy_owner = ANE_LEGTAB_NO_OWNER;
 	ane_t6021_tracing = false;
 	mutex_unlock(&ane_t6021_fw_lock);
 	return ret;
+}
+
+/* Batched PROCEDURE_CALL (drm_ane_exec.pad 2..ANE_T6021_CALL_BATCH_MAX):
+ * the multi-element core with every element pointing at the one exec.
+ * All calls bind the same BOs and the caller may read outputs only
+ * after the ioctl returns. */
+static int ane_rtclient_procedure_call_batch(struct ane_rtclient *ane,
+					     struct drm_file *file,
+					     const struct drm_ane_exec *user,
+					     const struct drm_ane_exec_io *ios,
+					     size_t cmd_size,
+					     unsigned int batch)
+{
+	const struct drm_ane_exec *elems[ANE_T6021_CALL_BATCH_MAX];
+	const struct drm_ane_exec_io *elem_ios[ANE_T6021_CALL_BATCH_MAX];
+	size_t elem_cmd_size[ANE_T6021_CALL_BATCH_MAX];
+	unsigned int k;
+
+	for (k = 0; k < batch; k++) {
+		elems[k] = user;
+		elem_ios[k] = ios;
+		elem_cmd_size[k] = cmd_size;
+	}
+	return ane_rtclient_procedure_call_multi(ane, file, elems,
+						 elem_ios, elem_cmd_size,
+						 batch);
 }
 
 static int ane_rtclient_procedure_call(struct ane_rtclient *ane,
@@ -1992,6 +2029,67 @@ static int ane_rtclient_procedure_call(struct ane_rtclient *ane,
 unlock:
 	mutex_unlock(&ane_t6021_fw_lock);
 	kfree(ios);
+	return ret;
+}
+
+/* EXEC_LIST (drm_ane_exec_list): count independent calls on the same
+ * post-all/reap-all transport the pad batch uses, but each element is
+ * its own exec - this is the CHAIN fast path: the calls of a program
+ * chain post back-to-back instead of paying a full exchange-wait-drain
+ * round trip per member. All userspace copying happens before the
+ * firmware lock so an invalid element never posts a prefix. */
+static int ane_rtclient_procedure_call_list(struct ane_rtclient *ane,
+					    struct drm_file *file,
+					    const struct drm_ane_exec_list *user)
+{
+	struct drm_ane_exec elems[ANE_T6021_CALL_BATCH_MAX];
+	const struct drm_ane_exec *elem_ptr[ANE_T6021_CALL_BATCH_MAX];
+	struct drm_ane_exec_io *elem_ios[ANE_T6021_CALL_BATCH_MAX] = { };
+	size_t elem_cmd_size[ANE_T6021_CALL_BATCH_MAX];
+	int ret = 0, k;
+
+	if (user->count < 1 || user->count > ANE_T6021_CALL_BATCH_MAX ||
+	    user->pad)
+		return -EINVAL;
+	if (copy_from_user(elems, u64_to_user_ptr(user->execs_ptr),
+			   (size_t)user->count * sizeof(*elems)))
+		return -EFAULT;
+	for (k = 0; k < (int)user->count; k++) {
+		size_t ios_size;
+
+		if (elems[k].count < 1 || elems[k].count > ANE_M2_MAX_BINDS ||
+		    elems[k].priority < 2 || elems[k].priority > 7 ||
+		    elems[k].pad > 1) {
+			ret = -EINVAL;
+			goto out_free;
+		}
+		ios_size = (size_t)elems[k].count * sizeof(**elem_ios);
+		elem_ios[k] = kmalloc(ios_size, GFP_KERNEL);
+		if (!elem_ios[k]) {
+			ret = -ENOMEM;
+			goto out_free;
+		}
+		if (copy_from_user(elem_ios[k],
+				   u64_to_user_ptr(elems[k].io_ptr),
+				   ios_size)) {
+			ret = -EFAULT;
+			goto out_free;
+		}
+		elem_cmd_size[k] = sizeof(struct ane_csne_cmd_procedure_call) +
+				   (size_t)elems[k].count *
+				   sizeof(struct ane_csne_io_elem);
+		if (elem_cmd_size[k] > SZ_16K) {
+			ret = -E2BIG;
+			goto out_free;
+		}
+		elem_ptr[k] = &elems[k];
+	}
+	ret = ane_rtclient_procedure_call_multi(ane, file, elem_ptr,
+						(const struct drm_ane_exec_io **)elem_ios,
+						elem_cmd_size, user->count);
+out_free:
+	for (k = 0; k < (int)user->count; k++)
+		kfree(elem_ios[k]);
 	return ret;
 }
 
@@ -2433,6 +2531,15 @@ static int ane_t6021_exec_ioctl(struct drm_device *drm, void *data,
 	return ane_rtclient_procedure_call(adrm->ane, file, args);
 }
 
+static int ane_t6021_exec_list_ioctl(struct drm_device *drm, void *data,
+				     struct drm_file *file)
+{
+	struct ane_t6021_drm *adrm = to_ane_t6021_drm(drm);
+	struct drm_ane_exec_list *args = data;
+
+	return ane_rtclient_procedure_call_list(adrm->ane, file, args);
+}
+
 static const struct drm_ioctl_desc ane_t6021_ioctls[] = {
 	DRM_IOCTL_DEF_DRV(ANE_BO_INIT, ane_t6021_bo_init_ioctl, 0),
 	DRM_IOCTL_DEF_DRV(ANE_BO_FREE, ane_t6021_bo_free_ioctl, 0),
@@ -2440,6 +2547,7 @@ static const struct drm_ioctl_desc ane_t6021_ioctls[] = {
 	DRM_IOCTL_DEF_DRV(ANE_PROG_LOAD, ane_t6021_prog_load_ioctl, 0),
 	DRM_IOCTL_DEF_DRV(ANE_PROC_CREATE, ane_t6021_proc_create_ioctl, 0),
 	DRM_IOCTL_DEF_DRV(ANE_EXEC, ane_t6021_exec_ioctl, 0),
+	DRM_IOCTL_DEF_DRV(ANE_EXEC_LIST, ane_t6021_exec_list_ioctl, 0),
 	DRM_IOCTL_DEF_DRV(ANE_PROG_LOOKUP, ane_t6021_prog_lookup_ioctl, 0),
 	DRM_IOCTL_DEF_DRV(ANE_PROG_RELEASE, ane_t6021_prog_release_ioctl, 0),
 };

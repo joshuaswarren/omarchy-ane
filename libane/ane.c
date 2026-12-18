@@ -1420,6 +1420,32 @@ int ane_exec_batch(struct ane_nn *nn, uint32_t batch)
 	return ret;
 }
 
+/* n independent calls in one driver round trip. Today only the m2
+ * (ABI-2) path implements it: every nn must be an m2 program opened on
+ * the same fd, so element borrows resolve in one handle namespace.
+ * Other backends return -EOPNOTSUPP and callers fall back to one exec
+ * per element. */
+int ane_exec_list(struct ane_nn **nns,
+		  const struct ane_borrow *const *borrows,
+		  const uint32_t *nborrows, uint32_t n)
+{
+	uint64_t t = timing_start();
+	uint32_t k;
+	int ret;
+
+	if (!n || n > ANE_M2_EXEC_LIST_MAX) {
+		return -EINVAL;
+	}
+	for (k = 0; k < n; k++) {
+		if (!nns[k] || !nns[k]->m2) {
+			return -EOPNOTSUPP;
+		}
+	}
+	ret = ane_m2_exec_list(nns, borrows, nborrows, n);
+	timing_end("exec", t, 0);
+	return ret;
+}
+
 int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,
 		  uint32_t state_src_idx, uint32_t state_dst_idx)
 {
