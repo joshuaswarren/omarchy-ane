@@ -8,6 +8,7 @@ import pathlib
 import stat
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -30,10 +31,13 @@ while True:
     w = line.split()
     log.write(("serial " if serial else "list ") + line + "\n"); log.flush()
     if w[0] in ("LOADIDX", "LINK"):
-        out.write(f"OK {w[0]} {w[1]}\n".encode()); out.flush()
+        # the real replies carry more fields: OK LOADIDX <name> <n_in> <n_out>, OK LINK <cons> <in_pos>
+        out.write(f"OK {w[0]} {w[1]} 2 1\n".encode()); out.flush()
     elif w[0] == "CHAIN":
         payload = inp.read(int(os.environ["FAKE_IN"]))
         armed = True
+        if bad == "hang":
+            import time; time.sleep(30)
         if bad == "err":
             out.write(b"ERR CHAIN exec-failed\n"); out.flush(); continue
         body = bytes((b + 1) & 255 for b in payload[:8]) + (b"X" if bad == "diverge" and not serial else b"Y")
@@ -83,6 +87,13 @@ def test_a_reuse_arm_repeats_chainr_after_one_arming_chain(fake):
     assert s["exec_us"] == [60, 60]
 
 
+def test_a_load_reply_with_extra_fields_is_not_mistaken_for_a_payload_length(fake):
+    # the real session answers LOADIDX with "OK LOADIDX a 2 1": reading the 4th token as a payload length hangs the pair forever
+    p, log = fake
+    s = ab.run_arm([str(p)], ab.Cfg(reuse=False, link=True), serial=False, repeats=1)
+    assert s["exec_us"] == [115]
+
+
 def test_a_link_arm_sends_the_link_command_before_the_first_chain(fake):
     p, log = fake
     ab.run_arm([str(p)], ab.Cfg(reuse=False, link=True), serial=False, repeats=1)
@@ -111,6 +122,15 @@ def test_wall_time_covers_the_payload_that_trails_the_header(fake, monkeypatch):
     monkeypatch.setenv("FAKE_SLEEP", "0.05")
     s = ab.run_arm([str(p)], ab.Cfg(reuse=False, link=False), serial=False, repeats=1)
     assert s["wall_us"][0] >= 50_000
+
+
+def test_a_session_that_stops_answering_is_killed_and_the_arm_refused(fake, monkeypatch):
+    p, _ = fake
+    monkeypatch.setenv("FAKE_BAD", "hang")
+    t0 = time.monotonic()
+    with pytest.raises(RuntimeError):
+        ab.run_arm([str(p)], ab.Cfg(reuse=False, link=False), serial=False, repeats=1, hang_s=1)
+    assert time.monotonic() - t0 < 10
 
 
 def test_an_error_reply_aborts_instead_of_being_timed(fake, monkeypatch):

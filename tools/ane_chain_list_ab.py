@@ -26,6 +26,7 @@ import os
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,12 +61,15 @@ def schedule(configs, rounds):
     return [(c, m) for c in configs for m in ["serial", "list", "list", "serial"] * rounds]
 
 
-def run_arm(session_argv, cfg, serial, repeats, cwd=None):
+def run_arm(session_argv, cfg, serial, repeats, cwd=None, hang_s=60):
     env = dict(os.environ)
     env.pop("ANE_SESSION_CHAIN_SERIAL", None)
     if serial:
         env["ANE_SESSION_CHAIN_SERIAL"] = "1"
     p = subprocess.Popen(session_argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=cwd or REPO, env=env)
+    # a session that stops answering would hold the device lock until the row's cap; kill it so the read returns and the arm is refused
+    dog = threading.Timer(hang_s, p.kill)
+    dog.start()
 
     def cmd(line, payload=b""):
         t0 = time.perf_counter()
@@ -73,7 +77,8 @@ def run_arm(session_argv, cfg, serial, repeats, cwd=None):
         p.stdin.flush()
         hdr = p.stdout.readline().decode().strip()
         w = hdr.split()
-        data = p.stdout.read(int(w[3])) if w[:1] == ["OK"] and len(w) > 3 else b""
+        # only a chain reply carries a payload: OK LOADIDX <name> <n_in> <n_out> has a 4th field that is not a length
+        data = p.stdout.read(int(w[3])) if w[:1] == ["OK"] and len(w) > 3 and w[1] in ("CHAIN", "CHAINR") else b""
         return hdr, data, (time.perf_counter() - t0) * 1e6
 
     try:
@@ -93,12 +98,16 @@ def run_arm(session_argv, cfg, serial, repeats, cwd=None):
             ex.append(int(hdr.split()[2]))
             sha.append(hashlib.sha256(data).hexdigest()[:16])
     finally:
+        dog.cancel()
         try:
             p.stdin.write(b"QUIT\n")
             p.stdin.flush()
         except (BrokenPipeError, ValueError):
             pass
-        p.stdin.close()
+        try:
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
         p.wait(timeout=10)
     return {"wall_us": wall, "exec_us": ex, "sha": sha}
 
