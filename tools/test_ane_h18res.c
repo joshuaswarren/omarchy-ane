@@ -207,7 +207,7 @@ int main(void)
 		char tmp[] = "/tmp/w99-notanep-XXXXXX";
 		int t = mkstemp(tmp);
 		assert(t >= 0);
-		write(t, "not an anep", 11);
+		assert(write(t, "not an anep", 11) == 11);
 		close(t);
 		nn = __ane_init_on(tmp, 3);
 		assert(nn == NULL);
