@@ -1,0 +1,2 @@
+/sys/kernel/debug/ane/resident: retain+call+free OK (lat=268375ns dg=b93a0c83ce3b6325)
+/sys/kernel/debug/ane1/resident: retain+call+free OK (lat=339083ns dg=b93a0c83ce3b6325)

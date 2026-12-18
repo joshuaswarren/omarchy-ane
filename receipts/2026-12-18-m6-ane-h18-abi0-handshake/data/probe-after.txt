@@ -1,0 +1,6 @@
+LIBANE: ERR: invalid dev_id; 0 <= dev_id <= 1
+LIBANE: ERR: invalid dev_id; 0 <= dev_id <= 1
+dev 0: fd=3 abi_major=0 chip_family=0
+dev 1: fd=3 abi_major=0 chip_family=0
+dev 2: ane_device_info rc=-22
+dev 3: ane_device_info rc=-22
