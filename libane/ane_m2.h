@@ -207,8 +207,8 @@ int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 /* n independent m2 calls in one ioctl (t6021 only). Every nn must be
  * an m2 program opened on the same fd; borrows[k]/nborrows[k] are the
  * borrow pairs of element k (either array may be NULL for plain
- * execs). Returns 0, -ENOTTY when the driver lacks the ioctl, or a
- * negative errno. */
+ * execs). Returns 0, -ENOTTY or -EINVAL when the driver lacks the
+ * ioctl, or a negative errno. */
 int ane_m2_exec_list(struct ane_nn **nns,
 		     const struct ane_borrow *const *borrows,
 		     const uint32_t *nborrows, uint32_t n);

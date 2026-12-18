@@ -2034,7 +2034,9 @@ static int chain_exec_list(struct session *s, struct session_prog **progs,
 	rc = ane_exec_list(nns, bp, nborrows, n);
 	clock_gettime(CLOCK_MONOTONIC, &t1);
 	free(borrows);
-	if (rc == -ENOTTY) {
+	/* A kernel without EXEC_LIST answers -ENOTTY, or -EINVAL when the
+	 * nr sits past its ioctl table; both mean nothing was posted. */
+	if (rc == -ENOTTY || rc == -EINVAL) {
 		return -2;
 	}
 	if (rc < 0) {

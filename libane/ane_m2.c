@@ -2782,8 +2782,9 @@ int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
  * Every nn must be an m2 program opened on the same fd - the borrow
  * pairs of each element resolve handles in that one namespace, so an
  * element's input may be the previous element's output BO with the
- * data never leaving the device. Returns 0; -ENOTTY when the driver
- * has no EXEC_LIST (nothing was posted); other failures return -errno
+ * data never leaving the device. Returns 0; -ENOTTY or -EINVAL when the
+ * driver has no EXEC_LIST (nothing was posted; drm_ioctl answers EINVAL
+ * for an nr past the driver's table); other failures return -errno
  * after logging. */
 int ane_m2_exec_list(struct ane_nn **nns,
 		     const struct ane_borrow *const *borrows,
@@ -2831,7 +2832,7 @@ int ane_m2_exec_list(struct ane_nn **nns,
 	list.pad = 0;
 	if (ioctl(fd, DRM_IOCTL_ANE_EXEC_LIST, &list) < 0) {
 		ret = -errno;
-		if (ret != -ENOTTY) {
+		if (ret != -ENOTTY && ret != -EINVAL) {
 			ane_m2_err("DRM_IOCTL_ANE_EXEC_LIST failed: %s\n",
 				   strerror(errno));
 		}
