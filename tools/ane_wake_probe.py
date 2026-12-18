@@ -115,33 +115,39 @@ def burst(mode, session, handles, gap_s, seq, neighbor=None, stats=()):
     return box, None
 
 
-def run(sessions, handles, refs, gaps_ms, rounds, seed, modes=MODES, primes=(0,), stats_paths=()):
+def run(sessions, handles, refs, gaps_ms, rounds, seed, modes=MODES, primes=(0,), stats_paths=(), blocked=False):
     """primes: the index of the handle the priming call runs. 0 is the burst's own first program (the earlier rows); -1 is the engine's
     last program, so the burst's first call is a different resident program than the engine's last call, as in the dual profile."""
     # with stats_paths every cell runs twice, with and without the stats nodes read just before the burst
     reads = (False, True) if stats_paths else (False,)
     cells = [(m, e, g, pr, rd) for m in modes for e in range(len(sessions)) for g in gaps_ms for pr in primes for rd in reads]
     rng = random.Random(seed)
+    if blocked:
+        # every round of a cell back to back, so the engine under test sees the same gap again and again, as in the dual profile
+        schedule = [(rnd, cell) for cell in cells for rnd in range(rounds)]
+    else:
+        schedule = []
+        for rnd in range(rounds):
+            order = cells[:]
+            rng.shuffle(order)
+            schedule += [(rnd, cell) for cell in order]
     records = []
     seq = 0
-    for rnd in range(rounds):
-        order = cells[:]
-        rng.shuffle(order)
-        for mode, e, gap, pr, rd in order:
-            seq += 1
-            session, hs = sessions[e], handles[e]
-            prime = timed_calls(session, [hs[pr]])
-            calls, other = burst(mode, session, hs, gap / 1000.0, seq, (sessions[1 - e], handles[1 - e], refs[1 - e]),
-                                 stats_paths if rd else ())
-            for eng, cs in ((e, calls), (1 - e, other)):
-                for i, (_, _, digest) in enumerate(cs or ()):
-                    if digest != refs[eng][i]:
-                        raise RuntimeError("engine %d call %d: digest differs from its solo reference" % (eng, i))
-            rec = {"round": rnd, "mode": mode, "engine": e, "gap_ms": gap, "prime": pr, "stats": rd, "prime_wall_ns": prime[0][0],
-                   "wall_ns": [c[0] for c in calls], "reply_ns": [c[1] for c in calls]}
-            if other:
-                rec["other_wall_ns"], rec["other_reply_ns"] = [c[0] for c in other], [c[1] for c in other]
-            records.append(rec)
+    for rnd, (mode, e, gap, pr, rd) in schedule:
+        seq += 1
+        session, hs = sessions[e], handles[e]
+        prime = timed_calls(session, [hs[pr]])
+        calls, other = burst(mode, session, hs, gap / 1000.0, seq, (sessions[1 - e], handles[1 - e], refs[1 - e]),
+                             stats_paths if rd else ())
+        for eng, cs in ((e, calls), (1 - e, other)):
+            for i, (_, _, digest) in enumerate(cs or ()):
+                if digest != refs[eng][i]:
+                    raise RuntimeError("engine %d call %d: digest differs from its solo reference" % (eng, i))
+        rec = {"round": rnd, "mode": mode, "engine": e, "gap_ms": gap, "prime": pr, "stats": rd, "prime_wall_ns": prime[0][0],
+               "wall_ns": [c[0] for c in calls], "reply_ns": [c[1] for c in calls]}
+        if other:
+            rec["other_wall_ns"], rec["other_reply_ns"] = [c[0] for c in other], [c[1] for c in other]
+        records.append(rec)
     return records
 
 
@@ -186,6 +192,7 @@ def main():
     ap.add_argument("--primes", default="0")
     ap.add_argument("--stats-paths", help="comma-separated ane_stats nodes to read just before a burst; every cell then runs with and without "
                     "(explicit paths, not a glob: a wrapper that word-splits its arguments would expand a glob)")
+    ap.add_argument("--blocked", action="store_true", help="run every round of a cell back to back instead of shuffling the cells each round")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out")
     ap.add_argument("--summarize")
@@ -209,7 +216,7 @@ def main():
                 timed_calls(sessions[i], handles[i])
         records = run(sessions, handles, refs, [int(g) for g in args.gaps.split(",")], args.rounds, args.seed, modes=tuple(args.modes.split(",")),
                       primes=tuple(int(p) for p in args.primes.split(",")),
-                      stats_paths=tuple(args.stats_paths.split(",")) if args.stats_paths else ())
+                      stats_paths=tuple(args.stats_paths.split(",")) if args.stats_paths else (), blocked=args.blocked)
     finally:
         for i in range(2):
             bench.free_all(sessions[i], handles[i])

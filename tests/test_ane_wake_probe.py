@@ -265,6 +265,24 @@ def test_the_stats_read_comes_after_the_gap_and_before_the_first_call_of_the_bur
     assert order[first_stats + 2][2].startswith("wake-")  # mode F: the burst's thread starts after the stats are read
 
 
+def test_blocked_order_runs_every_round_of_a_cell_back_to_back_and_keeps_the_same_cells():
+    key = lambda r: (r["mode"], r["engine"], r["gap_ms"], r["prime"], r["stats"])
+    blocked = probe("engine", modes=("P", "F"), gaps=(0, GAP), rounds=4, blocked=True)
+    shuffled = probe("engine", modes=("P", "F"), gaps=(0, GAP), rounds=4)
+    assert sorted(map(key, blocked)) == sorted(map(key, shuffled)) and len(blocked) == 4 * 2 * 2 * 2
+    seq = [key(r) for r in blocked]
+    runs = [seq[i:i + 4] for i in range(0, len(seq), 4)]
+    assert all(len(set(run)) == 1 for run in runs)                      # four consecutive records of one cell
+    assert [r["round"] for r in blocked[:4]] == [0, 1, 2, 3]
+    assert len({run[0] for run in runs}) == len(runs)                   # each cell once
+
+
+def test_blocked_order_does_not_depend_on_the_seed_and_the_default_still_does():
+    key = lambda rs: [(r["mode"], r["engine"], r["gap_ms"]) for r in rs]
+    assert key(probe("engine", rounds=2, seed=1, blocked=True)) == key(probe("engine", rounds=2, seed=2, blocked=True))
+    assert key(probe("engine", rounds=3, seed=1)) != key(probe("engine", rounds=3, seed=2))
+
+
 def test_the_summary_shows_the_stats_setting_only_when_a_run_had_both(monkeypatch):
     two = wp.summary(wp.analyze(stats_probe("engine", monkeypatch, rounds=1, modes=("P",))))
     one = wp.summary(wp.analyze(probe("engine", modes=("P",), gaps=(0,), rounds=1)))
