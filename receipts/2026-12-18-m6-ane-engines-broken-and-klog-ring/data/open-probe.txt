@@ -1,0 +1,12 @@
+boot 5e39515a, one open of each resident debugfs file as root, after the failed profile row (scripts/open-probe.py):
+/sys/kernel/debug/ane/resident open refused errno 108 ESHUTDOWN
+/sys/kernel/debug/ane1/resident open refused errno 108 ESHUTDOWN
+
+ane_stats of both engines, read before the profile row started and again after the probe above (identical, so the row made no calls):
+engine 0 (419600000.ane): busy_ns 2374291821, jobs 9125
+engine 1 (481600000.ane): busy_ns 1741558590, jobs 6632
+
+The failed row's run 1 ended with:
+BrokenPipeError: [Errno 108] Cannot send after transport endpoint shutdown: '/sys/kernel/debug/ane/resident'
+rc=1 dmesg_delta_lines=0 bad_lines=0
+(run 2 was chained with && and never started; the zero-line kernel-log delta is the line-count diff on a full ring, see ring-wrap.txt)

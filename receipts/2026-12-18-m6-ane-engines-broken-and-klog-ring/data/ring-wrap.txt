@@ -1,0 +1,11 @@
+Kernel log ring on the M6, boot 5e39515a (read-only dmesg as root).
+
+reading 1: 2207 lines, oldest timestamp 7093.189814 s, newest 14764.038626 s
+reading 2: two reads 40 s apart, 2207 lines and 2207 lines; right after, the oldest timestamp was 7253.207852 s at uptime 14928.37 s
+
+The line count did not move while the oldest timestamp advanced by 160 s between readings 1 and 2, so the ring is full: a new line evicts an
+old one. A diff taken as `tail -n +$((N0+1))` of the log after a run, with N0 the line count before it, is empty for any run on this boot.
+The traffic filling the ring is `watchdog: watchdog0: watchdog did not stop!` once every 5 s; 672 of the 2207 lines were something else.
+
+The journal (`journalctl -k -b 0 -o short-monotonic`) held 11671 kernel lines from t=0 on the same boot, including the engine failures in
+journal-flagged-lines.txt that the ring had already lost.
