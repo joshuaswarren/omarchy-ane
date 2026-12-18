@@ -1398,6 +1398,91 @@ static int ane_v1_exec_batch(struct ane_nn *nn, uint32_t batch)
 	return ret;
 }
 
+/* Heterogeneous exec list on the M1 (ABI 1) surface: n submits, one
+ * per nn, in a single DRM_IOCTL_ANE_SUBMIT_BATCH. Each element carries
+ * its own handles[] and btsp, with borrows[k] redirecting that
+ * element's dir-positions the way ane_exec_map does. The kernel holds
+ * the union of every element's buffers in the DART for the whole
+ * list, so alternating programs stops paying the program-switch remap
+ * between elements, and resident links are not needed inside a batch.
+ * Same unsupported-ioctl fallback contract as ane_v1_exec_batch. */
+static int ane_v1_exec_list(struct ane_nn **nns,
+			    const struct ane_borrow *const *borrows,
+			    const uint32_t *nborrows, uint32_t n)
+{
+	struct drm_ane_submit_batch args;
+	struct drm_ane_submit *subs;
+	uint32_t k;
+	int ret;
+
+	if (!n || n > DRM_ANE_SUBMIT_BATCH_MAX)
+		return -EINVAL;
+	subs = calloc(n, sizeof(*subs));
+	if (!subs)
+		return -ENOMEM;
+	for (k = 0; k < n; k++) {
+		struct ane_nn *nn = nns[k];
+		const struct anec *anec;
+		uint32_t nb = nborrows ? nborrows[k] : 0;
+		uint32_t b;
+		int bdx;
+
+		if (!nn || nn->m2 || nn->v3 || nn->fd != nns[0]->fd ||
+		    (nb && !(borrows && borrows[k]))) {
+			free(subs);
+			return -EOPNOTSUPP;
+		}
+		anec = to_anec(nn);
+		for (b = 0; b < nb; b++) {
+			uint32_t cnt = borrows[k][b].dir ? ane_dst_count(nn)
+							 : ane_src_count(nn);
+			uint32_t ch;
+
+			if (borrows[k][b].dir > 1 ||
+			    borrows[k][b].pos >= cnt) {
+				free(subs);
+				return -EINVAL;
+			}
+			ch = borrows[k][b].dir
+				? dst_bdx(nn, borrows[k][b].pos)
+				: src_bdx(nn, borrows[k][b].pos);
+			if (ch >= ANE_TILE_COUNT) {
+				free(subs);
+				return -EINVAL;
+			}
+		}
+		subs[k].tsk_size = anec->tsk_size;
+		subs[k].td_count = anec->td_count;
+		subs[k].td_size = anec->td_size;
+		for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
+			if (anec->tiles[bdx])
+				subs[k].handles[bdx] = nn->chans[bdx].handle;
+		}
+		for (b = 0; b < nb; b++) {
+			uint32_t ch = borrows[k][b].dir
+				? dst_bdx(nn, borrows[k][b].pos)
+				: src_bdx(nn, borrows[k][b].pos);
+			subs[k].handles[ch] = borrows[k][b].bo_handle;
+		}
+		subs[k].btsp_handle = nn->btsp_chan.handle;
+	}
+	memset(&args, 0, sizeof(args));
+	args.submits_ptr = (uint64_t)(uintptr_t)subs;
+	args.count = n;
+	ret = ioctl(nns[0]->fd, DRM_IOCTL_ANE_SUBMIT_BATCH, &args);
+	free(subs);
+	if (ret && (errno == EINVAL || errno == ENOTTY || errno == ENOSYS)) {
+		for (k = 0; k < n; k++) {
+			ret = ane_exec_map(nns[k],
+					   borrows ? borrows[k] : NULL,
+					   nborrows ? nborrows[k] : 0);
+			if (ret)
+				break;
+		}
+	}
+	return ret;
+}
+
 /* Batched exec: `batch` calls per ioctl -- the t6021 batched exec, or
  * SUBMIT_BATCH on the M1 ABI-1 surface. The ABI-3 path has no batch
  * and refuses batch > 1. */
@@ -1420,11 +1505,11 @@ int ane_exec_batch(struct ane_nn *nn, uint32_t batch)
 	return ret;
 }
 
-/* n independent calls in one driver round trip. Today only the m2
- * (ABI-2) path implements it: every nn must be an m2 program opened on
- * the same fd, so element borrows resolve in one handle namespace.
- * Other backends return -EOPNOTSUPP and callers fall back to one exec
- * per element. */
+/* n independent calls in one driver round trip. The m2 (ABI-2) path
+ * uses EXEC_LIST; M1 (ABI-1) programs use SUBMIT_BATCH, again with
+ * every nn on one fd so element borrows resolve in one handle
+ * namespace. Other backends return -EOPNOTSUPP and callers fall back
+ * to one exec per element. */
 int ane_exec_list(struct ane_nn **nns,
 		  const struct ane_borrow *const *borrows,
 		  const uint32_t *nborrows, uint32_t n)
@@ -1437,11 +1522,14 @@ int ane_exec_list(struct ane_nn **nns,
 		return -EINVAL;
 	}
 	for (k = 0; k < n; k++) {
-		if (!nns[k] || !nns[k]->m2) {
+		if (!nns[k]) {
 			return -EOPNOTSUPP;
 		}
 	}
-	ret = ane_m2_exec_list(nns, borrows, nborrows, n);
+	if (nns[0]->m2)
+		ret = ane_m2_exec_list(nns, borrows, nborrows, n);
+	else
+		ret = ane_v1_exec_list(nns, borrows, nborrows, n);
 	timing_end("exec", t, 0);
 	return ret;
 }

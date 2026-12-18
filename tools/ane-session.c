@@ -2039,8 +2039,10 @@ static int chain_exec_list(struct session *s, struct session_prog **progs,
 	clock_gettime(CLOCK_MONOTONIC, &t1);
 	free(borrows);
 	/* A kernel without EXEC_LIST answers -ENOTTY, or -EINVAL when the
-	 * nr sits past its ioctl table; both mean nothing was posted. */
-	if (rc == -ENOTTY || rc == -EINVAL) {
+	 * nr sits past its ioctl table; both mean nothing was posted. A
+	 * backend mix no list path covers answers -EOPNOTSUPP, again
+	 * before anything was posted. */
+	if (rc == -ENOTTY || rc == -EINVAL || rc == -EOPNOTSUPP) {
 		return -2;
 	}
 	if (rc < 0) {
@@ -2159,19 +2161,17 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 		free(names_copy);
 		return -1;
 	}
-	/* EXEC_LIST fast path: n in 2..16, every member on the shared
-	 * m2 fd (no idx_mode program), one ioctl posts the whole chain
-	 * back-to-back. A driver without the ioctl falls back to the
-	 * serial loop below; ANE_SESSION_CHAIN_SERIAL pins serial for
-	 * A/B measurement. */
+	/* Exec-list fast path: n in 2..16, every member on one shared
+	 * fd (t6021 EXEC_LIST, or SUBMIT_BATCH for M1-family index
+	 * programs), one ioctl posts the whole chain back-to-back. A
+	 * driver or backend without a list path falls back to the serial
+	 * loop below; ANE_SESSION_CHAIN_SERIAL pins serial for A/B
+	 * measurement. */
 	if (n > 1 && n <= ANE_SESSION_LIST_MAX && !s->no_list_exec) {
 		uint32_t i, j;
 		int can_list = !getenv("ANE_SESSION_CHAIN_SERIAL");
 
 		for (i = 0; can_list && i < n; i++) {
-			if (progs[i]->key->idx_mode) {
-				can_list = 0;
-			}
 			/* Same-key members share one nn's BOs: the list
 			 * path preps all inputs before any exec, so a
 			 * repeated program would read the last member's

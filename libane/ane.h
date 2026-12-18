@@ -230,11 +230,12 @@ void ane_resident_clear(struct ane_nn *nn);
  * did not (the ones that did stay linked), else the first hard error. */
 int ane_resident_group(struct ane_nn *const *nns, uint32_t n);
 int ane_exec_batch(struct ane_nn *nn, uint32_t batch);
-/* n independent calls in one driver round trip (t6021 EXEC_LIST).
- * Every nn must be an m2 program opened on the same fd; borrows[k]/
- * nborrows[k] are element k's handle overrides (either array may be
- * NULL). Returns 0, -ENOTTY or -EINVAL when the driver lacks the
- * ioctl, -EOPNOTSUPP for non-m2 elements, or a negative errno. */
+/* n independent calls in one driver round trip (t6021 EXEC_LIST, or
+ * SUBMIT_BATCH on the M1 ABI-1 surface). Every nn must be opened on
+ * the same fd; borrows[k]/nborrows[k] are element k's handle
+ * overrides (either array may be NULL). Returns 0, -ENOTTY or -EINVAL
+ * when the driver lacks the ioctl, -EOPNOTSUPP for elements of a
+ * backend without a list path, or a negative errno. */
 int ane_exec_list(struct ane_nn **nns,
 		  const struct ane_borrow *const *borrows,
 		  const uint32_t *nborrows, uint32_t n);
