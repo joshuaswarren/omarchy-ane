@@ -1,0 +1,16 @@
+[ 8374.047093] m1max kernel: NVRM: API mismatch: the client 'nvidia-smi' (pid 1075902)
+                                  NVRM: has the version 615.78.08, but this kernel module has
+                                  NVRM: the version 620.73.04.  Please make sure that this
+                                  NVRM: kernel module and all NVIDIA driver components
+                                  NVRM: have the same version.
+[ 8374.221018] m1max kernel: NVRM: API mismatch: the client 'nvidia-smi' (pid 1076245)
+                                  NVRM: has the version 615.78.08, but this kernel module has
+                                  NVRM: the version 620.73.04.  Please make sure that this
+                                  NVRM: kernel module and all NVIDIA driver components
+                                  NVRM: have the same version.
+[ 8374.254015] m1max kernel: NVRM: API mismatch: the client 'nvidia-smi' (pid 1076263)
+                                  NVRM: has the version 615.78.08, but this kernel module has
+                                  NVRM: the version 620.73.04.  Please make sure that this
+                                  NVRM: kernel module and all NVIDIA driver components
+                                  NVRM: have the same version.
+[ 8380.850008] m1max memlog: free=12157 avail=46411 shmem=913 unevict=880 mlock=19 anon=8727 cache=36086 swapfree=8191 tmp=14 shm=2 psi=0.00/0.00 top=llama-server:7115M python:2415M Hyprland:736M 

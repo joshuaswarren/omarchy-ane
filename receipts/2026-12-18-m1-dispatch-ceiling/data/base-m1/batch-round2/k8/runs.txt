@@ -1,0 +1,12 @@
+run 1 arm=S rc=0 repeat=4000 batch=1 jobs=4000 busy_ns=58520672 y_sha256=3d5bcd739cffa405
+run 2 arm=B rc=0 repeat=4000 batch=8 jobs=4000 busy_ns=58223140 y_sha256=3d5bcd739cffa405
+run 3 arm=B rc=0 repeat=4000 batch=8 jobs=4000 busy_ns=56552588 y_sha256=3d5bcd739cffa405
+run 4 arm=S rc=0 repeat=4000 batch=1 jobs=4000 busy_ns=58326199 y_sha256=3d5bcd739cffa405
+run 5 arm=S rc=0 repeat=4000 batch=1 jobs=4000 busy_ns=59028495 y_sha256=3d5bcd739cffa405
+run 6 arm=B rc=0 repeat=4000 batch=8 jobs=4000 busy_ns=61730375 y_sha256=3d5bcd739cffa405
+run 7 arm=B rc=0 repeat=4000 batch=8 jobs=4000 busy_ns=61730497 y_sha256=3d5bcd739cffa405
+run 8 arm=S rc=0 repeat=4000 batch=1 jobs=4000 busy_ns=64745105 y_sha256=3d5bcd739cffa405
+run 9 arm=S rc=0 repeat=4000 batch=1 jobs=4000 busy_ns=57225130 y_sha256=3d5bcd739cffa405
+run 10 arm=B rc=0 repeat=4000 batch=8 jobs=4000 busy_ns=57362980 y_sha256=3d5bcd739cffa405
+run 11 arm=B rc=0 repeat=4000 batch=8 jobs=4000 busy_ns=58065978 y_sha256=3d5bcd739cffa405
+run 12 arm=S rc=0 repeat=4000 batch=1 jobs=4000 busy_ns=57015875 y_sha256=3d5bcd739cffa405

@@ -1,0 +1,26 @@
+stats=/sys/bus/platform/devices/26bc04000.ane/ane_stats cpu=4 ks=2 4 8 16 repeat=4000 order=S B B S S B B S S B B S
+== batch K=2
+wall, median over runs: serial 22.2 us, batched 22.6 us
+batched faster by -0.62 % (median over 6 paired runs, positive = batched faster; faster in 3 of 6)
+per paired run: -5.50 -2.29 +1.06 -3.18 +2.88 +2.00 %
+device busy per call: serial 14.6 us, batched 14.7 us; host share: serial 34.6 %, batched 35.3 %
+batched runs: 0 engaged the batch ioctl (jobs = calls/K), 6 fell back to single submits
+== batch K=4
+wall, median over runs: serial 21.6 us, batched 21.8 us
+batched faster by -0.46 % (median over 6 paired runs, positive = batched faster; faster in 2 of 6)
+per paired run: +2.02 +1.12 -0.93 -0.93 -0.69 -0.23 %
+device busy per call: serial 14.2 us, batched 14.2 us; host share: serial 34.5 %, batched 34.8 %
+batched runs: 0 engaged the batch ioctl (jobs = calls/K), 6 fell back to single submits
+== batch K=8
+wall, median over runs: serial 22.4 us, batched 22.4 us
+batched faster by -0.22 % (median over 6 paired runs, positive = batched faster; faster in 1 of 6)
+per paired run: -0.22 +2.46 -0.21 -0.21 -1.15 -2.53 %
+device busy per call: serial 14.6 us, batched 14.5 us; host share: serial 34.6 %, batched 35.0 %
+batched runs: 0 engaged the batch ioctl (jobs = calls/K), 6 fell back to single submits
+== batch K=16
+wall, median over runs: serial 22.0 us, batched 21.7 us
+batched faster by +0.91 % (median over 6 paired runs, positive = batched faster; faster in 5 of 6)
+per paired run: +14.40 +14.00 +0.69 +0.69 +1.14 -0.68 %
+device busy per call: serial 14.4 us, batched 14.2 us; host share: serial 34.6 %, batched 34.6 %
+batched runs: 0 engaged the batch ioctl (jobs = calls/K), 6 fell back to single submits
+rc=0 klog_delta_lines=0 klog_bad_rc=0 out=ab-11a39461-165416

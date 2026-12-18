@@ -1,0 +1,4 @@
+stats=/sys/bus/platform/devices/285c04000.ane/ane_stats cpu=6 hops=5000 runs=3 rounds=4
+probe rc=2 at round 1 add
+refused: no RUN lines
+rc=1 klog_delta_lines=1 bad_lines=1 out=hs-99295d7e-164040

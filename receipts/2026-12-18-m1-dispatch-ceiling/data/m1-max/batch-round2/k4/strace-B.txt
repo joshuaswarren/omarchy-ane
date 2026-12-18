@@ -1,0 +1,17 @@
+1076425 ioctl(3, DRM_IOCTL_VERSION, 0xffffcdeacdb8) = 0
+1076425 ioctl(3, DRM_IOCTL_VERSION, 0xffffcdeacdb8) = 0
+1076425 ioctl(3, DRM_IOCTL_HL_CB or DRM_IOCTL_PVR_CREATE_BO, 0xffffcdeacdb8) = 0
+1076425 ioctl(3, DRM_IOCTL_HL_CB or DRM_IOCTL_PVR_CREATE_BO, 0xffffcdeacdb8) = 0
+1076425 ioctl(3, DRM_IOCTL_HL_CB or DRM_IOCTL_PVR_CREATE_BO, 0xffffcdeacdb8) = 0
+1076425 ioctl(3, DRM_IOCTL_HL_CB or DRM_IOCTL_PVR_CREATE_BO, 0xffffcdeacdb8) = 0
+1076425 ioctl(3, DRM_IOCTL_HL_CB or DRM_IOCTL_PVR_CREATE_BO, 0xffffcdeacdb8) = 0
+1076425 ioctl(3, DRM_IOCTL_PANFROST_SYNC_BO, 0xffffcdeaceb8) = 0
+1076425 ioctl(3, DRM_IOCTL_PANFROST_SYNC_BO, 0xffffcdeaceb8) = 0
+1076425 ioctl(3, DRM_IOCTL_PANFROST_SYNC_BO, 0xffffcdeaceb8) = 0
+1076425 ioctl(3, DRM_IOCTL_PANFROST_SYNC_BO, 0xffffcdeaceb8) = 0
+1076425 ioctl(3, DRM_IOCTL_TEGRA_SYNCPT_READ, 0xffffcdeacec0) = 0
+1076425 ioctl(3, DRM_IOCTL_TEGRA_SYNCPT_READ, 0xffffcdeacec0) = 0
+1076425 ioctl(3, DRM_IOCTL_TEGRA_SYNCPT_READ, 0xffffcdeacec0) = 0
+1076425 ioctl(3, DRM_IOCTL_TEGRA_SYNCPT_READ, 0xffffcdeacec0) = 0
+1076425 ioctl(3, DRM_IOCTL_TEGRA_SYNCPT_READ, 0xffffcdeacec0) = 0
+1076425 +++ exited with 0 +++

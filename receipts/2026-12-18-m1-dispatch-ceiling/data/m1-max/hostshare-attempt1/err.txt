@@ -1,0 +1,1 @@
+refused: run inside a guarded row (ANE_LOCK_HELD_FD unset)

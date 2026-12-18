@@ -1,0 +1,3 @@
+serial  runs 6  wall 21.7 us/call  busy 14.2 us/call  jobs per run [4000] for 4000 calls  rc [0]
+batched runs 6  wall 21.8 us/call  busy 14.2 us/call  jobs per run [4000] for 4000 calls  rc [0]
+output digests: ['3d5bcd739cffa405']
