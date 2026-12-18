@@ -1,0 +1,5 @@
+--- P against K
+wall, median over runs: arm K 294.9 us, arm P 268.2 us
+arm P faster by +8.64 % (median over 6 paired runs, positive = arm P faster; faster in 6 of 6)
+per paired run: +10.28 +9.72 +8.17 +7.14 +9.10 +5.76 %
+rc=0 dmesg_delta_lines=0 bad_lines=0 out=<run dir>

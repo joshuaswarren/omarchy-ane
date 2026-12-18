@@ -555,3 +555,18 @@ def test_main_all_four_modes_smoke(tmp_path, monkeypatch, capsys, flags,
     assert linked == ([2] if "--no-pipeline" in flags else [4])
     y = np.load(dump)
     assert y.shape == (128, 2048)  # exact [:S] slice of the rung output
+
+
+def test_main_colocates_before_it_starts_its_workers():
+    """The workers inherit the narrowed mask only if it is set before they exist; the check is the order of the two calls in main()."""
+    import ast
+    tree = ast.parse((ROOT / "tools" / "qwen4" / "session_wide_block.py").read_text())
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    first = {}
+    for n in ast.walk(main):
+        if isinstance(n, ast.Call):
+            name = getattr(n.func, "id", getattr(n.func, "attr", None))
+            if name in ("colocate_fast_cpu", "SubmitWorker"):
+                first[name] = min(first.get(name, n.lineno), n.lineno)
+    assert set(first) == {"colocate_fast_cpu", "SubmitWorker"}
+    assert first["colocate_fast_cpu"] < first["SubmitWorker"]

@@ -268,3 +268,86 @@ def test_no_getaffinity_means_no_pin(monkeypatch, tmp_path):
     monkeypatch.setattr(ane_direct, "_sched_getaffinity", None)
     _prog([], []).exec_only()
     assert calls == []
+
+
+# colocate_fast_cpu: a consumer whose own threads hand work to each other (the S=128 block's four submit workers and the main
+# thread) narrows its mask to ONE CPU of the fast cluster before it starts them; they inherit it, and the per-thread pin then leaves
+# a narrowed mask alone. receipts/2026-12-17-ane-pin-distinct-cpu: +7.58 % (base M1) and +2.21 % (M1 Max) against the cluster mask.
+def test_colocate_pins_the_caller_to_the_lowest_fast_cpu(monkeypatch, tmp_path):
+    calls = _pin_env(monkeypatch, tmp_path)
+    monkeypatch.delenv("ANE_BLOCK_COLOCATE", raising=False)
+    assert ane_direct.colocate_fast_cpu() == 4
+    assert calls == [(0, {4})]
+
+
+def test_colocate_takes_the_lowest_cpu_of_every_tied_fast_policy(monkeypatch, tmp_path):
+    calls = _pin_env(monkeypatch, tmp_path, policies={"policy0": (2064000, "0 1"), "policy6": (3228000, "6 7 8 9"), "policy2": (3228000, "2 3 4 5")})
+    assert ane_direct.colocate_fast_cpu() == 2
+    assert calls == [(0, {2})]
+
+
+def test_colocate_kill_switches(monkeypatch, tmp_path):
+    calls = _pin_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("ANE_BLOCK_COLOCATE", "0")
+    assert ane_direct.colocate_fast_cpu() is None
+    monkeypatch.delenv("ANE_BLOCK_COLOCATE")
+    monkeypatch.setattr(ane_direct, "_PIN_FAST", False)          # ANE_PIN_FAST=0 turns every pin off
+    assert ane_direct.colocate_fast_cpu() is None
+    assert calls == []
+
+
+def test_colocate_is_on_unless_its_switch_is_exactly_zero(monkeypatch, tmp_path):
+    _pin_env(monkeypatch, tmp_path)
+    got = []
+    for v in ("1", "", "true", "00"):
+        monkeypatch.setenv("ANE_BLOCK_COLOCATE", v)
+        got.append(ane_direct.colocate_fast_cpu())
+    assert got == [4, 4, 4, 4]
+
+
+def test_colocate_leaves_a_callers_own_mask_alone(monkeypatch, tmp_path):
+    calls = _pin_env(monkeypatch, tmp_path)
+    for mask in ({1, 2}, {5}, {4, 5, 6, 7}):          # taskset to slow CPUs, to one CPU, to the cluster
+        monkeypatch.setattr(ane_direct, "_sched_getaffinity", lambda pid, m=mask: m)
+        assert ane_direct.colocate_fast_cpu() is None
+    assert calls == []
+
+
+def test_colocate_is_a_no_op_without_two_cpu_classes(monkeypatch, tmp_path, capsys):
+    calls = _pin_env(monkeypatch, tmp_path, policies={"policy0": (3000000, "0 1")})
+    assert ane_direct.colocate_fast_cpu() is None
+    monkeypatch.setattr(ane_direct, "_CPUFREQ", tmp_path / "missing")
+    assert ane_direct.colocate_fast_cpu() is None
+    assert calls == [] and capsys.readouterr().err == ""
+
+
+def test_colocate_is_a_no_op_without_getaffinity(monkeypatch, tmp_path):
+    calls = _pin_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(ane_direct, "_sched_getaffinity", None)
+    assert ane_direct.colocate_fast_cpu() is None
+    assert calls == []
+
+
+def test_colocate_refused_pin_warns_and_returns_none(monkeypatch, tmp_path, capsys):
+    _pin_env(monkeypatch, tmp_path)
+
+    def refuse(pid, cpus):
+        raise OSError(22, "Invalid argument")
+    monkeypatch.setattr(ane_direct, "_sched_setaffinity", refuse)
+    assert ane_direct.colocate_fast_cpu() is None
+    assert capsys.readouterr().err.count("ANE_PIN_FAST") == 1
+
+
+def test_the_per_thread_pin_leaves_a_colocated_mask_alone(monkeypatch, tmp_path):
+    calls = _pin_env(monkeypatch, tmp_path)
+    assert ane_direct.colocate_fast_cpu() == 4
+    monkeypatch.setattr(ane_direct, "_sched_getaffinity", lambda pid: {4})       # what a worker thread inherits
+    _on_new_thread_plain(_prog([], []).exec_only)
+    assert calls == [(0, {4})]
+
+
+def _on_new_thread_plain(fn):
+    import threading
+    t = threading.Thread(target=fn)
+    t.start()
+    t.join()
