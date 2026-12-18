@@ -59,6 +59,13 @@
 #ifdef __linux__
 #include <sched.h>
 #include <unistd.h>
+/* glibc hides sched_setaffinity and the CPU_* macros behind __USE_GNU,
+ * decided by _GNU_SOURCE when features.h is first processed. A consumer
+ * that defines the macro after its own includes still loses them, so fail
+ * here with the reason instead of an implicit-declaration error. */
+#if defined(__GLIBC__) && !defined(__USE_GNU)
+#error "ane_cpu_affinity.h: define _GNU_SOURCE before the first libc include of this translation unit (glibc keeps sched_setaffinity and CPU_* behind __USE_GNU)"
+#endif
 #endif
 
 #define ANE_AFFINITY_ENV "ANE_PIN_FAST"

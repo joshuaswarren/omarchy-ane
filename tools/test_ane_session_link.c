@@ -16,6 +16,7 @@
 // bytes the reply no longer carries.
 */
 
+#define _GNU_SOURCE /* ane_cpu_affinity.h (via ane-session.c) needs it before any libc include */
 #include <drm.h>
 #include <errno.h>
 #include <fcntl.h>
