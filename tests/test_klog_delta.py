@@ -134,6 +134,24 @@ def test_a_dmesg_mark_cannot_be_read_as_a_journal_cursor():
         kd.delta(ring.run, mark, use_journal=True)
 
 
+def test_bad_prints_nothing_when_there_is_nothing_to_report(capsys):
+    # a script that counts the output lines (wc -l) must read 0, not 1 from a blank line
+    ring = Ring()
+    assert kd.main(["mark", "--dmesg"], run=ring.run) == 0
+    token = capsys.readouterr().out.strip()
+    ring.emit(300.0, "ordinary traffic")
+    assert kd.main(["bad", token, "--dmesg"], run=ring.run) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_delta_prints_nothing_when_no_line_is_new(capsys):
+    ring = Ring()
+    assert kd.main(["mark", "--dmesg"], run=ring.run) == 0
+    token = capsys.readouterr().out.strip()
+    assert kd.main(["delta", token, "--dmesg"], run=ring.run) == 0
+    assert capsys.readouterr().out == ""
+
+
 def test_cli_roundtrip_prints_a_mark_then_the_new_lines(capsys):
     ring = Ring()
     assert kd.main(["mark", "--dmesg"], run=ring.run) == 0

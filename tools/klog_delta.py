@@ -100,10 +100,12 @@ def main(argv, run=_sh):
         return 2
     lines = delta(run, args[1], use_journal)
     if args[0] == "delta":
-        print("\n".join(lines))
+        if lines:  # an empty list would print one blank line, which wc -l reads as a line
+            print("\n".join(lines))
         return 0
     bad = bad_lines(lines)
-    print("\n".join(bad))
+    if bad:
+        print("\n".join(bad))
     return 1 if bad else 0
 
 
