@@ -28,6 +28,10 @@
 #define ANEP_HEADER 0x20ULL
 #define ANEP_REC 0x20ULL
 #define ANEP_MAX_BLOB ANE_H18_RES_MAX_PROG_BLOB
+/* Record-count caps identical to the kernel parser in ane_h18_main.c;
+ * they must gate before the table-bound check or the u32 sum wraps. */
+#define ANEP_MAX_SECS 9
+#define ANEP_MAX_IOS 16
 
 /* The link layout the h18 fixtures were emitted with; io surfaces ladder
  * upward from iova_bufs by 0x4000-aligned size, text maps at the 0x8000
@@ -85,7 +89,9 @@ static int anep_parse(const void *blob, uint64_t size,
 		return -EINVAL;
 	nsec = rd32(blob, 8);
 	nio = rd32(blob, 12);
-	if (ANEP_HEADER + (uint64_t)(nsec + nio) * ANEP_REC > size)
+	if (!nsec || nsec > ANEP_MAX_SECS || !nio || nio > ANEP_MAX_IOS)
+		return -EINVAL;
+	if (ANEP_HEADER + ((uint64_t)nsec + (uint64_t)nio) * ANEP_REC > size)
 		return -EINVAL;
 
 	*io_ladder = 0;
@@ -136,7 +142,9 @@ static void anep_unembed_inputs(void *blob, uint64_t size)
 		return;
 	nsec = rd32(blob, 8);
 	nio = rd32(blob, 12);
-	if (ANEP_HEADER + (uint64_t)(nsec + nio) * ANEP_REC > size)
+	if (!nsec || nsec > ANEP_MAX_SECS || !nio || nio > ANEP_MAX_IOS)
+		return;
+	if (ANEP_HEADER + ((uint64_t)nsec + (uint64_t)nio) * ANEP_REC > size)
 		return;
 	for (i = 0; i < nio; i++) {
 		uint64_t r = ANEP_HEADER + ((uint64_t)nsec + i) * ANEP_REC;

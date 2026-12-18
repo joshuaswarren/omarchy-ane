@@ -10,6 +10,7 @@
  * backend. */
 
 #include <assert.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -211,6 +212,48 @@ int main(void)
 		nn = __ane_init_on(tmp, 3);
 		assert(nn == NULL);
 		assert(retain_seen == 0 && retain_mem_seen == 0);
+		unlink(tmp);
+	}
+
+	/* --- wrapping record counts refuse, not segfault (w7C's 96-byte
+	 * repro: nsec + nio wraps u32 to 2, the old bound check passed,
+	 * and the record loop ran off the end of the blob) */
+	reset_counts();
+	{
+		uint8_t evil[0x60];
+		uint8_t *opaque;
+		uint64_t ladder = 0, secs[ANE_H18RES_MAX_SEC] = {0};
+		struct ane_h18res_dev d;
+		char tmp[] = "/tmp/w99-evilanep-XXXXXX";
+		int t;
+
+		memset(evil, 0, sizeof(evil));
+		memcpy(evil, "ANEP", 4);
+		memcpy(evil + 8, &(uint32_t){0x80000001U}, 4);  /* nsec */
+		memcpy(evil + 12, &(uint32_t){0x80000001U}, 4); /* nio */
+		memcpy(evil + 16, &(uint64_t){sizeof(evil)}, 8);
+
+		/* through the file path, w7C's repro */
+		t = mkstemp(tmp);
+		assert(t >= 0);
+		assert(write(t, evil, sizeof(evil)) == (ssize_t)sizeof(evil));
+		close(t);
+		nn = __ane_init_on(tmp, 3);
+		assert(nn == NULL);
+		assert(retain_seen == 0 && retain_mem_seen == 0);
+
+		/* and directly, on a copy the compiler cannot size */
+		opaque = malloc(sizeof(evil));
+		assert(opaque != NULL);
+		t = open(tmp, O_RDONLY);
+		assert(t >= 0);
+		assert(read(t, opaque, sizeof(evil)) == (ssize_t)sizeof(evil));
+		close(t);
+		memset(&d, 0, sizeof(d));
+		assert(anep_parse(opaque, sizeof(evil), &d, &ladder, secs)
+		       == -EINVAL);
+		anep_unembed_inputs(opaque, sizeof(evil)); /* must return */
+		free(opaque);
 		unlink(tmp);
 	}
 
