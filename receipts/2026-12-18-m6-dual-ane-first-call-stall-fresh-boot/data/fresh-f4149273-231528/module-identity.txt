@@ -1,0 +1,13 @@
+kernel 7.3.0-m6-union+
+boot f4149273
+loaded build-id: a6712f755fae6af1b7a425a97ca9e4933b9cba0d
+pinned build-id: a6712f755fae6af1b7a425a97ca9e4933b9cba0d
+ane_h18 196608 0 - Live 0x0000000000000000 (OE)
+amdgpu 13025280 0 - Live 0x0000000000000000 (OE)
+rx7600 pci driver: amdgpu
+pmc_floor=0
+call_spin_us=512
+engine_mask=3
+cmdline words: panic=0 
+start policy0 4788000
+start policy1 2940000

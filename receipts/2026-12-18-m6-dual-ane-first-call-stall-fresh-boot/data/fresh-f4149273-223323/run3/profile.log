@@ -1,0 +1,9 @@
+engines 2, 16 programs each, 40 blocks of D S S D
+dual vs single, ratio of arm walls per block: median 1.968  range 1.682 to 2.096
+ratio the device times alone would allow (single busy / dual busiest-engine busy): median 2.171
+single, 32 calls on engine 0: wall 11246 us, device busy 10865 us, host 381 us (3.4% of wall)
+dual, engine 0: device busy 4909 us over the 5773 us wall, host 864 us (15.0% of wall)
+dual, engine 1: device busy 5000 us over the 5773 us wall, host 773 us (13.4% of wall)
+single, per call: wall median 356 us, reply ns median 346 us, wall minus reply median 10.5 us, p90 12.7 us, max 574.1 us
+device busy per job in the dual arm: engine 0 306.8 us, engine 1 312.5 us
+dual and single device time per job, engine 0: dual 306.8 us, single 339.5 us
