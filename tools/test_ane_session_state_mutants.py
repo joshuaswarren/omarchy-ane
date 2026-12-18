@@ -83,7 +83,7 @@ def build_and_run(src, work):
         ["gcc", "-O1", "-std=gnu99", "-w", f"-I{LIBANE}", f"-I{UAPI}", *_libdrm_cflags(),
          "-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap", "-o", str(exe), str(work / "test_ane_session_state.c"),
          str(work / "ane_chain_plan.c"),
-         str(LIBANE / "ane.c"), str(LIBANE / "ane_m2.c"), str(LIBANE / "ane_v3.c"), str(LIBANE / "ane_sha256.c"), "-lm"],
+         str(LIBANE / "ane.c"), str(LIBANE / "ane_m2.c"), str(LIBANE / "ane_v3.c"), str(LIBANE / "ane_sha256.c"), str(LIBANE / "ane_h18res.c"), "-lm"],
         capture_output=True, text=True, cwd=TOOLS)
     if cc.returncode:
         return "BUILD-ERROR", cc.stderr[-300:]

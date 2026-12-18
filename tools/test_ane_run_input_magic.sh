@@ -3,7 +3,8 @@
 # Copyright 2026 Joshua Warren
 #
 # Offline checks for the ane-run input magic guard (no device opened):
-#   1. an ANEP program container is refused with exit 2 under either flag;
+#   1. an ANEP program container is refused with exit 2 under --hwx; under
+#      --anec it stays on the load path (the h18 backend takes packs);
 #   2. an .anec model is refused under --hwx but reaches the load under --anec;
 #   3. the selected mode follows the LAST of --anec/--hwx: an earlier --hwx
 #      overridden by a later --anec must not fire the --hwx mismatch;
@@ -25,8 +26,10 @@ case $out in *"ANEP program container"*) echo "PASS anep hwx message" ;; *) echo
 printf 'ANEP' > "$d/container4.anep"
 out=$("$run" --hwx "$d/container4.anep" --repeat 1 2>&1); check "four-byte anep refused" 2 $?
 case $out in *"ANEP program container"*) echo "PASS four-byte anep message" ;; *) echo "FAIL four-byte anep message: $out"; bad=1 ;; esac
-out=$("$run" --anec "$d/container4.anep" --repeat 1 2>&1); check "four-byte anep under anec refused" 2 $?
-out=$("$run" --anec "$d/container.anep" --repeat 1 2>&1); check "anep under anec refused" 2 $?
+out=$("$run" --anec "$d/container4.anep" --repeat 1 2>&1); check "four-byte anep under anec reaches load" 1 $?
+case $out in *"ane_init failed"*) echo "PASS four-byte anep load error" ;; *) echo "FAIL four-byte anep output: $out"; bad=1 ;; esac
+out=$("$run" --anec "$d/container.anep" --repeat 1 2>&1); check "anep under anec reaches load" 1 $?
+case $out in *"ane_init failed"*) echo "PASS anep under anec load error" ;; *) echo "FAIL anep under anec output: $out"; bad=1 ;; esac
 out=$("$run" --hwx "$d/model.anec" --repeat 1 2>&1); check "anec under hwx refused" 2 $?
 case $out in *"--hwx takes a raw"*) echo "PASS anec hwx message" ;; *) echo "FAIL anec hwx message: $out"; bad=1 ;; esac
 

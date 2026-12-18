@@ -88,7 +88,7 @@ def build_new(workdir: Path) -> Path:
 
 def compile_arm(workdir: Path) -> Path:
     libane = [str(REPO / "libane" / f) for f in
-              ("ane.c", "ane_m2.c", "ane_v3.c", "ane_sha256.c")]
+              ("ane.c", "ane_m2.c", "ane_v3.c", "ane_sha256.c", "ane_h18res.c")]
     out = workdir / "session-serve"
     cmd = [
         "gcc", "-I" + str(REPO / "libane"), "-I" + str(REPO / "ane/src/uapi/drm"),

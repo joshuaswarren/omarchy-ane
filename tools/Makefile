@@ -106,7 +106,7 @@ test_cpu_floor_serve: test_cpu_floor_serve.c ane_cpu_floor.h
 
 # libane sources rebuilt with every unset stack variable filled with 0xfe,
 # and linked against the fake DRM node in test_libane_ioctl.c.
-LIBANE_SRC = ../libane/ane.c ../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane_sha256.c
+LIBANE_SRC = ../libane/ane.c ../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane_sha256.c ../libane/ane_h18res.c
 
 test_libane_ioctl: test_libane_ioctl.c $(LIBANE_SRC) ../libane/ane.h \
 	../libane/ane_m2.h ../libane/ane_v3.h ../libane/ane_bind.h ../libane/ane_f16.h \
@@ -278,7 +278,8 @@ test_t6021_prog_lookup: test_t6021_prog_lookup.c ../libane/ane_sha256.c \
 	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm \
 		$(LIBDRM_CFLAGS) -o $@ \
 		test_t6021_prog_lookup.c ../libane/ane_sha256.c \
-		../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane.c -lm
+		../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane.c \
+		../libane/ane_h18res.c -lm
 
 # The same session-cache test under LeakSanitizer: the cache-hit path once
 # leaked one port table per hit and no plain run could see it. Skipped when
@@ -378,7 +379,8 @@ ifneq ($(CROSS_QEMU),)
 		-I/usr/aarch64-linux-gnu/include \
 		-I/usr/aarch64-linux-gnu/include/drm \
 		-o test_t6021_prog_lookup_a64 test_t6021_prog_lookup.c \
-		../libane/ane_sha256.c ../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane.c -lm
+		../libane/ane_sha256.c ../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane.c \
+		../libane/ane_h18res.c -lm
 	(cd ../fixtures && qemu-aarch64-static -cpu max \
 		-L /usr/aarch64-linux-gnu \
 		$(abspath test_t6021_prog_lookup_a64) 2>&1) | tee test_sha256_a64.log

@@ -2138,9 +2138,9 @@ int main(int argc, char **argv)
 			/* ANEP packs are valid inputs on ane_h18 (ABI 0)
 			 * nodes: the h18 backend loads them there, and
 			 * libane refuses them by magic on every other
-			 * ABI. Only the anec-vs-hwx mismatch still
-			 * rejects at this layer. */
-			if ((got < 4 || memcmp(head, "ANEP", 4)) &&
+			 * ABI. --hwx still rejects a pack here: the HWX
+			 * path takes raw surfaces only. */
+			if ((is_hwx || got < 4 || memcmp(head, "ANEP", 4)) &&
 			    ane_input_reject(anec, head, got, is_hwx, msg,
 					     sizeof(msg))) {
 				fprintf(stderr, "%s\n", msg);
