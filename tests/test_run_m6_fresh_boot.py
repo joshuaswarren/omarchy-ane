@@ -106,6 +106,16 @@ def test_the_profile_gets_the_matched_arguments(env):
     assert args[args.index("--n") + 1] == "16" and args[args.index("--blocks") + 1] == "40"
 
 
+def test_the_arguments_can_be_replaced_so_the_same_wrapper_runs_another_probe(env):
+    e, root = env
+    e["PROBE_ARGS"] = "--spec " + e["SPEC"] + " --k 3 --rounds 25"
+    e["RUNS"] = "1"
+    assert run(e).returncode == 0
+    import json
+    args = json.loads(next(out_dir(root).glob("run1/result.json")).read_text())["args"]
+    assert args[args.index("--k") + 1] == "3" and args[args.index("--rounds") + 1] == "25" and "--blocks" not in args
+
+
 def test_a_failing_profile_fails_the_row_and_stops_the_remaining_runs(env):
     e, root = env
     e["FAIL_RUN"] = "2"

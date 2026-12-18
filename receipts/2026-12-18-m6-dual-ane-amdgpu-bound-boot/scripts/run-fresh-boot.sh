@@ -21,6 +21,7 @@ PROC_MODULES=${PROC_MODULES:-/proc/modules}
 CMDLINE=${CMDLINE:-/proc/cmdline}
 CPUFREQ=${CPUFREQ:-/sys/devices/system/cpu/cpufreq}
 DRIVER_LINK=${DRIVER_LINK:-/sys/bus/pci/devices/0002:05:00.0/driver}
+PROBE_ARGS=${PROBE_ARGS---spec $SPEC --n 16 --blocks 40}   # the matched profile's arguments; another probe in the same wrapper replaces them
 RUNS=${RUNS:-3}
 IDLE_S=${IDLE_S:-5}
 BOOT=${BOOT:-$(cut -c1-8 /proc/sys/kernel/random/boot_id)}
@@ -47,7 +48,8 @@ for i in $(seq 1 "$RUNS"); do
   d=$OUT/run$i
   mkdir -p "$d"
   freqs > "$d/cpufreq-before.txt"
-  $SUDO env PYTHONPATH="$TOOLS" python3 "$PROFILE" --spec "$SPEC" --n 16 --blocks 40 --out "$d/result.json" > "$d/profile.log" 2>&1
+  # shellcheck disable=SC2086  # PROBE_ARGS is a word list on purpose
+  $SUDO env PYTHONPATH="$TOOLS" python3 "$PROFILE" $PROBE_ARGS --out "$d/result.json" > "$d/profile.log" 2>&1
   prc=$?
   freqs > "$d/cpufreq-after.txt"
   log "run $i $(date -u +%H:%M:%SZ) profile rc=$prc"
