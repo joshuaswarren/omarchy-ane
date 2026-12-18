@@ -1,0 +1,13 @@
+--- D against C
+wall, median over runs: arm C 864.6 us, arm D 912.1 us
+arm D faster by -5.51 % (median over 6 paired runs, positive = arm D faster; faster in 0 of 6)
+per paired run: -4.29 -6.45 -6.10 -4.03 -5.74 -5.28 %
+--- C against U
+wall, median over runs: arm U 869.0 us, arm C 864.6 us
+arm C faster by +0.58 % (median over 6 paired runs, positive = arm C faster; faster in 6 of 6)
+per paired run: +0.22 +0.52 +0.48 +0.63 +0.63 +0.84 %
+--- D against U
+wall, median over runs: arm U 869.0 us, arm D 912.1 us
+arm D faster by -4.73 % (median over 6 paired runs, positive = arm D faster; faster in 0 of 6)
+per paired run: -3.91 -6.05 -5.51 -3.45 -4.96 -4.51 %
+rc=0 dmesg_delta_lines=120 bad_lines=0 out=<run dir>

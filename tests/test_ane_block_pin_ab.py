@@ -147,3 +147,57 @@ def test_render_names_the_unit():
 def test_prefill_value_is_a_median_not_a_mean():
     lines = [f"pass 1 layer {i}: wall {w} ms device 1.0 ms (0.9 ms/token, 100 tok/s)" for i, w in enumerate((10.0, 11.0, 100.0))]
     assert bp.prefill_ms_per_layer("\n".join(lines) + "\nANE-PREFILL-DONE\n") == 11.0
+
+
+def three_arm(d_vs_c, drift=0.0):
+    """U C D D C U U C D D C U: D is `d_vs_c` faster than C; U is slower than both and must never be a D neighbour."""
+    out = []
+    for i, arm in enumerate("UCDDCUUCDDCU"):
+        base = 300.0 * (1 + drift * i)
+        v = {"U": base * 1.2, "C": base, "D": base * (1 - d_vs_c)}[arm]
+        out.append((arm, v, "abc"))
+    return out
+
+
+def test_two_named_arms_are_compared_and_the_third_is_ignored():
+    s = bp.summarize(three_arm(0.07, drift=0.02), base="C", test="D")
+    assert 6.0 < s["saving_pct"] < 8.0 and s["n_pairs"] == 4 and s["pinned_faster_in"] == 4
+    assert set(s["median_us"]) == {"C", "D"}
+
+
+def test_a_named_arm_that_never_ran_is_refused():
+    try:
+        bp.summarize(three_arm(0.07), base="C", test="X")
+    except bp.BlockError as e:
+        assert "C" in str(e) and "X" in str(e)
+    else:
+        raise AssertionError("missing arm")
+
+
+def test_render_names_the_arms(tmp_path):
+    s = bp.summarize(three_arm(0.07), base="C", test="D")
+    out = bp.render(s, unit="us", base="C", test="D")
+    assert "C " in out and "D " in out and "pin off" not in out
+
+
+def test_digest_of_the_ignored_arm_is_still_checked():
+    r = three_arm(0.07)
+    r[-1] = ("U", r[-1][1], "different")      # the reference digest is run 1's; only an ignored-arm run differs
+    try:
+        bp.summarize(r, base="C", test="D")
+    except bp.BlockError as e:
+        assert "digest" in str(e)
+    else:
+        raise AssertionError("digest mismatch in the U run")
+
+
+def test_cli_takes_base_and_test(tmp_path):
+    import subprocess
+    lines = ["kernel x", "boot b", "rounds 1"]
+    for i, (arm, v, _) in enumerate(three_arm(0.07), 1):
+        lines += [f"run {i} arm={arm} rc=0 busy_ns=1 jobs=1", f"run {i} y_sha256=abc"]
+        (tmp_path / f"run{i}-{arm}.txt").write_text(LINE.format(w=v * 1000 / 1000.0, n=1))
+    (tmp_path / "runs.txt").write_text("\n".join(lines) + "\n")
+    tool = os.path.join(os.path.dirname(__file__), "..", "tools", "ane_block_pin_ab.py")
+    r = subprocess.run([sys.executable, tool, str(tmp_path), "--base", "C", "--test", "D"], capture_output=True, text=True)
+    assert r.returncode == 0 and "faster by +7" in r.stdout, r.stdout + r.stderr
