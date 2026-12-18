@@ -1,0 +1,18 @@
+== 01-ON
+windows 98, wall us min 372.0 max 480.2, first-20 median 471.0, last-20 median 468.3
+low-level windows (index of 98): [36, 59, 69, 96]  values [402.3, 377.9, 372.0, 404.5]
+samples 104 over 103 s; temperature range over the run, largest four: temp10 SMC TPD0 10.15 C, temp21 SMC TPDI 8.12 C, temp27 SMC TPDX 7.93 C, temp103 SMC Tp0L 7.36 C
+all temperatures: min 36.2 max 60.1 C; fan [999.0, 1000.0, 1001.0] rpm
+engine 0: 217365 jobs, device busy per job 449.1 us over the sampled span
+== 02-OFF
+windows 98, wall us min 373.8 max 480.8, first-20 median 471.0, last-20 median 470.6
+low-level windows (index of 98): [17, 37, 46]  values [398.8, 373.8, 407.5]
+== 03-OFF
+windows 98, wall us min 400.3 max 478.8, first-20 median 470.0, last-20 median 470.8
+low-level windows (index of 98): [56]  values [400.3]
+== 04-ON
+windows 98, wall us min 391.9 max 479.6, first-20 median 469.4, last-20 median 468.4
+low-level windows (index of 98): [3, 64]  values [412.1, 391.9]
+samples 104 over 103 s; temperature range over the run, largest four: temp10 SMC TPD0 7.95 C, temp103 SMC Tp0L 6.33 C, temp21 SMC TPDI 6.09 C, temp27 SMC TPDX 5.73 C
+all temperatures: min 37.3 max 60.9 C; fan [999.0, 1000.0, 1001.0] rpm
+engine 0: 217311 jobs, device busy per job 449.1 us over the sampled span

@@ -1,0 +1,2 @@
+windows 98 of 1 s, 217536 calls; per-call wall us p10 460.2 p50 470.0 p90 476.7
+two levels: lo 389.2 us in 4 windows, hi 469.9 us in 94 windows, gap 17.2%; device share lo 0.974 hi 0.978; device-time gap 80.3 us of a 80.7 us wall gap

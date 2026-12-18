@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `tools/ane_level_trace.py`: records every pass of one engine's plain-call
+  stream and, from a separate process, every slow sensor once a second (all
+  macsmc_hwmon temperatures, the fan, both cpufreq policies, the ANE runtime
+  power-management state, ane_stats); the analysis splits the per-second call
+  time into levels, says how much of the gap is device time, and tests each
+  sensor against the level with circular shifts. Read-only. On the M6 after its
+  reboot the stream sat at 470 us per call in every run (347 to 353 us on the
+  earlier boot, 33 to 35 percent more) with no persistent second level; the
+  sensors that moved most changed by 5.7 to 10.2 C inside the runs and the
+  level did not follow. No driver or runtime change.
 - `tools/qwen4/ane_direct.py` `colocate_fast_cpu`, called by
   `tools/qwen4/session_wide_block.py` before it starts its submit workers:
   the block narrows its own mask to one CPU of the fast cluster (the lowest
