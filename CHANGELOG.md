@@ -11,10 +11,11 @@
   `receipts/2026-12-18-m1-dispatch-ceiling`: the host cost is flat per call
   (8.0 us base M1, 13.6 us M1 Max), so tiny programs are 35% host and the
   bound at n=8 is 30%, but a same-program batch saves -0.6 to +0.9% on the
-  base M1 (the driver refuses the batch ioctl) and 2.4 to 4.7% on the M1 Max
-  (the ioctl is real; the cost moves into the driver path). The lever is
-  closed for same-program batching. The receipt scores each filed prediction,
-  misses included.
+  base M1 (the stock driver refuses the batch ioctl) and 2.4 to 4.7% on the
+  M1 Max (the ioctl is real there; the driver loaded was the repo's own, see
+  the receipt's correction; the cost moves into the driver path). The lever is
+  closed for same-program batching on the drivers measured. The receipt scores
+  each filed prediction, misses included.
 - `tools/klog_delta.py`: `delta` and `bad` printed one blank line when there
   was nothing to report, so a script counting lines (`wc -l`) read 1 and a
   clean run was marked failed. They print nothing now; the exit code is
