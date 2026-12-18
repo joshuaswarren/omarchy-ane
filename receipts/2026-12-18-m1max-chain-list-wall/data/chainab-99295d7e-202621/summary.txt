@@ -1,0 +1,12 @@
+chain        serial wall median   269.7 us  exec median   237.0 us
+chain        list   wall median   141.0 us  exec median   112.0 us
+chain        list   wall median   139.5 us  exec median   110.0 us
+chain        serial wall median   266.6 us  exec median   237.0 us
+chain        serial wall median   282.1 us  exec median   250.0 us
+chain        list   wall median   145.7 us  exec median   116.0 us
+chain        list   wall median   144.0 us  exec median   113.0 us
+chain        serial wall median   285.3 us  exec median   254.0 us
+chain        serial wall median   284.6 us  exec median   254.0 us
+chain        list   wall median   144.9 us  exec median   115.0 us
+chain        list   wall median   143.1 us  exec median   114.0 us
+chain        serial wall median   282.5 us  exec median   253.0 us

@@ -1,0 +1,5 @@
+start 20:26:21Z boot 99295d7e
+bench rc=1
+kernel log: no failure lines
+kernel log lines added: 0
+done rc=1
