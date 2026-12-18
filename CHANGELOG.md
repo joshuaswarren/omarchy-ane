@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `tools/klog_delta.py`: the kernel-log lines added during a run, by journal
+  cursor (or last dmesg timestamp plus a tie count), so it still works when the
+  ring is full. The old `dmesg | wc -l` diff is empty on a full ring: on the M6
+  boot of this receipt 2207 lines held steady while the oldest timestamp moved
+  160 s. The failure filter also flags the ane_h18 call-timeout and
+  failed-recovery lines that the old pattern missed; over that boot's 11671
+  journal lines it flags exactly six, the two engines' failures. Receipt
+  `receipts/2026-12-18-m6-ane-engines-broken-and-klog-ring`: both M6 ANE
+  engines refuse every open since a resident call timed out and recovery
+  failed on each, about two hours before the guarded profile row that found it.
 - `tools/ane_level_trace.py`: records every pass of one engine's plain-call
   stream and, from a separate process, every slow sensor once a second (all
   macsmc_hwmon temperatures, the fan, both cpufreq policies, the ANE runtime
