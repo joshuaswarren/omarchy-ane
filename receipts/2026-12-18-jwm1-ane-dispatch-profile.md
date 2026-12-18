@@ -56,6 +56,13 @@ The uapi header also states the ABI-1 completion contract: the out-fence is
 accepted it cannot overlap host work with device busy. On jwm1 the driver
 rejects it outright.
 
+Two further levers checked in the follow-up pass, both closed:
+
+| lever | result |
+|---|---|
+| userspace per-call work in `ane_exec` | `timing_start`/`timing_end` are gated on `ANE_TRACE_TIMING` and return immediately otherwise; `ane_exec_with_state_swap` is a `memset` of the submit args plus a handle loop over `ANE_TILE_COUNT` - no syscall, no allocation, no mmap per call. Nothing to remove. |
+| device power state | `performance_level` and `memory_vote` under `/sys/bus/platform/devices/26bc04000.ane/` both read **`unsupported`** at mode 444 - the in-tree driver on this kernel implements neither, so per-job clock/wake cost cannot be tuned from userspace or sysfs. |
+
 ## The noise floor matters more than the remaining overhead
 
 Device busy per job ranged **0.030-0.054 ms across runs on the same fixture**
