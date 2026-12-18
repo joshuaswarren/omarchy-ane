@@ -11,7 +11,7 @@ LIB = ../libane/libane.a
 # host shim in ane_stats.h and uses C11 threads (pthread).
 ANE_STATS_CFLAGS = -I.. -Wall -Werror -Wextra -O2 -std=gnu11 -pthread
 
-.PHONY: tools check clean test_ane_devname
+.PHONY: tools check clean test_ane_devname test_ane_cpu_affinity
 
 tools: ane-run ane-session ane-selfcheck ane-pingpong
 
@@ -24,12 +24,12 @@ check-h15-firmware:
 	test -n "$(H15_FW_ANE1_INPUT_DIR)"
 	H15_FW_INPUT_DIR="$(H15_FW_INPUT_DIR)" H15_FW_ANE1_INPUT_DIR="$(H15_FW_ANE1_INPUT_DIR)" python3 test_h15_firmware.py -v
 
-ane-run: ane-run.c ane_f16_add.h ane_check_band.h ane_input_magic.h ane_timing.h ane_cpu_floor.h $(LIB) ../libane/ane.h ../libane/ane_m2.h
+ane-run: ane-run.c ane_f16_add.h ane_check_band.h ane_input_magic.h ane_timing.h ane_cpu_floor.h ane_cpu_affinity.h $(LIB) ../libane/ane.h ../libane/ane_m2.h
 	$(CC) $(CFLAGS) -pthread -o $@ ane-run.c $(LIB) -lm
 
 # Resident session (qwen_m2_decode --resident): includes ane-run.c for the
 # strict port-table reader, so it rebuilds whenever ane-run.c changes.
-ane-session: ane-session.c ane-run.c ane_chain_plan.c ane_chain_plan.h ane_f16_add.h ane_check_band.h ane_timing.h ane_cpu_floor.h $(LIB) ../libane/ane.h \
+ane-session: ane-session.c ane-run.c ane_chain_plan.c ane_chain_plan.h ane_f16_add.h ane_check_band.h ane_timing.h ane_cpu_floor.h ane_cpu_affinity.h $(LIB) ../libane/ane.h \
 	../libane/ane_m2.h
 	$(CC) $(CFLAGS) -pthread -o $@ ane-session.c ane_chain_plan.c $(LIB) -lm
 
@@ -76,6 +76,12 @@ DEVNAME_SRCS = ../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane_h15.c \
 	../libane/ane_h18_resident.c
 test_ane_devname: test_ane_devname.c ../libane/ane.c ../libane/ane.h $(DEVNAME_SRCS)
 	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -o $@ test_ane_devname.c $(DEVNAME_SRCS) -lm
+	./$@
+
+# Fast-cluster pin (ane_cpu_affinity.h): mask contract over fake sysfs,
+# host only, forked children so each case starts from the parent mask.
+test_ane_cpu_affinity: test_ane_cpu_affinity.c ane_cpu_affinity.h
+	$(CC) $(CFLAGS) -DANE_CPU_AFFINITY_TESTING -o $@ test_ane_cpu_affinity.c
 	./$@
 
 # CPU clock floor (ane_cpu_floor.h): state machine over fake sysfs, host only.

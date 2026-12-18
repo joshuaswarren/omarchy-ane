@@ -108,6 +108,10 @@
  * A refused LOAD marks the session failed (exit 1) like a failed CALL.
  */
 
+/* ane_cpu_affinity.h (via ane-run.c) uses sched_setaffinity and CPU_*: GNU
+ * extensions the gnu99 default hides unless _GNU_SOURCE precedes every
+ * libc header. */
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -2208,6 +2212,12 @@ int main(int argc, char **argv)
 	uint64_t v;
 	int i, ret;
 	const char *cap_mb = NULL;
+
+	/* Resident sessions run long-lived decode loops: pin the fast cluster
+	 * up front so the serving thread and every worker spawned later stay
+	 * off the efficiency cores (see ane_cpu_affinity.h). The pin never
+	 * widens a narrower caller mask and no-ops on a uniform tree. */
+	ane_cpu_affinity_pin();
 
 	/* Large stdio buffers: a CALL/CHAIN moves whole tiles (16 KiB+ per
 	 * port) through the pipe, and the default 4 KiB buffer turns every
