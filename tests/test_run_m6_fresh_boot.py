@@ -11,7 +11,7 @@ import subprocess
 
 import pytest
 
-SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "receipts/2026-12-18-m6-dual-ane-amdgpu-bound-boot/scripts/run-fresh-boot.sh"
+SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "receipts/2026-12-18-m6-dual-ane-first-call-stall-fresh-boot/scripts/run-fresh-boot.sh"
 BUILD_ID = "179644ff1bdc2629b2743605cc48fdd60ed7ee8b"
 
 FAKE_PROFILE = """#!/usr/bin/env python3
