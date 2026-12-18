@@ -2703,25 +2703,16 @@ int ane_m2_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
 	return 0;
 }
 
-/* EXEC with per-call BO-handle overrides: each borrow pair redirects
- * input dir-position `in_pos` to `bo_handle`, so the consumer reads
- * whatever that BO last held -- a producer's output, or a shared input
- * -- with no host copy and no change to the loaded program's own
- * buffers (ctx->io_bo is untouched, so the same ctx can serve callers
- * holding different borrow sets). */
-int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
-		    uint32_t nborrows)
+/* Fill io[] for one EXEC: the program's own io BOs, with each borrow
+ * pair redirecting the port at its dir-position to the borrowed
+ * handle. Shared by ane_m2_exec_map and ane_m2_exec_list. */
+static void ane_m2_fill_ios(struct ane_m2_ctx *ctx,
+			    const struct ane_borrow *borrows,
+			    uint32_t nborrows, struct drm_ane_exec_io *io)
 {
-	struct ane_m2_ctx *ctx = nn->m2;
-	struct drm_ane_exec_io io[ANE_M2_MAX_BINDS];
-	struct drm_ane_exec args;
 	uint32_t i, in_pos, out_pos;
 	uint32_t in_seen = 0, out_seen = 0;
 
-	if (!ctx) {
-		return -EINVAL;
-	}
-	ane_latency_touch();
 	for (i = 0; i < ctx->model.io_count; i++) {
 		uint32_t handle = ctx->io_bo[i].handle;
 		uint32_t b;
@@ -2753,6 +2744,26 @@ int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 		io[i].dma = 0;
 		io[i].size = ctx->model.io[i].size;
 	}
+}
+
+/* EXEC with per-call BO-handle overrides: each borrow pair redirects
+ * input dir-position `in_pos` to `bo_handle`, so the consumer reads
+ * whatever that BO last held -- a producer's output, or a shared input
+ * -- with no host copy and no change to the loaded program's own
+ * buffers (ctx->io_bo is untouched, so the same ctx can serve callers
+ * holding different borrow sets). */
+int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
+		    uint32_t nborrows)
+{
+	struct ane_m2_ctx *ctx = nn->m2;
+	struct drm_ane_exec_io io[ANE_M2_MAX_BINDS];
+	struct drm_ane_exec args;
+
+	if (!ctx) {
+		return -EINVAL;
+	}
+	ane_latency_touch();
+	ane_m2_fill_ios(ctx, borrows, nborrows, io);
 	args.prog_id = ctx->prog_id;
 	args.proc_id = ctx->proc_id;
 	args.priority = ANE_M2_PRIORITY_DEFAULT;
@@ -2765,6 +2776,70 @@ int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 		return -EINVAL;
 	}
 	return 0;
+}
+
+/* EXEC_LIST: n independent calls in one ioctl (uapi drm_ane_exec_list).
+ * Every nn must be an m2 program opened on the same fd - the borrow
+ * pairs of each element resolve handles in that one namespace, so an
+ * element's input may be the previous element's output BO with the
+ * data never leaving the device. Returns 0; -ENOTTY when the driver
+ * has no EXEC_LIST (nothing was posted); other failures return -errno
+ * after logging. */
+int ane_m2_exec_list(struct ane_nn **nns,
+		     const struct ane_borrow *const *borrows,
+		     const uint32_t *nborrows, uint32_t n)
+{
+	struct drm_ane_exec_list list;
+	struct drm_ane_exec *execs;
+	struct drm_ane_exec_io *ios;
+	uint32_t k;
+	int fd = -1, ret = 0;
+
+	if (!nns || n < 1 || n > ANE_M2_EXEC_LIST_MAX) {
+		return -EINVAL;
+	}
+	execs = calloc(n, sizeof(*execs));
+	ios = calloc((size_t)n * ANE_M2_MAX_BINDS, sizeof(*ios));
+	if (!execs || !ios) {
+		free(execs);
+		free(ios);
+		return -ENOMEM;
+	}
+	for (k = 0; k < n; k++) {
+		struct ane_m2_ctx *ctx = nns[k] ? nns[k]->m2 : NULL;
+		struct drm_ane_exec_io *io =
+			ios + (size_t)k * ANE_M2_MAX_BINDS;
+
+		if (!ctx || (fd >= 0 && nns[k]->fd != fd)) {
+			ret = -EINVAL;
+			goto out;
+		}
+		fd = nns[k]->fd;
+		ane_m2_fill_ios(ctx, borrows ? borrows[k] : NULL,
+				nborrows ? nborrows[k] : 0, io);
+		execs[k].prog_id = ctx->prog_id;
+		execs[k].proc_id = ctx->proc_id;
+		execs[k].priority = ANE_M2_PRIORITY_DEFAULT;
+		execs[k].timeout_ms = ANE_M2_EXEC_TIMEOUT_MS;
+		execs[k].count = ctx->model.io_count;
+		execs[k].pad = 0;
+		execs[k].io_ptr = (uint64_t)(uintptr_t)io;
+	}
+	ane_latency_touch();
+	list.execs_ptr = (uint64_t)(uintptr_t)execs;
+	list.count = n;
+	list.pad = 0;
+	if (ioctl(fd, DRM_IOCTL_ANE_EXEC_LIST, &list) < 0) {
+		ret = -errno;
+		if (ret != -ENOTTY) {
+			ane_m2_err("DRM_IOCTL_ANE_EXEC_LIST failed: %s\n",
+				   strerror(errno));
+		}
+	}
+out:
+	free(execs);
+	free(ios);
+	return ret;
 }
 
 uint64_t ane_m2_src_size(struct ane_nn *nn, uint32_t idx)

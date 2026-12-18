@@ -166,6 +166,27 @@ struct drm_ane_exec {
 };
 
 /*
+ * DRM_ANE_EXEC_LIST (t6021): post count independent PROCEDURE_CALLs in
+ * one ioctl - the same post-all/reap-all transport as a drm_ane_exec
+ * pad batch, but every element carries its own prog_id, proc_id,
+ * priority, timeout_ms and io array, so the calls may run different
+ * programs. Elements run in array order (the firmware task manager is
+ * serial), so an output BO of element k may be an input BO of element
+ * k+1. count is 1..16 (the channel-1 ring depth); every element's pad
+ * field must be 0 or 1 - a list does not nest a batch. The ioctl
+ * returns after count finish events, one per element. All BOs an
+ * element binds must live on the calling file, as for EXEC.
+ */
+#define DRM_ANE_EXEC_LIST	0x0d
+#define ANE_M2_EXEC_LIST_MAX	16	/* channel-1 ring depth */
+
+struct drm_ane_exec_list {
+	__u64 execs_ptr;	/* struct drm_ane_exec[count] */
+	__u32 count;		/* 1..16 */
+	__u32 pad;
+};
+
+/*
  * DRM_ANE_PROG_LOOKUP: is this exact program already loaded? The key is
  * the same digest PROG_LOAD computes (SHA-256 over every section's id,
  * size and bytes, sections in ascending id order). On a hit the caller
@@ -241,6 +262,9 @@ struct drm_ane_submit_batch {
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_PROC_CREATE, struct drm_ane_proc_create)
 #define DRM_IOCTL_ANE_EXEC \
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_EXEC, struct drm_ane_exec)
+#define DRM_IOCTL_ANE_EXEC_LIST \
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_EXEC_LIST, \
+		 struct drm_ane_exec_list)
 #define DRM_IOCTL_ANE_PROG_LOOKUP \
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_ANE_PROG_LOOKUP, \
 		 struct drm_ane_prog_lookup)
