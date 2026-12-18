@@ -1,0 +1,30 @@
+LINK probe out 0: ERR LINK b tile-bytes-differ
+LINK probe in 0: ERR LINK b tile-bytes-differ
+LINK probe in 1: ERR LINK b tile-bytes-differ
+no candidate edge is valid for this program pair: the LINK configurations are not timed
+chain        serial wall median   266.6 us  exec median   234.5 us
+chain        list   wall median   142.9 us  exec median   113.0 us
+chain        list   wall median   143.6 us  exec median   114.0 us
+chain        serial wall median   268.5 us  exec median   238.0 us
+chain        serial wall median   269.1 us  exec median   238.0 us
+chain        list   wall median   140.8 us  exec median   110.0 us
+chain        list   wall median   140.4 us  exec median   110.0 us
+chain        serial wall median   268.1 us  exec median   236.0 us
+chain        serial wall median   284.1 us  exec median   252.0 us
+chain        list   wall median   145.3 us  exec median   116.0 us
+chain        list   wall median   143.9 us  exec median   114.0 us
+chain        serial wall median   282.8 us  exec median   253.0 us
+chainr       serial wall median   264.7 us  exec median   251.5 us
+chainr       list   wall median   128.6 us  exec median   116.0 us
+chainr       list   wall median   126.6 us  exec median   114.0 us
+chainr       serial wall median   267.6 us  exec median   255.0 us
+chainr       serial wall median   264.6 us  exec median   251.0 us
+chainr       list   wall median   127.3 us  exec median   115.0 us
+chainr       list   wall median   126.7 us  exec median   114.0 us
+chainr       serial wall median   264.5 us  exec median   251.0 us
+chainr       serial wall median   263.2 us  exec median   250.0 us
+chainr       list   wall median   128.0 us  exec median   115.0 us
+chainr       list   wall median   127.2 us  exec median   115.0 us
+chainr       serial wall median   263.8 us  exec median   251.0 us
+== chain: serial 271.0 us wall (239.0 exec), list 142.9 us wall (113.0 exec): wall speedup 1.897x, host share 11.8% / 20.9%
+== chainr: serial 264.8 us wall (252.0 exec), list 127.2 us wall (115.0 exec): wall speedup 2.082x, host share 4.8% / 9.6%
