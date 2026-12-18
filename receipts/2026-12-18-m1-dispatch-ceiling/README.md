@@ -1,10 +1,23 @@
 # M1 and M1 Max ANE: what a list submit could save, and what the one batch ioctl does
 
-2026-12-18. Base M1 (13-inch, `apple,t8103`, in-tree `ane` driver) and M1 Max (16-inch, `apple,t6001`), Linux 7.3. One boot each.
+2026-12-18. Base M1 (13-inch, `apple,t8103`, stock in-tree `ane` driver) and M1 Max (16-inch, `apple,t6001`; the loaded driver was the repo's own `ane/src` build, see the correction below), Linux 7.3. One boot each.
+
+## Correction (2026-12-18, after merge): which driver the M1 Max numbers came from
+
+I did not record the loaded module's identity during the M1 Max runs, and it was not the stock in-tree `ane.ko`. `data/m1-max/module-provenance.txt` has the evidence. The kernel log shows the ANE driver loading at 14:34:42 UTC (boot, stock), 14:35:50, **16:25:02** and 17:03:51; the M1 Max runs here were between 16:40 and 16:54 UTC, so the module in force was the 16:25:02 load. That load matches `/tmp/ane-repo.ko` by file time: the repo's own `ane/src` build (parameters `dvfs_level`, `tm_timeout_ms`, `allow_unqualified`), loaded by another session for #870. Supporting it: the patched in-tree build logs "performance controller not running" at its first power-up after each of its loads, and no such line follows the 16:25:02 load although these runs powered the engine; and #870's own receipt measures about 40 us per serial `add` call on the repo driver, which is what the M1 Max rows here show. This is inference from times, file dates, parameter lists and the log. A read of the loaded module during the runs (its parameter list or `srcversion`) would have settled it, and the run scripts did not take one.
+
+What it changes:
+
+- The stock in-tree driver has no list submit (the base M1's refused the batch ioctl). The M1 Max rows are the repo driver's: its batch ioctl is real, its fenced exec is accepted, and its host cost per call is 13.6 us. They are not measurements of the stock in-tree driver on the M1 Max, which this receipt never ran.
+- The same-program result stands for the driver that was loaded (2.4 to 4.7% against a bound of 30%). #870 measured the distinct-program case this receipt did not: on a two-program chain a batch saved 54% against a patched in-tree build and about 3% against the repo driver, which fits the repo driver's persistent-iova model leaving little for a batch to remove.
+- The chip comparison mixes two drivers (base M1: stock in-tree; M1 Max: the repo driver), so the 8.0 against 13.6 us host cost may reflect the driver and not only the chip.
+- Clock level: the repo driver asks for level 5 by default. The device busy per job on the M1 Max here is 1.7 to 2.3 times the base M1's for the same program, where the repo's ladder predicts about 2 times less busy time at level 5 than at level 0 (the Parakeet encoder: 438.75 to 199.04 ms). That suggests the clock was not raised, but `perf_state` was not read, so it is not established.
+
+From now on the run scripts record the loaded module's parameter list and size.
 
 ## Result
 
-#866 added a list submit (`DRM_IOCTL_ANE_EXEC_LIST`) to the M2 Max driver and saved 24% at n=8. The M1-family drivers have no list submit. This receipt bounds what one could save there and tests the one batch ioctl they do have. **A same-program batch saves 0 to 1% on the base M1 and 2.4 to 4.7% on the M1 Max, against an upper bound of 30%. The lever is closed for same-program batching; the host cost moves into the driver path instead of leaving it.**
+#866 added a list submit (`DRM_IOCTL_ANE_EXEC_LIST`) to the M2 Max driver and saved 24% at n=8. The stock in-tree M1-family driver has no list submit (the repo's own driver adds one, #870, merged the same hour). This receipt bounds what one could save and tests the batch ioctl that was loaded; on the M1 Max that was the repo's driver (see the correction above). **A same-program batch saves 0 to 1% on the base M1 and 2.4 to 4.7% on the M1 Max, against an upper bound of 30%. The lever is closed for same-program batching; the host cost moves into the driver path instead of leaving it.**
 
 ### 1. The bound: host share of a repeated one-program loop
 
@@ -36,12 +49,12 @@ The host cost is flat per call (8.0 us base M1, 13.6 us M1 Max) whatever the pro
 
 What the driver did, from the `jobs` counter (one job per submit) and from `strace -e ioctl` of a 16-call run of each arm:
 
-- **M1 Max**: a batched run counted calls/K jobs, and the strace shows the 12 setup ioctls plus one batch ioctl per K calls (20, 16, 14, 13 ioctls for K = 2, 4, 8, 16, against 28 for 16 serial calls). The batch is real and cheap to submit.
+- **M1 Max** (the repo's driver, see the correction): a batched run counted calls/K jobs, and the strace shows the 12 setup ioctls plus one batch ioctl per K calls (20, 16, 14, 13 ioctls for K = 2, 4, 8, 16, against 28 for 16 serial calls). The batch is real and cheap to submit.
 - **Base M1**: a batched run counted one job per call, and the strace shows the serial run's 28 ioctls plus one extra per batch (36, 32, 30, 29). The driver refuses the batch ioctl once per batch and libane then submits the K calls singly; `ane_exec_batch` returns 0 either way. A 0 from `ane_exec_batch` therefore does not show the driver batches.
 
 **Why the M1 Max saves so little (inference).** In a batched run the wall per call (37.6 us at K=8) is almost the driver's busy per call (37.3 us), while serial busy is 25.5 us. The 13.5 us of host cost per call that a batch removes from the host side reappears as about 11.8 us more time per call inside the driver's busy window. The counter may cover the gaps between the calls of a batch, so it is not necessarily device-active time; this receipt does not look inside the driver, so the cause (per-call setup in the batch path, for example) is not identified.
 
-The M1 Max driver also accepted a fenced exec (`ane_exec_sync` with `ANE_SUBMIT_SYNC_OUT_FENCE` returned 0) where the base M1 refused it (`EINVAL`). That is only the return value of one call; no overlap of host work with the device was tried.
+The driver loaded on the M1 Max (the repo's, see the correction) also accepted a fenced exec (`ane_exec_sync` with `ANE_SUBMIT_SYNC_OUT_FENCE` returned 0) where the base M1 refused it (`EINVAL`). That is only the return value of one call; no overlap of host work with the device was tried.
 
 ## Predictions, scored as filed
 

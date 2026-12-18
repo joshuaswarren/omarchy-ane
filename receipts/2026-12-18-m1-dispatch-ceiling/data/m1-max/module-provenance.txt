@@ -1,0 +1,34 @@
+M1 Max: which ane.ko was loaded during the runs of this receipt. Collected 2026-12-18 18:28 to 18:31 UTC, after the runs, from the
+kernel log, /tmp and sysfs. Nothing here was read during the runs themselves.
+
+boot 14:34:40 UTC (uptime -s 08:34:40 local, six hours behind UTC)
+
+ANE driver loads in the kernel log (seconds since boot, converted to UTC):
+  [    2.370067] ane 285c04000.ane: loaded ane                        14:34:42 UTC   boot: the stock in-tree module
+  [   26.225170] ane 285c04000.ane: performance controller not running; running at the firmware's level
+  [   71.128775] ane 285c04000.ane: loaded ane                        14:35:50 UTC
+  [   73.321529] ane 285c04000.ane: performance controller not running; running at the firmware's level
+  [ 6623.227614] ane 285c04000.ane: loaded ane                        16:25:02 UTC
+  (no "performance controller not running" line follows this load, although the runs below powered the engine)
+  [ 8952.238685] ane 285c04000.ane: loaded ane                        17:03:51 UTC
+  [ 8952.258074] ane 285c04000.ane: performance controller not running; running at the firmware's level
+
+The M1 Max runs of this receipt (UTC): host-share attempt 16:40:40 (refused by the probe), host-share 16:44:26, batch round 1 16:50:59,
+batch round 2 16:54:13. All fall between the 16:25:02 and 17:03:51 loads.
+
+Module files on the host and their parameter lists (modinfo -p):
+  /tmp/ane-batch.ko   1193016 bytes, modified 08:35 local = 14:35 UTC
+      boost_idle_ms dart_contain tm_abort submit_qid batch_poahead map_batch autosuspend_ms stats map_mode
+  /tmp/ane-repo.ko    1304200 bytes, modified 10:25 local = 16:25 UTC
+      dvfs_level boost_idle_ms dart_contain tm_timeout_ms allow_unqualified map_batch autosuspend_ms stats map_mode
+  stock in-tree, /lib/modules/7.3.0-6-2-egpu-ARCH/.../ane.ko (modinfo ane)
+      boost_idle_ms dart_contain tm_abort map_batch autosuspend_ms stats map_mode
+
+Parameters of the module loaded at 18:06 UTC (ls /sys/module/ane/parameters):
+  autosuspend_ms batch_poahead boost_idle_ms dart_contain map_batch map_mode stats submit_qid tm_abort
+  = the parameter set of /tmp/ane-batch.ko (the 17:03:51 load), not the stock in-tree set and not the repo build's.
+
+Reading: the module loaded at 16:25:02 UTC, in force during the runs, matches /tmp/ane-repo.ko (the repo's own ane/src build, loaded by
+another session for omarchy-ane#870) by its file time; the patched in-tree build prints "performance controller not running" at its first
+power-up and that line is absent after the 16:25:02 load. This is inference; the loaded module's parameter list or srcversion was not read
+during the runs.
