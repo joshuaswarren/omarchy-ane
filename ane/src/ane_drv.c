@@ -28,6 +28,7 @@
 #include <linux/fcntl.h>
 #include <linux/scatterlist.h>
 #include <linux/sync_file.h>
+#include <linux/uaccess.h>
 
 #include "ane.h"
 #include "ane_tm.h"
@@ -663,17 +664,22 @@ static int ane_bo_free(struct drm_device *drm, void *data,
 	return 0;
 }
 
-static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
+/*
+ * Per-element preparation shared by SUBMIT and SUBMIT_BATCH: validate
+ * the args, take a reference on every named buffer, and build the task
+ * request. On success @gems (ANE_TILE_COUNT + 1 slots) holds the tile
+ * gems and the btsp gem at index ANE_TILE_COUNT; the caller drops the
+ * references after the engine has finished with the buffers.
+ */
+static int ane_submit_prep_one(struct ane_device *ane,
+			       struct drm_file *file,
+			       const struct drm_ane_submit *args,
+			       struct ane_request *req,
+			       struct drm_gem_object **gems)
 {
-	struct ane_device *ane = drm->dev_private;
-	struct drm_ane_submit *args = data;
-	struct drm_gem_object *gem[ANE_TILE_COUNT] = { 0 };
-	struct drm_gem_object *btsp = NULL;
 	struct ane_bo *bo;
-	struct ane_request req;
-	int err;
 
-	memset(&req, 0, sizeof(req));
+	memset(req, 0, sizeof(*req));
 
 	if (args->pad || !args->tsk_size || !args->td_count ||
 	    args->td_count > 0xffff || args->td_size < 4 ||
@@ -683,36 +689,30 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 		return -EINVAL;
 	}
 
-	req.qid = 4;
-	req.nid = ANE_FIFO_NID;
-	req.td_size = args->td_size;
-	req.td_count = args->td_count;
+	req->qid = 4;
+	req->nid = ANE_FIFO_NID;
+	req->td_size = args->td_size;
+	req->td_count = args->td_count;
 
 	for (int bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
 		if (!args->handles[bdx])
 			continue;
 		bo = bo_lookup(file, args->handles[bdx]);
-		if (!bo) {
-			err = -EINVAL;
-			goto put;
-		}
-		gem[bdx] = &bo->base;
+		if (!bo)
+			return -EINVAL;
+		gems[bdx] = &bo->base;
 		if (!bo->iova ||
 		    ((bdx == CMD_BUF_BDX) &&
-		     (args->tsk_size >= ane_pages_to_bytes(bo->npages, ane->shift)))) {
-			err = -EINVAL;
-			goto put;
-		}
+		     (args->tsk_size >= ane_pages_to_bytes(bo->npages, ane->shift))))
+			return -EINVAL;
 		/* Kilo CRITICAL on the dmabuf PR: an imported surface must be at
 		 * least as large as the tile's DMA footprint (the task
 		 * descriptor bytes are the driver-visible lower bound), or the
 		 * engine reads/writes past the exporter's buffer. */
-		if (gem[bdx]->import_attach &&
-		    gem[bdx]->size < args->td_size) {
-			err = -EINVAL;
-			goto put;
-		}
-		req.bar[bdx] = lower_32_bits(bo->iova);
+		if (gems[bdx]->import_attach &&
+		    gems[bdx]->size < args->td_size)
+			return -EINVAL;
+		req->bar[bdx] = lower_32_bits(bo->iova);
 	}
 
 	/*
@@ -720,20 +720,31 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 	 * access. Since this isn't page aligned, we represent the two as one
 	 * buffer and calculate the delimiter (where the weights would start).
 	 */
-	req.bar[KRN_BUF_BDX] =
-		req.bar[CMD_BUF_BDX] + round_up(args->tsk_size, ANE_CMD_GRAN);
+	req->bar[KRN_BUF_BDX] =
+		req->bar[CMD_BUF_BDX] + round_up(args->tsk_size, ANE_CMD_GRAN);
 
 	bo = bo_lookup(file, args->btsp_handle);
-	if (!bo) {
-		err = -EINVAL;
+	if (!bo)
+		return -EINVAL;
+	gems[ANE_TILE_COUNT] = &bo->base;
+	if (!bo->iova || args->td_size > bo->base.size)
+		return -EINVAL;
+	req->btsp_iova = lower_32_bits(bo->iova);
+
+	return 0;
+}
+
+static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
+{
+	struct ane_device *ane = drm->dev_private;
+	struct drm_ane_submit *args = data;
+	struct drm_gem_object *gems[ANE_TILE_COUNT + 1] = { 0 };
+	struct ane_request req;
+	int err;
+
+	err = ane_submit_prep_one(ane, file, args, &req, gems);
+	if (err)
 		goto put;
-	}
-	btsp = &bo->base;
-	if (!bo->iova || args->td_size > bo->base.size) {
-		err = -EINVAL;
-		goto put;
-	}
-	req.btsp_iova = lower_32_bits(bo->iova);
 
 	/*
 	 * Lookup references are held across the synchronous execute and
@@ -793,11 +804,109 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 unlock:
 	mutex_unlock(&ane->engine_lock);
 put:
-	drm_gem_object_put(btsp);
-	for (int bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
-		if (gem[bdx])
-			drm_gem_object_put(gem[bdx]);
+	for (int bdx = 0; bdx <= ANE_TILE_COUNT; bdx++) {
+		if (gems[bdx])
+			drm_gem_object_put(gems[bdx]);
 	}
+	return err;
+}
+
+/*
+ * Run an array of SUBMIT arguments under one engine hold: every element
+ * is prepped first, then the elements enqueue and execute in array
+ * order without releasing engine_lock, so a mixed batch pays the
+ * userspace round trip and the submit ceremony once instead of once
+ * per element.
+ */
+static int ane_submit_batch(struct drm_device *drm, void *data,
+			    struct drm_file *file)
+{
+	struct ane_device *ane = drm->dev_private;
+	struct drm_ane_submit_batch *args = data;
+	struct drm_ane_submit *subs = NULL;
+	struct drm_gem_object **gems = NULL;
+	struct ane_request *reqs = NULL;
+	uint64_t stats_ticket = 0;
+	uint64_t stats_submit_ns = 0;
+	uint64_t stats_push_ns = 0;
+	u64 td_total = 0;
+	int err;
+
+	if (args->flags || !args->count ||
+	    args->count > DRM_ANE_SUBMIT_BATCH_MAX || !args->submits_ptr)
+		return -EINVAL;
+
+	subs = memdup_array_user(u64_to_user_ptr(args->submits_ptr),
+				 args->count, sizeof(*subs));
+	if (IS_ERR(subs))
+		return PTR_ERR(subs);
+
+	reqs = kcalloc(args->count, sizeof(*reqs), GFP_KERNEL);
+	gems = kcalloc(args->count * (ANE_TILE_COUNT + 1), sizeof(*gems),
+		       GFP_KERNEL);
+	if (!reqs || !gems) {
+		err = -ENOMEM;
+		goto free;
+	}
+
+	for (u32 i = 0; i < args->count; i++) {
+		err = ane_submit_prep_one(ane, file, &subs[i], &reqs[i],
+					  &gems[i * (ANE_TILE_COUNT + 1)]);
+		if (err)
+			goto put;
+		td_total += reqs[i].td_count;
+	}
+
+	mutex_lock(&ane->engine_lock);
+	if (ane->removed) {
+		err = -ENODEV;
+		goto unlock;
+	}
+	/* Same fail-closed gate as ane_submit: never queue work behind a
+	 * wedged engine. */
+	if (atomic_read(&ane->wedged) && ane_tm_recover(ane) < 0) {
+		dev_err_ratelimited(ane->dev, "wedged: refusing submit batch\n");
+		err = -ECANCELED;
+		goto unlock;
+	}
+
+	ane_boost_begin(ane);
+	if (stats) {
+		stats_submit_ns = ktime_get_ns();
+		stats_ticket = ane_stats_begin(&ane->stats_ctrs,
+					       &ane->stats_ring,
+					       stats_submit_ns, td_total);
+	}
+	for (u32 i = 0; i < args->count; i++) {
+		err = ane_tm_enqueue(ane, &reqs[i]);
+		if (!err)
+			err = ane_tm_execute(ane, &reqs[i],
+					     i ? NULL : &stats_push_ns);
+		if (err)
+			break;
+	}
+	if (stats) {
+		ane_stats_started(&ane->stats_ctrs, &ane->stats_ring,
+				  stats_ticket,
+				  stats_push_ns ? stats_push_ns :
+						  stats_submit_ns);
+		ane_stats_complete(&ane->stats_ctrs, &ane->stats_ring,
+				   stats_ticket, ktime_get_ns(),
+				   err ? (uint32_t)err : 0u,
+				   ane_last_tmst);
+	}
+	ane_boost_end(ane);
+
+unlock:
+	mutex_unlock(&ane->engine_lock);
+put:
+	for (u32 i = 0; i < args->count * (ANE_TILE_COUNT + 1); i++)
+		if (gems[i])
+			drm_gem_object_put(gems[i]);
+free:
+	kfree(gems);
+	kfree(reqs);
+	kfree(subs);
 	return err;
 }
 
@@ -995,6 +1104,7 @@ static const struct drm_ioctl_desc ane_drm_ioctls[] = {
 	DRM_IOCTL_DEF_DRV(ANE_BO_FREE, ane_bo_free, 0),
 	DRM_IOCTL_DEF_DRV(ANE_SUBMIT, ane_submit, 0),
 	DRM_IOCTL_DEF_DRV(ANE_SUBMIT_SYNC, ane_submit_sync, 0),
+	DRM_IOCTL_DEF_DRV(ANE_SUBMIT_BATCH, ane_submit_batch, 0),
 };
 
 static ssize_t wedged_show(struct device *dev, struct device_attribute *attr,
