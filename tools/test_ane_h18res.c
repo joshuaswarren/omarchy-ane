@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: MIT
+/* Copyright 2026 Joshua Warren */
+
+/* libane h18 resident backend: the ANEP parse, the retain-path choice,
+ * and the send/exec/read index-path mapping, all through fake ioctls --
+ * no device. The fake sees every request the backend issues and answers
+ * RETAIN/RETAIN_MEM/CALL_ONE/CALL_MULTI_IO/FREE like the module.
+ *
+ * Failing-first: every assert here fails on a libane without the h18
+ * backend. */
+
+#include <assert.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <drm.h>
+
+#include "../ane/h18/ane_h18_res_uapi.h"
+
+static int fake_version = 0; /* abi_major reported on the node */
+static uint64_t fake_handle = 0x1122334455667788ULL;
+static uint64_t fake_latency = 424242, fake_digest = 0xdeadbeefcafeULL;
+static uint8_t fake_out_byte = 0x5a;
+static int retain_seen, retain_mem_seen, call_multi_seen, call_one_seen,
+	   free_seen;
+static char retained_name[64];
+static size_t retained_blob_size;
+static int retained_embedded; /* dir==0 && dsize records in the blob seen */
+static uint32_t multi_in_id[8], multi_out_id[8];
+static uint32_t multi_in_count, multi_out_count;
+static uint64_t freed_handle;
+
+static uint32_t blob_u32(const void *b, uint64_t off)
+{
+	uint32_t v;
+	memcpy(&v, (const uint8_t *)b + off, 4);
+	return v;
+}
+
+static uint64_t blob_u64(const void *b, uint64_t off)
+{
+	uint64_t v;
+	memcpy(&v, (const uint8_t *)b + off, 8);
+	return v;
+}
+
+static int fake_ioctl(int fd, unsigned long req, ...)
+{
+	va_list ap;
+	void *arg;
+	(void)fd;
+
+	va_start(ap, req);
+	arg = va_arg(ap, void *);
+	va_end(ap);
+
+	if (req == DRM_IOCTL_VERSION) {
+		drm_version_t *v = arg;
+		if (!v->name) {
+			v->name_len = 7;
+			return 0;
+		}
+		memcpy(v->name, "ane_h18", 7);
+		v->name_len = 7;
+		v->version_major = fake_version;
+		v->version_minor = 0;
+		v->version_patchlevel = 0;
+		return 0;
+	}
+	if (req == DRM_IOCTL_ANE_H18_ACCEL_RETAIN) {
+		struct ane_h18_res_retain_req *r = arg;
+		retain_seen++;
+		snprintf(retained_name, sizeof(retained_name), "%s", r->name);
+		r->handle = fake_handle;
+		return 0;
+	}
+	if (req == DRM_IOCTL_ANE_H18_ACCEL_RETAIN_MEM) {
+		struct ane_h18_res_retain_mem_req *r = arg;
+		const uint8_t *b = (const uint8_t *)(uintptr_t)r->prog_ptr;
+		uint32_t nsec, nio, i;
+		retain_mem_seen++;
+		retained_blob_size = (size_t)r->prog_size;
+		nsec = blob_u32(b, 8);
+		nio = blob_u32(b, 12);
+		retained_embedded = 0;
+		for (i = 0; i < nio; i++) {
+			uint64_t rec = 0x20 + ((uint64_t)nsec + i) * 0x20;
+			if (blob_u32(b, rec + 4) == 0 && blob_u64(b, rec + 24))
+				retained_embedded++;
+		}
+		r->handle = fake_handle;
+		return 0;
+	}
+	if (req == DRM_IOCTL_ANE_H18_ACCEL_CALL_MULTI_IO) {
+		struct ane_h18_res_call_multi_io *r = arg;
+		uint32_t i;
+		call_multi_seen++;
+		multi_in_count = r->in_count;
+		multi_out_count = r->out_count;
+		for (i = 0; i < r->in_count; i++)
+			multi_in_id[i] = r->inputs[i].surface_id;
+		for (i = 0; i < r->out_count; i++) {
+			multi_out_id[i] = r->outputs[i].surface_id;
+			memset((void *)(uintptr_t)r->outputs[i].ptr,
+			       fake_out_byte, r->outputs[i].len);
+		}
+		r->latency_ns = fake_latency;
+		r->digest = fake_digest;
+		return 0;
+	}
+	if (req == DRM_IOCTL_ANE_H18_ACCEL_CALL_ONE) {
+		struct ane_h18_res_one_req *r = arg;
+		call_one_seen++;
+		r->latency_ns = fake_latency;
+		r->digest = fake_digest;
+		return 0;
+	}
+	if (req == DRM_IOCTL_ANE_H18_ACCEL_FREE) {
+		struct ane_h18_res_one_req *r = arg;
+		free_seen++;
+		freed_handle = r->handle;
+		return 0;
+	}
+	return -1;
+}
+
+#define ioctl(fd, req, ...) fake_ioctl(fd, req, ##__VA_ARGS__)
+
+#include "../libane/ane.c"
+#include "../libane/ane_h18res.c"
+
+#define FIXTURE "../tests/fixtures/h18-relu/pack-plain.anep"
+#define FIXTURE_EMBED "../tests/fixtures/h18-relu/pack.anep"
+
+static void reset_counts(void)
+{
+	retain_seen = retain_mem_seen = call_multi_seen = call_one_seen = 0;
+	free_seen = 0;
+	multi_in_count = multi_out_count = 0;
+	freed_handle = 0;
+	memset(retained_name, 0, sizeof(retained_name));
+}
+
+int main(void)
+{
+	struct ane_nn *nn;
+	uint8_t in[32768], out[32768];
+	uint32_t i;
+
+	fake_version = 0; /* ane_h18 @ ABI 0 */
+
+	/* --- open the plain pack: RETAIN_MEM (no firmware staging here) */
+	nn = __ane_init_on(FIXTURE, 3);
+	assert(nn != NULL);
+	assert(nn->h18 != NULL);
+	assert(ane_src_count(nn) == 1 && ane_dst_count(nn) == 1);
+	assert(__ane_src_size(nn, 0) == 32768);
+	assert(__ane_dst_size(nn, 0) == 32768);
+	assert(__ane_src_size(nn, 1) == 0);
+	assert(retain_mem_seen == 1 && retain_seen == 0);
+	assert(retained_embedded == 0); /* pack-plain has no embeds */
+
+	/* --- send/exec/read: CALL_MULTI_IO names surfaces 5 in, 4 out */
+	memset(in, 0xa5, sizeof(in));
+	__ane_send(nn, in, 0);
+	assert(ane_exec(nn) == 0);
+	assert(call_multi_seen == 1 && call_one_seen == 0);
+	assert(multi_in_count == 1 && multi_in_id[0] == 5);
+	assert(multi_out_count == 1 && multi_out_id[0] == 4);
+	memset(out, 0, sizeof(out));
+	__ane_read(nn, out, 0);
+	for (i = 0; i < sizeof(out); i++)
+		assert(out[i] == fake_out_byte);
+	assert(ane_h18res_last_latency_ns(nn) == fake_latency);
+	assert(ane_h18res_last_digest(nn) == fake_digest);
+
+	/* --- a second exec without send still ships the staged input */
+	assert(ane_exec(nn) == 0);
+	assert(call_multi_seen == 2);
+
+	__ane_free(nn);
+	assert(free_seen == 1 && freed_handle == fake_handle);
+	assert(nn->h18 == NULL);
+
+	/* --- embedded pack: RETAIN_MEM with un-embedded io table */
+	reset_counts();
+	nn = __ane_init_on(FIXTURE_EMBED, 3);
+	assert(nn != NULL);
+	assert(retain_mem_seen == 1 && retain_seen == 0);
+	/* the io table the fake saw had every doff/dsize zeroed: the
+	 * backend un-embedded the embedded input before RETAIN_MEM, the
+	 * only form this module will call. */
+	assert(retained_embedded == 0);
+	assert(__ane_src_size(nn, 0) == 32768);
+	__ane_send(nn, in, 0); /* embedded flag cleared by un-embed */
+	assert(ane_exec(nn) == 0);
+	assert(call_multi_seen == 1);
+	__ane_free(nn);
+
+	/* --- a non-ANEP file refuses at open */
+	reset_counts();
+	{
+		char tmp[] = "/tmp/w99-notanep-XXXXXX";
+		int t = mkstemp(tmp);
+		assert(t >= 0);
+		write(t, "not an anep", 11);
+		close(t);
+		nn = __ane_init_on(tmp, 3);
+		assert(nn == NULL);
+		assert(retain_seen == 0 && retain_mem_seen == 0);
+		unlink(tmp);
+	}
+
+	printf("test_ane_h18res: ok\n");
+	return 0;
+}

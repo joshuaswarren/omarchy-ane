@@ -1,0 +1,6 @@
+=== serial dev0 repeat=2000 ===
+real	0m0.571s
+=== serial dev1 repeat=2000 ===
+real	0m0.572s
+=== dual dev0+dev1 repeat=2000 each ===
+real	0m0.587s

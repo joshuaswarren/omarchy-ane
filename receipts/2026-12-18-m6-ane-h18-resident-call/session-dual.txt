@@ -1,0 +1,7 @@
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+SERIAL dev0: 50 calls wall=14ms exec_us_total=12715 = 3637.0 calls/s digest=ee832c13a123964f
+DUAL: dev0 wall=14ms dev1 wall=14ms combined_wall=14ms
+  100 calls in 0.014s = 7137.9 calls/s
+  digests: dev0=ee832c13a123964f dev1=ee832c13a123964f match=True
+  scaling vs serial single engine: 1.963x

@@ -14,7 +14,8 @@ BUILD_DIR = .
 SRC_DIR = .
 
 OBJECTS = $(BUILD_DIR)/ane.o $(BUILD_DIR)/ane_m2.o $(BUILD_DIR)/ane_v3.o $(BUILD_DIR)/ane_h15.o \
-	$(BUILD_DIR)/ane_h15_firmware.o $(BUILD_DIR)/ane_sha256.o $(BUILD_DIR)/ane_h18_resident.o
+	$(BUILD_DIR)/ane_h15_firmware.o $(BUILD_DIR)/ane_sha256.o $(BUILD_DIR)/ane_h18_resident.o \
+	$(BUILD_DIR)/ane_h18res.o
 
 .PHONY: libane libane.so install uninstall clean
 
@@ -31,11 +32,12 @@ $(BUILD_DIR)/%.o : $(SRC_DIR)/%.c ane.h ane_m2.h ane_v3.h ane_h15.h ane_f16.h an
 
 $(BUILD_DIR)/ane_h15_firmware.o: ../ane/h15/ane_h15_fw_pins.h ../ane/h15/ane_h15_fw_layout.h
 $(BUILD_DIR)/ane_h18_resident.o: ane_h18_resident.h ../ane/h18/ane_h18_res_uapi.h
+$(BUILD_DIR)/ane_h18res.o: ane_h18res.h ../ane/h18/ane_h18_res_uapi.h
 
 install: libane
 	install $(BUILD_DIR)/${LIB_NAME}.a ${DESTDIR}/usr/lib
 	mkdir -p ${DESTDIR}/usr/include/${LIB_NAME}
-	cp ane.h ane_h15.h ane_h18_resident.h ane_f16.h ${DESTDIR}/usr/include/${LIB_NAME}
+	cp ane.h ane_h15.h ane_h18_resident.h ane_h18res.h ane_f16.h ${DESTDIR}/usr/include/${LIB_NAME}
 
 uninstall:
 	rm -f ${DESTDIR}/usr/lib/${LIB_NAME}.a

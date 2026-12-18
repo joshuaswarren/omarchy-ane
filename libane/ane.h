@@ -100,6 +100,10 @@ struct ane_nn {
 			      * converter use 0x9 (512-B units). */
 	void *m2; /* ABI-2 (T6021) backend state; NULL on ABI 1/3. */
 	void *v3; /* ABI-3 (in-tree H15/H16/H17) backend state; NULL on ABI 1/2. */
+	void *h18; /* ABI-0 (ane_h18 resident-call, T8152) backend state; NULL
+		    * on ABI 1/2/3. Its __ane_* index-path ops adapt the
+		    * resident ioctls: positions map to the ANEP io table's
+		    * dir==0 (src) and dir==1 (dst) records in order. */
 	/* ABI 1: BO handles of linked peer programs, named in the tile slots
 	 * this program does not use on every submit (ane_resident_link). */
 	uint32_t resident[TILE_COUNT];

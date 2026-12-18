@@ -11,7 +11,7 @@ LIB = ../libane/libane.a
 # host shim in ane_stats.h and uses C11 threads (pthread).
 ANE_STATS_CFLAGS = -I.. -Wall -Werror -Wextra -O2 -std=gnu11 -pthread
 
-.PHONY: tools check clean test_ane_devname test_ane_cpu_affinity
+.PHONY: tools check clean test_ane_devname test_ane_cpu_affinity test_ane_h18res
 
 tools: ane-run ane-session ane-selfcheck ane-pingpong
 
@@ -73,7 +73,7 @@ test_ane_timing: test_ane_timing.c ane_timing.h
 # run itself is a .PHONY step so `make test_ane_devname` always re-runs.
 DEVNAME_SRCS = ../libane/ane_m2.c ../libane/ane_v3.c ../libane/ane_h15.c \
 	../libane/ane_h15_firmware.c ../libane/ane_sha256.c \
-	../libane/ane_h18_resident.c
+	../libane/ane_h18_resident.c ../libane/ane_h18res.c
 test_ane_devname: test_ane_devname.c ../libane/ane.c ../libane/ane.h $(DEVNAME_SRCS)
 	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -o $@ test_ane_devname.c $(DEVNAME_SRCS) -lm
 	./$@
@@ -82,6 +82,15 @@ test_ane_devname: test_ane_devname.c ../libane/ane.c ../libane/ane.h $(DEVNAME_S
 # host only, forked children so each case starts from the parent mask.
 test_ane_cpu_affinity: test_ane_cpu_affinity.c ane_cpu_affinity.h
 	$(CC) $(CFLAGS) -DANE_CPU_AFFINITY_TESTING -o $@ test_ane_cpu_affinity.c
+	./$@
+
+# The h18 resident backend through fake ioctls: the test #includes ane.c
+# and ane_h18res.c so every ioctl the backend issues is intercepted;
+# RETAIN/RETAIN_MEM/CALL_*/FREE are answered like the module. Host only.
+test_ane_h18res: test_ane_h18res.c ../libane/ane.c ../libane/ane_h18res.c \
+	../libane/ane_h18res.h $(DEVNAME_SRCS)
+	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -o $@ test_ane_h18res.c \
+		$(filter-out ../libane/ane_h18res.c,$(DEVNAME_SRCS)) -lm
 	./$@
 
 # CPU clock floor (ane_cpu_floor.h): state machine over fake sysfs, host only.
@@ -291,7 +300,7 @@ test_ane_session_cache_lsan: test_ane_session_cache.c ane-session.c ane-run.c an
 
 check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_bind_safety test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_t6021_progtab test_t6021_mring test_t6021_legtab \
 	test_ane_session_cache test_ane_session_state test_ane_session_idx test_ane_session_link test_ane_session_plan test_ane_bo_probe test_tools_hardening test_t6021_prog_lookup test_check_band test_ane_timing test_ane_latency \
-	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan test_input_magic test_ane_devname
+	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan test_input_magic test_ane_devname test_ane_h18res
 	sh test_ane_run_tile_shift.sh ./ane-run
 	./test_input_magic
 	sh test_ane_run_input_magic.sh ./ane-run
@@ -385,7 +394,7 @@ endif
 
 clean:
 	rm -f ane-run ane-session ane-selfcheck test_libane_ioctl test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_ane_session_cache test_ane_session_cache_lsan test_ane_session_state test_ane_session_idx test_ane_session_link test_ane_session_plan test_ane_bo_probe test_tools_hardening test_t6021_prog_lookup test_t6021_prog_lookup_a64 test_sha256_a64.log test_check_band test_ane_timing test_cpu_floor test_cpu_floor_serve test_chain_plan
-	rm -f test_libane_h18_resident test_libane_bind_safety
+	rm -f test_libane_h18_resident test_libane_bind_safety test_ane_h18res
 
 # Install the ANE smoke userspace: the program the qualification kit calls by
 # name (bare `omarchy-ane-smoke`), the runner it drives, and the add fixtures
