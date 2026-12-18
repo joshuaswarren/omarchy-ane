@@ -21,8 +21,9 @@ takes the exec-list path when both members are idx_mode.
 | ane/src (this PR, /tmp/ane-repo.ko) | 116.0 us (p10 112, p90 121) | 113.0 us (p10 110, p90 116) | ~3% |
 
 Raw per-round output: `w70-abba-intree-driver.log`, `w70-abba-repo-driver.log`.
-Earlier same-day in-tree run recorded 238.0 vs 107.0 us (n=144) — same ~55%
-shape; drift across runs is ambient, conclusion unchanged.
+Two earlier same-day in-tree runs are separate measurements: 242.5 vs 102.5 us
+(n=72, the first PR text) and 238.0 vs 107.0 us (n=144). All three in-tree
+runs show the same ~55% shape; drift across runs is ambient.
 
 ## Interpretation
 
@@ -44,7 +45,8 @@ shape; drift across runs is ambient, conclusion unchanged.
   `CONFIG_RUST=n` (bindings don't compile under available rustc; no effect
   on C ABI/vermagic). `Module.symvers`/`System.map` from jw16's
   `linux-aurora-headers` package.
-- Build: `make -C <tree> M=$PWD/ane modules` — clean, zero warnings.
+- Build: `make -C <tree> M=$PWD/ane ARCH=arm64 LLVM=-22 modules` — clean, zero
+  warnings. Full log: `w70-ane-src-build.log`.
 - vermagic of the artifact: `7.3.0-6-2-egpu-ARCH` (exact match to the
   running kernel); `insmod` on jw16: loads clean.
 - Functional: `ane-run` serial ~40us/call; `--repeat 4 --batch 4` issues

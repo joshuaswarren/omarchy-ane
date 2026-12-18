@@ -1,0 +1,17 @@
+make: Entering directory '/home/joshuawarren/kbuild/linux-5197'
+make[1]: Entering directory '/home/joshuawarren/scratch/w70-ane-repo-mod'
+  CC [M]  src/ane_drv.o
+  CC [M]  src/ane_tm.o
+  CC [M]  src/ane_dart.o
+  CC [M]  src/ane_boost.o
+  CC [M]  src/ane_dvfs.o
+  CC [M]  ane_stats_show.o
+  LD [M]  ane.o
+  MODPOST Module.symvers
+  CC [M]  ane.mod.o
+  CC [M]  .module-common.o
+  LD [M]  ane.ko
+  BTF [M] ane.ko
+Skipping BTF generation for ane.ko due to unavailability of vmlinux
+make[1]: Leaving directory '/home/joshuawarren/scratch/w70-ane-repo-mod'
+make: Leaving directory '/home/joshuawarren/kbuild/linux-5197'
