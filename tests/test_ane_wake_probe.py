@@ -29,6 +29,7 @@ class FakeEngine:
         self.last_end = 0.0
         self.last_thread = None
         self.last_handle = None
+        self.touched = 0.0  # when a stats read last reached this engine
         self.peer = None
 
     def call(self, h):
@@ -43,6 +44,9 @@ class FakeEngine:
             # "neighbor": this engine was idle while the other one was busy until just now
             if self.model == "neighbor" and time.perf_counter() - self.peer.last_end < 0.003:
                 late = True
+        # "stats": an engine that was idle and whose stats node was read just before is late
+        if self.model == "stats" and idle >= IDLE_S and time.perf_counter() - self.touched < 0.015:
+            late = True
         # "switch": after an idle gap a call for a different program than the engine's last one is late
         if self.model == "switch" and idle >= IDLE_S and self.last_handle is not None and h != self.last_handle:
             late = True
@@ -71,9 +75,18 @@ def probe(model, gaps=(0, GAP), rounds=6, seed=1, wrong_digest=False, **kw):
     return wp.run(engines, handles, refs, gaps_ms=list(gaps), rounds=rounds, seed=seed, **kw)
 
 
-def cell(rows, mode, engine, gap, prime=0):
-    (r,) = [r for r in rows if (r["mode"], r["engine"], r["gap_ms"], r.get("prime", 0)) == (mode, engine, gap, prime)]
+def cell(rows, mode, engine, gap, prime=0, stats=False):
+    (r,) = [r for r in rows if (r["mode"], r["engine"], r["gap_ms"], r.get("prime", 0), r.get("stats", False)) == (mode, engine, gap, prime, stats)]
     return r
+
+
+def stats_probe(model, monkeypatch, rounds=6, **kw):
+    """Run with two stats nodes; a read of node i touches engine i, as reading that engine's ane_stats would."""
+    engines = [FakeEngine(0, model), FakeEngine(1, model)]
+    engines[0].peer, engines[1].peer = engines[1], engines[0]
+    monkeypatch.setattr(wp, "_read_stats", lambda path: setattr(engines[int(path)], "touched", time.perf_counter()))
+    recs = wp.run(engines, [[0, 1, 2]] * 2, [[0, 1, 2]] * 2, gaps_ms=[0, GAP], rounds=rounds, seed=1, stats_paths=("0", "1"), **kw)
+    return recs
 
 
 def test_an_idle_engine_shows_in_every_submitter_mode_and_only_on_that_engine():
@@ -217,6 +230,45 @@ def test_the_summary_shows_the_prime_only_when_a_run_had_more_than_one():
     one = wp.summary(wp.analyze(probe("engine", modes=("P",), gaps=(0,), rounds=1)))
     two = wp.summary(wp.analyze(probe("engine", modes=("P",), gaps=(0,), rounds=1, primes=(0, -1))))
     assert "prime" not in one and "prime +0" in two and "prime -1" in two
+
+
+def test_reading_the_stats_nodes_just_before_a_burst_is_a_factor_and_it_alone_makes_the_idle_engine_late(monkeypatch):
+    rows = wp.analyze(stats_probe("stats", monkeypatch, modes=("P", "F", "R")))
+    for mode in ("P", "F", "R"):
+        for engine in (0, 1):
+            assert cell(rows, mode, engine, GAP, stats=True)["frac_gt100"] >= 0.8
+            assert cell(rows, mode, engine, GAP, stats=False)["frac_gt100"] <= NOISE
+            assert cell(rows, mode, engine, 0, stats=True)["frac_gt100"] <= NOISE   # no idle, no cost
+
+
+def test_without_stats_paths_there_is_one_stats_setting_and_nothing_is_read(monkeypatch):
+    reads = []
+    monkeypatch.setattr(wp, "_read_stats", lambda path: reads.append(path))
+    recs = probe("engine", modes=("P",), gaps=(0,), rounds=2)
+    assert {r["stats"] for r in recs} == {False} and reads == []
+
+
+def test_the_stats_read_comes_after_the_gap_and_before_the_first_call_of_the_burst(monkeypatch):
+    order = []
+
+    class Spy(FakeEngine):
+        def call(self, h):
+            order.append(("call", self.index, threading.current_thread().name))
+            return super().call(h)
+    engines = [Spy(0, "engine"), Spy(1, "engine")]
+    monkeypatch.setattr(wp, "_read_stats", lambda path: order.append(("stats", path)))
+    wp.run(engines, [[0, 1, 2]] * 2, [[0, 1, 2]] * 2, gaps_ms=[GAP], rounds=1, seed=1, modes=("F",), stats_paths=("0", "1"))
+    kinds = [o[0] for o in order]
+    # per cell: prime call, then (stats stats)?, then the three burst calls; the stats reads of a stats cell sit right before its burst
+    first_stats = kinds.index("stats")
+    assert kinds[first_stats - 1] == "call" and kinds[first_stats:first_stats + 2] == ["stats", "stats"] and kinds[first_stats + 2] == "call"
+    assert order[first_stats + 2][2].startswith("wake-")  # mode F: the burst's thread starts after the stats are read
+
+
+def test_the_summary_shows_the_stats_setting_only_when_a_run_had_both(monkeypatch):
+    two = wp.summary(wp.analyze(stats_probe("engine", monkeypatch, rounds=1, modes=("P",))))
+    one = wp.summary(wp.analyze(probe("engine", modes=("P",), gaps=(0,), rounds=1)))
+    assert "stats read" in two and "stats read" not in one
 
 
 def test_the_summary_names_every_cell():
