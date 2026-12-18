@@ -21,6 +21,7 @@
 #include "ane_bind.h"
 #include "ane_m2.h"
 #include "ane_v3.h"
+#include "ane_h18res.h"
 
 #ifndef LIBANE_CONFIG_NO_ERR
 #define ane_err(a, ...) fprintf(stderr, "LIBANE: ERR: " a, ##__VA_ARGS__)
@@ -506,6 +507,39 @@ static inline int open_fd(const char *node, int *abi_major, int *abi_minor)
 	return fd;
 }
 
+/* True when /sys/class/accel/accelN/device/uevent binds the node to an ANE
+ * driver ("ane" or "ane_*"). Used to count a node another session holds
+ * exclusively (open -> -EBUSY) so dev_id stays a stable index over the
+ * ANE devices on the box. */
+static inline int accel_busy_is_ane(int i)
+{
+	char path[MAX_NODE_LEN + 64];
+	char buf[1024];
+	char *p;
+	ssize_t n;
+	int fd;
+
+	snprintf(path, sizeof(path),
+		 "/sys/class/accel/accel%d/device/uevent", i);
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return 0;
+	}
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0) {
+		return 0;
+	}
+	buf[n] = '\0';
+	for (p = buf; (p = strstr(p, "DRIVER=")); p += 7) {
+		if (p[7] == 'a' && p[8] == 'n' && p[9] == 'e' &&
+		    (p[10] == '_' || p[10] == '\n' || p[10] == '\0')) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static inline int device_open(int dev_id, int *abi_major, int *abi_minor)
 {
 	int fd;
@@ -521,8 +555,23 @@ static inline int device_open(int dev_id, int *abi_major, int *abi_minor)
 	for (int i = 0; i < MAX_NODE_COUNT; i++) {
 		snprintf(node, MAX_NODE_LEN, "/dev/accel/accel%d", i);
 
-		fd = open_fd(node, abi_major, abi_minor);
+		fd = open(node, O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR);
 		if (fd < 0) {
+			/* An accel node held by another session (exclusive open,
+			 * EBUSY) cannot be probed, but dev_id indexes the ANE
+			 * devices on the box, not the openable ones -- a held
+			 * node still takes a slot in the count, so a second
+			 * session can reach accel1 while accel0 is in use.
+			 * /sys/class/accel/accelN/device/uevent carries the
+			 * bound driver name; count the node when it names an
+			 * ANE driver. */
+			if (errno == EBUSY && accel_busy_is_ane(i)) {
+				found++;
+			}
+			continue;
+		}
+		if (is_ane_device(fd, abi_major, abi_minor) < 0) {
+			close(fd);
 			continue;
 		}
 
@@ -696,6 +745,15 @@ static inline int ane_model_init(struct ane_nn *nn, const char *path,
 		return -EINVAL;
 	}
 
+	/* ANEP resident packs only parse on the ABI-0 (ane_h18) backend;
+	 * feeding one to the anec parser used to walk it into a segfault,
+	 * so refuse by magic before any field is trusted. */
+	if (!memcmp(anec, "ANEP", 4)) {
+		ane_err("%s is an ANEP resident pack; those load on "
+			"ane_h18 (ABI 0) nodes only\n", path);
+		return -EINVAL;
+	}
+
 	if (!anec->size) {
 		ane_err("invalid anec at %s\n", path);
 		return -EINVAL;
@@ -855,18 +913,27 @@ static struct ane_nn *ane_init_common(const char *path, int dev_id,
 		return nn;
 	}
 
-	/* ABI 0: an ane_* bring-up node that declares no submit ABI (the
-	 * ane_h18 resident-call module on T8152). It has no program path
-	 * for __ane_init; the resident ioctls (ane_h18_resident_*) drive
-	 * it. Refuse here so the M1 channel machinery below does not take
-	 * it for an ABI-1 node. */
+	/* ABI 0 (ane_h18 resident-call, T8152): no submit ABI, but the
+	 * resident ioctls on the accel node drive it -- the h18 backend
+	 * retains the ANEP pack and maps the index path onto CALL_MULTI_IO.
+	 * */
 	if (abi_major == 0) {
-		ane_err("accel node declares no submit ABI (resident-call "
-			"module); drive it with the resident ioctls, not "
-			"__ane_init\n");
-		ane_device_close(nn);
-		free(nn);
-		return NULL;
+		if (ports) {
+			ane_err("port tables are not used on the ABI-0 "
+				"resident path\n");
+			ane_device_close(nn);
+			free(nn);
+			return NULL;
+		}
+		t = timing_start();
+		if (ane_h18res_open(nn, path) < 0) {
+			ane_device_close(nn);
+			free(nn);
+			return NULL;
+		}
+		timing_end("h18res_open", t, 0);
+		timing_end("init_total", total, 0);
+		return nn;
 	}
 
 	if (ports) {
@@ -933,7 +1000,9 @@ struct ane_nn *__ane_init(const char *path, int dev_id)
 
 void __ane_free(struct ane_nn *nn)
 {
-	if (nn->m2) {
+	if (nn->h18) {
+		ane_h18res_close(nn);
+	} else if (nn->m2) {
 		ane_m2_close(nn);
 	} else if (nn->v3) {
 		ane_v3_close(nn);
@@ -1219,7 +1288,8 @@ int ane_exec(struct ane_nn *nn)
 	uint64_t t = timing_start();
 	int ret = nn->m2 ? ane_m2_exec(nn) :
 		  nn->v3 ? ane_v3_exec(nn) :
-			   ane_exec_with_state_swap(nn, 0, 0, 0);
+		  nn->h18 ? ane_h18res_exec(nn) :
+			    ane_exec_with_state_swap(nn, 0, 0, 0);
 
 	timing_end("exec", t, 0);
 	return ret;
@@ -1526,6 +1596,9 @@ uint64_t __ane_src_size(struct ane_nn *nn, const uint32_t idx)
 	if (nn->v3) {
 		return ane_v3_src_size(nn, idx);
 	}
+	if (nn->h18) {
+		return ane_h18res_src_size(nn, idx);
+	}
 	INDEX_CHECK(ane_src_count(nn), idx, 0);
 	bdx = src_bdx(nn, idx);
 	if (bdx >= TILE_COUNT) {
@@ -1543,6 +1616,9 @@ uint64_t __ane_dst_size(struct ane_nn *nn, const uint32_t idx)
 	}
 	if (nn->v3) {
 		return ane_v3_dst_size(nn, idx);
+	}
+	if (nn->h18) {
+		return ane_h18res_dst_size(nn, idx);
 	}
 	INDEX_CHECK(ane_dst_count(nn), idx, 0);
 	bdx = dst_bdx(nn, idx);
@@ -1568,6 +1644,10 @@ void __ane_send(struct ane_nn *nn, void *from, const uint32_t idx)
 		ane_v3_send(nn, from, idx);
 		return;
 	}
+	if (nn->h18) {
+		ane_h18res_send(nn, from, idx);
+		return;
+	}
 	INDEX_CHECK(ane_src_count(nn), idx, );
 	bdx = src_bdx(nn, idx);
 	if (bdx >= TILE_COUNT || !nn->chans[bdx].map || !from) {
@@ -1590,6 +1670,10 @@ void __ane_read(struct ane_nn *nn, void *to, const uint32_t idx)
 	}
 	if (nn->v3) {
 		ane_v3_read(nn, to, idx);
+		return;
+	}
+	if (nn->h18) {
+		ane_h18res_read(nn, to, idx);
 		return;
 	}
 	INDEX_CHECK(ane_dst_count(nn), idx, );

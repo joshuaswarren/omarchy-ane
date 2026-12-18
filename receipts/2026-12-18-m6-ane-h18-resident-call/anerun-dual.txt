@@ -1,0 +1,7 @@
+=== ane-run dev0 ===
+exec ms over 8 calls (8 samples): min 0.253 p10 0.253 p25 0.264 median 0.266 p75 0.274 p90 0.275 p99 0.275 max 0.275 mean 0.2663
+=== ane-run dev1 ===
+exec ms over 8 calls (8 samples): min 0.243 p10 0.243 p25 0.267 median 0.270 p75 0.272 p90 0.276 p99 0.276 max 0.276 mean 0.2665
+=== digests ===
+4a01d362a4b4eaacc54467e48219ee8d47787dc97b03b68b81528107b0e94d23  /tmp/w99-evidence/out-dev0.bin
+4a01d362a4b4eaacc54467e48219ee8d47787dc97b03b68b81528107b0e94d23  /tmp/w99-evidence/out-dev1.bin
