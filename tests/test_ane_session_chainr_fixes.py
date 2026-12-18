@@ -7,8 +7,10 @@ the uapi include path, plus source-contract pins for the three invariants a
 rebase must never silently drop again (the #819->main rebase dropped the
 !reuse wire_in_read guard and it deadlocked CHAINR):
 
-1. CHAINR (reuse) must not re-read the wire: wire_in_read is guarded by
-   !reuse inside cmd_chain's zero-copy loop.
+1. CHAINR (reuse) must not re-read the wire: every wire_in_read in the
+   CHAIN paths is guarded by !reuse — the serial zero-copy loop's site
+   (which the EXEC_LIST merge also gates on !wire_in_done) and the
+   chain_exec_list pre-read per member.
 2. An intervening CALL or a prog FREE invalidates the arming: s->chain_armed
    is cleared in cmd_call and session_prog_free.
 3. names_copy is released on every cmd_chain error path that returns -1.
@@ -38,11 +40,18 @@ def test_session_c_compiles_headless():
 
 def test_chainr_does_not_reread_the_wire():
     body = _src()
-    # the guard w86 prescribed, inside cmd_chain's zero-copy loop
+    # the guard w86 prescribed, in both exec paths: the serial zero-copy
+    # loop (which the EXEC_LIST merge also gates on !wire_in_done, so a
+    # failed list attempt that already consumed the stream does not get
+    # re-read) and chain_exec_list's per-member pre-read.
     assert re.search(
-        r"if \(!reuse && wire_bytes\(progs\[i\], 0\) &&\s*\n\s*wire_in_read\(progs\[i\]\)\)",
+        r"if \(!reuse && !wire_in_done &&\s*\n\s*wire_bytes\(progs\[i\], 0\) &&\s*\n\s*wire_in_read\(progs\[i\]\)\)",
         body), ("CHAINR must not re-read wire inputs: the !reuse guard "
-                "before wire_in_read was dropped")
+                "before wire_in_read was dropped in the serial loop")
+    assert re.search(
+        r"if \(!reuse && wire_bytes\(p, 0\) &&\s*\n\s*wire_in_read\(p\)\)",
+        body), ("CHAINR must not re-read wire inputs: the !reuse guard "
+                "before wire_in_read was dropped in chain_exec_list")
 
 
 def test_call_clears_chain_armed():
