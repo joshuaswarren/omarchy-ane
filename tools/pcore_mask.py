@@ -33,6 +33,7 @@ import sys
 from pathlib import Path
 
 OPT_OUT = "OMARCHY_ANE_NO_PIN"
+OPT_OUT_FAST = "ANE_PIN_FAST"
 SYSFS_CPU = Path("/sys/devices/system/cpu")
 
 
@@ -51,8 +52,38 @@ def p_core_cpus(root: Path = SYSFS_CPU) -> list[int] | None:
     return cpus if len(cpus) < len(capacity) else None
 
 
+def fast_cluster_cpus(root: Path = SYSFS_CPU) -> list[int] | None:
+    """All CPUs sharing the highest cpufreq cpuinfo_max_freq, falling back to p_core_cpus.
+
+    Matches tools/ane_cpu_affinity.h: on 3-tier Apple Silicon (e.g. M6 T8152
+    with 2 Super cores at capacity 1024 and 4 Performance cores at capacity 819,
+    all at 4.788 GHz vs 6 Efficiency cores at 2.940 GHz), every high-clock
+    core joins the fast cluster so dual-ANE threads never contend on 2 cores
+    and never migrate to an efficiency core.
+    """
+    freqs: dict[int, int] = {}
+    for entry in Path(root).glob("cpu[0-9]*"):
+        try:
+            cpu = int(entry.name[3:])
+            freqs[cpu] = int((entry / "cpufreq" / "cpuinfo_max_freq").read_text())
+        except (OSError, ValueError):
+            freqs = {}
+            break
+    if freqs:
+        top = max(freqs.values())
+        cpus = sorted(cpu for cpu, value in freqs.items() if value == top)
+        if len(cpus) < len(freqs):
+            return cpus
+    return p_core_cpus(root)
+
+
 def enabled(env=None) -> bool:
     return (os.environ if env is None else env).get(OPT_OUT) != "1"
+
+
+def fast_pin_enabled(env=None) -> bool:
+    e = os.environ if env is None else env
+    return e.get(OPT_OUT) != "1" and e.get(OPT_OUT_FAST) != "0"
 
 
 def _target(allowed: set[int], root: Path, env) -> set[int] | None:
@@ -66,6 +97,20 @@ def _target(allowed: set[int], root: Path, env) -> set[int] | None:
     return mask if mask and mask != allowed else None
 
 
+def _fast_target(allowed: set[int], root: Path, env) -> set[int] | None:
+    """The fast-cluster cores the caller may use, or None when pinning does not apply."""
+    if not fast_pin_enabled(env):
+        return None
+    cpus = fast_cluster_cpus(root)
+    if not cpus:
+        return None
+    fast_set = set(cpus)
+    if allowed <= fast_set:
+        return None
+    mask = fast_set & allowed
+    return mask if mask and mask != allowed else None
+
+
 def pin_self(root: Path = SYSFS_CPU, env=None) -> list[int] | None:
     """Set the calling thread's mask to the performance cores it may use.
 
@@ -75,6 +120,37 @@ def pin_self(root: Path = SYSFS_CPU, env=None) -> list[int] | None:
         return None
     os.sched_setaffinity(0, mask)
     return sorted(mask)
+
+
+def pin_fast_cluster(root: Path = SYSFS_CPU, env=None) -> list[int] | None:
+    """Set the calling thread's mask to the fast-cluster CPUs it may use.
+
+    Mirrors ane_cpu_affinity.h: respects ANE_PIN_FAST=0 and OMARCHY_ANE_NO_PIN=1,
+    never widens a narrower caller mask, and restores the original mask if the
+    kernel narrows the applied affinity (e.g. restricted cpuset). Returns the
+    applied sorted CPU list, or None when unchanged or unavailable.
+    """
+    if not hasattr(os, "sched_getaffinity") or not hasattr(os, "sched_setaffinity"):
+        return None
+    try:
+        orig = set(os.sched_getaffinity(0))
+    except OSError:
+        return None
+    mask = _fast_target(orig, root, env)
+    if mask is None:
+        return None
+    try:
+        os.sched_setaffinity(0, mask)
+        applied = set(os.sched_getaffinity(0))
+    except OSError:
+        return None
+    if applied != mask:
+        try:
+            os.sched_setaffinity(0, orig)
+        except OSError:
+            pass
+        return None
+    return sorted(applied)
 
 
 def pin_tasks(pid: int, root: Path = SYSFS_CPU, env=None) -> int:

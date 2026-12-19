@@ -84,6 +84,37 @@ def main():
     # a pid that is gone gives 0, no exception
     check("pin_tasks dead pid", pm.pin_tasks(2 ** 22, Path("/nonexistent"), {}), 0)
 
+    # 3-tier M6-style cpufreq topology (2 Super + 4 P at 4788 MHz, 6 E at 2940 MHz)
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        caps = {0: 1024, 7: 1024, 8: 819, 9: 819, 10: 819, 11: 819,
+                1: 491, 2: 491, 3: 491, 4: 491, 5: 491, 6: 491}
+        freqs = {0: 4788000, 7: 4788000, 8: 4788000, 9: 4788000, 10: 4788000, 11: 4788000,
+                 1: 2940000, 2: 2940000, 3: 2940000, 4: 2940000, 5: 2940000, 6: 2940000}
+        fake_sysfs(root, caps)
+        for cpu, fq in freqs.items():
+            cf = root / f"cpu{cpu}" / "cpufreq"
+            cf.mkdir()
+            (cf / "cpuinfo_max_freq").write_text(str(fq))
+        check("p_core_cpus keeps max capacity", pm.p_core_cpus(root), [0, 7])
+        check("fast_cluster_cpus picks all max-freq cores", pm.fast_cluster_cpus(root), [0, 7, 8, 9, 10, 11])
+        check("fast target narrows full mask", pm._fast_target(set(range(12)), root, {}), {0, 7, 8, 9, 10, 11})
+        check("fast target preserves narrower subset", pm._fast_target({0, 7}, root, {}), None)
+        check("fast target leaves e-only", pm._fast_target({1, 2}, root, {}), None)
+        check("fast target opt-out ANE_PIN_FAST=0", pm._fast_target(set(range(12)), root, {pm.OPT_OUT_FAST: "0"}), None)
+        check("fast target opt-out OMARCHY_ANE_NO_PIN=1", pm._fast_target(set(range(12)), root, {pm.OPT_OUT: "1"}), None)
+        check("fast target ANE_PIN_FAST=1 enabled", pm._fast_target(set(range(12)), root, {pm.OPT_OUT_FAST: "1"}), {0, 7, 8, 9, 10, 11})
+
+    # uniform cpufreq falls back to cpu_capacity
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        fake_sysfs(root, {0: 400, 1: 400, 2: 800, 3: 800})
+        for cpu in range(4):
+            cf = root / f"cpu{cpu}" / "cpufreq"
+            cf.mkdir()
+            (cf / "cpuinfo_max_freq").write_text("3000000")
+        check("uniform freq falls back to capacity", pm.fast_cluster_cpus(root), [2, 3])
+
     if fails:
         print("---")
         for fail in fails:
