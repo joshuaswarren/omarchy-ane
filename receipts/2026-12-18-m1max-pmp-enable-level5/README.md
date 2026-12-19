@@ -39,26 +39,47 @@ stacked reasons, both fixed here:
 ## Numbers
 
 Parakeet whole-encoder program (`program-0.anec`, 458,018,816 bytes, sha256 13c74423…,
-the file of the October receipts), `ane-run --tile-shift 9`, 20 timed calls each side:
+the file of the October receipts), `ane-run --tile-shift 9`, 20 timed calls each side.
+Same repo ane.ko (`main-bfc8bf8ac6`), same boot (beb43a53):
 
 | driver state | exec ms median | per-call spread |
 |---|---|---|
-| in-tree ane.ko, same boot, level 0 (today's re-measure) | 438.583 | 438.556–439.097 |
-| repo ane.ko, PMP up, dvfs_level=5 (default) | 199.087 | 199.002–199.870 |
+| repo ane.ko, PMP up, `dvfs_level=0` | 438.378 | 438.344–438.707 |
+| repo ane.ko, PMP up, `dvfs_level=5` (default) | 198.978 | 198.912–199.505 |
 
-2.203x. The level-5 median sits 0.02% from the October ladder's level-5 figure (199.04 ms)
-for the same program on the same chip, and the level-0 figure matches its 438.75 ms rung.
+2.202x — see `after-level5/level-pair.txt`. For context, the packaged in-tree
+ane.ko on the earlier boot (99295d7e) read level 0 at 438.583 ms
+(438.556–439.097, 20 calls; a different boot and a different driver). The
+level-5 median sits 0.031% from the October ladder's level-5 figure
+(199.04 ms) for the same program on the same chip.
 
 Bit-exact: same repo driver, `dvfs_level=0` vs `dvfs_level=5`, identical nonzero input —
 output sha256s identical (see `data-bitexact.txt`).
 
+## Package verification (same host, later the same evening)
+
+`omarchy-ane-pmp-dt` was built on the host with `makepkg -f` at the PR head
+and installed with `pacman -U`; the hand-installed overlay was removed first,
+so the only PMP overlay present is the package's. `omarchy-ane-pmp-check`
+passed on every installed T6001 device tree, the install hooks rebuilt the
+stage-2 trees with `pmp=okay`, and after the reboot (`package-install/`,
+boot e6589779) `apple_pmp` bound `28e700000.pmp` and reported "PMP firmware
+and endpoint ready" — the level engaged (`perf_state=level-5`) under the repo
+driver. The host's `/etc/default/update-m1n1` carries the w9z ordering fix
+(`DTBS=` below the overlay call); on a host that still sets `DTBS=` first,
+the overlay path is a no-op — the upstream bug is
+omacom/omarchy-mac-pkgs#339.
+
 ## Not in this receipt
 
 - Making the repo module the loaded one by default (module packaging for the running
-  kernel is a separate matter; the `.ko` here is the lab build).
-- The `dtb_overlays_update_m1n1` early-return-when-DTBS-set bug — omarchy-mac-boot
-  packaging, documented above so the right lane can take it.
+  kernel is a separate matter; the `.ko` here is the lab build — `after-level5/driver-identity.txt`).
+- The `dtb_overlays_update_m1n1` early-return-when-DTBS-set bug — filed upstream as
+  [omacom/omarchy-mac-pkgs#339](https://github.com/omacom/omarchy-mac-pkgs/issues/339).
 - The in-tree driver mishandles a running PMP: `performance request failed: -16` and
   `ane_exec` fails (noted; in-tree was at level 0 anyway).
 - Temperature: not sampled this run; the October level-5 soak (9,000 calls, highest
-  board sensor 49.0 C) covers thermal behavior.
+  board sensor 49.0 C) covers thermal behavior. No run combines GPU work with the
+  PMP started at boot.
+- Other T6001 boards (J314c, J375c): the check passes on their shipped device trees
+  but only the J316c booted the overlay.

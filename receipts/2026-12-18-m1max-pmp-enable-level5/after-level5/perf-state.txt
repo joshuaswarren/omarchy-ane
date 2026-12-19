@@ -1,0 +1,6 @@
+boot beb43a53, repo ane.ko main-bfc8bf8ac6 loaded:
+
+perf_state=level-0-by-parameter   (dvfs_level=0, before the 20-call level-0 run)
+perf_state=level-5                (dvfs_level=5, after the 20-call level-5 run)
+ane_stats busy_ns 3982148722 jobs 20
+runtime_status=active

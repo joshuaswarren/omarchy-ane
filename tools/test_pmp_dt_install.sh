@@ -80,6 +80,27 @@ echo overlay > "$OMARCHY_ANE_PMP_OVERLAY"
 OMARCHY_ANE_PMP_DTBS="$T/noreport.dtb" _pmp_guard > /dev/null 2>&1
 [ ! -e "$OMARCHY_ANE_PMP_OVERLAY" ]
 check "--guard removes the overlay on a mismatching tree" $?
+# The shipped /usr/bin/omarchy-ane-pmp-check is what the PKGBUILD's package()
+# builds: the same BEGIN-CHECK..END-CHECK sed extraction and the same argument
+# wrapper. Rebuild it here exactly as package() does, so a broken marker or a
+# renamed function fails this test instead of shipping a package with no guard.
+{
+	echo '#!/bin/sh'
+	sed -n '/^# BEGIN-CHECK$/,/^# END-CHECK$/p' "$INSTALL"
+	cat << 'EOF'
+case "${1:-}" in
+--guard) _pmp_guard ;;
+*) _pmp_check ;;
+esac
+EOF
+} > "$T/omarchy-ane-pmp-check"
+chmod +x "$T/omarchy-ane-pmp-check"
+echo overlay > "$OMARCHY_ANE_PMP_OVERLAY"
+OMARCHY_ANE_PMP_DTBS="$T/good.dtb" "$T/omarchy-ane-pmp-check" > /dev/null 2>&1
+check "extracted script passes the check on a matching tree" $?
+OMARCHY_ANE_PMP_DTBS="$T/nopmp.dtb" "$T/omarchy-ane-pmp-check" --guard > /dev/null 2>&1
+[ ! -e "$OMARCHY_ANE_PMP_OVERLAY" ]
+check "extracted script --guard removes the overlay on a mismatching tree" $?
 rm -rf "$T"
 if [ "$fails" != 0 ]; then echo "test_pmp_dt_install: $fails failure(s)"; exit 1; fi
 echo "test_pmp_dt_install: all checks passed"

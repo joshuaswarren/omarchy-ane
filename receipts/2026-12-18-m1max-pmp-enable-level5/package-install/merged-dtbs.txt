@@ -1,0 +1,7 @@
+/run/omarchy-dtb-overlays/ stage-2 device trees rebuilt by the install hooks;
+the PMP node reads "okay" in every T6001 tree (only the package's
+omarchy-ane-pmp-enable.dtbo could have set it — the hand overlay was removed):
+
+  /run/omarchy-dtb-overlays/t6001-j314c.dtb: pmp=okay
+  /run/omarchy-dtb-overlays/t6001-j316c.dtb: pmp=okay
+  /run/omarchy-dtb-overlays/t6001-j375c.dtb: pmp=okay

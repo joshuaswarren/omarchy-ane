@@ -265,6 +265,17 @@ level request reports `pmp-not-running` and stays at the boot level.
   overlays. At install and after kernel updates, `omarchy-ane-pmp-check`
   verifies the node and its compatible are still there; if they are not,
   the guard removes the overlay so the next m1n1 build runs without it.
+  Two host prerequisites decide whether the overlay actually reaches the
+  boot device tree: `dtb_overlays_update_m1n1` must not return early —
+  `/etc/default/update-m1n1` sets `DTBS=` before the overlay call on some
+  installs, and the function is a no-op then — and the running kernel's
+  modules dir must carry `dtbs/` for its DTB glob. Check both before
+  trusting an install; the receipt in
+  `receipts/2026-12-18-m1max-pmp-enable-level5/` names the edits on the one
+  machine this was run on (J316c, 16-inch M1 Max — other T6001 boards are
+  untested). If you also run GPU work on the machine, prefer the on-demand
+  loader below: no run has GPU work alongside the PMP started at boot, and
+  this run did not sample temperature.
 - `omarchy-ane-level-dt` (older kernels) is an Arch package built from this
   checkout. It adds the clock windows and the PMS SRAM power domain to the
   engine node for kernels whose `pmp_report` node does not carry them. Build

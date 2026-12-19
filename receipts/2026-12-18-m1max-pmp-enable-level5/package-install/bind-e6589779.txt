@@ -1,0 +1,16 @@
+journalctl -b -k after the reboot (boot e6589779, 2026-12-18 21:12:55 CST) —
+the PMP binds at boot through the package's overlay alone:
+
+  Dec 18 21:12:55 archlinux kernel: apple-pmgr-misc 28e20c000.power-management: PMP manages fabric and DCS p-states
+  Dec 18 21:12:55 archlinux kernel: platform 28e700000.pmp: Adding to iommu group 2
+  Dec 18 21:12:57 jw16-linux kernel: apple_pmp 28e700000.pmp: RTKit: Initializing (protocol version 12)
+  Dec 18 21:12:57 jw16-linux kernel: apple_pmp 28e700000.pmp: PMP firmware and endpoint ready
+  Dec 18 21:12:57 jw16-linux kernel: apple_pmp 28e700000.pmp: RTKit: syslog message: io.cpp:41: PMP started
+
+Then the repo lab build (insmod) engages the level on this boot:
+
+  Dec 18 21:15:16 jw16-linux kernel: [drm] Initialized ane 1.1.0 for 285c04000.ane on minor 0
+  perf_state=level-5   (/sys/module/ane/version: main-bfc8bf8ac6)
+
+The shipped in-tree driver still loads at boot by default (ane 1.0.0 above);
+the packaged modules swap is a separate package.
