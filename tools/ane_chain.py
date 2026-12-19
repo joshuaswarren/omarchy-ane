@@ -560,7 +560,7 @@ class ChainRunner:
         # surface table from the calls emitted for it.
         blob = None
         secs, ios = prog["secs"], prog["ios"]
-        if hasattr(engine, "retain_mem"):
+        if hasattr(engine, "retain_mem") and not os.environ.get("ANE_NO_RETAIN_MEM"):
             blob = Path(prog["file"]).read_bytes()
             secs, ios = parse_anep(blob)
         layout = _resolve_layout(name, prog["spec"], secs, ios)

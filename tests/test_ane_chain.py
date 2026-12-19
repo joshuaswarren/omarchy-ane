@@ -923,6 +923,9 @@ class FakeAccelDev:
                             ctypes.c_char.from_buffer(m)) == ptr)
             self.progs[self.handle] = bytes(blob[:size])
             struct.pack_into("<Q", buf, 32, self.handle)
+        elif req == ane_chain.DRM_IOCTL_ACCEL_RETAIN:
+            self.handle += 1
+            struct.pack_into("<Q", buf, 32, self.handle)
         elif req == ane_chain.DRM_IOCTL_ACCEL_CALL_ONE:
             handle = struct.unpack_from("<Q", buf, 8)[0]
             blob = self.progs.get(handle, b"")
@@ -1194,6 +1197,21 @@ def test_runner_uses_retain_mem_on_accel_engines(tmp_path):
     reqs = [r for r, _b, _f in dev.ioctls]
     assert ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM in reqs
     assert ane_chain.DRM_IOCTL_ACCEL_CALL_ONE in reqs
+
+
+def test_runner_skips_retain_mem_when_env_set(tmp_path, monkeypatch):
+    """ANE_NO_RETAIN_MEM=1 avoids RETAIN_MEM (omarchy-ane#824 skewed .ko)."""
+    monkeypatch.setenv("ANE_NO_RETAIN_MEM", "1")
+    dev = FakeAccelDev()
+    spec = {
+        "engines": ["/dev/accel/accel0"],
+        "programs": {"p": {"file": str(_pack(tmp_path)), "fw_name": "p.anep"}},
+        "steps": [{"program": "p", "outputs": {}}],
+    }
+    ChainRunner(spec, lambda p: ane_chain.AccelResident(p, dev)).run()
+    reqs = [r for r, _b, _f in dev.ioctls]
+    assert ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM not in reqs
+    assert ane_chain.DRM_IOCTL_ACCEL_RETAIN in reqs
 
 
 def test_load_programs_keeps_no_pack_bytes(tmp_path):
