@@ -30,9 +30,63 @@ and report mode="serial" so receipts name the path honestly.
 import errno
 import os
 import threading
+import weakref
 
 import pcore_mask
 from ane_chain import ANE_H18_RES_CALLM_MAX, ChainError
+
+_CALLM_UNSUPPORTED_SESSIONS: weakref.WeakSet = weakref.WeakSet()
+_POOL_LOCK = threading.Lock()
+_POOL_IDLE: list = []
+
+
+class _WavefrontWorker:
+    """Reusable daemon worker thread for parallel_wavefront engine slots."""
+
+    def __init__(self):
+        self._go = threading.Event()
+        self._done = threading.Event()
+        self._fn = None
+        self._args = ()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while True:
+            self._go.wait()
+            self._go.clear()
+            fn, args = self._fn, self._args
+            self._fn, self._args = None, ()
+            try:
+                fn(*args)
+            finally:
+                self._done.set()
+
+    def submit(self, fn, *args):
+        self._fn = fn
+        self._args = args
+        self._done.clear()
+        self._go.set()
+
+    def wait(self):
+        self._done.wait()
+
+
+def _pool_enabled(env=None):
+    return (os.environ if env is None else env).get("ANE_WAVEFRONT_POOL") != "0"
+
+
+def _acquire_worker():
+    with _POOL_LOCK:
+        if _POOL_IDLE:
+            return _POOL_IDLE.pop()
+    return _WavefrontWorker()
+
+
+def _release_worker(worker):
+    with _POOL_LOCK:
+        if len(_POOL_IDLE) < 8:
+            _POOL_IDLE.append(worker)
 
 
 def parallel_retain_enabled(env=None):
@@ -156,19 +210,27 @@ def wavefront_calls(session, handles, max_batch=ANE_H18_RES_CALLM_MAX):
     The first burst doubles as the support probe: a kernel without the
     verb EINVALs the write and the whole run re-submits serially (the
     refused burst queued nothing - cmd_body reports the refusal per
-    submit, so a partial burst is not silently dropped). Any failure
+    submit, so a partial burst is not silently dropped). Once a session
+    reports callm unsupported, subsequent calls on that session skip
+    the failing probe and go straight to serial calls. Any failure
     after submissions have landed - mid-run callm, or a serial call on
     a partial burst's suffix - is fatal rather than a re-run, so no
     program executes twice."""
     results = []
     batches = plan_wavefront(handles, max_batch)
+    try_callm = hasattr(session, "callm") and session not in _CALLM_UNSUPPORTED_SESSIONS
     for bi, batch in enumerate(batches):
-        if hasattr(session, "callm"):
+        if try_callm:
             try:
                 ns, digest, n = session.callm(batch)
             except Exception as exc:
                 if bi != 0 or not _callm_unsupported(exc):
                     raise
+                try:
+                    _CALLM_UNSUPPORTED_SESSIONS.add(session)
+                except TypeError:
+                    pass
+                try_callm = False
             else:
                 results += [(ns, digest)] * n
                 # Partial batch: only the suffix past n never queued -
@@ -179,8 +241,7 @@ def wavefront_calls(session, handles, max_batch=ANE_H18_RES_CALLM_MAX):
                 continue
         for h in batch:
             results.append(session.call(h))
-        return WavefrontResult("serial", results, len(batches))
-    return WavefrontResult("callm", results, len(batches))
+    return WavefrontResult("callm" if try_callm else "serial", results, len(batches))
 
 
 class WavefrontError(ChainError):
@@ -209,6 +270,8 @@ def parallel_wavefront(sessions, handles_per_engine,
     engines completed."""
     if len(sessions) != len(handles_per_engine):
         raise ChainError("sessions and handle lists must line up")
+    if not sessions:
+        return []
     pcore_mask.pin_fast_cluster()
     out = [None] * len(sessions)
     errors = []
@@ -220,12 +283,28 @@ def parallel_wavefront(sessions, handles_per_engine,
         except Exception as exc:
             errors.append((i, exc))
 
-    threads = [threading.Thread(target=work, args=(i,))
-               for i in range(len(sessions))]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    if len(sessions) == 1:
+        work(0)
+    elif _pool_enabled():
+        workers = [_acquire_worker() for _ in range(len(sessions) - 1)]
+        try:
+            for idx, w in enumerate(workers, start=1):
+                w.submit(work, idx)
+            work(0)
+            for w in workers:
+                w.wait()
+        finally:
+            for w in workers:
+                if w._done.is_set():
+                    _release_worker(w)
+    else:
+        threads = [threading.Thread(target=work, args=(i,))
+                   for i in range(len(sessions))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
     if errors:
+        errors.sort(key=lambda pair: pair[0])
         raise WavefrontError(errors, out)
     return out

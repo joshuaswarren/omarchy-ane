@@ -35,6 +35,7 @@ from pathlib import Path
 OPT_OUT = "OMARCHY_ANE_NO_PIN"
 OPT_OUT_FAST = "ANE_PIN_FAST"
 SYSFS_CPU = Path("/sys/devices/system/cpu")
+_DEFAULT_FAST_CLUSTER: tuple[bool, list[int] | None] = (False, None)
 
 
 def p_core_cpus(root: Path = SYSFS_CPU) -> list[int] | None:
@@ -97,11 +98,24 @@ def _target(allowed: set[int], root: Path, env) -> set[int] | None:
     return mask if mask and mask != allowed else None
 
 
+def _fast_cluster_cached(root: Path = SYSFS_CPU) -> list[int] | None:
+    """Cached fast_cluster_cpus() for the real SYSFS_CPU tree; uncached for test roots."""
+    global _DEFAULT_FAST_CLUSTER
+    if root == SYSFS_CPU:
+        ready, cached = _DEFAULT_FAST_CLUSTER
+        if ready:
+            return list(cached) if cached is not None else None
+        val = fast_cluster_cpus(root)
+        _DEFAULT_FAST_CLUSTER = (True, list(val) if val is not None else None)
+        return val
+    return fast_cluster_cpus(root)
+
+
 def _fast_target(allowed: set[int], root: Path, env) -> set[int] | None:
     """The fast-cluster cores the caller may use, or None when pinning does not apply."""
     if not fast_pin_enabled(env):
         return None
-    cpus = fast_cluster_cpus(root)
+    cpus = _fast_cluster_cached(root)
     if not cpus:
         return None
     fast_set = set(cpus)
