@@ -14,16 +14,20 @@ on:
     branches: [main]
     paths:
       - packaging/dt/**
+      - packaging/arch/omarchy-ane-pmp-dt/**
       - data/ane-soc/**
       - tools/asahi-dtbs
       - tools/test_ane_overlays.py
+      - tools/test_pmp_dt_install.sh
       - .github/workflows/aurora-dtbs.yml
   pull_request:
     paths:
       - packaging/dt/**
+      - packaging/arch/omarchy-ane-pmp-dt/**
       - data/ane-soc/**
       - tools/asahi-dtbs
       - tools/test_ane_overlays.py
+      - tools/test_pmp_dt_install.sh
       - .github/workflows/aurora-dtbs.yml
 
 concurrency:
@@ -56,3 +60,12 @@ jobs:
           git -C "$RUNNER_TEMP/aurora/linux" log -1 --format='aurora-wip %H %cs'
           export PATH="$RUNNER_TEMP/aurora/bin:$PATH"
           ANE_DTBS="$RUNNER_TEMP/aurora/dtbs" python3 tools/test_ane_overlays.py --data-only
+
+  pmp-dt-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends device-tree-compiler
+      - name: omarchy-ane-pmp-dt check and guard scriptlets
+        run: sh tools/test_pmp_dt_install.sh

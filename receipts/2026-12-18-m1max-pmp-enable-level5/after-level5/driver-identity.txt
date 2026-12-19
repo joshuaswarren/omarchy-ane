@@ -1,0 +1,17 @@
+ane.ko loaded during the level-5 run (and this boot, until the reboot of the
+package-install leg):
+
+version:    main-bfc8bf8ac6   (/sys/module/ane/version; [drm] prints it as "ane 1.1.0")
+build:      lab build of this repository at bfc8bf8a ("ane: SUBMIT_BATCH + hetero
+            exec lists on the M1 (ABI-1) surface (#870)")
+file:       ~/scratch/wG2-aneko/ane/ane.ko on the lab host
+sha256:     e12257368118d7c6fd917be5778fea1e0489f76cbaa523cc4f27e3f0597c759d
+
+The "in-tree" rows are the packaged kernel's /lib/modules/*/kernel/drivers/
+accel/ane/ane.ko ([drm] prints it as "ane 1.0.0").
+
+state-before.txt / state-after.txt read performance_level, performance_error
+and memory_vote; those are attributes of the packaged in-tree driver. The repo
+driver does not create them (it exposes perf_state instead), which is why the
+after-level5 state captures read "No such file or directory" — see
+perf-state.txt for the repo driver's own level report.

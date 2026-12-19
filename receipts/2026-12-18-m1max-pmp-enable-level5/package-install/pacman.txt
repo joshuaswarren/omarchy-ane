@@ -1,0 +1,27 @@
+omarchy-ane-pmp-dt built on the host with makepkg -f at the PR head
+(bddfe5c2, omarchy-ane-pmp-dt 0.4.4-1) and installed with pacman -U on
+2026-12-18 21:12 CST. The hand-installed omarchy-pmp-enable.dtbo was moved
+out of /usr/lib/omarchy-mac-boot/dtb-overlays/t6001/ first (backup at
+/root/omarchy-pmp-enable.dtbo.w17bak), so the only PMP overlay present is
+the package's omarchy-ane-pmp-enable.dtbo.
+
+pre/post scriptlet output:
+
+  omarchy-ane-pmp-check: ok /usr/lib/modules/7.3.0-6-1-ARCH/dtbs/t6001-j314c.dtb
+  omarchy-ane-pmp-check: ok /usr/lib/modules/7.3.0-6-1-ARCH/dtbs/t6001-j316c.dtb
+  omarchy-ane-pmp-check: ok /usr/lib/modules/7.3.0-6-1-ARCH/dtbs/t6001-j375c.dtb
+  omarchy-ane-pmp-check: ok /usr/lib/modules/7.3.0-6-1-ARCH/dtbs/t6001-j316c.dtb
+  omarchy-ane-pmp-check: ok /usr/lib/modules/7.3.0-6-1-ARCH/dtbs/t6001-j375c.dtb
+  omarchy-ane-pmp-dt: omarchy-mac-boot rebuilds m1n1 stage 2 with this overlay (95-omarchy-mac-dtb-overlays.hook); reboot to use it.
+    The overlay only matters with omarchy-ane-modules-aurora-12.6 (the ane driver that asks for level 5 by default).
+  :: Running post-transaction hooks...
+  (3/4) Updating m1n1 image for device tree overlays...
+  Mounted System ESP /dev/nvme0n1p4 at /run/.system-efi
+  m1n1 updated at /run/.system-efi/m1n1/boot.bin
+
+/usr/lib/omarchy-mac-boot/dtb-overlays/t6001/ afterwards:
+
+  -rw-r--r-- 1 root root  183 Dec 18 21:12 omarchy-ane-pmp-enable.dtbo
+  -rw-r--r-- 1 root root 4901 Nov 23 18:25 omarchy-ane.dtbo
+
+Standalone check also installed: /usr/bin/omarchy-ane-pmp-check (pacman -Qlq).

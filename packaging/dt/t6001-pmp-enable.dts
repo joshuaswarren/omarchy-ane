@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-2.0+ OR MIT
+/*
+ * Start the PMP coprocessor on T6001 (M1 Max) device trees that ship
+ * /soc/pmp@28e700000 status="disabled". The kernel's node already carries
+ * every property the apple-pmp driver needs (compatible apple,t6000-pmp-v2,
+ * reg, mboxes, iommus, power-domains); only the status word is missing. With
+ * the node available the driver binds and brings the coprocessor up, which is
+ * the gate ane/src/ane_dvfs.c checks (PMP-STATUS must read 1) before it asks
+ * the ANE for a clock level through the pmp-report node's "report" and
+ * "ane-dvfs" windows (#698 maps them; this overlay is the only device-tree
+ * change the level path still needs on the shipped DT).
+ *
+ * Overlay-only: nothing else is touched. On a device tree whose kernel
+ * already enables the node this is a no-op write of the same word.
+ *
+ * Hardware receipt: receipts/2026-12-18-m1max-pmp-enable-level5 — with PMP
+ * running and the repo driver loaded, the default dvfs_level=5 takes the
+ * Parakeet whole-encoder from 438.6 ms to 199.1 ms (2.20x, bit-exact).
+ */
+/dts-v1/;
+/plugin/;
+/ {
+	fragment@0 {
+		target-path = "/soc/pmp@28e700000";
+		__overlay__ {
+			status = "okay";
+		};
+	};
+};

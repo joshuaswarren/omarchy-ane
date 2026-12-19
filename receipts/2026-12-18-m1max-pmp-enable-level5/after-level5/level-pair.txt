@@ -1,0 +1,12 @@
+Same driver, same boot beb43a53, same program (program-0.anec sha256 13c74423...),
+ane-run --tile-shift 9, 20 timed calls each:
+
+dvfs_level=0 (perf_state=level-0-by-parameter):
+  exec ms over 20 calls (20 samples): min 438.344 p10 438.348 p25 438.370
+  median 438.378 p75 438.384 p90 438.402 p99 438.707 max 438.707 mean 438.3890
+
+dvfs_level=5 (perf_state=level-5):
+  exec ms over 20 calls (20 samples): min 198.912 p10 198.928 p25 198.961
+  median 198.978 p75 199.009 p90 199.056 p99 199.505 max 199.505 mean 199.0057
+
+438.378 / 198.978 = 2.202x on one driver in one boot.

@@ -1,0 +1,7 @@
+[    0.067787] apple-pmgr-misc 28e20c000.power-management: PMP manages fabric and DCS p-states
+[    0.081805] platform 28e700000.pmp: Adding to iommu group 2
+[    2.339362] apple_pmp 28e700000.pmp: RTKit: Initializing (protocol version 12)
+[    2.340346] apple_pmp 28e700000.pmp: PMP firmware and endpoint ready
+[    2.513135] apple_pmp 28e700000.pmp: RTKit: syslog message: io.cpp:41: PMP started
+[ 9750.216061] [drm] Initialized ane 1.1.0 for 285c04000.ane on minor 0
+[ 9792.474659] [drm] Initialized ane 1.1.0 for 285c04000.ane on minor 0
