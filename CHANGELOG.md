@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `tools/ane_stream_fill.h`: default-on 8x-unrolled stream fill shared by
+  `ane-stream` and `ane-chain` (bit-identical to the scalar LCG;
+  `ANE_STREAM_FILL_SCALAR=1` for A/B). Both tools now call
+  `ane_cpu_affinity_pin()` at startup. Receipt
+  `receipts/2026-12-19-m1-stream-fill-fast/` (~1.8% faster fill on 6.9 MiB
+  surfaces on the 13-inch M1 lab host; pipe3 parity unchanged).
 - `tools/ane_hostshare.py` and `tools/ane_batch_ab.py`: the host share of a
   repeated one-program ANE loop (the bound on a list submit), and `ane-run`
   serial against `--batch K` exec, run-paired with output parity. The batch

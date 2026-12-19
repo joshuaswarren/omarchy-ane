@@ -42,6 +42,8 @@
 #include <time.h>
 
 #include "ane.h"
+#include "ane_cpu_affinity.h"
+#include "ane_stream_fill.h"
 
 #define MAX_CH 8
 
@@ -74,18 +76,7 @@ static double ms_since(const struct timespec *t0, const struct timespec *t1)
 
 static void fill_req(unsigned char *p, uint64_t n, uint32_t req, uint64_t seed)
 {
-	uint64_t s = seed * 6364136223846793005ULL + req;
-	uint64_t *w = (uint64_t *)p;
-	uint64_t nw = n / sizeof(uint64_t);
-
-	for (uint64_t i = 0; i < nw; i++) {
-		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
-		w[i] = s;
-	}
-	for (uint64_t i = nw * sizeof(uint64_t); i < n; i++) {
-		s = s * 6364136223846793005ULL + 1442695040888963407ULL;
-		p[i] = (unsigned char)(s >> 33);
-	}
+	ane_stream_fill(p, n, req, seed);
 }
 
 static int digests_stuck(const uint64_t *digests, uint32_t n)
@@ -393,6 +384,7 @@ int main(int argc, char **argv)
 				"[consumer.anec] [hops] [seed]\n");
 		return 2;
 	}
+	ane_cpu_affinity_pin();
 	pair = argc > 2 && strstr(argv[2], ".anec");
 	/* ane-chain prog.anec [hops] [seed]
 	 * ane-chain prod.anec cons.anec [hops] [seed] */

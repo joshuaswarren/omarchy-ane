@@ -52,11 +52,15 @@ test_chan_map: test_chan_map.c $(LIB) ../libane/ane.h
 	$(CC) $(CFLAGS) -o $@ test_chan_map.c $(LIB) -lm
 
 # Persistent-worker stream A/B: classic copy path vs resident mapped surfaces.
-ane-stream: ane-stream.c $(LIB) ../libane/ane.h
+ane-stream: ane-stream.c ane_stream_fill.h ane_cpu_affinity.h $(LIB) ../libane/ane.h
 	$(CC) $(CFLAGS) -o $@ ane-stream.c $(LIB) -lm
 
+test_ane_stream_fill: test_ane_stream_fill.c ane_stream_fill.h
+	$(CC) $(CFLAGS) -o $@ test_ane_stream_fill.c
+	./$@
+
 # Chained-exec edge A/B: staged read/send round-trip vs exec_map borrows.
-ane-chain: ane-chain.c $(LIB) ../libane/ane.h
+ane-chain: ane-chain.c ane_stream_fill.h ane_cpu_affinity.h $(LIB) ../libane/ane.h
 	$(CC) $(CFLAGS) -o $@ ane-chain.c $(LIB) -lm
 
 test_submit_sync: test_submit_sync.c ../ane/src/uapi/drm/ane_accel.h
@@ -301,7 +305,7 @@ test_ane_session_cache_lsan: test_ane_session_cache.c ane-session.c ane-run.c an
 
 check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_bind_safety test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_t6021_progtab test_t6021_mring test_t6021_legtab \
 	test_ane_session_cache test_ane_session_state test_ane_session_idx test_ane_session_link test_ane_session_plan test_ane_bo_probe test_tools_hardening test_t6021_prog_lookup test_check_band test_ane_timing test_ane_latency \
-	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan test_input_magic test_ane_devname test_ane_h18res
+	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan test_input_magic test_ane_devname test_ane_h18res test_ane_stream_fill
 	sh test_ane_run_tile_shift.sh ./ane-run
 	./test_input_magic
 	sh test_ane_run_input_magic.sh ./ane-run
