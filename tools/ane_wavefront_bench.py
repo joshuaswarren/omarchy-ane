@@ -45,6 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ane_chain  # noqa: E402
 import ane_wavefront  # noqa: E402
+import pcore_mask  # noqa: E402
 from ane_wavefront import parallel_wavefront  # noqa: E402
 
 
@@ -160,6 +161,7 @@ def main():
     ap.add_argument("--json", help="write results to this path")
     args = ap.parse_args()
 
+    pinned = pcore_mask.pin_fast_cluster()
     man = json.loads(Path(args.spec).read_text())
     progs = man["programs"]
     if len(progs) < args.n:
@@ -171,6 +173,8 @@ def main():
     sessions = [ane_chain.open_resident(paths[i]).open() for i in idxs]
     results = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "engines": [paths[i] for i in idxs], "n": args.n}
+    if pinned is not None:
+        results["cpu_pin"] = pinned
 
     res0 = sessions[0]
     h0 = retain_all(res0, progs[:args.n])

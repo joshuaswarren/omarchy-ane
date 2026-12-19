@@ -31,6 +31,7 @@ import errno
 import os
 import threading
 
+import pcore_mask
 from ane_chain import ANE_H18_RES_CALLM_MAX, ChainError
 
 
@@ -208,6 +209,7 @@ def parallel_wavefront(sessions, handles_per_engine,
     engines completed."""
     if len(sessions) != len(handles_per_engine):
         raise ChainError("sessions and handle lists must line up")
+    pcore_mask.pin_fast_cluster()
     out = [None] * len(sessions)
     errors = []
 

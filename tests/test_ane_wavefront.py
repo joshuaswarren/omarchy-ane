@@ -250,3 +250,14 @@ def test_wavefront_accel_serial_fallback_on_old_kernel():
     out = wavefront_calls(_accel(dev), [1, 2, 3])
     assert out.mode == "serial"
     assert dev.calls == [1, 2, 3]
+
+
+def test_parallel_wavefront_invokes_fast_cluster_pin(monkeypatch):
+    """parallel_wavefront calls pin_fast_cluster before spawning engine threads."""
+    calls = []
+    monkeypatch.setattr(ane_wavefront.pcore_mask, "pin_fast_cluster",
+                        lambda: calls.append(True) or [0, 7, 8, 9, 10, 11])
+    devs = [CallmDev(), CallmDev()]
+    out = parallel_wavefront([_res(devs[0]), _res(devs[1])], [[1, 2], [3, 4]])
+    assert len(calls) == 1
+    assert [w.mode for w in out] == ["callm", "callm"]

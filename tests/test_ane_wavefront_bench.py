@@ -132,3 +132,10 @@ def test_callm_supported_true_and_other_errors_propagate():
     assert bench.callm_supported(Good(), [1]) is True
     with pytest.raises(OSError):
         bench.callm_supported(Busy(), [1])
+
+
+def test_bench_records_fast_cluster_pin_when_applied(tmp_path, monkeypatch):
+    monkeypatch.setattr(bench.pcore_mask, "pin_fast_cluster",
+                        lambda: [0, 7, 8, 9, 10, 11])
+    res = _run(tmp_path, monkeypatch, [FakeEngine(0x1000), FakeEngine(0x2000)])
+    assert res["cpu_pin"] == [0, 7, 8, 9, 10, 11]
