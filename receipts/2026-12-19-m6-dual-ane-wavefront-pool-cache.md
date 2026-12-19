@@ -4,7 +4,7 @@ An M6 Mac mini (T8152, 12 CPUs: 2 Super at capacity 1024 / 4.788 GHz, 4 Performa
 
 ## Why
 
-Profiling `tools/ane_wavefront.py::parallel_wavefront()` on M6 after `#876` (`01b18766`) surfaced three host-side overheads plus one latent serial-fallback bug:
+Profiling `parallel_wavefront()` in `tools/ane_wavefront.py` on M6 after `#876` (`01b18766`) surfaced three host-side overheads plus one latent serial-fallback bug:
 
 1. **Per-call sysfs rescan (`~109.1 us/call`)**: `pcore_mask.pin_fast_cluster()` re-read `/sys/devices/system/cpu/cpu*/cpufreq/cpuinfo_max_freq` for all 12 CPUs on every `parallel_wavefront()` call.
 2. **Per-call thread spawn & tail spikes**: `parallel_wavefront()` spawned two fresh OS threads (`threading.Thread().start()` + `.join()`) on every wavefront burst. On M6, freshly spawned threads occasionally co-scheduled onto the same CPU while `ane_h18`'s in-kernel busy-poll ran, doubling dual-engine wall time (`max = 10,848.6 us` vs `5,025.1 us` median; pinning both engines to the same core reproduced `11,422.8 us` median).
