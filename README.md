@@ -244,11 +244,30 @@ level, and `0` asks for nothing and leaves the boot level. Only the T6001
 overlays carry the clock windows, so the M1, M1 Pro, M2 Pro and M2 Max are
 unchanged.
 
-The request needs three extra device-tree resources on the ANE node (two
-`reg` windows and the PMS SRAM power domain). Only the T6001 overlay carries
-them, and it ships separately from the base overlay:
+The driver maps the two clock windows from the bound
+`apple,t6000-pmp-v2-report` node on device trees that carry them there
+(#698), so on the shipped linux-aurora trees no engine-node resources are
+added. The remaining device-tree need is the PMP coprocessor itself: the
+shipped T6001 trees disable `pmp@28e700000`, and without the firmware the
+level request reports `pmp-not-running` and stays at the boot level.
 
-- `omarchy-ane-level-dt` is an Arch package built from this checkout. Build
+- `omarchy-ane-pmp-dt` is an Arch package built from this checkout. Its
+  overlay (`packaging/dt/t6001-pmp-enable.dts`) sets `status="okay"` on the
+  PMP node the kernels already carry, so `apple_pmp` binds and starts the
+  firmware at boot:
+
+  ```sh
+  cd packaging/arch/omarchy-ane-pmp-dt && makepkg -f
+  sudo pacman -U ./omarchy-ane-pmp-dt-*.pkg.tar.zst
+  ```
+
+  It installs the overlay where omarchy-mac-boot applies package-owned
+  overlays. At install and after kernel updates, `omarchy-ane-pmp-check`
+  verifies the node and its compatible are still there; if they are not,
+  the guard removes the overlay so the next m1n1 build runs without it.
+- `omarchy-ane-level-dt` (older kernels) is an Arch package built from this
+  checkout. It adds the clock windows and the PMS SRAM power domain to the
+  engine node for kernels whose `pmp_report` node does not carry them. Build
   and install it:
 
   ```sh
@@ -271,11 +290,11 @@ them, and it ships separately from the base overlay:
   installed. A loaded module is replaced only by the next boot. Neither
   package is in a binary repository.
 
-To undo the clock level, remove the two packages and rebuild the boot files
+To undo the clock level, remove the packages and rebuild the boot files
 before you reboot:
 
 ```sh
-sudo pacman -R omarchy-ane-modules-aurora-12.6 omarchy-ane-level-dt
+sudo pacman -R omarchy-ane-modules-aurora-12.6 omarchy-ane-level-dt omarchy-ane-pmp-dt
 sudo update-m1n1
 ```
 
@@ -284,12 +303,13 @@ out that clock-level overlay; other installed overlays are not removed.
 Removing the modules package runs depmod again, so the next boot returns to
 the kernel's own `ane.ko`.
 
-The level request also needs the PMP firmware running. The PMP module itself
-is not in this repository. `tools/ane-pmp-load.sh` loads it from a path you
-give and waits for the ready line, so an ANE run can start the PMP when it
-needs it. The module cannot be unloaded: after it loads, the PMP stays on until
-the next reboot. If you also run GPU work on the machine, keep the module out of
-boot and load it from the script that runs the ANE work. `perf_state` in the device's sysfs directory reports
+The level request also needs the PMP firmware running. `omarchy-ane-pmp-dt`
+(above) starts it at boot through the device tree. For on-demand starts
+instead — when GPU work on the same machine should not have the PMP on —
+`tools/ane-pmp-load.sh` loads a PMP-overlay module from a path you give and
+waits for the ready line. The module cannot be unloaded: after it loads,
+the PMP stays on until
+the next reboot. `perf_state` in the device's sysfs directory reports
 what happened, including the reason when the driver stayed at level 0; after
 three failed handshakes the driver stops retrying until it is reloaded.
 Sequence and measurements:

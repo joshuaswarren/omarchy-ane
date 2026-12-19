@@ -1,0 +1,16 @@
+Bit-exact check, same repo ane.ko (sha256 over output files), Parakeet whole-encoder
+program-0.anec (sha256 13c74423...), two 16 MiB inputs from /dev/urandom (fixed files,
+same bytes fed to both runs), one call per level.
+
+dvfs_level=0 (level 0, ~438.27 ms median of 5):
+  out0 5fdcffd63b7127fba8e6e5248e1279ca96ef67b79336b2096d9716f1ccc228d8
+  out1 c05bc26754851723676c02ed970a90f5edd90d58aa16098ba55ae8e2b7d32e81
+dvfs_level=5 (level 5, ~199.09 ms median of 20):
+  out0 5fdcffd63b7127fba8e6e5248e1279ca96ef67b79336b2096d9716f1ccc228d8
+  out1 c05bc26754851723676c02ed970a90f5edd90d58aa16098ba55ae8e2b7d32e81
+
+identical.
+
+In-tree ane.ko 1.0.0 additionally fails ane_exec once PMP is running
+(kernel: "performance request failed: -16"); in-tree level-0 baseline for the
+same program on the same boot was 438.583 ms (before-level0 dir).

@@ -1,0 +1,41 @@
+# Maintainer: omarchy-ane
+# PMP start for the T6001 (M1 Max): the device tree overlay that sets status="okay" on
+# /soc/pmp@28e700000 (packaging/dt/t6001-pmp-enable.dts), installed where omarchy-mac-boot
+# applies package-owned overlays. PMP is the coprocessor the ANE clock-level path needs
+# running before ane_dvfs asks for a level; the shipped device trees disable the node.
+# Build from a checkout of the omarchy-ane repository:  cd packaging/arch/omarchy-ane-pmp-dt && makepkg -f
+# The driver that uses it is the package omarchy-ane-modules-aurora-12.6 (dvfs_level, default 5).
+pkgname=omarchy-ane-pmp-dt
+pkgver=${OMARCHY_ANE_PKGVER:-0.4.4}
+pkgrel=1
+pkgdesc="PMP enable overlay for the T6001 device trees of linux-aurora"
+arch=('any')
+url="https://github.com/joshuaswarren/omarchy-ane"
+license=('GPL-2.0-or-later')
+depends=('omarchy-mac-boot>=20261005' 'dtc>=1.7.1' 'linux-aurora')
+makedepends=('dtc')
+install=omarchy-ane-pmp-dt.install
+options=(!strip)
+_repo=$startdir/../../..
+
+build() {
+	dtc -q -@ -I dts -O dtb -o t6001-pmp-enable.dtbo "$_repo/packaging/dt/t6001-pmp-enable.dts"
+}
+
+package() {
+	install -Dm644 t6001-pmp-enable.dtbo "$pkgdir/usr/lib/omarchy-mac-boot/dtb-overlays/t6001/omarchy-ane-pmp-enable.dtbo"
+	{
+		echo '#!/bin/sh'
+		echo '# omarchy-ane-pmp-check [--guard]: is the installed linux-aurora device tree one this overlay fits (read-only).'
+		echo '# --guard: if not, remove the overlay so the next update-m1n1 builds without it.'
+		sed -n '/^# BEGIN-CHECK$/,/^# END-CHECK$/p' "$startdir/omarchy-ane-pmp-dt.install"
+		cat << 'EOF'
+case "${1:-}" in
+--guard) _pmp_guard ;;
+*) _pmp_check ;;
+esac
+EOF
+	} > omarchy-ane-pmp-check
+	install -Dm755 omarchy-ane-pmp-check "$pkgdir/usr/bin/omarchy-ane-pmp-check"
+	install -Dm644 "$startdir/94-omarchy-ane-pmp-guard.hook" "$pkgdir/usr/share/libalpm/hooks/94-omarchy-ane-pmp-guard.hook"
+}

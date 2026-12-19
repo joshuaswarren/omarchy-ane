@@ -1,0 +1,3 @@
+[   26.225170] ane 285c04000.ane: performance controller not running; running at the firmware's level
+[   73.321529] ane 285c04000.ane: performance controller not running; running at the firmware's level
+[ 8952.258074] ane 285c04000.ane: performance controller not running; running at the firmware's level

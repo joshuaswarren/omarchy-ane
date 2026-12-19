@@ -1,0 +1,5 @@
+kernel 7.3.0-6-2-egpu-ARCH boot beb43a53
+anec sha256 13c744231524d440b0a774155343df9ade0bbcbc37edc4b1ccf9698e580d5453 bytes 458018816
+ane-run sha256 327d7149f2a38b291b0450fc66b46ca84a47195e7f16c56eeaa56153c8060503
+boost_idle_ms dart_contain tm_abort map_batch autosuspend_ms stats map_mode 
+Y

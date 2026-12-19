@@ -1,0 +1,14 @@
+# A linux-aurora update replaced the T6001 device trees: the PMP overlay targets
+# /soc/pmp@28e700000 by path and compatibles, so check the node is still there before
+# 95-m1n1-install.hook and 95-omarchy-mac-dtb-overlays.hook rebuild m1n1 stage 2, and
+# drop the overlay (loudly) when it is not.
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/lib/modules/*/dtbs/t6001-*
+
+[Action]
+Description = Checking the ANE PMP overlay against the new T6001 device trees...
+When = PostTransaction
+Exec = /usr/bin/omarchy-ane-pmp-check --guard

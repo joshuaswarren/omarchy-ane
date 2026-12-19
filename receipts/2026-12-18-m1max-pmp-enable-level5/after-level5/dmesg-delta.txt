@@ -1,0 +1,6 @@
+[ 9767.855055] workqueue: work func ane_boost_off_work [ane] enqueued on deprecated workqueue. Use system_{percpu|dfl}_wq instead.
+[ 9768.498269] NVRM: API mismatch: the client 'nvidia-smi' (pid 3684643)
+               NVRM: has the version 615.78.08, but this kernel module has
+               NVRM: the version 620.73.04.  Please make sure that this
+               NVRM: kernel module and all NVIDIA driver components
+               NVRM: have the same version.

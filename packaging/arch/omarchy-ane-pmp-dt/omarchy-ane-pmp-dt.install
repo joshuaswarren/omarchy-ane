@@ -1,0 +1,66 @@
+# omarchy-ane-pmp-dt install scriptlet. The device tree check and guard between the markers are the single copy: package() extracts
+# them into /usr/bin/omarchy-ane-pmp-check. libalpm does not stop an installation when a scriptlet fails, so the check is enforced
+# AFTER extraction: post_install and post_upgrade run the guard, which removes the overlay file when the installed device trees are
+# not the ones the overlay was written for. The pacman hook 95-omarchy-mac-dtb-overlays.hook then rebuilds m1n1 stage 2 in
+# PostTransaction, after the scriptlets, and so builds it without the overlay.
+#
+# BEGIN-CHECK
+_pmp_check() {
+	# Read-only. The overlay t6001-pmp-enable.dts flips /soc/pmp@28e700000 to status="okay"; each installed T6001 device tree of
+	# linux-aurora must carry that node as apple,t6000-pmp-v2 (and keep the bound apple,t6000-pmp-v2-report node the driver maps
+	# its clock windows from), or the overlay names nothing. OMARCHY_ANE_PMP_DTBS (one path per line) overrides the list of
+	# device trees (tests).
+	_dtbs=${OMARCHY_ANE_PMP_DTBS:-$(pacman -Qlq linux-aurora 2>/dev/null | grep '/dtbs/t6001-[^/]*\.dtb$' || true)}
+	_rc=0
+	if [ -z "$_dtbs" ]; then
+		echo "omarchy-ane-pmp-check: no T6001 device tree of an installed linux-aurora package" >&2
+		return 1
+	fi
+	command -v fdtget >/dev/null 2>&1 || { echo "omarchy-ane-pmp-check: fdtget (dtc) is not installed" >&2; return 1; }
+	for _dtb in $_dtbs; do
+		_bad=""
+		_n=/soc/pmp@28e700000
+		[ "$(fdtget -t s "$_dtb" $_n compatible 2>/dev/null)" = "apple,t6000-pmp-v2" ] || _bad="$_bad compatible"
+		fdtget "$_dtb" $_n mboxes >/dev/null 2>&1 || _bad="$_bad mboxes"
+		# A kernel that already enables the node needs nothing: the overlay writes the same word.
+		[ "$(fdtget -t s "$_dtb" $_n status 2>/dev/null)" = "okay" ] && { echo "omarchy-ane-pmp-check: ok $_dtb (already enabled)"; continue; }
+		[ -z "$_bad" ] || { echo "omarchy-ane-pmp-check: FAIL $_dtb:$_bad" >&2; _rc=1; continue; }
+		if ! dtc -I dtb -O dts "$_dtb" 2>/dev/null | grep -q 'compatible = "apple,t6000-pmp-v2-report"'; then
+			echo "omarchy-ane-pmp-check: FAIL $_dtb: no pmp-v2-report node (ane_dvfs maps its windows from it)" >&2
+			_rc=1
+			continue
+		fi
+		echo "omarchy-ane-pmp-check: ok $_dtb"
+	done
+	return $_rc
+}
+_pmp_guard() {
+	# The overlay file is the only thing that reaches m1n1: no check, no overlay.
+	_overlay=${OMARCHY_ANE_PMP_OVERLAY:-/usr/lib/omarchy-mac-boot/dtb-overlays/t6001/omarchy-ane-pmp-enable.dtbo}
+	if ! _pmp_check; then
+		rm -f "$_overlay"
+		echo "omarchy-ane-pmp-check: the device trees do not match; the PMP overlay was removed so m1n1 boots the kernel's device tree as it ships" >&2
+	fi
+	return 0
+}
+# END-CHECK
+
+pre_install() {
+	_pmp_check || echo "omarchy-ane-pmp-dt: the installed linux-aurora device trees do not match the overlay; the guard removes the overlay after extraction" >&2
+	return 0
+}
+
+pre_upgrade() {
+	pre_install
+}
+
+post_install() {
+	_pmp_guard
+	[ -e "${OMARCHY_ANE_PMP_OVERLAY:-/usr/lib/omarchy-mac-boot/dtb-overlays/t6001/omarchy-ane-pmp-enable.dtbo}" ] || return 0
+	echo "omarchy-ane-pmp-dt: omarchy-mac-boot rebuilds m1n1 stage 2 with this overlay (95-omarchy-mac-dtb-overlays.hook); reboot to use it."
+	echo "  The overlay only matters with omarchy-ane-modules-aurora-12.6 (the ane driver that asks for level 5 by default)."
+}
+
+post_upgrade() {
+	post_install
+}
