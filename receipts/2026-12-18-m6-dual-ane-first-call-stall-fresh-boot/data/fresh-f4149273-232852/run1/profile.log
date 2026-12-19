@@ -1,0 +1,18 @@
+cost = call wall minus reply ns; first call of a burst, after a gap counted from that engine's previous call
+mode engine gap_ms     n  first median   first p90   share over 100 us   second call median
+  P   engine 0  gap 0     60       12.7 us      17.4 us        0%        11.5 us
+  P   engine 0  gap 5     60      694.2 us    1518.0 us       80%        12.1 us
+  P   engine 0  gap 22    60     1118.8 us    2063.2 us       78%        13.0 us
+  P   engine 0  gap 50    60     1250.9 us    1980.6 us       80%        12.8 us
+  P   engine 1  gap 0     60        9.6 us      11.7 us        0%         9.3 us
+  P   engine 1  gap 5     60      662.3 us    1461.1 us       82%         9.6 us
+  P   engine 1  gap 22    60     1186.9 us    1859.4 us       75%        10.3 us
+  P   engine 1  gap 50    60     1249.2 us    1833.7 us       72%        10.1 us
+  R   engine 0  gap 0     60       16.8 us      40.1 us       10%        12.3 us
+  R   engine 0  gap 5     60     1120.4 us    1998.7 us       78%        16.6 us
+  R   engine 0  gap 22    60     1233.5 us    1943.9 us       75%        15.5 us
+  R   engine 0  gap 50    60     1307.0 us    2042.4 us       83%        15.8 us
+  R   engine 1  gap 0     60       13.1 us      19.0 us        3%        11.5 us
+  R   engine 1  gap 5     60     1190.1 us    1816.3 us       87%        12.6 us
+  R   engine 1  gap 22    60     1258.6 us    1929.7 us       72%        12.5 us
+  R   engine 1  gap 50    60     1392.9 us    1863.6 us       85%        12.8 us

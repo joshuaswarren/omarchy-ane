@@ -1,0 +1,7 @@
+start 22:33:23Z boot f4149273
+run 1 22:33:26Z profile rc=0
+run 2 22:33:33Z profile rc=0
+run 3 22:33:41Z profile rc=0
+kernel log: no failure lines
+kernel log lines added: 3125
+done rc=0

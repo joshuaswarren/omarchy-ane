@@ -1,0 +1,34 @@
+cost = call wall minus reply ns; first call of a burst, after a gap counted from that engine's previous call
+mode engine gap_ms     n  first median   first p90   share over 100 us   second call median
+  P   engine 0  gap 0    100       10.4 us      14.2 us        1%        10.2 us  prime -1
+  P   engine 0  gap 0    100       10.1 us      14.2 us        0%        10.0 us  prime +0
+  P   engine 0  gap 5    100       20.8 us    1143.5 us       41%        11.4 us  prime -1
+  P   engine 0  gap 5    100       17.1 us    1135.3 us       36%        11.0 us  prime +0
+  P   engine 0  gap 22   100       31.1 us    1609.5 us       40%        11.2 us  prime -1
+  P   engine 0  gap 22   100       32.2 us    1660.7 us       39%        11.1 us  prime +0
+  P   engine 0  gap 50   100       42.7 us    1889.7 us       49%        11.3 us  prime -1
+  P   engine 0  gap 50   100       29.1 us    1440.4 us       35%        10.5 us  prime +0
+  P   engine 1  gap 0    100        9.3 us      10.3 us        1%         9.1 us  prime -1
+  P   engine 1  gap 0    100        9.3 us      10.0 us        0%         9.2 us  prime +0
+  P   engine 1  gap 5    100       12.9 us    1115.6 us       36%         9.3 us  prime -1
+  P   engine 1  gap 5    100       13.2 us    1044.5 us       33%         9.4 us  prime +0
+  P   engine 1  gap 22   100       25.8 us    1479.8 us       34%         9.4 us  prime -1
+  P   engine 1  gap 22   100       28.0 us    1659.3 us       44%         9.6 us  prime +0
+  P   engine 1  gap 50   100       29.1 us    1593.5 us       43%         9.8 us  prime -1
+  P   engine 1  gap 50   100       27.2 us    1833.5 us       41%         9.8 us  prime +0
+  R   engine 0  gap 0    100       15.8 us      21.1 us        1%        12.0 us  prime -1
+  R   engine 0  gap 0    100       15.0 us      23.9 us        1%        12.0 us  prime +0
+  R   engine 0  gap 5    100       27.3 us    1728.3 us       45%        12.5 us  prime -1
+  R   engine 0  gap 5    100      419.0 us    1697.7 us       54%        12.4 us  prime +0
+  R   engine 0  gap 22   100       24.1 us    1725.2 us       39%        12.2 us  prime -1
+  R   engine 0  gap 22   100       36.0 us    1911.2 us       48%        13.4 us  prime +0
+  R   engine 0  gap 50   100       23.4 us    1507.0 us       27%        12.2 us  prime -1
+  R   engine 0  gap 50   100       24.9 us    1727.3 us       37%        12.2 us  prime +0
+  R   engine 1  gap 0    100       13.0 us      19.2 us        3%        11.5 us  prime -1
+  R   engine 1  gap 0    100       13.0 us      17.6 us        2%        11.5 us  prime +0
+  R   engine 1  gap 5    100       19.5 us    1754.5 us       40%        11.5 us  prime -1
+  R   engine 1  gap 5    100       21.8 us    1851.7 us       41%        11.6 us  prime +0
+  R   engine 1  gap 22   100       27.3 us    1701.8 us       44%        11.6 us  prime -1
+  R   engine 1  gap 22   100       20.8 us    1795.8 us       40%        11.7 us  prime +0
+  R   engine 1  gap 50   100       23.8 us    1878.0 us       41%        11.8 us  prime -1
+  R   engine 1  gap 50   100       22.6 us    1662.1 us       31%        11.9 us  prime +0

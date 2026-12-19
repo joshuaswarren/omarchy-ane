@@ -1,0 +1,34 @@
+cost = call wall minus reply ns; first call of a burst, after a gap counted from that engine's previous call
+mode engine gap_ms     n  first median   first p90   share over 100 us   second call median
+  P   engine 0  gap 0     60       10.3 us      15.1 us        0%        10.2 us  no stats read
+  P   engine 0  gap 0     60       11.4 us      16.7 us        0%        10.4 us  stats read
+  P   engine 0  gap 5     60      411.1 us     959.9 us       77%        11.0 us  no stats read
+  P   engine 0  gap 5     60      454.6 us     926.5 us       73%        10.9 us  stats read
+  P   engine 0  gap 22    60      918.2 us    1419.9 us       77%        11.5 us  no stats read
+  P   engine 0  gap 22    60      937.3 us    1481.5 us       77%        11.0 us  stats read
+  P   engine 0  gap 50    60      951.0 us    1587.2 us       80%        11.1 us  no stats read
+  P   engine 0  gap 50    60      971.4 us    1791.8 us       78%        11.3 us  stats read
+  P   engine 1  gap 0     60        7.7 us      10.7 us        2%         7.2 us  no stats read
+  P   engine 1  gap 0     60        9.6 us      14.5 us        2%         9.1 us  stats read
+  P   engine 1  gap 5     60      464.9 us     821.0 us       75%         7.7 us  no stats read
+  P   engine 1  gap 5     60      429.4 us     866.7 us       68%         8.4 us  stats read
+  P   engine 1  gap 22    60      924.6 us    1495.9 us       80%         9.5 us  no stats read
+  P   engine 1  gap 22    60      852.9 us    1533.1 us       77%         9.5 us  stats read
+  P   engine 1  gap 50    60      954.7 us    1706.4 us       87%         9.9 us  no stats read
+  P   engine 1  gap 50    60      955.5 us    1462.5 us       80%         9.7 us  stats read
+  R   engine 0  gap 0     60       16.8 us      26.5 us        0%        12.2 us  no stats read
+  R   engine 0  gap 0     60       17.3 us      29.0 us        7%        12.5 us  stats read
+  R   engine 0  gap 5     60     1061.7 us    1722.7 us       87%        14.6 us  no stats read
+  R   engine 0  gap 5     60     1084.4 us    1693.7 us       77%        16.0 us  stats read
+  R   engine 0  gap 22    60     1202.5 us    1605.4 us       83%        15.9 us  no stats read
+  R   engine 0  gap 22    60     1200.3 us    1775.6 us       78%        14.1 us  stats read
+  R   engine 0  gap 50    60     1101.2 us    1743.8 us       75%        15.2 us  no stats read
+  R   engine 0  gap 50    60     1106.2 us    1714.3 us       73%        13.9 us  stats read
+  R   engine 1  gap 0     60       13.8 us      24.4 us        5%        11.4 us  no stats read
+  R   engine 1  gap 0     60       14.3 us      32.0 us       10%        11.8 us  stats read
+  R   engine 1  gap 5     60     1086.5 us    1534.4 us       83%        13.0 us  no stats read
+  R   engine 1  gap 5     60     1063.5 us    1649.4 us       77%        12.5 us  stats read
+  R   engine 1  gap 22    60     1006.1 us    1735.7 us       63%        12.2 us  no stats read
+  R   engine 1  gap 22    60     1165.5 us    1676.8 us       82%        12.7 us  stats read
+  R   engine 1  gap 50    60     1176.2 us    1607.9 us       78%        12.9 us  no stats read
+  R   engine 1  gap 50    60     1229.0 us    1658.5 us       78%        13.2 us  stats read

@@ -1,0 +1,26 @@
+cost = call wall minus reply ns; first call of a burst, after a gap counted from that engine's previous call
+mode engine gap_ms     n  first median   first p90   share over 100 us   second call median
+  C   engine 0  gap 0    100       11.6 us      17.2 us        0%        10.0 us
+  C   engine 0  gap 5    100      469.7 us    1091.0 us       57%         9.9 us
+  C   engine 0  gap 22   100       30.9 us    1121.7 us       47%        10.2 us
+  C   engine 0  gap 50   100       21.3 us    1352.1 us       45%        10.1 us
+  C   engine 1  gap 0    100        8.5 us      16.9 us        1%         7.7 us
+  C   engine 1  gap 5    100       29.3 us    1051.2 us       49%         7.6 us
+  C   engine 1  gap 22   100       12.0 us    1246.8 us       44%         7.6 us
+  C   engine 1  gap 50   100      127.7 us    1147.6 us       50%         7.4 us
+  P   engine 0  gap 0    100       10.7 us      14.4 us        0%        10.5 us
+  P   engine 0  gap 5    100       24.5 us    1582.0 us       43%        11.8 us
+  P   engine 0  gap 22   100       48.1 us    1695.0 us       49%        12.8 us
+  P   engine 0  gap 50   100      145.2 us    1737.0 us       50%        11.7 us
+  P   engine 1  gap 0    100        9.6 us      10.7 us        1%         9.4 us
+  P   engine 1  gap 5    100       16.5 us    1451.6 us       42%         9.6 us
+  P   engine 1  gap 22   100      130.5 us    1737.4 us       50%         9.8 us
+  P   engine 1  gap 50   100       37.2 us    1856.5 us       48%         9.9 us
+  R   engine 0  gap 0    100       14.7 us      19.5 us        2%        12.4 us
+  R   engine 0  gap 5    100       27.3 us    1560.8 us       43%        13.0 us
+  R   engine 0  gap 22   100      314.1 us    1769.4 us       51%        12.4 us
+  R   engine 0  gap 50   100      224.8 us    1859.1 us       51%        12.5 us
+  R   engine 1  gap 0    100       12.9 us      18.4 us        0%        11.6 us
+  R   engine 1  gap 5    100      719.0 us    1903.0 us       58%        11.6 us
+  R   engine 1  gap 22   100       33.6 us    1928.0 us       48%        11.8 us
+  R   engine 1  gap 50   100       22.3 us    1749.0 us       43%        11.7 us
