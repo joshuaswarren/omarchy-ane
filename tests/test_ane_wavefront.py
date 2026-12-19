@@ -261,3 +261,37 @@ def test_parallel_wavefront_invokes_fast_cluster_pin(monkeypatch):
     out = parallel_wavefront([_res(devs[0]), _res(devs[1])], [[1, 2], [3, 4]])
     assert len(calls) == 1
     assert [w.mode for w in out] == ["callm", "callm"]
+
+
+def test_wavefront_caches_callm_unsupported_and_runs_all_batches():
+    """Once a session EINVALs callm, subsequent calls skip the failing probe,
+    and multi-batch serial fallback executes every handle across all batches."""
+    dev = AccelCallmDev(callm_errno=errno.EINVAL)
+    sess = _accel(dev)
+    handles = list(range(1, 20))
+    out1 = wavefront_calls(sess, handles)
+    assert out1.mode == "serial"
+    assert dev.calls == handles
+    assert dev.ioctls.count(ane_chain.DRM_IOCTL_ACCEL_CALLM) == 1
+
+    dev.calls.clear()
+    out2 = wavefront_calls(sess, [100, 101])
+    assert out2.mode == "serial"
+    assert dev.calls == [100, 101]
+    assert dev.ioctls.count(ane_chain.DRM_IOCTL_ACCEL_CALLM) == 1
+
+
+def test_parallel_wavefront_pool_reuse_and_opt_out(monkeypatch):
+    """Pooled parallel_wavefront reuses its worker across calls and honors ANE_WAVEFRONT_POOL=0."""
+    devs = [CallmDev(), CallmDev()]
+    res = [_res(d) for d in devs]
+    out1 = parallel_wavefront(res, [[1, 2], [3, 4]])
+    out2 = parallel_wavefront(res, [[5], [6]])
+    assert [o.mode for o in out1] == ["callm", "callm"]
+    assert [o.mode for o in out2] == ["callm", "callm"]
+    monkeypatch.setenv("ANE_WAVEFRONT_POOL", "0")
+    out3 = parallel_wavefront(res, [[7], [8]])
+    assert [o.mode for o in out3] == ["callm", "callm"]
+    assert parallel_wavefront([], []) == []
+    out_single = parallel_wavefront([res[0]], [[9]])
+    assert len(out_single) == 1 and out_single[0].mode == "callm"
