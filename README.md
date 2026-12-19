@@ -109,6 +109,7 @@ Linux row matched the gold output bit for bit.
 |---|---:|---:|---:|---:|---|---|---|
 | 13-inch M1 MacBook Pro | 137.914 ms (median of five 20-call medians) | 111.56 ms | 1.24 times | 80.9 percent | kernel 7.1.12-2-12.6-sep in-tree `ane` module, `ane-run` from `75c8829` | 2026-10-11 | [receipt](receipts/2026-10-11-m1-parakeet-operating-point/README.md) |
 | 16-inch M1 Max MacBook Pro, clock level 5 | 199.04 ms | 137.39 ms | 1.45 times | 69.0 percent | test build of the level 5 change, released in 0.5.7 | 2026-10-30 | [receipt](receipts/2026-10-30-ane-level5-soak/README.md) |
+| 16-inch M1 Max MacBook Pro, packaged build | 439.77 ms (median of 249 warm repeats) | 137.39 ms | 3.20 times | 31.3 percent | in-tree `ane` 1.0.0/1.1.0 on kernel 7.3.0-6-2-egpu-ARCH; firmware picks the level | 2026-12-18 | [receipt](receipts/2026-12-18-jw16-encoder-packaged-build/README.md) |
 | 14-inch M2 Max MacBook Pro | 254.387 ms (median of 20 block medians, 16 calls each) | not measured | | | release module 0.4.0, userspace `9f37b47` | 2026-10-01 | [receipt](receipts/2026-10-01-t6021-dart-tunables/README.md) |
 
 Two later 13-inch runs have no driver commit or no gold check, so the table
