@@ -45,6 +45,16 @@ def test_abi3_port_table_rejection_is_unavailable(tmp_path):
         calls(tmp_path, "port tables are not used on the ABI-3 HWX path")
 
 
+def test_abi3_bo_init_rejection_is_unavailable(tmp_path):
+    # rjianwei's #869 follow-up: the 0.5.14-1 packaged binary on an ABI-3
+    # H14 node reports "LIBANE: ERR: DRM_IOCTL_ANE_BO_INIT failed with
+    # 0xffffffff" before any program load -- the same unavailable
+    # combination, so it must classify exit 2, not a 0/20 FAIL.
+    with pytest.raises(smoke.Unavailable, match="ABI cannot load"):
+        calls(tmp_path,
+              "LIBANE: ERR: DRM_IOCTL_ANE_BO_INIT failed with 0xffffffff")
+
+
 def test_generic_failure_reports_runner_stderr(tmp_path):
     _, _, exact, problem, _ = calls(tmp_path, "ane_t6021: exec timed out")
     assert exact == 0
