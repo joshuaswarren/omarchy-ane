@@ -89,6 +89,30 @@ own `tools/qwen4/` layout (run the copies under `tools/qwen4/` with
 layout lacks `model/weights.bin` so the weights gate skips it under
 `--oracle` — timing arms without the oracle are unaffected.
 
+## weights.bin restoration + rows=768 (m1max-host)
+
+The same weights.bin gap existed on m1max-host: the legacy
+`envpack_guN256` and `envpack_guN512` packs carry `out/` only, so
+whenever `--oracle` binds reference weights the fail-closed gate
+skipped them and partitions silently degraded to the lean rungs.
+`weights.bin` is an 88-byte header (fixed, copied from a working
+pack) plus the fp16 gate‖up payload; restoring it from the
+reference npys made both packs legible again, and guN256 then
+verified ORACLE-OK on all 256 rows (maxdiff 0.00470).
+
+With the 256 pack visible again the partition model picks the
+megatile rung where it should and is measurably right to do so:
+
+| rows | partition | median wall | device-sum |
+|---|---|---|---|
+| 768 | [256,256,256] (restored) | 2.33 ms | ~2.00 ms |
+| 768 | [224,224,224,96] (degraded, pre-restore) | 2.71 ms | ~2.45 ms |
+
+~14% wall gain for the restored arm, matching the `_DEV_MS`
+ordering (3x0.89 < 3x0.87+0.79). The degraded plan is a good
+fail-soft datapoint on its own: it still ran exact-cover rows
+with zero padding, just on slower blocks.
+
 ## Status of the small-subset envelope
 
 - Covered on-device: S in {1..128} via exact packs {32,64,96,128} and
