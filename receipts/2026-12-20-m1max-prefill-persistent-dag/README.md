@@ -28,7 +28,7 @@ are empty when `run()` starts (the prior round drained to
 done == len(fns)), so `npend` is pristine during the scan and no op
 can be double-enqueued by a racing completion.
 
-## ABBA (jw16, --rows 288 --rounds 8 --layers 2, passes 4-7)
+## ABBA (m1max-host, --rows 288 --rounds 8 --layers 2, passes 4-7)
 
 Layer-0 wall ms (the layer carrying the round-entry exposure):
 
