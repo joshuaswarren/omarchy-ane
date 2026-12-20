@@ -1,0 +1,16 @@
+_krel=7.3.0-6-2-egpu-ARCH
+
+post_install() {
+	depmod -a "$_krel"
+	echo "omarchy-ane-modules-aurora-egpu-6.2: updates/ane.ko is used from the next boot of $_krel; a loaded ane module is not replaced."
+	echo "  check: modinfo -n ane   (must name .../updates/ane.ko)"
+	echo "  then:  tools/ane-pmp-load.sh starts the performance controller so dvfs_level takes effect"
+}
+
+post_upgrade() {
+	post_install
+}
+
+post_remove() {
+	depmod -a "$_krel"
+}

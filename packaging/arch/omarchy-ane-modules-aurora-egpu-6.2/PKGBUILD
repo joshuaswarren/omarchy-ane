@@ -1,0 +1,47 @@
+# Maintainer: omarchy-ane
+# The omarchy-ane driver (ane.ko, with the ANE clock level of ane/src/ane_dvfs.c) for the egpu
+# kernel 7.3.0-6-2-egpu-ARCH, installed in updates/ so that depmod prefers it to the kernel's
+# own kernel/drivers/accel/ane/ane.ko (which stays untouched). Kernels without a covering
+# package fall back to the in-tree build and lose dvfs_level control (2.21x slower encoder on
+# m1max-host). It is built against the prepared kernel tree whose include/generated/utsrelease.h
+# is $_krel: /usr/lib/modules/$_krel/build when live, else any installed tree with that release
+# (linux-aurora-headers 7.3.0.aurora6-1 parks the egpu tree under 7.3.0-6-1-ARCH/build), else a
+# tree named by OMARCHY_ANE_KBUILD=/path/to/out. Build on the machine, from a checkout of the
+# omarchy-ane repository:
+#   cd packaging/arch/omarchy-ane-modules-aurora-egpu-6.2 && OMARCHY_ANE_PKGVER=<version> makepkg -f
+pkgname=omarchy-ane-modules-aurora-egpu-6.2
+pkgver=${OMARCHY_ANE_PKGVER:-0.5.14}
+pkgrel=1
+pkgdesc="omarchy-ane ane.ko with the ANE clock level for the 7.3.0-6-2-egpu-ARCH kernel"
+arch=('aarch64')
+url="https://github.com/joshuaswarren/omarchy-ane"
+license=('GPL-2.0-only OR MIT')
+depends=('kmod')
+makedepends=('linux-aurora-headers' 'gcc')
+install=omarchy-ane-modules-aurora.install
+options=(!strip !debug)
+_krel=7.3.0-6-2-egpu-ARCH
+_kbuild=${OMARCHY_ANE_KBUILD:-}
+_repo=$startdir/../../..
+
+prepare() {
+	if [[ -z $_kbuild ]]; then
+		local rel
+		for b in /usr/lib/modules/*/build; do
+			rel=$(sed -n 's/^#define UTS_RELEASE "\(.*\)"/\1/p' "$b/include/generated/utsrelease.h" 2>/dev/null)
+			[[ $rel == "$_krel" ]] && { _kbuild=$b; break; }
+		done
+	fi
+	[ -d "$_kbuild" ] || { echo "no prepared kernel build tree for $_krel" >&2; return 1; }
+	mkdir -p ane
+	cp -r "$_repo/ane/Makefile" "$_repo/ane/src" "$_repo/ane/include" "$_repo/ane/ane_stats_show.c" ane/
+}
+
+build() {
+	make -C "$_kbuild" M="$srcdir/ane" ANE_VERSION="$pkgver" modules
+	modinfo -F vermagic "$srcdir/ane/ane.ko" | grep -q "^$_krel " || { echo "ane.ko vermagic is not $_krel" >&2; return 1; }
+}
+
+package() {
+	install -Dm644 "$srcdir/ane/ane.ko" "$pkgdir/usr/lib/modules/$_krel/updates/ane.ko"
+}
