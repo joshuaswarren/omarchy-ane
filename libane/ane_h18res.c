@@ -105,13 +105,19 @@ static int anep_parse(const void *blob, uint64_t size,
 	for (i = 0; i < nio; i++) {
 		uint64_t r = ANEP_HEADER + ((uint64_t)nsec + i) * ANEP_REC;
 		struct anep_io io;
+		uint64_t aligned;
 
 		io.id = rd32(blob, r);
 		io.dir = rd32(blob, r + 4);
 		io.size = rd64(blob, r + 8);
 		io.doff = rd64(blob, r + 16);
 		io.dsize = rd64(blob, r + 24);
-		*io_ladder += align_up(io.size, 0x4000);
+		if (!io.size || io.dir > 1 || io.size > UINT64_MAX - 0x3fffULL)
+			return -EINVAL;
+		aligned = align_up(io.size, 0x4000);
+		if (aligned > UINT64_MAX - *io_ladder)
+			return -EINVAL;
+		*io_ladder += aligned;
 		if (io.dir == 0) {
 			if (dev->nsrc >= ANE_H18RES_MAX_IO)
 				return -E2BIG;
@@ -119,7 +125,7 @@ static int anep_parse(const void *blob, uint64_t size,
 			dev->src[dev->nsrc].size = io.size;
 			dev->src[dev->nsrc].embedded = io.dsize != 0;
 			dev->nsrc++;
-		} else if (io.dir == 1) {
+		} else {
 			if (dev->ndst >= ANE_H18RES_MAX_IO)
 				return -E2BIG;
 			dev->dst[dev->ndst].id = io.id;
@@ -160,24 +166,39 @@ static int derive_layout(const struct ane_h18res_dev *dev, uint64_t io_ladder,
 			 const uint64_t sec_size[ANE_H18RES_MAX_SEC],
 			 struct res_layout *layout)
 {
-	uint64_t text = align_up(RES_BUFS_BASE + io_ladder, 0x8000);
+	uint64_t text;
+	uint64_t text_const;
 	int kern_slot = sec_size[2] > ANEP_CONST_BYTES;
 
 	(void)dev;
-	layout->bufs = RES_BUFS_BASE;
-	layout->text = text;
+	if (io_ladder > UINT64_MAX - RES_BUFS_BASE - 0x7fffULL)
+		return -EFBIG;
+	text = align_up(RES_BUFS_BASE + io_ladder, 0x8000);
 	/* The kernel appends the 0x4000 const window inside the text surface
 	 * at text_const and refuses (EINVAL) unless text_const >= sec 3's
 	 * size -- the const copy must not overwrite the task stream. 0x140
 	 * is the fixture-proven offset for streams that fit under it; the
 	 * q4sx packs (sec 3 ~0x24c) retain at 0x280, i.e. the stream rounded
-	 * up to 0x80. */
-	layout->text_const = sec_size[3] <= RES_TEXT_CONST ? RES_TEXT_CONST
-		: (uint32_t)align_up(sec_size[3], 0x80);
-	if ((uint64_t)layout->text_const + ANEP_CONST_BYTES > 0x8000)
+	 * up to 0x80. Check in 64-bit arithmetic before narrowing to u32. */
+	if (sec_size[3] > 0x8000ULL - ANEP_CONST_BYTES)
 		return -EFBIG;
+	text_const = sec_size[3] <= RES_TEXT_CONST ? RES_TEXT_CONST
+		: align_up(sec_size[3], 0x80);
+	if (text_const + ANEP_CONST_BYTES > 0x8000ULL)
+		return -EFBIG;
+	layout->bufs = RES_BUFS_BASE;
+	layout->text = text;
+	layout->text_const = (uint32_t)text_const;
 	layout->kern_slot = kern_slot;
-	layout->kern = kern_slot ? text + align_up(sec_size[3], 0x8000) : 0;
+	if (kern_slot) {
+		uint64_t kern_off = align_up(sec_size[3], 0x8000);
+
+		if (kern_off > UINT64_MAX - text)
+			return -EFBIG;
+		layout->kern = text + kern_off;
+	} else {
+		layout->kern = 0;
+	}
 	return 0;
 }
 
