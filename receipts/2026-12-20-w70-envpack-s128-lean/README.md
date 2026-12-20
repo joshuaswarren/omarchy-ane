@@ -56,15 +56,15 @@ envpack_downK144). All legs PARITY-OK.
 Median block wall 0.42 -> 0.34 ms (-20%); device-sum 1.18 -> 0.85 ms
 (-28%); ~373K vs ~299K tok/s (+25%). Versus the fat packs
 (envpack_gu128/down128, 8.4 MB each) the same block ran ~0.73 ms
-median, so the lean pair is ~2.1x the fat wall.
+median, so the fat pair's wall is ~2.1x the lean pair's.
 
 ## Why the drop beats the 16-pad-row napkin
 
 Rows fall 144 -> 128 (-11%), but the r2rb two-descriptor stream is a
 different tile family: crossing 144 -> 128 also drops a 16-row tile
-bucket (144 = 9 tiles, 128 = 8), and the constant image shrinks
-(4.20/2.10 MB vs 4.20/2.10 MB at 144 -- near-identical, so the win is
-eval geometry, not DMA). Measured device-sum lands ~28% lower.
+bucket (144 = 9 tiles, 128 = 8); the constant image stays the same
+(4.20/2.10 MB at both 128 and 144 -- so the win is eval geometry, not
+DMA). Measured device-sum lands ~28% lower.
 
 ## S=64 follow-up — exact-64 pair vs covering-128 rung
 
