@@ -158,6 +158,13 @@ def main():
     ap.add_argument("--n", type=int, default=16,
                     help="programs per engine (callm burst depth)")
     ap.add_argument("--pairs", type=int, default=6)
+    ap.add_argument("--warm", action="store_true",
+                    help="keep the idle engine calling through the "
+                         "serial arm (ANE_PREWARM-style keep-warm), so "
+                         "the dual arm's first call skips the "
+                         "post-idle wake cost")
+    ap.add_argument("--warm-ms", type=float, default=3.0,
+                    help="keep-warm cadence in ms (default 3)")
     ap.add_argument("--json", help="write results to this path")
     args = ap.parse_args()
 
@@ -172,7 +179,8 @@ def main():
     idxs = [int(i) for i in args.engines.split(",")]
     sessions = [ane_chain.open_resident(paths[i]).open() for i in idxs]
     results = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-               "engines": [paths[i] for i in idxs], "n": args.n}
+               "engines": [paths[i] for i in idxs], "n": args.n,
+               "warm_ms": args.warm_ms if args.warm else None}
     if pinned is not None:
         results["cpu_pin"] = pinned
 
@@ -214,6 +222,20 @@ def main():
                                 "serial run (%s vs %s) - refusing to time"
                                 % (["%016x" % g for g in got],
                                    ["%016x" % r for r in refs]))
+                    # --warm: keep res1 busy through the serial arm so
+                    # its next dual-arm first call does not pay the
+                    # post-idle wake cost (the t8152 first-call stall).
+                    # The warm call is one PROCEDURE_CALL on res1's own
+                    # last handle: it re-executes a program the next
+                    # burst re-executes anyway, on device-resident
+                    # surfaces, so digest parity is unaffected.
+                    warm = None
+                    if args.warm:
+                        warm_call = ((lambda: res1.callm([h1[-1]]))
+                                     if burst else
+                                     (lambda: res1.call(h1[-1])))
+                        warm = ane_chain.start_keep_warm(
+                            warm_call, args.warm_ms / 1e3)
                     t0 = time.perf_counter_ns()
                     if burst:
                         res0.callm(h0)
@@ -222,6 +244,9 @@ def main():
                         serial_wave(res0, h0)
                         serial_wave(res0, h0)
                     swall = time.perf_counter_ns() - t0
+                    if warm is not None:
+                        warm[0].set()
+                        warm[1].join()
                     dual.append(dwall)
                     single.append(swall)
                     results.setdefault("dual_pairs", []).append(
