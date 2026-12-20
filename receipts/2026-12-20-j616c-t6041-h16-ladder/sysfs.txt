@@ -1,0 +1,35 @@
+== product/compatible
+apple,j616c
+apple,t6041
+apple,arm-platform
+== ane node
+apple,t6041-ane
+okay
+== driver bind
+../../../bus/platform/drivers/ane_t6021
+== accel0
+crw-rw-rw-+ 1 root render 261, 0 Dec 20 20:39 /dev/accel/accel0
+../../../bus/platform/drivers/ane_t6021
+DRIVER=ane_t6021
+OF_NAME=ane
+OF_FULLNAME=/ane@484000000
+OF_COMPATIBLE_0=apple,t6041-ane
+OF_COMPATIBLE_N=1
+MODALIAS=of:NaneT(null)Capple,t6041-ane
+== debugfs ane-h16
+stage: program ran=1 refused=0 quarantined=0 error=0
+execute: executes 0
+irq_timeouts: 25
+irq_wakeups: 12
+recoveries: 0
+recover_failures: 0
+== modules
+ane_t6021             442368  2 apple_isp
+ane_fw_pages           49152  1 ane_t6021
+ane_h16_preload        49152  1 ane_t6021
+ane_h16_program       114688  1 ane_t6021
+ane_h16_load           49152  1 ane_h16_program
+ane_h16_hwx            49152  3 ane_t6021,ane_h16_program,ane_h16_load
+== reserved
+[    0.000000] OF: reserved mem: 0x0000010000a08000..0x0000010000ac7fff (768 KiB) nomap non-reusable ane-firmware-text@10000a08000
+[    0.000000] OF: reserved mem: 0x0000010001a44000..0x0000010001ceffff (2736 KiB) nomap non-reusable ane-firmware-data@10001a44000
