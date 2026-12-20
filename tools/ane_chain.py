@@ -407,6 +407,10 @@ def start_keep_warm(call, period_s=None):
     thread after setting the event for a clean boundary."""
     if period_s is None:
         period_s = prewarm_period_s()
+    if period_s <= 0:
+        raise ValueError(
+            "keep-warm period must be > 0 s (0 would busy-call the "
+            "engine between stop checks)")
     stop = threading.Event()
 
     def run():
@@ -695,7 +699,7 @@ class ChainRunner:
                 e.wait()
             return
         period = prewarm_period_s()
-        engine = self._engine(engine_idx)
+        engine = None
         while True:
             ev = next((e for e in pending if not e.is_set()), None)
             if ev is None:
@@ -705,9 +709,15 @@ class ChainRunner:
                 return
             try:
                 with self._step_locks[engine_idx]:
+                    if engine is None:
+                        engine = self._engine(engine_idx)
                     entry = self._retain(engine_idx, step["program"])
                     engine.call(entry["handle"])
             except Exception:
+                # Any warm-path failure (engine open included) must
+                # not kill the worker with the producer events unset:
+                # fall back to a plain wait and let the step's own
+                # call raise the real error.
                 for e in pending:
                     e.wait()
                 return
@@ -802,10 +812,13 @@ class ChainRunner:
 
         def work(my_steps):
             for i in my_steps:
-                self._wait_step_inputs(steps[i],
-                                       self._step_engine(steps[i]),
-                                       events, producers)
+                # The wait lives inside the try: a raised failure there
+                # still sets this step's event, so dependents hang on
+                # nothing.
                 try:
+                    self._wait_step_inputs(steps[i],
+                                           self._step_engine(steps[i]),
+                                           events, producers)
                     self._step(i, steps[i])
                 except Exception as exc:
                     with self.lock:
@@ -850,8 +863,14 @@ class ChainRunner:
                     # producer was pulled earlier, so the wait is only
                     # for a call already in flight somewhere.
                     i = deferred.pop(0)
-                    self._wait_step_inputs(steps[i], engine_idx,
-                                           events, producers)
+                    try:
+                        self._wait_step_inputs(steps[i], engine_idx,
+                                               events, producers)
+                    except Exception as exc:
+                        with self.lock:
+                            errors.append((i, exc))
+                        events[i].set()
+                        return stop()
                     if failed():
                         events[i].set()
                         return stop()

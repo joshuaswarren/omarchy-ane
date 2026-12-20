@@ -167,6 +167,9 @@ def main():
                     help="keep-warm cadence in ms (default 3)")
     ap.add_argument("--json", help="write results to this path")
     args = ap.parse_args()
+    if args.warm_ms <= 0:
+        ap.error("--warm-ms must be > 0 (0 would busy-call the "
+                 "engine between stop checks)")
 
     pinned = pcore_mask.pin_fast_cluster()
     man = json.loads(Path(args.spec).read_text())

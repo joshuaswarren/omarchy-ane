@@ -10,7 +10,7 @@ Answer: yes, on this boot. The wavefront bench's serial arm leaves engine 1 idle
 pays the stall inside the arm's wall. With `--warm` the bench keeps a keep-warm call on engine 1's last
 handle firing every 3 ms through the serial arm; the dual arm's median wall drops from 6161 us to
 5141 us (-16.6%, median of three runs each; ratio vs single 1.76 -> 2.05), while the single arm's median
-is unchanged (10854 -> 10774) and every run's per-engine xor digests are identical to the solo serial
+is unchanged (10854 -> 10729) and every run's per-engine xor digests are identical to the solo serial
 reference. The removed cost, ~1.0 ms, matches the stall's measured size (0.85 to 1.4 ms by gap). The
 product path `ane_chain` gets the same mechanism inside `ChainRunner._wait_step_inputs`: a step that
 waits on producer events keeps its own engine calling on the same cadence, so its first call lands on a
@@ -41,17 +41,18 @@ warm engine and the step's retain hides in the wait. `ANE_PREWARM=0` turns it of
 | base1 | - | 6161 | 10854 | 1.762 |
 | base2 | - | 5997 | 10844 | 1.808 |
 | warm2 | 3.0 | 4968 | 10774 | 2.169 |
-| **median** | | **6161 -> 5141** | 10844 -> 10774 | **1.76 -> 2.05** |
+| **median** | | **6161 -> 5141** | 10854 -> 10729 | **1.76 -> 2.05** |
 
 Every leg: rc 0, `dual_parity` eng0/eng1 `identical: true` against the solo serial reference. The warm
 call is one PROCEDURE_CALL on the burst's last retained handle; it re-executes a program the next burst
 re-executes anyway on device-resident surfaces and never moves a host byte, so parity holds by
 construction and is verified by the gate, not by assertion.
 
-Per-pair dual walls (us) show the stall's signature: the no-warm runs' first pair is the dearest
-(5880/6756/5169) and stays high through the run; the warm runs start lower and keep declining
-(5587->4831, 5773->4828, and warm2 similarly) as engine 1 never sleeps. The single arm does not move:
-the serial bursts run on engine 0 either way, and the keep-warm thread only touches engine 1.
+Per-pair dual walls (us): the warm legs' first pair is the dearest within each run and declines across
+the arm (5587->4831, 5773->4828, 5628->4943) as the warmer settles; the no-warm legs have no consistent
+first-pair pattern - pair 0 reads 5880, 6756 and 5169 and is the run's dearest only in base1 (base2's
+first pair is its cheapest at 5169, likely residual warmth from the prior leg). The single arm does not
+move: the serial bursts run on engine 0 either way, and the keep-warm thread only touches engine 1.
 
 ## What this closes and what it does not
 
@@ -61,7 +62,7 @@ the serial bursts run on engine 0 either way, and the keep-warm thread only touc
   keeps the engine out of whatever state makes its next first call ~1 ms late, so the lever does not
   need to know why the stall exists.
 - `ChainRunner` ships the same primitive inside `_wait_step_inputs` (producer-event waits) and the pool
-  deferred-drain wait. That path is covered by eight host tests (a parked consumer accumulates warm
+  deferred-drain wait. That path is covered by ten host tests (a parked consumer accumulates warm
   calls on its own engine, none when the wait is short or `ANE_PREWARM=0`) - it is not re-measured on
   silicon here; the bench measures the primitive the runner calls.
 - The keep-warm costs one PROCEDURE_CALL per cadence on an otherwise idle engine (~0.3 ms of device busy
