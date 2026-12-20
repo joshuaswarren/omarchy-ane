@@ -1,4 +1,4 @@
-# envpack_guN128 + envpack_downK128: exact-S=128 lean packs — -20% block wall, -28% device-sum vs the 144 covering rung
+# envpack_guN{64,128} + envpack_downK{64,128}: exact-S lean packs — -20% block wall, -28% device-sum at S=128 vs the 144 covering rung
 
 Lane: w70. Date: 2026-12-20. Host: 16-inch M1 Max MacBook Pro (T6001,
 m1max-host), upstream-style ane.ko submit path.
@@ -66,9 +66,34 @@ bucket (144 = 9 tiles, 128 = 8), and the constant image shrinks
 (4.20/2.10 MB vs 4.20/2.10 MB at 144 -- near-identical, so the win is
 eval geometry, not DMA). Measured device-sum lands ~28% lower.
 
+## S=64 follow-up — exact-64 pair vs covering-128 rung
+
+The same small-subset mints envpack_guN64 {64,2048,1024} +
+envpack_downK64 {64,512,2048} off the {64,4096,2048} r2rb donor
+(4,199,552 B / 2,102,400 B program-0.anec). Both PASS the h13_run_linux
+fp64-oracle check under the chunked-fp16 envelope on m1max-host.
+
+ABBA at S=64, 6 interleaved pairs, 30 rounds/leg; arm A = covering
+envpack_guN128/downK128 (the 64 packs renamed away), arm B = exact
+envpack_guN64/downK64. All legs PARITY-OK (maxdiff 0.007935).
+
+| arm | wall mean ms/30r | median block ms | device-sum ms/block |
+|---|---|---|---|
+| A cover-128 (6 legs) | 10.58-10.88 | 0.33-0.42 | 0.699-0.751 |
+| B exact-64 (6 legs) | 10.06-10.46 | 0.29-0.40 | 0.662-0.709 |
+
+Mean wall ~10.7 -> ~10.3 ms (-4%); device-sum ~0.72 -> ~0.69 ms
+(-4%); input/output surfaces halve (gu x 512->256 KB, product
+256->128 KB). The larger win is for S<64 requests, which now cover
+onto rung 64 (2x pad) instead of rung 128 (4x+ pad); the same
+row-independence holds (S=32 -> rung 64 locked by
+test_session_wide_block_rung.py).
+
 ## Files
 
 - packs: m1max-host `qwen4-ane/envpack_guN128/`,
-  `qwen4-ane/envpack_downK128/` (minted by tools/qwen4/build_envpacks.py,
-  `... mil-hwxc WEIGHTS_DIR OUT_ROOT 128`)
+  `qwen4-ane/envpack_downK128/`, `qwen4-ane/envpack_guN64/`,
+  `qwen4-ane/envpack_downK64/` (minted by
+  tools/qwen4/build_envpacks.py, `... mil-hwxc WEIGHTS_DIR OUT_ROOT 64
+  128`)
 - compiler side: joshuaswarren/mil-hwx-compiler#115
