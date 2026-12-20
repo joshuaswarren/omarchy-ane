@@ -77,6 +77,17 @@ The per-rung verifies above run single packs. The full
 
 Partition planning, multi-block sequencing and the lean rungs all
 behave identically on the second chip, not only individual streams.
+The m1max-tuned `_DEV_MS` cost table also holds up cross-chip: the
+m1 run picked `[224,96]` for rows=300 while a forced `[256,64]` arm
+measured within noise of it (~0.75-0.89 ms device both ways over
+interleaved legs), so the model's choice transfers within a few
+percent rather than needing per-chip tables.
+
+Harness notes for m1-host: `ane_direct.py` resolves libane from its
+own `tools/qwen4/` layout (run the copies under `tools/qwen4/` with
+`libane/` at the parent), and `envpack_guN256`'s legacy megatile
+layout lacks `model/weights.bin` so the weights gate skips it under
+`--oracle` — timing arms without the oracle are unaffected.
 
 ## Status of the small-subset envelope
 
