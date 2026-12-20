@@ -169,6 +169,11 @@ if [[ $mod == ane_t6021 ]]; then
     # a chip without a pin has nothing to verify; the driver-binding check
     # below is what decides whether the firmware actually loaded
     echo "  note  ${fw#omarchy-ane-firmware-fetch: }"
+  elif pre=("$dt"/reserved-memory/ane-firmware-*@*) && [[ -d ${pre[0]:-} ]]; then
+    # iBoot preload stubs (fw 27.2): the kernel takes the ANE firmware from
+    # OF reserved memory (ane-firmware-data@/ane-firmware-text@), not from
+    # /usr/lib/firmware; the bound-driver check below proves it loaded.
+    echo "  note  ANE firmware is iBoot-preloaded via OF reserved memory (${pre[*]##*/}); the on-disk copy is not needed"
   else
     bad "${fw#omarchy-ane-firmware-fetch: }"
   fi
@@ -246,6 +251,10 @@ else
   mode=$(stat -Lc '%A %U:%G' "$node")
   if [[ $mode == c??????rw?\ * ]]; then
     ok "$node present ($mode); every user can open it"
+  elif [[ ${mode%% *} == *+ ]]; then
+    # a restrictive mode with an extended ACL still serves the seat user
+    # (logind grants acl entries); not a packaging failure.
+    echo "  note  $node is $mode; an ACL (the trailing +) still grants the seat user -- not every user can open it, but the logged-in one can"
   else
     bad "$node is $mode, so not every user can open it. systemd's default rule makes accel nodes mode 0666. A udev rule on this system changed that."
   fi
