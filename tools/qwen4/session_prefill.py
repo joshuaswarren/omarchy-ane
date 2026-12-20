@@ -23,7 +23,9 @@ batch of more than 12 rows gets one resident session per 12-row span
 (spans are independent -- no boundary tiles cross the pipe).
 
 Envelope fast path (default on): any --rows is partitioned into the
-multi-TD envelope family {144,...,512,1024,2048} by the wall-aware
+envelope family {64,128,144,...,512,1024,2048} (64/128 come from the
+r2rb small-subset, mil-hwx-compiler #115; the rest are multi-TD) by
+the wall-aware
 envelope_partition -- total device time plus the exposed host tail
 of the trailing block -- over the sizes found on disk via
 envelope_plan (a missing size degrades to smaller blocks, not to
@@ -86,18 +88,24 @@ block_image = session_mlp_plan.block_image
 ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
 # Row counts whose envelope packs are emitted by mil-hwx-compiler's
 # multi-TD subsetter and verified PARITY-OK on m1max-host via block_direct.py.
-ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512, 1024,
-                            2048))
+ENVELOPE_ROWS = frozenset((32, 64, 96, 128, 144, 160, 176, 192, 224, 256, 512,
+                            1024, 2048))
 # Pack search roots after --pack-base and $ANE_ENVELOPE_PACKS; tests
 # patch this to () so ambient packs cannot leak into assertions.
 PACK_FALLBACK_ROOTS = ("/tmp",)
 
 
-# gu+dn device time per envelope block family, measured on the m1max
-# host as exec_only medians; a family absent from this table scales
+# gu+dn device time per envelope block family, in ms. The entries
+# carry two measurement bases: 32/64/96/128 are in-session device-sum
+# medians from the 2026-12-20 m1max-host sweep (the r2rb engine's
+# ~64-lane floor keeps 32 at the 64 level); 144..2048 are gu+dn
+# exec-only medians from the original sweep. The bases sit close
+# enough that the planner's choices were verified unchanged over the
+# receipt's named rows; a family absent from this table scales
 # linearly from the 512-row cost.
-_DEV_MS = {144: 0.85, 160: 0.85, 176: 0.86, 192: 0.86, 224: 0.87,
-           256: 0.89, 512: 1.93, 1024: 3.62, 2048: 7.43}
+_DEV_MS = {32: 0.69, 64: 0.69, 96: 0.79, 128: 0.85, 144: 0.85, 160: 0.85, 176: 0.86,
+           192: 0.86, 224: 0.87, 256: 0.89, 512: 1.93, 1024: 3.62,
+           2048: 7.43}
 # Host bridge + renorm cost per real row of the trailing block, in
 # ms. A single-block partition takes the sequential path where that
 # work is fully exposed; with two or more blocks it pipelines under

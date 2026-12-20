@@ -8,6 +8,12 @@ mil-hwxc's envelope-matvec table covers S in {144..512} x
 {k2048/n1024, k512/n2048} and (mil-hwx-compiler >= #81/#82) m in
 {640,768,1024,2048}; the subset synthesis picks the single matching
 envelope program, so each pack is ONE program-0.anec (~2-4 MB).
+mil-hwx-compiler #115 adds the m<=128 two-descriptor r2rb small-subset
+with the k/n/m rescale, which puts exact-S packs at S=128
+(gu {128,2048,1024}, down {128,512,2048}), S=64 (gu {64,2048,1024},
+down {64,512,2048}), S=32 (gu {32,2048,1024}, down {32,512,2048})
+and S=96 (gu {96,2048,1024}, down {96,512,2048})
+in reach as well.
 
     build_envpacks.py MIL-HWXC WEIGHTS_DIR OUT_ROOT [S ...]
 

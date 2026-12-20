@@ -33,6 +33,9 @@ sys.path.insert(0, str(HERE))
 _fake = types.ModuleType("ane_direct")
 _fake.Prog = object
 _fake.SubmitWorker = object
+_fake.colocate_fast_cpu = lambda *a, **k: None
+_fake.link_resident = lambda *a, **k: None
+_fake.resident_enabled = lambda *a, **k: False
 sys.modules["ane_direct"] = _fake
 
 import session_wide_block as swb
@@ -88,6 +91,44 @@ def test_covering_rung_bounds():
     # S=64: smallest rung >= 64 is 144, bound max(144,128)=144 -> 144
     rows, _, _, covering = swb.pick_pack_rung(base, 64)
     check(covering and rows == 144, f"S=64 -> rung 144 (got {rows})")
+    # with rung 128 minted it wins the cover for S <= 128 requests
+    base128 = make_tree(["envpack_guN128", "envpack_downK128",
+                         "envpack_guN144", "envpack_downK144"])
+    rows, gu, _, covering = swb.pick_pack_rung(base128, 96)
+    check(covering and rows == 128
+          and gu.parent.parent.name == "envpack_guN128",
+          f"S=96 -> rung 128 (got {rows})")
+    rows, _, _, covering = swb.pick_pack_rung(base128, 64)
+    check(covering and rows == 128, f"S=64 -> rung 128 (got {rows})")
+    # with rung 64 minted it wins the cover for S <= 64 requests
+    base64 = make_tree(["envpack_guN64", "envpack_downK64",
+                        "envpack_guN128", "envpack_downK128"])
+    rows, gu, _, covering = swb.pick_pack_rung(base64, 32)
+    check(covering and rows == 64
+          and gu.parent.parent.name == "envpack_guN64",
+          f"S=32 -> rung 64 (got {rows})")
+    rows, _, _, covering = swb.pick_pack_rung(base64, 64)
+    check(not covering and rows == 64, f"S=64 -> exact lean (got {rows})")
+    # with rung 32 minted it wins the cover for S <= 32 requests
+    base32 = make_tree(["envpack_guN32", "envpack_downK32",
+                        "envpack_guN64", "envpack_downK64"])
+    rows, gu, _, covering = swb.pick_pack_rung(base32, 16)
+    check(covering and rows == 32
+          and gu.parent.parent.name == "envpack_guN32",
+          f"S=16 -> rung 32 (got {rows})")
+    rows, _, _, covering = swb.pick_pack_rung(base32, 32)
+    check(not covering and rows == 32,
+          f"S=32 -> exact lean (got {rows})")
+    # with rung 96 minted it wins the cover for 64 < S <= 96 requests
+    base96 = make_tree(["envpack_guN96", "envpack_downK96",
+                        "envpack_guN128", "envpack_downK128"])
+    rows, gu, _, covering = swb.pick_pack_rung(base96, 80)
+    check(covering and rows == 96
+          and gu.parent.parent.name == "envpack_guN96",
+          f"S=80 -> rung 96 (got {rows})")
+    rows, _, _, covering = swb.pick_pack_rung(base96, 96)
+    check(not covering and rows == 96,
+          f"S=96 -> exact lean (got {rows})")
     # lower-bound guard: the covering loop must never return r < S. With
     # only rung 144 minted and S=200, no rung covers S within the bound
     # (256 > max(144,400)? no -- 256 <= 400 covers; use S=300 where the
