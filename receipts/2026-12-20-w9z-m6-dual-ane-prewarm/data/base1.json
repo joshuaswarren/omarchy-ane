@@ -1,0 +1,56 @@
+{
+ "ts": "2026-12-20T06:05:24Z",
+ "engines": [
+  "/sys/kernel/debug/ane/resident",
+  "/sys/kernel/debug/ane1/resident"
+ ],
+ "n": 16,
+ "warm_ms": null,
+ "cpu_pin": [
+  0,
+  7,
+  8,
+  9,
+  10,
+  11
+ ],
+ "mode": "serial",
+ "dual_pairs": [
+  {
+   "dual_ns": 6755911,
+   "single_ns": 10818137
+  },
+  {
+   "dual_ns": 6142726,
+   "single_ns": 10738490
+  },
+  {
+   "dual_ns": 5753236,
+   "single_ns": 10890661
+  },
+  {
+   "dual_ns": 6200712,
+   "single_ns": 10719870
+  },
+  {
+   "dual_ns": 6121480,
+   "single_ns": 11067619
+  },
+  {
+   "dual_ns": 6178675,
+   "single_ns": 11444070
+  }
+ ],
+ "dual_parity": {
+  "eng0": {
+   "identical": true
+  },
+  "eng1": {
+   "identical": true
+  }
+ },
+ "dual_med_ns": {
+  "dual": 6160700.5,
+  "single": 10854399.0
+ }
+}
