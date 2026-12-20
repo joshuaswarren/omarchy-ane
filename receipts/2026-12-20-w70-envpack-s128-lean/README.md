@@ -89,6 +89,24 @@ onto rung 64 (2x pad) instead of rung 128 (4x+ pad); the same
 row-independence holds (S=32 -> rung 64 locked by
 test_session_wide_block_rung.py).
 
+## session_prefill rows <144 — envelope fast path extension
+
+ENVELOPE_ROWS gains {64,128}, so small-row prefill stops paying the
+144-rung pad (or the ~1.4 ms/row per-row chain when no pack covers).
+_rows dev ms_ for 64/128 use the in-session device-sums 0.69/0.85
+(same units as the 144:0.85 anchor). On m1max-host, rows=64/100 with
+the packs present, ORACLE-OK everywhere (per-row maxdiff <= 0.0067):
+
+| rows | before (lone 144 pad) | after | wall | device |
+|---|---|---|---|---|
+| 64 | [144] 0.49 ms | [64] 0.38 ms | -22% | -22% |
+| 100 | [144] 0.48 ms | [128] 0.37 ms | -23% | -25% |
+
+Rows 1..63 cover onto rung 64, 65..127 onto 128, 129..143 stay on
+144; partitions verified (32/64->[64], 100/128->[128], 130->[144],
+200->[224], 500->[224,224,64] -- rung 256's pack is present but its
+weights.bin fails the payload check, so it is skipped by design).
+
 ## Files
 
 - packs: m1max-host `qwen4-ane/envpack_guN128/`,
