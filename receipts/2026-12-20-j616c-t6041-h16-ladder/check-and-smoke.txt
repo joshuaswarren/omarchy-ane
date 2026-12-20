@@ -1,0 +1,17 @@
+== omarchy-ane-dt status
+node=present source=kernel dtb=t6041-j616c.dtb kernel=7.3.0-21-1-ARCH path=/ane@484000000
+dtbs_source=overlay
+
+== omarchy-ane-check
+omarchy-ane-check: kernel 7.3.0-21-1-ARCH
+  dtbs_source=overlay
+  driver_source=intree (ane_t6021: /lib/modules/7.3.0-21-1-ARCH/kernel/drivers/accel/ane/ane_t6021.ko); in-tree kernel: userspace + smoke + firmware fetch only; do not install omarchy-ane-dkms
+UNTESTED SoC: t6041
+  FAIL  no omarchy-ane driver supports the t6041 ANE
+omarchy-ane-check: FAILED
+check_exit=1
+
+== omarchy-ane-smoke
+{"name": "add-fixture", "chip": "t6041", "die": 0, "available": false, "reason": "no H16 program is packaged for t6041; the H15 add fixture is not one (ENOEXEC at load on T6040)"}
+smoke_exit=2
+omarchy-ane-smoke: unavailable: no H16 program is packaged for t6041; the H15 add fixture is not one (ENOEXEC at load on T6040)

@@ -1,0 +1,21 @@
+[    0.000000] OF: reserved mem: 0x0000010000a08000..0x0000010000ac7fff (768 KiB) nomap non-reusable ane-firmware-text@10000a08000
+[    0.000000] OF: reserved mem: 0x0000010001a44000..0x0000010001ceffff (2736 KiB) nomap non-reusable ane-firmware-data@10001a44000
+[    0.461646] platform 484000000.ane: Adding to iommu group 26
+[    1.328593] apple-dcp 402e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:13947: 
+[    1.334241] apple-dcp 306e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:13947: 
+[    1.334631] apple-dcp 602e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:13947: 
+[    1.334801] apple-dcp 606e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:13947: 
+[    1.334872] apple-dcp 3a2e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:13947: 
+[    1.354659] apple-dcp 402e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:12783: IOMFB: panel charge parity violation [0x299e6]
+[    1.487916] apple-dcp 402e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:13022: set_run_mode_safe: no need to defer: 0 -> 1
+[    1.500334] apple-dcp 402e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:13022: set_run_mode_safe: no need to defer: 1 -> 2
+[    1.586454] apple-dcp 402e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:12783: IOMFB: panel charge parity violation [0x299e6]
+[    1.586506] apple-dcp 402e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:21204: handle_stage1_enable blm_en 1 ltm_en 0
+[    1.602609] apple-dcp 402e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:21204: handle_stage1_enable blm_en 1 ltm_en 1
+[    4.643540] ane_t6021 484000000.ane: H16 preload has the H16 <train> layout but digest 9189fac9bff34a68ab1939e88e244e2584bff8d4ee0facecffbcddb0e3b71182
+[    4.646538] ane_t6021 484000000.ane: H16 perf floor attached, held per request (100 ms idle)
+[    4.656785] [drm] Initialized ane 3.4.0 for 484000000.ane on minor 0
+[    4.657489] ane_t6021 484000000.ane: [drm] H16 accel node ready (ABI 3, programs switch within one firmware boot)
+[    4.892210] ane_t6021 484000000.ane: H16 peer endpoint set: rings 0x10019300000/0x10019304000, networks 0x10019308000/0x90a980, mcache 0x300000
+[    4.894353] apple-isp 580000000.isp: ANE endpoint set
+[    4.949788] ane_t6021 484000000.ane: H16 peer endpoint unset
