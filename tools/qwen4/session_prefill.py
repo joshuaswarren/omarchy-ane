@@ -85,7 +85,7 @@ pack = session_mlp.pack
 block_image = session_mlp_plan.block_image
 ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
 # Row counts whose envelope packs are emitted by mil-hwx-compiler's
-# multi-TD subsetter and verified PARITY-OK on jw16 via block_direct.py.
+# multi-TD subsetter and verified PARITY-OK on m1max-host via block_direct.py.
 ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512, 1024,
                             2048))
 # Pack search roots after --pack-base and $ANE_ENVELOPE_PACKS; tests
@@ -398,7 +398,81 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
                       s[:b["real"]])
         return out
 
-    def pipelined_layers(pool, layers, snap_l1):
+    class _DagExec:
+        """One persistent (dev, host) worker pair shared by every
+        pipelined_layers call of this run. A worker thread's FIRST
+        ane_exec pays a ~0.1-0.2 ms dispatch penalty (measured on
+        m1max), so respawning workers each round lands that penalty on
+        the round's first device op every time; the pair instead lives
+        for the run. Queue items are (ctx, index) pairs: a worker can
+        never apply one round's op table to another's ctx."""
+
+        def __init__(self):
+            self.dev_q, self.host_q = queue.Queue(), queue.Queue()
+            self._td = threading.Thread(target=self._work,
+                                        args=(self.dev_q,), daemon=True)
+            self._th = threading.Thread(target=self._work,
+                                        args=(self.host_q,), daemon=True)
+            self._td.start(), self._th.start()
+
+        def _work(self, q):
+            while (item := q.get()) is not None:
+                ctx, i = item
+                try:
+                    v = ctx["fns"][i]()
+                    e = None
+                except Exception as err:  # recorded; run() re-raises
+                    e, v = err, None
+                with ctx["cond"]:
+                    if e is not None:
+                        ctx["errs"].append(e)
+                    if ctx["layer_of"][i] is not None and \
+                            isinstance(v, float):
+                        ctx["dev_sum"][ctx["layer_of"][i]] += v
+                    for s in ctx["succ"][i]:
+                        ctx["npend"][s] -= 1
+                        if ctx["npend"][s] == 0:
+                            (self.dev_q if ctx["kinds"][s] == "d"
+                             else self.host_q).put((ctx, s))
+                    ctx["done"][0] += 1
+                    ctx["cond"].notify_all()
+
+        def run(self, fns, kinds, prereq, layer_of, layers):
+            succ = [[] for _ in fns]
+            npend = [len(p) for p in prereq]
+            for i, ps in enumerate(prereq):
+                for p in ps:
+                    succ[p].append(i)
+            ctx = {"fns": fns, "kinds": kinds, "succ": succ,
+                   "npend": npend, "layer_of": layer_of,
+                   "cond": threading.Condition(), "errs": [],
+                   "dev_sum": [0.0] * layers, "done": [0]}
+            t0 = time.perf_counter()
+            # Seeds are collected BEFORE the first put: the queues are
+            # empty when run() starts (the previous round drained to
+            # done == len(fns)), so npend is still pristine during the
+            # scan. Once the puts begin, a fast completion can zero a
+            # successor's npend mid-enqueue -- that successor is put by
+            # the completion that cleared it, and it was never a seed
+            # (it had a prereq), so it enqueues exactly once.
+            seeds = [i for i in range(len(fns)) if npend[i] == 0]
+            for i in seeds:
+                (self.dev_q if kinds[i] == "d"
+                 else self.host_q).put((ctx, i))
+            with ctx["cond"]:
+                ctx["cond"].wait_for(
+                    lambda: ctx["done"][0] >= len(fns))
+            if ctx["errs"]:
+                raise ctx["errs"][0]
+            return ctx["dev_sum"], t0
+
+        def close(self):
+            self.dev_q.put(None)
+            self.host_q.put(None)
+            self._td.join()
+            self._th.join()
+
+    def pipelined_layers(pool, layers, snap_l1, dagx):
         """Whole multi-layer run as one op stream. Per block each
         layer is a 7-op chain sg->ge->rg->br->sd->de->rd, and block i's
         layer L+1 sg depends only on block i's layer L rd: host
@@ -453,54 +527,8 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
             prereq.append(rds)
             layer_of.append(None)
             prev_rds = rds
-        dev_q, host_q = queue.Queue(), queue.Queue()
-        succ = [[] for _ in fns]
-        npend = [len(p) for p in prereq]
-        for i, ps in enumerate(prereq):
-            for p in ps:
-                succ[p].append(i)
-        cond = threading.Condition()
-        errs, dev_sum, done = [], [0.0] * layers, [0]
-        t0 = [time.perf_counter()]
-
-        def work(q):
-            while (i := q.get()) is not None:
-                try:
-                    v = fns[i]()
-                    e = None
-                except Exception as err:  # recorded; barrier re-raises
-                    e, v = err, None
-                with cond:
-                    if e is not None:
-                        errs.append(e)
-                    if layer_of[i] is not None and isinstance(v, float):
-                        dev_sum[layer_of[i]] += v
-                    for s in succ[i]:
-                        npend[s] -= 1
-                        if npend[s] == 0:
-                            (dev_q if kinds[s] == "d" else host_q).put(s)
-                    done[0] += 1
-                    cond.notify_all()
-
-        # Seed every initially-ready op before the workers start: a fast
-        # worker can release a successor while the seed scan is still
-        # running, and seeding after start double-enqueues it.
-        for i in range(len(fns)):
-            if npend[i] == 0:
-                (dev_q if kinds[i] == "d" else host_q).put(i)
-        t0[0] = time.perf_counter()
-        td = threading.Thread(target=work, args=(dev_q,), daemon=True)
-        th = threading.Thread(target=work, args=(host_q,), daemon=True)
-        td.start(), th.start()
-        with cond:
-            cond.wait_for(lambda: done[0] >= len(fns))
-        dev_q.put(None)
-        host_q.put(None)
-        td.join()
-        th.join()
-        if errs:
-            raise errs[0]
-        return end_t, dev_sum, t0[0], snaps
+        dev_sum, t0 = dagx.run(fns, kinds, prereq, layer_of, layers)
+        return end_t, dev_sum, t0, snaps
 
     def _noop():
         pass
@@ -515,6 +543,7 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
 
     stamps = []
     layer1 = products = None
+    dagx = None
     try:
         for b in blocks:                  # warm each program once
             guexec(b)
@@ -525,8 +554,10 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
                     np.copyto(b["xin"][:b["real"]],
                               xs[b["row0"]:b["row0"] + b["real"]])
                 if len(blocks) > 1:
+                    if dagx is None:
+                        dagx = _DagExec()
                     end_t, dev_sum, t0, snaps = pipelined_layers(
-                        pool, layers, snap_l1=(rd == 0))
+                        pool, layers, snap_l1=(rd == 0), dagx=dagx)
                     if rd == 0:
                         layer1 = assemble_snap(snaps)
                     for ly in range(layers):
@@ -565,6 +596,8 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
                 if rd == rounds - 1:
                     products = assemble()
     finally:
+        if dagx is not None:
+            dagx.close()
         for p in progs:
             p.free()
         fcntl.flock(lock, fcntl.LOCK_UN)
