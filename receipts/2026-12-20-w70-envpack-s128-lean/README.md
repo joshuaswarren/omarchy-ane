@@ -1,4 +1,4 @@
-# envpack_guN{64,128} + envpack_downK{64,128}: exact-S lean packs — -20% block wall, -28% device-sum at S=128 vs the 144 covering rung
+# envpack_guN{32,64,128} + envpack_downK{32,64,128}: exact-S lean packs — -20% block wall, -28% device-sum at S=128 vs the 144 covering rung
 
 Lane: w70. Date: 2026-12-20. Host: 16-inch M1 Max MacBook Pro (T6001,
 m1max-host), upstream-style ane.ko submit path.
@@ -9,8 +9,9 @@ S=128 decode ran the covering lean rung envpack_guN144/envpack_downK144
 (16 zero-padded rows): mil-hwxc's subset synthesis floored at m>=144
 because the multi-descriptor megatile family has no m128 donor. The
 m<=128 two-descriptor r2rb family does have the {128,2048,2048} donor;
-mil-hwx-compiler #115 decodes its word map and resizes it in place, so
-the exact-S lean pair mints.
+mil-hwx-compiler #115 decodes its word map and resizes it in place
+(k/n first, then the m-rescale commit), so the exact-S lean pairs
+mint at S in {32,64,128}.
 
 ## Packs
 
@@ -89,6 +90,31 @@ onto rung 64 (2x pad) instead of rung 128 (4x+ pad); the same
 row-independence holds (S=32 -> rung 64 locked by
 test_session_wide_block_rung.py).
 
+## S=32 follow-up — exact-32 pair + rung-32 covering
+
+mil-hwx-compiler #115's second commit adds the m-rescale
+(w46/47 = M, w93-95 = M*256, w103/251 = 2M+16,
+w121/122/222/223 = max(64,2M), w202/207 = 0x10000+M; m1 donors
+excluded as degenerate). envpack_guN32 {32,2048,1024} and
+envpack_downK32 {32,512,2048} minted from the {128,2048,2048} /
+{64,4096,2048} donors; both PASS the on-device fp64 oracle
+(maxdiff 0.0020 / 0.0023, chunked-fp16 envelope).
+
+ABBA on m1max-host, 2 interleaved pairs x 30 rounds/leg,
+PARITY-OK on every leg:
+
+| request | rung-32 arm | cover-64 arm | delta |
+|---|---|---|---|
+| S=32 | 0.31-0.33 ms wall, 0.86 dev | 0.32 ms, 0.88 dev | ~2% dev |
+| S=16 | 0.31 ms wall, 0.88 dev | 0.32-0.33 ms, 0.89 dev | ~2% dev |
+
+The win is coverage granularity, not device time: the engine's
+minimum lane count floors m-scaling near 64 rows, so the exact-32
+pair costs about what covering-64 cost. S<32 requests now take 2x
+pad rows instead of 4x+ and the I/O surfaces halve again
+(gu x 256->128 KB, product 128->64 KB at S=32). Covering
+verified on-device: S=16 -> [32] PARITY-OK (row-independence).
+
 ## session_prefill rows <144 — envelope fast path extension
 
 ENVELOPE_ROWS gains {64,128}, so small-row prefill stops paying the
@@ -102,8 +128,8 @@ the packs present, ORACLE-OK everywhere (per-row maxdiff <= 0.0067):
 | 64 | [144] 0.49 ms | [64] 0.38 ms | -22% | -22% |
 | 100 | [144] 0.48 ms | [128] 0.37 ms | -23% | -25% |
 
-Rows 1..63 cover onto rung 64, 65..127 onto 128, 129..143 stay on
-144; partitions verified (32/64->[64], 100/128->[128], 130->[144],
+Rows 1..31 cover onto rung 32, 32..63 onto 64, 65..127 onto 128,
+129..143 stay on 144; partitions verified (32/64->[64], 100/128->[128], 130->[144],
 200->[224], 500->[224,224,64] -- rung 256's pack is present but its
 weights.bin fails the payload check, so it is skipped by design).
 
@@ -111,7 +137,8 @@ weights.bin fails the payload check, so it is skipped by design).
 
 - packs: m1max-host `qwen4-ane/envpack_guN128/`,
   `qwen4-ane/envpack_downK128/`, `qwen4-ane/envpack_guN64/`,
-  `qwen4-ane/envpack_downK64/` (minted by
-  tools/qwen4/build_envpacks.py, `... mil-hwxc WEIGHTS_DIR OUT_ROOT 64
-  128`)
+  `qwen4-ane/envpack_downK64/`, `qwen4-ane/envpack_guN32/`,
+  `qwen4-ane/envpack_downK32/` (minted by
+  tools/qwen4/build_envpacks.py, `... mil-hwxc WEIGHTS_DIR OUT_ROOT
+  32 64 128`)
 - compiler side: joshuaswarren/mil-hwx-compiler#115

@@ -109,6 +109,16 @@ def test_covering_rung_bounds():
           f"S=32 -> rung 64 (got {rows})")
     rows, _, _, covering = swb.pick_pack_rung(base64, 64)
     check(not covering and rows == 64, f"S=64 -> exact lean (got {rows})")
+    # with rung 32 minted it wins the cover for S <= 32 requests
+    base32 = make_tree(["envpack_guN32", "envpack_downK32",
+                        "envpack_guN64", "envpack_downK64"])
+    rows, gu, _, covering = swb.pick_pack_rung(base32, 16)
+    check(covering and rows == 32
+          and gu.parent.parent.name == "envpack_guN32",
+          f"S=16 -> rung 32 (got {rows})")
+    rows, _, _, covering = swb.pick_pack_rung(base32, 32)
+    check(not covering and rows == 32,
+          f"S=32 -> exact lean (got {rows})")
     # lower-bound guard: the covering loop must never return r < S. With
     # only rung 144 minted and S=200, no rung covers S within the bound
     # (256 > max(144,400)? no -- 256 <= 400 covers; use S=300 where the

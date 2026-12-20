@@ -64,9 +64,10 @@ exact-S lean pair (envpack_guN{S} + envpack_downK{S}) is minted it runs
 exact-S; otherwise the smallest lean rung covering S (zero-padded rows --
 the envelope matvec is row-independent, so the first S output rows are
 bit-identical to the exact-S pack's) bounded by max(144, 2*S) pad rows.
-With the exact S=128/S=64 pairs minted (mil-hwx-compiler's r2rb
-small-subset) they run envpack_guN128/envpack_downK128 and
-envpack_guN64/envpack_downK64; otherwise S=128 covers onto
+With the exact S=128/S=64/S=32 pairs minted (mil-hwx-compiler's r2rb
+small-subset, k/n/m rescale) they run envpack_guN128/envpack_downK128,
+envpack_guN64/envpack_downK64 and envpack_guN32/envpack_downK32;
+otherwise S=128 covers onto
 envpack_guN144/envpack_downK144 (~6 MB constants)
 instead of the fat 16 MB envpack_gu128/envpack_down128 -- the padded-
 weight DMA stream, not compute, is ~0.6 ms of each fat eval, so the
@@ -228,7 +229,7 @@ def bridge_rows(rows, S):
     return min(S, rows)
 
 
-LEAN_RUNGS = (64, 128, 144, 160, 176, 192, 224, 256, 512, 1024, 2048)
+LEAN_RUNGS = (32, 64, 128, 144, 160, 176, 192, 224, 256, 512, 1024, 2048)
 
 
 def _anec(base, name):
