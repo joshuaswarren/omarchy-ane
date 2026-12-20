@@ -146,11 +146,33 @@ pad rows instead of 4x+ and the I/O surfaces halve again
 (gu x 256->128 KB, product 128->64 KB at S=32). Covering
 verified on-device: S=16 -> [32] PARITY-OK (row-independence).
 
+## S=96 follow-up — exact-96 pair + rung-96 covering
+
+The same m-rescale mints envpack_guN96 {96,2048,1024} and
+envpack_downK96 {96,512,2048}, both from the {128,2048,2048}
+donor; both PASS the on-device fp64 oracle
+(maxdiff 0.0020 / 0.0023, chunked-fp16 envelope).
+
+ABBA on m1max-host, 3 interleaved pairs x 15 rounds/leg,
+PARITY-OK on every leg:
+
+| leg | rung-96 arm | cover-128 arm |
+|---|---|---|
+| 1 | 0.31 ms median block, 0.789 dev | 0.41 ms, 0.791 dev |
+| 2 | 0.31 ms, 0.777 dev | 0.31 ms, 0.819 dev |
+| 3 | 0.31 ms, 0.790 dev | 0.32 ms, 0.795 dev |
+
+The r2rb family's device time is tile-granular rather than
+m-linear (device-sum ~0.78-0.80 on both arms), so the gain is
+mostly wall-side: ~0.34-0.35 vs ~0.36-0.42 ms mean plus halved
+pad surfaces for the 65..95 band. session_prefill rows=96:
+[96] 0.39-0.40 ms wall / 0.35 dev vs [128] 0.41-0.43 / 0.36-0.37.
+
 ## session_prefill rows <144 — envelope fast path extension
 
-ENVELOPE_ROWS gains {64,128}, so small-row prefill stops paying the
+ENVELOPE_ROWS gains {64,96,128}, so small-row prefill stops paying the
 144-rung pad (or the ~1.4 ms/row per-row chain when no pack covers).
-_DEV_MS gains 32:0.69, 64:0.69, 128:0.85 measured as in-session
+_DEV_MS gains 32:0.69, 64:0.69, 96:0.79, 128:0.85 measured as in-session
 device-sum medians; note the pre-existing 144..2048 entries are
 gu+dn exec-only medians, a different basis -- the values sit close
 enough that the planner's choices were re-verified unchanged over

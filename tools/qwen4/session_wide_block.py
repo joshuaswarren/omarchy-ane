@@ -229,7 +229,7 @@ def bridge_rows(rows, S):
     return min(S, rows)
 
 
-LEAN_RUNGS = (32, 64, 128, 144, 160, 176, 192, 224, 256, 512, 1024, 2048)
+LEAN_RUNGS = (32, 64, 96, 128, 144, 160, 176, 192, 224, 256, 512, 1024, 2048)
 
 
 def _anec(base, name):
