@@ -163,8 +163,8 @@ the packs present, ORACLE-OK everywhere (per-row maxdiff <= 0.0067):
 | 64 | [144] 0.49 ms | [64] 0.38 ms | -22% | -22% |
 | 100 | [144] 0.48 ms | [128] 0.37 ms | -23% | -25% |
 
-Rows 1..31 cover onto rung 32, 32..63 onto 64, 65..127 onto 128,
-129..143 stay on 144; partitions verified (32/64->[64], 100/128->[128], 130->[144],
+Rows 1..31 cover onto rung 32, 33..63 onto 64, 65..127 onto 128,
+129..143 stay on 144; partitions verified (16/32->[32], 64->[64], 100/128->[128], 130->[144],
 200->[224], 500->[224,224,64]).
 
 Note on the 500-row partition: it holds only because rung 256's pack
