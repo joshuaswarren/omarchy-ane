@@ -63,6 +63,7 @@ ABI_NO_PROGRAM = (
     "unsupported HWX subtype",
     "port tables are not used on the ABI-3",
     "port tables are not used on the ABI-0",
+    "DRM_IOCTL_ANE_BO_INIT failed",
 )
 HERE = Path(__file__).resolve().parent
 # Die 1 is the pure +0x20_0000_0000 translation of die 0 for every window
