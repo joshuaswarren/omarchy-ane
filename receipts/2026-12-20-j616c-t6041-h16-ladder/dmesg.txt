@@ -12,7 +12,7 @@
 [    1.586454] apple-dcp 402e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:12783: IOMFB: panel charge parity violation [0x299e6]
 [    1.586506] apple-dcp 402e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:21204: handle_stage1_enable blm_en 1 ltm_en 0
 [    1.602609] apple-dcp 402e00000.dcp: RTKit: syslog message: ipeDCP_H16GSC.cpp:21204: handle_stage1_enable blm_en 1 ltm_en 1
-[    4.643540] ane_t6021 484000000.ane: H16 preload has the H16 27.0 26A428 layout but digest 9189fac9bff34a68ab1939e88e244e2584bff8d4ee0facecffbcddb0e3b71182
+[    4.643540] ane_t6021 484000000.ane: H16 preload has the H16 <train> layout but digest 9189fac9bff34a68ab1939e88e244e2584bff8d4ee0facecffbcddb0e3b71182
 [    4.646538] ane_t6021 484000000.ane: H16 perf floor attached, held per request (100 ms idle)
 [    4.656785] [drm] Initialized ane 3.4.0 for 484000000.ane on minor 0
 [    4.657489] ane_t6021 484000000.ane: [drm] H16 accel node ready (ABI 3, programs switch within one firmware boot)

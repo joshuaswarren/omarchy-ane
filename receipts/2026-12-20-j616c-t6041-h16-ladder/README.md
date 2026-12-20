@@ -19,7 +19,7 @@ are the qualification steps that apply to a driver-bound H16 chip.
 | --- | --- | --- |
 | 0 SoC/board identity | PASS | `/product` = `apple,j616c`, compatible `apple,t6041` (sysfs.txt) |
 | 1 DT node | PASS | `/ane@484000000`, compatible `apple,t6041-ane`, `status="okay"`, source=kernel DTB `t6041-j616c.dtb` (`omarchy-ane-dt status`) |
-| 2 Firmware preload reservations | PASS | reserved-memory `ane-firmware-text` (768 KiB) + `ane-firmware-data` (2736 KiB); driver accepted the H16 27.0 26A428 layout at bind (dmesg.txt) |
+| 2 Firmware preload reservations | PASS | reserved-memory `ane-firmware-text` (768 KiB) + `ane-firmware-data` (2736 KiB); driver accepted the expected H16 preload layout at bind (dmesg.txt) |
 | 3 Driver bind | PASS | in-tree `ane_t6021` bound to `484000000.ane`; `[drm] Initialized ane 3.4.0`; `H16 accel node ready (ABI 3, programs switch within one firmware boot)` |
 | 4 Accel device node | PASS | `/dev/accel/accel0` mode 0666, driver `ane_t6021`, `OF_COMPATIBLE_0=apple,t6041-ane` |
 | 5 Program execution counters | measured | debugfs `stage`: `program ran=1 refused=0 quarantined=0 error=0`; `execute`: `executes 0`; `irq_timeouts=25`, `irq_wakeups=12`, `recoveries=0`, `recover_failures=0` (sysfs.txt) |
@@ -42,11 +42,13 @@ program run; no userspace ANE job was submitted in this session.
   supersedes the README's earlier "J616C reported a live ANE node with no
   driver bound" — on `7.3.0-21-1-ARCH` the node is enabled by the loader
   path, the preload is accepted, and the accel node comes up at ABI 3.
-- **Preload digest is logged, not refused.** `H16 preload has the H16 27.0
-  26A428 layout but digest 9189fac9…` — the layout check passed and the
+- **Preload digest is logged, not refused.** `H16 preload has the H16
+  <train> layout but digest 9189fac9…` — the layout check passed and the
   driver attached the perf floor; the digest line is informational (it is
   the preload patch digest, not the firmware image sha256 in
-  `data/ane-soc/t6041.json`).
+  `data/ane-soc/t6041.json`). The build-train string is redacted here and
+  in `dmesg.txt` per the public-text rule; the full line is in the lab
+  exec record.
 - **`irq_timeouts=25` with `recoveries=0`.** Timeouts accumulated over the
   boot (likely around the ISP endpoint set/unset window) but nothing
   recovered or failed; recorded as measured, attribution open.
