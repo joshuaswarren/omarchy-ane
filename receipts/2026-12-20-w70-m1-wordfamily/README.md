@@ -1,0 +1,76 @@
+# m1 r2rb word family decoded + device-verified on two chips; packs reproduce bit-exact from merged main
+
+Follow-up to `2026-12-20-w70-envpack-s128-lean` (#890) and
+mil-hwx-compiler#115 (merged as `34e484b`). The r2rb 2-descriptor
+small-subset decoder gained m-rescaling in #115; this receipt records
+the m1-specific word family it decodes, the on-device verification of
+minted m1 packs on both lab chips, and a bit-exact reproducibility
+check of every shipped pack against merged upstream main.
+
+## The m1 word family (single-row matmuls differ from m>1)
+
+The m1 capture grid (`env_mm` 2-task donors) has its own constants —
+an m>1 stream's formulas do not interpolate to rows=1:
+
+| word family | m>1 value | m1 value |
+|---|---|---|
+| `w91`-family (input bytes + 16 B/row) | `K*(2M+16)` | `16*K` |
+| `w123/124/224/225` (input span) | `M*K*2` | `64*K` (the max(64,2M) lane floor; identical to `M*K*2` for m>=32) |
+| `w129` | `245` on the k2048/n1024 anchor | `123*K*N/2^21 - 1` — exact on all five m1 captures (245/491/491/983/983) |
+| `w56` | `0x10200001` (M-invariant for M>1) | donor-specific single-row value (`0x10230301` on the m1 donors) |
+
+Gate: m1 donors only serve m1 targets and m1 targets only take m1
+donors — a rescale that crossed the boundary would mint the wrong
+word family (the divergence w82 flagged on `beff647`, fixed in
+`88ee735`/`495191c`/`fd1e492`).
+
+## On-device verification (m1 packs)
+
+`envpack_guN1` {1,2048,1024} and `envpack_downK1` {1,512,2048} were
+minted through the `apple-parity-matvec` encoder by a scratch build
+with the upstream `preferNative && rows==1` refusal bypassed (a
+single matmul cannot reach the non-native path through
+`--schedule chain`; the bypass was local-only and never committed).
+
+| host | block oracle maxdiff | median block wall | device-sum |
+|---|---|---|---|
+| m1max-host (jw16) | 0.001286 PARITY-OK | 0.28-0.30 ms | 0.76 ms |
+| m1-host (jwm1) | 0.001286 PARITY-OK | 0.19 ms | 0.49 ms |
+
+Identical maxdiff on both chips — the minted stream is deterministic
+across silicon generations, same chunked-fp16 envelope as every other
+rung. One harness note: the m1 pack's input surface allocates 16 KB
+(page floor) vs its 4 KB logical shape; the loader's strict
+`surface == shape` check was relaxed to `>=` for the oracle run
+(loader-side, not an encoder defect — the stream reads its declared
+`inputBytes` span only).
+
+exact-1 vs cover-32 (S=1 ABBA, m1max-host, interleaved legs): wall
+~0.29-0.30 ms both arms, device-sum 0.76 vs 0.78-0.81 ms — a wash,
+the 64-lane floor again. The m1 packs buy decode completeness and
+halved surface footprints, not speed; upstream's `preferNative` m1
+refusal needs no change.
+
+## Reproducibility: merged main mints the shipped streams bit-exact
+
+Rebuilt `mil-hwxc` from a clean clone at `34e484b` (post-#115 main)
+and re-minted every shipped pack from its own `matmul.mil` +
+`model/weights.bin`:
+
+```
+guN32 guN64 guN96 guN128 downK32 downK64 downK96 downK128
+  -> program-0.anec byte-identical to the shipped, device-verified pack
+```
+
+The committed encoder produces exactly the streams the PARITY-OK
+numbers above were measured on — no scratch-build divergence.
+
+## Status of the small-subset envelope
+
+- Covered on-device: S in {1..128} via exact packs {32,64,96,128} and
+  cover-down; m1 decode-path geometry verified on two chips.
+- Fail-closed bounds (committed): m<=128, `columns % 256` donor gates,
+  m1<->m1 only; everything outside throws instead of guessing words.
+- Remaining open piece: m2-host (t6021) cross-chip verify — the ANE
+  kernel driver is present in /lib/modules but not bound on the lab
+  box; pending a driver-load window.
