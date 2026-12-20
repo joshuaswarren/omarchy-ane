@@ -12,7 +12,11 @@
 #                                  omarchy-ane-firmware-fetch installs.
 #   omarchy-ane-check --installed  check that ane.ko and ane_t6021.ko exist
 #                                  for every installed kernel with headers
-#                                  (pacman hook)
+#                                  (pacman hook). On T6001/T6002 ane.ko must
+#                                  resolve under updates/: a kernel the
+#                                  packaged modules don't cover falls back to
+#                                  the kernel's own build and loses the ANE
+#                                  clock level.
 #   omarchy-ane-check --smoke      the same checks, then, when all pass, run
 #                                  omarchy-ane-smoke (the shipped add program,
 #                                  20 calls through libane) and print its
@@ -46,10 +50,15 @@ finish() {
 built() {
   local file
   file=$(modfile filename "$1" "$2")
-  if [[ -n $file ]]; then
-    ok "$2.ko built for $1: $file (version $(modfile version "$1" "$2"))"
-  else
+  if [[ -z $file ]]; then
     bad "$2.ko is not built for kernel $1. Install the headers for $1, then run: sudo dkms autoinstall -k $1"
+  elif [[ $2 == ane && $file != "(builtin)" && $file != */updates/* && ( $soc == t6001 || $soc == t6002 ) ]]; then
+    # T6001/T6002: depmod picked the kernel's own ane.ko, so no packaged
+    # omarchy-ane-modules-aurora-* covers $1 and the ANE runs at the firmware
+    # clock level (no dvfs_level control, ~2x slower encoder).
+    bad "ane.ko for $1 resolves to the kernel's own build ($file) — no omarchy-ane-modules-aurora-* package covers $1, so the ANE clock level is not controllable. Install the modules package built for $1."
+  else
+    ok "$2.ko built for $1: $file (version $(modfile version "$1" "$2"))"
   fi
 }
 
@@ -76,21 +85,8 @@ modfile() { # FIELD KERNEL MODULE
   printf '%s\n' "$f"
 }
 
-smoke=0
-case "${1:-}" in
-  --installed)
-    kernels=("$root"/usr/lib/modules/*/build)
-    (( ${#kernels[@]} )) || { bad "no kernel headers are installed, so DKMS cannot build ane.ko"; finish; }
-    for b in "${kernels[@]}"; do k=${b%/build}; built "${k##*/}" ane; built "${k##*/}" ane_t6021; done
-    finish ;;
-  --smoke) smoke=1 ;;
-  "") ;;
-  *) echo "usage: omarchy-ane-check [--root DIR] [--installed | --smoke]" >&2; exit 2 ;;
-esac
-
 kver=$(uname -r)
 dt=$root/sys/firmware/devicetree/base
-echo "omarchy-ane-check: kernel $kver"
 
 # 0. SoC. The ANE has run on T8103, T6001 and T6021 only. Every other SoC
 #    gets an "UNTESTED SoC" line (README.md, "Chip coverage"), or a
@@ -109,6 +105,20 @@ mod=ane
 # shared apple,t6041-ane compatible and t6034 via apple,t6031-ane).
 # ane_h15/ane_h18 are this repo's opt-in DKMS bring-ups, not the bound driver.
 [[ $soc == t602? || $soc == t603? || $soc == t604? || $soc == t605? || $soc == t8112 || $soc == t8122 || $soc == t8132 || $soc == t814? || $soc == t8152 ]] && mod=ane_t6021
+
+smoke=0
+case "${1:-}" in
+  --installed)
+    kernels=("$root"/usr/lib/modules/*/build)
+    (( ${#kernels[@]} )) || { bad "no kernel headers are installed, so DKMS cannot build ane.ko"; finish; }
+    for b in "${kernels[@]}"; do k=${b%/build}; built "${k##*/}" ane; built "${k##*/}" ane_t6021; done
+    finish ;;
+  --smoke) smoke=1 ;;
+  "") ;;
+  *) echo "usage: omarchy-ane-check [--root DIR] [--installed | --smoke]" >&2; exit 2 ;;
+esac
+
+echo "omarchy-ane-check: kernel $kver"
 dtool=$(tool omarchy-ane-dt)
 dtstatus=""
 [[ -z $dtool ]] || dtstatus=$("$dtool" status ${root:+--root "$root"} 2>/dev/null)
