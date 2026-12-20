@@ -37,10 +37,10 @@ the emitted ANEP sha256 is unchanged across the three-day compiler gap
 | HWX size | 49152 | 49152 |
 | header words | `cefaefbe` magic, subtype field `0x0a` | identical |
 | parse_hwx subtype | 10 (H18) | 10 |
-| section map | identical: 2×`__FVMLIB/__const` 32768 @0x30000000/0x30008000, `__FVMLIB/__data` 32768 @0x30010000, `__TEXT/__text` 316 @0x30018000/file 0x4000, `__TEXT/__const` 16384 | identical |
+| section map | identical: 2×`__FVMLIB/__const` 32768 0x30000000/0x30008000, `__FVMLIB/__data` 32768 0x30010000, `__TEXT/__text` 316 0x30018000/file 0x4000, `__TEXT/__const` 16384 | identical |
 | buffer refs | 3, bound by address: a→0x30000000, b→0x30008000, y→0x30010000 | input0/input1/output0, same addresses |
 | task stream | 79 words; **78 identical**, w0=`0x00000001` | w0=`0x00000000`, rest identical |
-| ANEP | magic `ANEP` v1, nsec 6, nio 3; total diff vs oracle-derived pack = 1 byte @0x43e0 (the w0 marker inside section id 3) | 18848 B |
+| ANEP | magic `ANEP` v1, nsec 6, nio 3; total diff vs oracle-derived pack = 1 byte at 0x43e0 (the w0 marker inside section id 3) | 18848 B |
 
 ## The two explainable diffs vs the oracle bytes
 
