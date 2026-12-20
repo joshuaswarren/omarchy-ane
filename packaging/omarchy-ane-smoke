@@ -53,6 +53,17 @@ FIXTURES = "usr/share/omarchy-ane/fixtures"
 DT = "sys/firmware/devicetree/base"
 LOCK = "var/tmp/ane-run.lock"
 TIME = re.compile(r"exec ms over 1 calls: min ([0-9.]+)")
+# libane/program-load rejections that mean the bound node's ABI cannot load
+# the packaged program family at all (docs/promotion.md: H13/H14 programs get
+# ENOEXEC at ABI 3, and no H13/H14 HWX exists). An unavailable combination,
+# not a bit-exactness failure -- exit 2, like the T604X early exit.
+ABI_NO_PROGRAM = (
+    "not an HWX container",
+    "failed to load ABI-3 HWX program",
+    "unsupported HWX subtype",
+    "port tables are not used on the ABI-3",
+    "port tables are not used on the ABI-0",
+)
 HERE = Path(__file__).resolve().parent
 # Die 1 is the pure +0x20_0000_0000 translation of die 0 for every window
 # (receipts/2026-10-03-ultra-die1), so the bound device's DT node reg[0]
@@ -230,8 +241,16 @@ def calls(runner, anec, chip, deadline, limit):
                 problem = problem or f"call {n} ran past the {limit:g} s limit"
                 break
             data = y.read_bytes() if y.exists() else b""
+            tail = (p.stderr or "").strip().splitlines()
+            detail = f"; runner: {tail[-1]}" if tail else ""
             if len(data) != len(expected):
-                problem = problem or f"call {n}: output surface has {len(data)} bytes; expected {len(expected)}"
+                if any(m in p.stderr for m in ABI_NO_PROGRAM):
+                    raise Unavailable(
+                        f"the bound driver's ABI cannot load {anec.name} "
+                        f"({tail[-1] if tail else 'program load refused'}); no program "
+                        "for that ABI is packaged")
+                problem = problem or (f"call {n}: output surface has {len(data)} bytes; "
+                                      f"expected {len(expected)}{detail}")
                 break
             digest = hashlib.sha256(valid(data, lanes)).hexdigest()
             hashes.append(digest)
@@ -241,7 +260,8 @@ def calls(runner, anec, chip, deadline, limit):
             if p.returncode == 0 and (data == expected if h13 else digest == golden):
                 exact += 1
             else:
-                problem = problem or f"call {n}: output surface or runner status differs ({p.returncode})"
+                problem = problem or (f"call {n}: output surface or runner status "
+                                      f"differs ({p.returncode}){detail}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return hashes, times, exact, problem, golden
