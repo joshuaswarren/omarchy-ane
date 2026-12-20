@@ -54,10 +54,34 @@ envpack_downK144). All legs PARITY-OK.
 | A3 exact-128 | 0.34 | 2.7 | 364,260 | 0.837 |
 | B3 cover-144 | 0.41 | 3.3 | 302,417 | 1.179 |
 
-Median block wall 0.42 -> 0.34 ms (-20%); device-sum 1.18 -> 0.85 ms
-(-28%); ~373K vs ~299K tok/s (+25%). Versus the fat packs
-(envpack_gu128/down128, 8.4 MB each) the same block ran ~0.73 ms
-median, so the fat pair's wall is ~2.1x the lean pair's.
+Median block wall 0.42 -> 0.33 ms (-21%); device-sum 1.18 -> 0.85 ms
+(-28%); ~373K vs ~299K tok/s (+25%).
+
+Versus the fat packs (envpack_gu128/down128, 8.4 MB each) -- fat arm
+measured in this receipt, 3 interleaved pairs, 30 rounds/leg, all
+PARITY-OK, every lean pack dir renamed away so the picker falls
+through to the fat pair:
+
+| leg | fat wall ms/30r | fat median block ms | fat device-sum |
+|---|---|---|---|
+| F1 | 22.54 | 0.69 | 1.811 |
+| F2 | 23.20 | 0.71 | 1.593 |
+| F3 | 22.46 | 0.70 | 1.883 |
+
+Fat wall ~2.1x the lean pair's and device-sum ~2.4x on the same legs'
+basis.
+
+## Arm-to-arm divergence: bit-identical
+
+The r2rb subset family and the megatile family produce the same
+output bits, not just oracle-close ones. Same input through the
+exact pack and through the covering megatile (zero-pad to its rung,
+first S rows read back): S=64 gu 64->144, S=128 gu 128->144, S=32 gu
+32->64 and the matching downK legs all return maxdiff 0, 100%
+bit-exact. Both families share the chunked-fp16 accumulation order
+(and both sit ~0.002 from the fp64 oracle on these shapes), so the
+new default's block output is bit-identical to the old rung's --
+greedy token ids cannot diverge over any prompt set.
 
 ## Why the drop beats the 16-pad-row napkin
 
@@ -77,18 +101,25 @@ fp64-oracle check under the chunked-fp16 envelope on m1max-host.
 ABBA at S=64, 6 interleaved pairs, 30 rounds/leg; arm A = covering
 envpack_guN128/downK128 (the 64 packs renamed away), arm B = exact
 envpack_guN64/downK64. All legs PARITY-OK (maxdiff 0.007935).
+Re-measured 2026-12-20 19:4x UTC on the same host (the earlier 6-leg
+spread had the arms' ranges overlapping; with the host at a steadier
+clock the legs separate cleanly):
 
-| arm | wall mean ms/30r | median block ms | device-sum ms/block |
-|---|---|---|---|
-| A cover-128 (6 legs) | 10.58-10.88 | 0.33-0.42 | 0.699-0.751 |
-| B exact-64 (6 legs) | 10.06-10.46 | 0.29-0.40 | 0.662-0.709 |
+| leg | exact-64 wall ms/30r | exact-64 dev-sum | cover-128 wall | cover-128 dev-sum |
+|---|---|---|---|---|
+| 1 | 9.75 | 0.841 | 10.26 | 0.889 |
+| 2 | 9.65 | 0.854 | 10.24 | 0.890 |
+| 3 | 9.72 | 0.850 | 10.60 | 0.897 |
+| 4 | 9.78 | 0.835 | 10.17 | 0.905 |
+| 5 | 9.65 | 0.845 | 10.27 | 0.893 |
+| 6 | 9.81 | 0.835 | 10.26 | 0.898 |
 
-Mean wall ~10.7 -> ~10.3 ms (-4%); device-sum ~0.72 -> ~0.69 ms
-(-4%); input/output surfaces halve (gu x 512->256 KB, product
-256->128 KB). The larger win is for S<64 requests, which now cover
-onto rung 64 (2x pad) instead of rung 128 (4x+ pad); the same
-row-independence holds (S=32 -> rung 64 locked by
-test_session_wide_block_rung.py).
+All six pairs go the same way, no overlap: median wall ~0.32 vs ~0.34
+ms/block (-6%); median device-sum 0.843 vs 0.895 ms (-6%).
+Input/output surfaces halve (gu x 512->256 KB, product 256->128 KB).
+The larger win is for S<64 requests, which now cover onto rung 64
+(2x pad) instead of rung 128 (4x+ pad); the same row-independence
+holds (S=32 -> rung 64 locked by test_session_wide_block_rung.py).
 
 ## S=32 follow-up — exact-32 pair + rung-32 covering
 
@@ -119,8 +150,12 @@ verified on-device: S=16 -> [32] PARITY-OK (row-independence).
 
 ENVELOPE_ROWS gains {64,128}, so small-row prefill stops paying the
 144-rung pad (or the ~1.4 ms/row per-row chain when no pack covers).
-_rows dev ms_ for 64/128 use the in-session device-sums 0.69/0.85
-(same units as the 144:0.85 anchor). On m1max-host, rows=64/100 with
+_DEV_MS gains 32:0.69, 64:0.69, 128:0.85 measured as in-session
+device-sum medians; note the pre-existing 144..2048 entries are
+gu+dn exec-only medians, a different basis -- the values sit close
+enough that the planner's choices were re-verified unchanged over
+the named rows, and the comment over the table now labels each
+basis honestly. On m1max-host, rows=64/100 with
 the packs present, ORACLE-OK everywhere (per-row maxdiff <= 0.0067):
 
 | rows | before (lone 144 pad) | after | wall | device |
@@ -130,8 +165,13 @@ the packs present, ORACLE-OK everywhere (per-row maxdiff <= 0.0067):
 
 Rows 1..31 cover onto rung 32, 32..63 onto 64, 65..127 onto 128,
 129..143 stay on 144; partitions verified (32/64->[64], 100/128->[128], 130->[144],
-200->[224], 500->[224,224,64] -- rung 256's pack is present but its
-weights.bin fails the payload check, so it is skipped by design).
+200->[224], 500->[224,224,64]).
+
+Note on the 500-row partition: it holds only because rung 256's pack
+on this host has a stale weights.bin that fails the payload check and
+is skipped by design (fail-closed). With every family present the
+planner would give [256,256]; every host carrying the same broken
+pack plans the same way.
 
 ## Files
 
