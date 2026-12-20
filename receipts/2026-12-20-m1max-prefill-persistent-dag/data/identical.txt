@@ -1,0 +1,5 @@
+np.array_equal(products) stock vs persistent --save-out:
+A1 identical
+A2 identical
+A3 identical
+B2 identical
