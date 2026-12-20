@@ -65,6 +65,19 @@ guN32 guN64 guN96 guN128 downK32 downK64 downK96 downK128
 The committed encoder produces exactly the streams the PARITY-OK
 numbers above were measured on — no scratch-build divergence.
 
+## Session-level cross-chip check (m1-host)
+
+The per-rung verifies above run single packs. The full
+`session_prefill` envelope path also runs clean on m1 silicon:
+
+| rows | partition | oracle maxdiff | median wall / device |
+|---|---|---|---|
+| 100 | [128] | ORACLE-OK all rows, 0.00487 | 0.38 ms / 0.33 ms |
+| 300 | [224+96] | ORACLE-OK all rows, 0.00886 | 0.83 ms / 0.78 ms |
+
+Partition planning, multi-block sequencing and the lean rungs all
+behave identically on the second chip, not only individual streams.
+
 ## Status of the small-subset envelope
 
 - Covered on-device: S in {1..128} via exact packs {32,64,96,128} and
