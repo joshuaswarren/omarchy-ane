@@ -73,32 +73,29 @@ The per-rung verifies above run single packs. The full
 | rows | partition | oracle maxdiff | median wall / device |
 |---|---|---|---|
 | 100 | [128] | ORACLE-OK all rows, 0.00487 | 0.38 ms / 0.33 ms |
-| 300 | [224+96] | ORACLE-OK all rows, 0.00886 | 0.83 ms / 0.78 ms |
+| 300 | [256+64] | ORACLE-OK all rows, 0.00886 | 0.83 ms / 0.75 ms |
 
 Partition planning, multi-block sequencing and the lean rungs all
 behave identically on the second chip, not only individual streams.
-The m1max-tuned `_DEV_MS` cost table also holds up cross-chip: the
-m1 run picked `[224,96]` for rows=300 while a forced `[256,64]` arm
-measured within noise of it (~0.75-0.89 ms device both ways over
-interleaved legs), so the model's choice transfers within a few
-percent rather than needing per-chip tables.
+With the megatile packs legible (see below) the m1 run picks
+`[256,64]` for rows=300 — the identical plan m1max-host computes —
+so the `_DEV_MS` model's choices transfer across silicon exactly,
+not within a few percent. (An earlier run of this table showed
+`[224,96]` here; that was the degraded partition the planner falls
+back to while `envpack_guN256` is weight-gated, not a cross-chip
+cost difference.)
 
 Harness notes for m1-host: `ane_direct.py` resolves libane from its
 own `tools/qwen4/` layout (run the copies under `tools/qwen4/` with
-`libane/` at the parent), and `envpack_guN256`'s legacy megatile
-layout lacks `model/weights.bin` so the weights gate skips it under
-`--oracle` — timing arms without the oracle are unaffected.
+`libane/` at the parent). Both lab hosts carried legacy
+`envpack_guN256`/`envpack_guN512` packs with no `model/weights.bin`
+— the fail-closed weights gate skipped them under `--oracle`, which
+silently degraded partitions to the lean rungs. Restoring the file
+(88-byte pack header + fp16 gate‖up payload, verified against the
+working guN224 pack and the reference npys) makes them legible;
+guN256 then verifies ORACLE-OK on all rows on both chips.
 
-## weights.bin restoration + rows=768 (m1max-host)
-
-The same weights.bin gap existed on m1max-host: the legacy
-`envpack_guN256` and `envpack_guN512` packs carry `out/` only, so
-whenever `--oracle` binds reference weights the fail-closed gate
-skipped them and partitions silently degraded to the lean rungs.
-`weights.bin` is an 88-byte header (fixed, copied from a working
-pack) plus the fp16 gate‖up payload; restoring it from the
-reference npys made both packs legible again, and guN256 then
-verified ORACLE-OK on all 256 rows (maxdiff 0.00470).
+## rows=768 partition A/B (m1max-host)
 
 With the 256 pack visible again the partition model picks the
 megatile rung where it should and is measurably right to do so:
