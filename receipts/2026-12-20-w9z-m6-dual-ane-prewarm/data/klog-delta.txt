@@ -1,0 +1,716 @@
+[  559.989149] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 1 size=0x4000 iova=0x3fffd274000
+[  559.993941] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 2 size=0x24000 iova=0x3fffd200000
+[  559.994042] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 3 size=0x8000 iova=0x3fffd1f8000
+[  559.994128] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 3 aliased at fixed iova=0x30008000 (dma api iova 0x3fffd1f8000)
+[  559.994212] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 4 size=0x4000 iova=0x3fffd1f4000
+[  559.994291] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 5 size=0x4000 iova=0x3fffd1f0000
+[  559.994371] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES0 sec 7 size=0x4000 iova=0x3fffd1ec000
+[  559.994451] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffd1c0000
+[  559.994530] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30060000 (dma api iova 0x3fffd1c0000)
+[  559.994606] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES0 buf 4 size=0x4000 iova=0x3fffd1bc000
+[  559.994683] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES0 buf 4 aliased at fixed iova=0x30000000 (dma api iova 0x3fffd1bc000)
+[  559.994757] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES0 buf 5 size=0x4000 iova=0x3fffd1b8000
+[  559.994831] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES0 buf 5 aliased at fixed iova=0x30004000 (dma api iova 0x3fffd1b8000)
+[  559.994906] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 4 block iova 0x3ffffbc0400
+[  559.995008] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.009009] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 5 block iova 0x3ffffbc0400
+[  560.009164] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fffc800000
+[  560.022986] m6 kernel: ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fffc800000 ordinal 6
+[  560.023052] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[  560.023121] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.034935] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-0.anep -> handle=0000005100000000 slot=0 prog=0x50 proc=0x50
+[  560.034997] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 1 size=0x4000 iova=0x3fffc7e8000
+[  560.035054] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 2 size=0x24000 iova=0x3fffc200000
+[  560.035109] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 3 size=0x8000 iova=0x3fffc1f8000
+[  560.035163] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 3 aliased at fixed iova=0x30088000 (dma api iova 0x3fffc1f8000)
+[  560.035217] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 4 size=0x4000 iova=0x3fffc1f4000
+[  560.035273] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 5 size=0x4000 iova=0x3fffc1f0000
+[  560.035329] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES1 sec 7 size=0x4000 iova=0x3fffc1ec000
+[  560.035384] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffc1c0000
+[  560.035440] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x300e0000 (dma api iova 0x3fffc1c0000)
+[  560.035494] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES1 buf 4 size=0x4000 iova=0x3fffc1bc000
+[  560.035547] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES1 buf 4 aliased at fixed iova=0x30080000 (dma api iova 0x3fffc1bc000)
+[  560.035601] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES1 buf 5 size=0x4000 iova=0x3fffc1b8000
+[  560.035654] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES1 buf 5 aliased at fixed iova=0x30084000 (dma api iova 0x3fffc1b8000)
+[  560.035708] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 6 block iova 0x3ffffbc0400
+[  560.035776] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.048979] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 7 block iova 0x3ffffbc0400
+[  560.049056] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fffb200000
+[  560.062918] m6 kernel: ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fffb200000 ordinal 7
+[  560.062983] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[  560.063050] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.072889] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-1.anep -> handle=0000005200000001 slot=1 prog=0x51 proc=0x51
+[  560.072947] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 1 size=0x4000 iova=0x3fffb1ec000
+[  560.073006] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 2 size=0x24000 iova=0x3fffac40000
+[  560.073060] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 3 size=0x8000 iova=0x3fffac38000
+[  560.073115] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 3 aliased at fixed iova=0x30108000 (dma api iova 0x3fffac38000)
+[  560.073168] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 4 size=0x4000 iova=0x3fffac34000
+[  560.073221] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 5 size=0x4000 iova=0x3fffac30000
+[  560.073276] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES2 sec 7 size=0x4000 iova=0x3fffac2c000
+[  560.073329] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffac00000
+[  560.073382] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30160000 (dma api iova 0x3fffac00000)
+[  560.073438] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES2 buf 4 size=0x4000 iova=0x3fffabf8000
+[  560.073491] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES2 buf 4 aliased at fixed iova=0x30100000 (dma api iova 0x3fffabf8000)
+[  560.073545] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES2 buf 5 size=0x4000 iova=0x3fffabf4000
+[  560.073598] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES2 buf 5 aliased at fixed iova=0x30104000 (dma api iova 0x3fffabf4000)
+[  560.073652] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 8 block iova 0x3ffffbc0400
+[  560.073718] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.085906] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 9 block iova 0x3ffffbc0400
+[  560.086001] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fffa800000
+[  560.095916] m6 kernel: ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fffa800000 ordinal 8
+[  560.095977] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[  560.096037] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.104882] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-2.anep -> handle=0000005300000002 slot=2 prog=0x52 proc=0x52
+[  560.104942] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 1 size=0x4000 iova=0x3fffa7f0000
+[  560.104988] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 2 size=0x24000 iova=0x3fffa540000
+[  560.105039] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 3 size=0x8000 iova=0x3fffa538000
+[  560.105097] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 3 aliased at fixed iova=0x30188000 (dma api iova 0x3fffa538000)
+[  560.105143] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 4 size=0x4000 iova=0x3fffa534000
+[  560.105189] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 5 size=0x4000 iova=0x3fffa530000
+[  560.105232] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES3 sec 7 size=0x4000 iova=0x3fffa52c000
+[  560.105276] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffa500000
+[  560.105333] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x301e0000 (dma api iova 0x3fffa500000)
+[  560.105377] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES3 buf 4 size=0x4000 iova=0x3fffa4fc000
+[  560.105421] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES3 buf 4 aliased at fixed iova=0x30180000 (dma api iova 0x3fffa4fc000)
+[  560.105465] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES3 buf 5 size=0x4000 iova=0x3fffa4f8000
+[  560.105510] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES3 buf 5 aliased at fixed iova=0x30184000 (dma api iova 0x3fffa4f8000)
+[  560.105555] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 10 block iova 0x3ffffbc0400
+[  560.105621] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.122900] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 11 block iova 0x3ffffbc0400
+[  560.122969] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fffa000000
+[  560.131906] m6 kernel: ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fffa000000 ordinal 9
+[  560.131961] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[  560.132017] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.140881] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-3.anep -> handle=0000005400000003 slot=3 prog=0x53 proc=0x53
+[  560.140930] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 1 size=0x4000 iova=0x3fff9ff4000
+[  560.140976] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 2 size=0x24000 iova=0x3fff9980000
+[  560.141034] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 3 size=0x8000 iova=0x3fff9978000
+[  560.141079] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 3 aliased at fixed iova=0x30208000 (dma api iova 0x3fff9978000)
+[  560.141125] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 4 size=0x4000 iova=0x3fff9974000
+[  560.141170] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 5 size=0x4000 iova=0x3fff9970000
+[  560.141213] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES4 sec 7 size=0x4000 iova=0x3fff996c000
+[  560.141269] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff9940000
+[  560.141313] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30260000 (dma api iova 0x3fff9940000)
+[  560.141356] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES4 buf 4 size=0x4000 iova=0x3fff993c000
+[  560.141399] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES4 buf 4 aliased at fixed iova=0x30200000 (dma api iova 0x3fff993c000)
+[  560.141443] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES4 buf 5 size=0x4000 iova=0x3fff9938000
+[  560.141486] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES4 buf 5 aliased at fixed iova=0x30204000 (dma api iova 0x3fff9938000)
+[  560.141541] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 12 block iova 0x3ffffbc0400
+[  560.141595] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.149886] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 13 block iova 0x3ffffbc0400
+[  560.149952] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fff9600000
+[  560.158910] m6 kernel: ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fff9600000 ordinal 10
+[  560.158972] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[  560.159028] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.169844] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-4.anep -> handle=0000005500000004 slot=4 prog=0x54 proc=0x54
+[  560.169902] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 1 size=0x4000 iova=0x3fff95f8000
+[  560.169957] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 2 size=0x24000 iova=0x3fff94c0000
+[  560.170016] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 3 size=0x8000 iova=0x3fff94b8000
+[  560.170071] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 3 aliased at fixed iova=0x30288000 (dma api iova 0x3fff94b8000)
+[  560.170125] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 4 size=0x4000 iova=0x3fff94b4000
+[  560.170180] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 5 size=0x4000 iova=0x3fff94b0000
+[  560.170236] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES5 sec 7 size=0x4000 iova=0x3fff94ac000
+[  560.170290] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff9480000
+[  560.170344] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x302e0000 (dma api iova 0x3fff9480000)
+[  560.170396] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES5 buf 4 size=0x4000 iova=0x3fff947c000
+[  560.170451] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES5 buf 4 aliased at fixed iova=0x30280000 (dma api iova 0x3fff947c000)
+[  560.170505] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES5 buf 5 size=0x4000 iova=0x3fff9478000
+[  560.170557] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES5 buf 5 aliased at fixed iova=0x30284000 (dma api iova 0x3fff9478000)
+[  560.170612] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 14 block iova 0x3ffffbc0400
+[  560.170674] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.179874] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 15 block iova 0x3ffffbc0400
+[  560.179936] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fff9200000
+[  560.188861] m6 kernel: ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fff9200000 ordinal 11
+[  560.188926] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[  560.188985] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.203857] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-5.anep -> handle=0000005600000005 slot=5 prog=0x55 proc=0x55
+[  560.203918] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 1 size=0x4000 iova=0x3fff91f8000
+[  560.203966] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 2 size=0x24000 iova=0x3fff90c0000
+[  560.204026] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 3 size=0x8000 iova=0x3fff90b8000
+[  560.204071] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 3 aliased at fixed iova=0x30308000 (dma api iova 0x3fff90b8000)
+[  560.204115] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 4 size=0x4000 iova=0x3fff90b4000
+[  560.204160] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 5 size=0x4000 iova=0x3fff90b0000
+[  560.204207] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES6 sec 7 size=0x4000 iova=0x3fff90ac000
+[  560.204262] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff9080000
+[  560.204308] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30360000 (dma api iova 0x3fff9080000)
+[  560.204351] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES6 buf 4 size=0x4000 iova=0x3fff907c000
+[  560.204396] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES6 buf 4 aliased at fixed iova=0x30300000 (dma api iova 0x3fff907c000)
+[  560.204441] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES6 buf 5 size=0x4000 iova=0x3fff9078000
+[  560.204486] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES6 buf 5 aliased at fixed iova=0x30304000 (dma api iova 0x3fff9078000)
+[  560.204538] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 0 block iova 0x3ffffbc0400
+[  560.204591] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.214884] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 1 block iova 0x3ffffbc0400
+[  560.214949] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fff8e00000
+[  560.226844] m6 kernel: ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fff8e00000 ordinal 12
+[  560.226901] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[  560.226968] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.235843] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-6.anep -> handle=0000005700000006 slot=6 prog=0x56 proc=0x56
+[  560.235905] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 1 size=0x4000 iova=0x3fff8df8000
+[  560.235962] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 2 size=0x24000 iova=0x3fff8840000
+[  560.236023] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 3 size=0x8000 iova=0x3fff8838000
+[  560.236078] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 3 aliased at fixed iova=0x30388000 (dma api iova 0x3fff8838000)
+[  560.236131] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 4 size=0x4000 iova=0x3fff8834000
+[  560.236188] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 5 size=0x4000 iova=0x3fff8830000
+[  560.236244] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES7 sec 7 size=0x4000 iova=0x3fff882c000
+[  560.236299] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff8800000
+[  560.236352] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x303e0000 (dma api iova 0x3fff8800000)
+[  560.236407] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES7 buf 4 size=0x4000 iova=0x3fff87fc000
+[  560.236462] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES7 buf 4 aliased at fixed iova=0x30380000 (dma api iova 0x3fff87fc000)
+[  560.236520] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES7 buf 5 size=0x4000 iova=0x3fff87f8000
+[  560.236577] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES7 buf 5 aliased at fixed iova=0x30384000 (dma api iova 0x3fff87f8000)
+[  560.236632] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 2 block iova 0x3ffffbc0400
+[  560.236697] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.249845] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 3 block iova 0x3ffffbc0400
+[  560.249915] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fff8400000
+[  560.258849] m6 kernel: ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fff8400000 ordinal 13
+[  560.258910] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[  560.258978] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.272835] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-7.anep -> handle=0000005800000007 slot=7 prog=0x57 proc=0x57
+[  560.272894] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 1 size=0x4000 iova=0x3fff83fc000
+[  560.272949] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 2 size=0x24000 iova=0x3fff8380000
+[  560.273006] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 3 size=0x8000 iova=0x3fff8378000
+[  560.273064] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 3 aliased at fixed iova=0x30408000 (dma api iova 0x3fff8378000)
+[  560.273122] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 4 size=0x4000 iova=0x3fff8374000
+[  560.273178] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 5 size=0x4000 iova=0x3fff8370000
+[  560.273233] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES8 sec 7 size=0x4000 iova=0x3fff836c000
+[  560.273287] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff8340000
+[  560.273344] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30460000 (dma api iova 0x3fff8340000)
+[  560.273400] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES8 buf 4 size=0x4000 iova=0x3fff833c000
+[  560.273457] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES8 buf 4 aliased at fixed iova=0x30400000 (dma api iova 0x3fff833c000)
+[  560.273513] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES8 buf 5 size=0x4000 iova=0x3fff8338000
+[  560.273566] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES8 buf 5 aliased at fixed iova=0x30404000 (dma api iova 0x3fff8338000)
+[  560.273621] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 4 block iova 0x3ffffbc0400
+[  560.273686] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.281879] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 5 block iova 0x3ffffbc0400
+[  560.282056] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fff8000000
+[  560.290830] m6 kernel: ane_h18 419600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fff8000000 ordinal 14
+[  560.290916] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the MALLOC
+[  560.291019] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.299857] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-8.anep -> handle=0000005900000008 slot=8 prog=0x58 proc=0x58
+[  560.299938] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 1 size=0x4000 iova=0x3fff7ffc000
+[  560.300023] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 2 size=0x24000 iova=0x3fff7f80000
+[  560.300100] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 3 size=0x8000 iova=0x3fff7f78000
+[  560.300178] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 3 aliased at fixed iova=0x30488000 (dma api iova 0x3fff7f78000)
+[  560.300254] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 4 size=0x4000 iova=0x3fff7f74000
+[  560.300328] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 5 size=0x4000 iova=0x3fff7f70000
+[  560.300405] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES9 sec 7 size=0x4000 iova=0x3fff7f6c000
+[  560.300478] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff7f40000
+[  560.300559] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x304e0000 (dma api iova 0x3fff7f40000)
+[  560.300634] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 4 size=0x4000 iova=0x3fff7f3c000
+[  560.300710] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 4 aliased at fixed iova=0x30480000 (dma api iova 0x3fff7f3c000)
+[  560.300787] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 5 size=0x4000 iova=0x3fff7f38000
+[  560.300865] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES9 buf 5 aliased at fixed iova=0x30484000 (dma api iova 0x3fff7f38000)
+[  560.300941] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 6 block iova 0x3ffffbc0400
+[  560.301033] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.309885] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 7 block iova 0x3ffffbc0400
+[  560.310104] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.318852] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-9.anep -> handle=0000005a00000009 slot=9 prog=0x59 proc=0x59
+[  560.318938] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 1 size=0x4000 iova=0x3fff7f34000
+[  560.319020] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 2 size=0x24000 iova=0x3fff7ec0000
+[  560.319098] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 3 size=0x8000 iova=0x3fff7eb8000
+[  560.319176] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 3 aliased at fixed iova=0x30508000 (dma api iova 0x3fff7eb8000)
+[  560.319252] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 4 size=0x4000 iova=0x3fff7eb4000
+[  560.319328] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 5 size=0x4000 iova=0x3fff7eb0000
+[  560.319411] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES10 sec 7 size=0x4000 iova=0x3fff7eac000
+[  560.319491] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff7e80000
+[  560.319569] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30560000 (dma api iova 0x3fff7e80000)
+[  560.319643] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 4 size=0x4000 iova=0x3fff7e7c000
+[  560.319724] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 4 aliased at fixed iova=0x30500000 (dma api iova 0x3fff7e7c000)
+[  560.319803] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 5 size=0x4000 iova=0x3fff7e78000
+[  560.319878] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES10 buf 5 aliased at fixed iova=0x30504000 (dma api iova 0x3fff7e78000)
+[  560.319963] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 8 block iova 0x3ffffbc0400
+[  560.320059] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.326873] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 9 block iova 0x3ffffbc0400
+[  560.326977] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.335924] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-10.anep -> handle=0000005b0000000a slot=10 prog=0x5a proc=0x5a
+[  560.336099] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 1 size=0x4000 iova=0x3fff7e74000
+[  560.336182] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 2 size=0x24000 iova=0x3fff7e00000
+[  560.336260] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 3 size=0x8000 iova=0x3fff7df8000
+[  560.336336] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 3 aliased at fixed iova=0x30588000 (dma api iova 0x3fff7df8000)
+[  560.336415] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 4 size=0x4000 iova=0x3fff7df4000
+[  560.336491] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 5 size=0x4000 iova=0x3fff7df0000
+[  560.336567] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES11 sec 7 size=0x4000 iova=0x3fff7dec000
+[  560.336644] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff7dc0000
+[  560.336725] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x305e0000 (dma api iova 0x3fff7dc0000)
+[  560.336799] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 4 size=0x4000 iova=0x3fff7dbc000
+[  560.336873] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 4 aliased at fixed iova=0x30580000 (dma api iova 0x3fff7dbc000)
+[  560.336953] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 5 size=0x4000 iova=0x3fff7db8000
+[  560.337032] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES11 buf 5 aliased at fixed iova=0x30584000 (dma api iova 0x3fff7db8000)
+[  560.337110] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 10 block iova 0x3ffffbc0400
+[  560.337220] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.345883] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 11 block iova 0x3ffffbc0400
+[  560.346027] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.354895] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-11.anep -> handle=0000005c0000000b slot=11 prog=0x5b proc=0x5b
+[  560.354979] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 1 size=0x4000 iova=0x3fff7db4000
+[  560.355065] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 2 size=0x24000 iova=0x3fff7d40000
+[  560.355148] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 3 size=0x8000 iova=0x3fff7d38000
+[  560.355228] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 3 aliased at fixed iova=0x30608000 (dma api iova 0x3fff7d38000)
+[  560.355306] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 4 size=0x4000 iova=0x3fff7d34000
+[  560.355391] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 5 size=0x4000 iova=0x3fff7d30000
+[  560.355472] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES12 sec 7 size=0x4000 iova=0x3fff7d2c000
+[  560.355546] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff7d00000
+[  560.355627] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30660000 (dma api iova 0x3fff7d00000)
+[  560.355702] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 4 size=0x4000 iova=0x3fff7cfc000
+[  560.355783] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 4 aliased at fixed iova=0x30600000 (dma api iova 0x3fff7cfc000)
+[  560.355865] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 5 size=0x4000 iova=0x3fff7cf8000
+[  560.355944] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES12 buf 5 aliased at fixed iova=0x30604000 (dma api iova 0x3fff7cf8000)
+[  560.356023] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 12 block iova 0x3ffffbc0400
+[  560.356111] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.362917] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 13 block iova 0x3ffffbc0400
+[  560.363055] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.371889] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-12.anep -> handle=0000005d0000000c slot=12 prog=0x5c proc=0x5c
+[  560.372078] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 1 size=0x4000 iova=0x3fff7cf4000
+[  560.372169] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 2 size=0x24000 iova=0x3fff7c80000
+[  560.372251] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 3 size=0x8000 iova=0x3fff7c78000
+[  560.372331] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 3 aliased at fixed iova=0x30688000 (dma api iova 0x3fff7c78000)
+[  560.372415] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 4 size=0x4000 iova=0x3fff7c74000
+[  560.372493] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 5 size=0x4000 iova=0x3fff7c70000
+[  560.372567] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES13 sec 7 size=0x4000 iova=0x3fff7c6c000
+[  560.372642] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff7c40000
+[  560.372716] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x306e0000 (dma api iova 0x3fff7c40000)
+[  560.372794] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 4 size=0x4000 iova=0x3fff7c3c000
+[  560.372873] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 4 aliased at fixed iova=0x30680000 (dma api iova 0x3fff7c3c000)
+[  560.372948] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 5 size=0x4000 iova=0x3fff7c38000
+[  560.373029] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES13 buf 5 aliased at fixed iova=0x30684000 (dma api iova 0x3fff7c38000)
+[  560.373104] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 14 block iova 0x3ffffbc0400
+[  560.373212] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.379880] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 15 block iova 0x3ffffbc0400
+[  560.379994] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.394898] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-13.anep -> handle=0000005e0000000d slot=13 prog=0x5d proc=0x5d
+[  560.394980] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 1 size=0x4000 iova=0x3fff7c34000
+[  560.395065] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 2 size=0x24000 iova=0x3fff7bc0000
+[  560.395148] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 3 size=0x8000 iova=0x3fff7bb8000
+[  560.395226] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 3 aliased at fixed iova=0x30708000 (dma api iova 0x3fff7bb8000)
+[  560.395304] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 4 size=0x4000 iova=0x3fff7bb4000
+[  560.395380] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 5 size=0x4000 iova=0x3fff7bb0000
+[  560.395460] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES14 sec 7 size=0x4000 iova=0x3fff7bac000
+[  560.395535] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff7b80000
+[  560.395610] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30760000 (dma api iova 0x3fff7b80000)
+[  560.395691] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 4 size=0x4000 iova=0x3fff7b7c000
+[  560.395764] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 4 aliased at fixed iova=0x30700000 (dma api iova 0x3fff7b7c000)
+[  560.395840] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 5 size=0x4000 iova=0x3fff7b78000
+[  560.395917] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES14 buf 5 aliased at fixed iova=0x30704000 (dma api iova 0x3fff7b78000)
+[  560.395995] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 0 block iova 0x3ffffbc0400
+[  560.396093] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.404883] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 1 block iova 0x3ffffbc0400
+[  560.405121] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.413854] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-14.anep -> handle=0000005f0000000e slot=14 prog=0x5e proc=0x5e
+[  560.413944] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 1 size=0x4000 iova=0x3fff7b74000
+[  560.414031] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 2 size=0x24000 iova=0x3fff7b00000
+[  560.414114] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 3 size=0x8000 iova=0x3fff7af8000
+[  560.414198] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 3 aliased at fixed iova=0x30788000 (dma api iova 0x3fff7af8000)
+[  560.414279] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 4 size=0x4000 iova=0x3fff7af4000
+[  560.414361] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 5 size=0x4000 iova=0x3fff7af0000
+[  560.414443] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES15 sec 7 size=0x4000 iova=0x3fff7aec000
+[  560.414520] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff7ac0000
+[  560.414600] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x307e0000 (dma api iova 0x3fff7ac0000)
+[  560.414681] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 4 size=0x4000 iova=0x3fff7abc000
+[  560.414756] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 4 aliased at fixed iova=0x30780000 (dma api iova 0x3fff7abc000)
+[  560.414837] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 5 size=0x4000 iova=0x3fff7ab8000
+[  560.414914] m6 kernel: ane_h18 419600000.ane: ane_h18 hs surface RES15 buf 5 aliased at fixed iova=0x30784000 (dma api iova 0x3fff7ab8000)
+[  560.414995] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x200 slot 2 block iova 0x3ffffbc0400
+[  560.415095] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.426862] m6 kernel: ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x202 slot 3 block iova 0x3ffffbc0400
+[  560.426969] m6 kernel: ane_h18 419600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.435924] m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain w7rwf-15.anep -> handle=000000600000000f slot=15 prog=0x5f proc=0x5f
+[  560.436101] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 1 size=0x4000 iova=0x3fffda78000
+[  560.436204] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 2 size=0x24000 iova=0x3fffdac0000
+[  560.436284] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 3 size=0x8000 iova=0x3fffdab8000
+[  560.436362] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 3 aliased at fixed iova=0x30008000 (dma api iova 0x3fffdab8000)
+[  560.436440] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 4 size=0x4000 iova=0x3fffda7c000
+[  560.436518] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 5 size=0x4000 iova=0x3fffdaac000
+[  560.436597] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES0 sec 7 size=0x4000 iova=0x3fffdab0000
+[  560.436675] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffda80000
+[  560.436753] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30060000 (dma api iova 0x3fffda80000)
+[  560.436831] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES0 buf 4 size=0x4000 iova=0x3fffdab4000
+[  560.436904] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES0 buf 4 aliased at fixed iova=0x30000000 (dma api iova 0x3fffdab4000)
+[  560.436987] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES0 buf 5 size=0x4000 iova=0x3fffdb34000
+[  560.437069] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES0 buf 5 aliased at fixed iova=0x30004000 (dma api iova 0x3fffdb34000)
+[  560.437148] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 6 block iova 0x3ffffbc0400
+[  560.437254] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.449869] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 7 block iova 0x3ffffbc0400
+[  560.449973] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fffd800000
+[  560.461858] m6 kernel: ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fffd800000 ordinal 6
+[  560.461942] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[  560.462042] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.470866] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-16.anep -> handle=0000005100000000 slot=0 prog=0x50 proc=0x50
+[  560.471041] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 1 size=0x4000 iova=0x3fffd5b8000
+[  560.471122] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 2 size=0x24000 iova=0x3fffd600000
+[  560.471199] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 3 size=0x8000 iova=0x3fffd5f8000
+[  560.471274] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 3 aliased at fixed iova=0x30088000 (dma api iova 0x3fffd5f8000)
+[  560.471350] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 4 size=0x4000 iova=0x3fffd5bc000
+[  560.471428] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 5 size=0x4000 iova=0x3fffd5ec000
+[  560.471506] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES1 sec 7 size=0x4000 iova=0x3fffd5f0000
+[  560.471580] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffd5c0000
+[  560.471653] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x300e0000 (dma api iova 0x3fffd5c0000)
+[  560.471724] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES1 buf 4 size=0x4000 iova=0x3fffd5f4000
+[  560.471802] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES1 buf 4 aliased at fixed iova=0x30080000 (dma api iova 0x3fffd5f4000)
+[  560.471877] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES1 buf 5 size=0x4000 iova=0x3fffd7f4000
+[  560.471955] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES1 buf 5 aliased at fixed iova=0x30084000 (dma api iova 0x3fffd7f4000)
+[  560.472040] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 8 block iova 0x3ffffbc0400
+[  560.472146] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.482858] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 9 block iova 0x3ffffbc0400
+[  560.482976] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fffcc00000
+[  560.491855] m6 kernel: ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fffcc00000 ordinal 7
+[  560.491941] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[  560.492044] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.503863] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-17.anep -> handle=0000005200000001 slot=1 prog=0x51 proc=0x51
+[  560.504020] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 1 size=0x4000 iova=0x3fffc8f8000
+[  560.504099] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 2 size=0x24000 iova=0x3fffc940000
+[  560.504177] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 3 size=0x8000 iova=0x3fffc938000
+[  560.504261] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 3 aliased at fixed iova=0x30108000 (dma api iova 0x3fffc938000)
+[  560.504339] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 4 size=0x4000 iova=0x3fffc8fc000
+[  560.504421] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 5 size=0x4000 iova=0x3fffc92c000
+[  560.504499] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES2 sec 7 size=0x4000 iova=0x3fffc930000
+[  560.504576] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffc900000
+[  560.504655] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30160000 (dma api iova 0x3fffc900000)
+[  560.504727] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES2 buf 4 size=0x4000 iova=0x3fffc934000
+[  560.504806] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES2 buf 4 aliased at fixed iova=0x30100000 (dma api iova 0x3fffc934000)
+[  560.504882] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES2 buf 5 size=0x4000 iova=0x3fffcbf0000
+[  560.504960] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES2 buf 5 aliased at fixed iova=0x30104000 (dma api iova 0x3fffcbf0000)
+[  560.505044] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 10 block iova 0x3ffffbc0400
+[  560.505151] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.512832] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 11 block iova 0x3ffffbc0400
+[  560.512940] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fffc400000
+[  560.526918] m6 kernel: ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fffc400000 ordinal 8
+[  560.527002] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[  560.527097] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.535852] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-18.anep -> handle=0000005300000002 slot=2 prog=0x52 proc=0x52
+[  560.536019] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 1 size=0x4000 iova=0x3fffc0f8000
+[  560.536106] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 2 size=0x24000 iova=0x3fffc140000
+[  560.536185] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 3 size=0x8000 iova=0x3fffc138000
+[  560.536262] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 3 aliased at fixed iova=0x30188000 (dma api iova 0x3fffc138000)
+[  560.536332] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 4 size=0x4000 iova=0x3fffc0fc000
+[  560.536406] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 5 size=0x4000 iova=0x3fffc12c000
+[  560.536479] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES3 sec 7 size=0x4000 iova=0x3fffc130000
+[  560.536552] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffc100000
+[  560.536625] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x301e0000 (dma api iova 0x3fffc100000)
+[  560.536702] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES3 buf 4 size=0x4000 iova=0x3fffc134000
+[  560.536776] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES3 buf 4 aliased at fixed iova=0x30180000 (dma api iova 0x3fffc134000)
+[  560.536855] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES3 buf 5 size=0x4000 iova=0x3fffc3f0000
+[  560.536933] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES3 buf 5 aliased at fixed iova=0x30184000 (dma api iova 0x3fffc3f0000)
+[  560.537012] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 12 block iova 0x3ffffbc0400
+[  560.537118] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.547900] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 13 block iova 0x3ffffbc0400
+[  560.548019] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fffbc00000
+[  560.556799] m6 kernel: ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fffbc00000 ordinal 9
+[  560.556887] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[  560.556983] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.565820] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-19.anep -> handle=0000005400000003 slot=3 prog=0x53 proc=0x53
+[  560.565899] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 1 size=0x4000 iova=0x3fffaff8000
+[  560.565976] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 2 size=0x24000 iova=0x3fffb040000
+[  560.566062] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 3 size=0x8000 iova=0x3fffb038000
+[  560.566137] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 3 aliased at fixed iova=0x30208000 (dma api iova 0x3fffb038000)
+[  560.566215] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 4 size=0x4000 iova=0x3fffaffc000
+[  560.566293] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 5 size=0x4000 iova=0x3fffb02c000
+[  560.566368] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES4 sec 7 size=0x4000 iova=0x3fffb030000
+[  560.566441] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffb000000
+[  560.566518] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30260000 (dma api iova 0x3fffb000000)
+[  560.566593] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES4 buf 4 size=0x4000 iova=0x3fffb034000
+[  560.566666] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES4 buf 4 aliased at fixed iova=0x30200000 (dma api iova 0x3fffb034000)
+[  560.566742] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES4 buf 5 size=0x4000 iova=0x3fffbbf0000
+[  560.566816] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES4 buf 5 aliased at fixed iova=0x30204000 (dma api iova 0x3fffbbf0000)
+[  560.566887] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 14 block iova 0x3ffffbc0400
+[  560.566980] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.574881] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 15 block iova 0x3ffffbc0400
+[  560.575099] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fffaa00000
+[  560.586814] m6 kernel: ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fffaa00000 ordinal 10
+[  560.586899] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[  560.586993] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.595800] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-20.anep -> handle=0000005500000004 slot=4 prog=0x54 proc=0x54
+[  560.595885] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 1 size=0x4000 iova=0x3fffa878000
+[  560.595965] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 2 size=0x24000 iova=0x3fffa8c0000
+[  560.596057] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 3 size=0x8000 iova=0x3fffa8b8000
+[  560.596135] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 3 aliased at fixed iova=0x30288000 (dma api iova 0x3fffa8b8000)
+[  560.596213] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 4 size=0x4000 iova=0x3fffa87c000
+[  560.596292] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 5 size=0x4000 iova=0x3fffa8ac000
+[  560.596368] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES5 sec 7 size=0x4000 iova=0x3fffa8b0000
+[  560.596443] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffa880000
+[  560.596520] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x302e0000 (dma api iova 0x3fffa880000)
+[  560.596596] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES5 buf 4 size=0x4000 iova=0x3fffa8b4000
+[  560.596675] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES5 buf 4 aliased at fixed iova=0x30280000 (dma api iova 0x3fffa8b4000)
+[  560.596756] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES5 buf 5 size=0x4000 iova=0x3fffa9f8000
+[  560.596834] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES5 buf 5 aliased at fixed iova=0x30284000 (dma api iova 0x3fffa9f8000)
+[  560.596911] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 0 block iova 0x3ffffbc0400
+[  560.597008] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.603864] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 1 block iova 0x3ffffbc0400
+[  560.604079] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fffa600000
+[  560.611793] m6 kernel: ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fffa600000 ordinal 11
+[  560.611881] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[  560.611974] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.620785] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-21.anep -> handle=0000005600000005 slot=5 prog=0x55 proc=0x55
+[  560.620873] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 1 size=0x4000 iova=0x3fffa3b8000
+[  560.620953] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 2 size=0x24000 iova=0x3fffa400000
+[  560.621036] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 3 size=0x8000 iova=0x3fffa3f8000
+[  560.621113] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 3 aliased at fixed iova=0x30308000 (dma api iova 0x3fffa3f8000)
+[  560.621189] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 4 size=0x4000 iova=0x3fffa3bc000
+[  560.621268] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 5 size=0x4000 iova=0x3fffa3ec000
+[  560.621346] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES6 sec 7 size=0x4000 iova=0x3fffa3f0000
+[  560.621426] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffa3c0000
+[  560.621507] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30360000 (dma api iova 0x3fffa3c0000)
+[  560.621583] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES6 buf 4 size=0x4000 iova=0x3fffa3f4000
+[  560.621660] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES6 buf 4 aliased at fixed iova=0x30300000 (dma api iova 0x3fffa3f4000)
+[  560.621738] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES6 buf 5 size=0x4000 iova=0x3fffa5f4000
+[  560.621815] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES6 buf 5 aliased at fixed iova=0x30304000 (dma api iova 0x3fffa5f4000)
+[  560.621888] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 2 block iova 0x3ffffbc0400
+[  560.621985] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.629862] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 3 block iova 0x3ffffbc0400
+[  560.629966] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fff9400000
+[  560.640818] m6 kernel: ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fff9400000 ordinal 12
+[  560.640982] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[  560.641095] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.653808] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-22.anep -> handle=0000005700000006 slot=6 prog=0x56 proc=0x56
+[  560.653897] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 1 size=0x4000 iova=0x3fff9338000
+[  560.653978] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 2 size=0x24000 iova=0x3fff9380000
+[  560.654067] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 3 size=0x8000 iova=0x3fff9378000
+[  560.654142] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 3 aliased at fixed iova=0x30388000 (dma api iova 0x3fff9378000)
+[  560.654217] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 4 size=0x4000 iova=0x3fff933c000
+[  560.654296] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 5 size=0x4000 iova=0x3fff936c000
+[  560.654376] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES7 sec 7 size=0x4000 iova=0x3fff9370000
+[  560.654455] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff9340000
+[  560.654531] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x303e0000 (dma api iova 0x3fff9340000)
+[  560.654604] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES7 buf 4 size=0x4000 iova=0x3fff9374000
+[  560.654680] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES7 buf 4 aliased at fixed iova=0x30380000 (dma api iova 0x3fff9374000)
+[  560.654756] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES7 buf 5 size=0x4000 iova=0x3fff93fc000
+[  560.654838] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES7 buf 5 aliased at fixed iova=0x30384000 (dma api iova 0x3fff93fc000)
+[  560.654917] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 4 block iova 0x3ffffbc0400
+[  560.655011] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.664842] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 5 block iova 0x3ffffbc0400
+[  560.664939] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fff9000000
+[  560.676811] m6 kernel: ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fff9000000 ordinal 13
+[  560.676981] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[  560.677093] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.685778] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-23.anep -> handle=0000005800000007 slot=7 prog=0x57 proc=0x57
+[  560.685861] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 1 size=0x4000 iova=0x3fff8f38000
+[  560.685935] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 2 size=0x24000 iova=0x3fff8f80000
+[  560.686015] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 3 size=0x8000 iova=0x3fff8f78000
+[  560.686093] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 3 aliased at fixed iova=0x30408000 (dma api iova 0x3fff8f78000)
+[  560.686168] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 4 size=0x4000 iova=0x3fff8f3c000
+[  560.686244] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 5 size=0x4000 iova=0x3fff8f6c000
+[  560.686321] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES8 sec 7 size=0x4000 iova=0x3fff8f70000
+[  560.686399] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff8f40000
+[  560.686471] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30460000 (dma api iova 0x3fff8f40000)
+[  560.686545] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES8 buf 4 size=0x4000 iova=0x3fff8f74000
+[  560.686621] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES8 buf 4 aliased at fixed iova=0x30400000 (dma api iova 0x3fff8f74000)
+[  560.686694] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES8 buf 5 size=0x4000 iova=0x3fff8ffc000
+[  560.686765] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES8 buf 5 aliased at fixed iova=0x30404000 (dma api iova 0x3fff8ffc000)
+[  560.686840] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 6 block iova 0x3ffffbc0400
+[  560.686934] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.693800] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 7 block iova 0x3ffffbc0400
+[  560.693939] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface FWMALLOC size=0x200000 iova=0x3fff8c00000
+[  560.702835] m6 kernel: ane_h18 481600000.ane: ane_h18 fw MALLOC 0x200000 bytes mode 1163415632 -> iova 0x3fff8c00000 ordinal 14
+[  560.703023] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the MALLOC
+[  560.703133] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.713761] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-24.anep -> handle=0000005900000008 slot=8 prog=0x58 proc=0x58
+[  560.713852] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 1 size=0x4000 iova=0x3fff8b38000
+[  560.713933] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 2 size=0x24000 iova=0x3fff8b80000
+[  560.714015] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 3 size=0x8000 iova=0x3fff8b78000
+[  560.714095] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 3 aliased at fixed iova=0x30488000 (dma api iova 0x3fff8b78000)
+[  560.714175] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 4 size=0x4000 iova=0x3fff8b3c000
+[  560.714256] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 5 size=0x4000 iova=0x3fff8b6c000
+[  560.714336] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES9 sec 7 size=0x4000 iova=0x3fff8b70000
+[  560.714415] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff8b40000
+[  560.714494] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x304e0000 (dma api iova 0x3fff8b40000)
+[  560.714570] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 4 size=0x4000 iova=0x3fff8b74000
+[  560.714646] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 4 aliased at fixed iova=0x30480000 (dma api iova 0x3fff8b74000)
+[  560.714724] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 5 size=0x4000 iova=0x3fff8bfc000
+[  560.714800] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES9 buf 5 aliased at fixed iova=0x30484000 (dma api iova 0x3fff8bfc000)
+[  560.714877] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 8 block iova 0x3ffffbc0400
+[  560.714983] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.724766] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 9 block iova 0x3ffffbc0400
+[  560.724870] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.733772] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-25.anep -> handle=0000005a00000009 slot=9 prog=0x59 proc=0x59
+[  560.733855] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 1 size=0x4000 iova=0x3fff8a78000
+[  560.733935] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 2 size=0x24000 iova=0x3fff8ac0000
+[  560.734017] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 3 size=0x8000 iova=0x3fff8ab8000
+[  560.734092] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 3 aliased at fixed iova=0x30508000 (dma api iova 0x3fff8ab8000)
+[  560.734166] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 4 size=0x4000 iova=0x3fff8a7c000
+[  560.734250] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 5 size=0x4000 iova=0x3fff8aac000
+[  560.734336] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES10 sec 7 size=0x4000 iova=0x3fff8ab0000
+[  560.734419] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff8a80000
+[  560.734501] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30560000 (dma api iova 0x3fff8a80000)
+[  560.734580] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 4 size=0x4000 iova=0x3fff8ab4000
+[  560.734661] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 4 aliased at fixed iova=0x30500000 (dma api iova 0x3fff8ab4000)
+[  560.734747] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 5 size=0x4000 iova=0x3fff8b34000
+[  560.734827] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES10 buf 5 aliased at fixed iova=0x30504000 (dma api iova 0x3fff8b34000)
+[  560.734917] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 10 block iova 0x3ffffbc0400
+[  560.735077] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.746793] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 11 block iova 0x3ffffbc0400
+[  560.746995] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.755835] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-26.anep -> handle=0000005b0000000a slot=10 prog=0x5a proc=0x5a
+[  560.755926] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 1 size=0x4000 iova=0x3fff89b8000
+[  560.756007] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 2 size=0x24000 iova=0x3fff8a00000
+[  560.756087] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 3 size=0x8000 iova=0x3fff89f8000
+[  560.756159] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 3 aliased at fixed iova=0x30588000 (dma api iova 0x3fff89f8000)
+[  560.756231] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 4 size=0x4000 iova=0x3fff89bc000
+[  560.756304] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 5 size=0x4000 iova=0x3fff89ec000
+[  560.756376] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES11 sec 7 size=0x4000 iova=0x3fff89f0000
+[  560.756455] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff89c0000
+[  560.756528] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x305e0000 (dma api iova 0x3fff89c0000)
+[  560.756598] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 4 size=0x4000 iova=0x3fff89f4000
+[  560.756675] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 4 aliased at fixed iova=0x30580000 (dma api iova 0x3fff89f4000)
+[  560.756749] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 5 size=0x4000 iova=0x3fff8a74000
+[  560.756824] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES11 buf 5 aliased at fixed iova=0x30584000 (dma api iova 0x3fff8a74000)
+[  560.756900] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 12 block iova 0x3ffffbc0400
+[  560.756989] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.765759] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 13 block iova 0x3ffffbc0400
+[  560.765853] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.776790] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-27.anep -> handle=0000005c0000000b slot=11 prog=0x5b proc=0x5b
+[  560.776958] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 1 size=0x4000 iova=0x3fff88f8000
+[  560.777043] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 2 size=0x24000 iova=0x3fff8940000
+[  560.777122] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 3 size=0x8000 iova=0x3fff8938000
+[  560.777198] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 3 aliased at fixed iova=0x30608000 (dma api iova 0x3fff8938000)
+[  560.777275] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 4 size=0x4000 iova=0x3fff88fc000
+[  560.777351] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 5 size=0x4000 iova=0x3fff892c000
+[  560.777428] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES12 sec 7 size=0x4000 iova=0x3fff8930000
+[  560.777506] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff8900000
+[  560.777579] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30660000 (dma api iova 0x3fff8900000)
+[  560.777655] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 4 size=0x4000 iova=0x3fff8934000
+[  560.777732] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 4 aliased at fixed iova=0x30600000 (dma api iova 0x3fff8934000)
+[  560.777808] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 5 size=0x4000 iova=0x3fff89b4000
+[  560.777884] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES12 buf 5 aliased at fixed iova=0x30604000 (dma api iova 0x3fff89b4000)
+[  560.777959] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 14 block iova 0x3ffffbc0400
+[  560.778069] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.786827] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 15 block iova 0x3ffffbc0400
+[  560.786932] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.797748] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-28.anep -> handle=0000005d0000000c slot=12 prog=0x5c proc=0x5c
+[  560.797833] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 1 size=0x4000 iova=0x3fff8838000
+[  560.797912] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 2 size=0x24000 iova=0x3fff8880000
+[  560.797991] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 3 size=0x8000 iova=0x3fff8878000
+[  560.798073] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 3 aliased at fixed iova=0x30688000 (dma api iova 0x3fff8878000)
+[  560.798148] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 4 size=0x4000 iova=0x3fff883c000
+[  560.798227] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 5 size=0x4000 iova=0x3fff886c000
+[  560.798304] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES13 sec 7 size=0x4000 iova=0x3fff8870000
+[  560.798383] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff8840000
+[  560.798465] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x306e0000 (dma api iova 0x3fff8840000)
+[  560.798542] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 4 size=0x4000 iova=0x3fff8874000
+[  560.798621] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 4 aliased at fixed iova=0x30680000 (dma api iova 0x3fff8874000)
+[  560.798699] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 5 size=0x4000 iova=0x3fff88f4000
+[  560.798776] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES13 buf 5 aliased at fixed iova=0x30684000 (dma api iova 0x3fff88f4000)
+[  560.798855] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 0 block iova 0x3ffffbc0400
+[  560.798949] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.807797] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 1 block iova 0x3ffffbc0400
+[  560.807996] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.819789] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-29.anep -> handle=0000005e0000000d slot=13 prog=0x5d proc=0x5d
+[  560.819870] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 1 size=0x4000 iova=0x3fff86b8000
+[  560.819947] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 2 size=0x24000 iova=0x3fff8700000
+[  560.820025] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 3 size=0x8000 iova=0x3fff86f8000
+[  560.820105] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 3 aliased at fixed iova=0x30708000 (dma api iova 0x3fff86f8000)
+[  560.820182] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 4 size=0x4000 iova=0x3fff86bc000
+[  560.820260] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 5 size=0x4000 iova=0x3fff86ec000
+[  560.820339] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES14 sec 7 size=0x4000 iova=0x3fff86f0000
+[  560.820418] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fff86c0000
+[  560.820498] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x30760000 (dma api iova 0x3fff86c0000)
+[  560.820573] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 4 size=0x4000 iova=0x3fff86f4000
+[  560.820650] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 4 aliased at fixed iova=0x30700000 (dma api iova 0x3fff86f4000)
+[  560.820727] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 5 size=0x4000 iova=0x3fff8774000
+[  560.820799] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES14 buf 5 aliased at fixed iova=0x30704000 (dma api iova 0x3fff8774000)
+[  560.820877] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 2 block iova 0x3ffffbc0400
+[  560.820972] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.832703] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 3 block iova 0x3ffffbc0400
+[  560.832809] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.844739] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-30.anep -> handle=0000005f0000000e slot=14 prog=0x5e proc=0x5e
+[  560.844877] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 1 size=0x4000 iova=0x3fffc3f4000
+[  560.844953] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 2 size=0x24000 iova=0x3fffc200000
+[  560.845033] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 3 size=0x8000 iova=0x3fffc1f8000
+[  560.845110] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 3 aliased at fixed iova=0x30788000 (dma api iova 0x3fffc1f8000)
+[  560.845187] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 4 size=0x4000 iova=0x3fffc1f4000
+[  560.845266] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 5 size=0x4000 iova=0x3fffc1f0000
+[  560.845345] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES15 sec 7 size=0x4000 iova=0x3fffc1ec000
+[  560.845416] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern size=0x20000 iova=0x3fffc1c0000
+[  560.845494] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES kern aliased at fixed iova=0x307e0000 (dma api iova 0x3fffc1c0000)
+[  560.845575] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 4 size=0x4000 iova=0x3fffc1bc000
+[  560.845652] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 4 aliased at fixed iova=0x30780000 (dma api iova 0x3fffc1bc000)
+[  560.845730] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 5 size=0x4000 iova=0x3fffc1b8000
+[  560.845804] m6 kernel: ane_h18 481600000.ane: ane_h18 hs surface RES15 buf 5 aliased at fixed iova=0x30784000 (dma api iova 0x3fffc1b8000)
+[  560.845881] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x200 slot 4 block iova 0x3ffffbc0400
+[  560.845981] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x200 answered after 1ms: header=0x3ffffbc0401 words=0x1c0,0x0 id=0x200 ack=0x0
+[  560.852726] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x202 slot 5 block iova 0x3ffffbc0400
+[  560.852817] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x202 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x202 ack=0x0
+[  560.864726] m6 kernel: ane_h18 481600000.ane: ane_h18 resident retain w7rwf-31.anep -> handle=000000600000000f slot=15 prog=0x5f proc=0x5f
+[  560.864806] m6 kernel: ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc2400 is not in a buffer the firmware was given, slot given back unread
+[  560.864907] m6 kernel: ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc2880 is not in a buffer the firmware was given, slot given back unread
+[  560.864986] m6 kernel: ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc3a80 is not in a buffer the firmware was given, slot given back unread
+[  560.865066] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc1b00 is not in a buffer the firmware was given, slot given back unread
+[  560.865142] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc1f80 is not in a buffer the firmware was given, slot given back unread
+[  560.865219] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc2400 is not in a buffer the firmware was given, slot given back unread
+[  560.865293] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3600 is not in a buffer the firmware was given, slot given back unread
+[  560.865373] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3a80 is not in a buffer the firmware was given, slot given back unread
+[  560.865451] m6 kernel: ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc2400 is not in a buffer the firmware was given, slot given back unread
+[  560.865528] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc1680 is not in a buffer the firmware was given, slot given back unread
+[  560.865604] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc1b00 is not in a buffer the firmware was given, slot given back unread
+[  560.865679] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc2d00 is not in a buffer the firmware was given, slot given back unread
+[  560.865754] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3180 is not in a buffer the firmware was given, slot given back unread
+[  560.865830] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3600 is not in a buffer the firmware was given, slot given back unread
+[  560.865907] m6 kernel: ane_h18 419600000.ane: ane_h18 prog: the event address 0x3fffdfc0d80 is not in a buffer the firmware was given, slot given back unread
+[  560.865986] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc1f80 is not in a buffer the firmware was given, slot given back unread
+[  560.866066] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc2400 is not in a buffer the firmware was given, slot given back unread
+[  560.866139] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3600 is not in a buffer the firmware was given, slot given back unread
+[  560.866208] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3a80 is not in a buffer the firmware was given, slot given back unread
+[  560.866280] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3f00 is not in a buffer the firmware was given, slot given back unread
+[  560.866353] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc2880 is not in a buffer the firmware was given, slot given back unread
+[  560.866423] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc2d00 is not in a buffer the firmware was given, slot given back unread
+[  560.866499] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3f00 is not in a buffer the firmware was given, slot given back unread
+[  560.866574] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc0000 is not in a buffer the firmware was given, slot given back unread
+[  560.866648] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc0480 is not in a buffer the firmware was given, slot given back unread
+[  560.866720] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3180 is not in a buffer the firmware was given, slot given back unread
+[  560.866796] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3600 is not in a buffer the firmware was given, slot given back unread
+[  560.866868] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3a80 is not in a buffer the firmware was given, slot given back unread
+[  560.866944] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc0900 is not in a buffer the firmware was given, slot given back unread
+[  560.867023] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc0d80 is not in a buffer the firmware was given, slot given back unread
+[  560.867096] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3a80 is not in a buffer the firmware was given, slot given back unread
+[  560.867172] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc3f00 is not in a buffer the firmware was given, slot given back unread
+[  560.867244] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc0d80 is not in a buffer the firmware was given, slot given back unread
+[  560.867319] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc1200 is not in a buffer the firmware was given, slot given back unread
+[  560.867390] m6 kernel: ane_h18 481600000.ane: ane_h18 prog: the event address 0x3fffdfc1680 is not in a buffer the firmware was given, slot given back unread
+[  560.867467] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 7 block iova 0x3ffffbc0400
+[  560.867561] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  560.875711] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 8 block iova 0x3ffffbc0400
+[  560.875877] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[  560.884686] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 9 block iova 0x3ffffbc0400
+[  560.884777] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  560.893698] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 10 block iova 0x3ffffbc0400
+[  560.893790] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[  560.901776] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 11 block iova 0x3ffffbc0400
+[  560.901976] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  560.910681] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 12 block iova 0x3ffffbc0400
+[  560.910798] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[  560.919699] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 13 block iova 0x3ffffbc0400
+[  560.919793] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  560.928688] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 14 block iova 0x3ffffbc0400
+[  560.928787] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[  560.937724] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 15 block iova 0x3ffffbc0400
+[  560.937899] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  560.949706] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 0 block iova 0x3ffffbc0400
+[  560.949799] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[  560.958739] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 1 block iova 0x3ffffbc0400
+[  560.958846] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  560.970715] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 2 block iova 0x3ffffbc0400
+[  560.970905] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[  560.981706] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 3 block iova 0x3ffffbc0400
+[  560.981819] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 1ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  560.993757] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 4 block iova 0x3ffffbc0400
+[  560.993857] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[  561.003768] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 5 block iova 0x3ffffbc0400
+[  561.017713] m6 kernel: ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3fffd800000
+[  561.017840] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[  561.017938] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  561.031700] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 6 block iova 0x3ffffbc0400
+[  561.031800] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[  561.040723] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 7 block iova 0x3ffffbc0400
+[  561.049733] m6 kernel: ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3fffcc00000
+[  561.049994] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[  561.050095] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  561.058707] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 8 block iova 0x3ffffbc0400
+[  561.058814] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[  561.067667] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 9 block iova 0x3ffffbc0400
+[  561.067764] m6 kernel: ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3fffc400000
+[  561.076741] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[  561.076930] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  561.087672] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 10 block iova 0x3ffffbc0400
+[  561.087771] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[  561.099674] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x203 slot 11 block iova 0x3ffffbc0400
+[  561.099778] m6 kernel: ane_h18 481600000.ane: ane_h18 fw FREE of iova 0x3fffbc00000
+[  561.109703] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(5) pa=0x4818a4000 to answer the FREE
+[  561.109874] m6 kernel: ane_h18 481600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  561.121635] m6 kernel: ane_h18 481600000.ane: ane_h18 write doorbell BIT(1) pa=0x4818a4000 for command 0x201 slot 12 block iova 0x3ffffbc0400

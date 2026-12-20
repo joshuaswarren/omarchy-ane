@@ -378,6 +378,53 @@ def open_resident(path, dev=None):
     return Resident(path, dev)
 
 
+def prewarm_enabled(env=None):
+    """On unless ANE_PREWARM is exactly "0"."""
+    return (os.environ if env is None else env).get("ANE_PREWARM") != "0"
+
+
+def prewarm_period_s(env=None):
+    """Seconds between keep-warm calls on a parked engine
+    (ANE_PREWARM_MS, default 3 ms; the measured stall onset is ~5 ms
+    of engine idle on t8152, so the default keeps every gap under it)."""
+    raw = (os.environ if env is None else env).get("ANE_PREWARM_MS")
+    if not raw:
+        return 0.003
+    try:
+        val = float(raw) / 1e3
+    except ValueError:
+        return 0.003
+    return val if val > 0 else 0.003
+
+
+def start_keep_warm(call, period_s=None):
+    """Run call() every period_s on a daemon thread until the returned
+    event is set: keep-warm coverage for an engine idled by a phase it
+    takes no part in (a bench serial arm, a peer's long retain).
+    call() is one PROCEDURE_CALL - on an idle engine its device time is
+    the only cost, and any error stops the warmer: a keep-warm failure
+    is never the run's failure. Returns (stop_event, thread); join the
+    thread after setting the event for a clean boundary."""
+    if period_s is None:
+        period_s = prewarm_period_s()
+    if period_s <= 0:
+        raise ValueError(
+            "keep-warm period must be > 0 s (0 would busy-call the "
+            "engine between stop checks)")
+    stop = threading.Event()
+
+    def run():
+        while not stop.wait(period_s):
+            try:
+                call()
+            except Exception:
+                return
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return stop, t
+
+
 class OsDev:
     """The real file/ioctl layer."""
 
@@ -632,6 +679,49 @@ class ChainRunner:
             else:
                 self.surfaces[name] = bytes.fromhex(src["hex"])
 
+    def _wait_step_inputs(self, step, engine_idx, events, producers):
+        """Wait for the events of every producer this step reads. While
+        parked, keep this engine warm: an engine idle for ~5 ms or more
+        pays ~1 ms of wake on its next call (the t8152 first-call
+        stall, receipts/2026-12-18-m6-dual-ane-first-call-stall-fresh-
+        boot), and a step that waits is exactly an engine with a known
+        pending call. The warm runs the step's own program through a
+        plain call() - device-side surfaces only, no host bytes - so
+        step digests and emitted surfaces are unchanged, and the step's
+        own retain hides inside the wait. Any warm failure falls back
+        to a plain wait; the step's call surfaces the real error.
+        ANE_PREWARM=0 waits plainly."""
+        pending = [events[producers[src]]
+                   for src in step.get("inputs", {}).values()
+                   if src in producers]
+        if not pending or not prewarm_enabled():
+            for e in pending:
+                e.wait()
+            return
+        period = prewarm_period_s()
+        engine = None
+        while True:
+            ev = next((e for e in pending if not e.is_set()), None)
+            if ev is None:
+                return
+            ev.wait(period)
+            if all(e.is_set() for e in pending):
+                return
+            try:
+                with self._step_locks[engine_idx]:
+                    if engine is None:
+                        engine = self._engine(engine_idx)
+                    entry = self._retain(engine_idx, step["program"])
+                    engine.call(entry["handle"])
+            except Exception:
+                # Any warm-path failure (engine open included) must
+                # not kill the worker with the producer events unset:
+                # fall back to a plain wait and let the step's own
+                # call raise the real error.
+                for e in pending:
+                    e.wait()
+                return
+
     def _step(self, index, step):
         return self._step_on(index, step, self._step_engine(step))
 
@@ -722,10 +812,13 @@ class ChainRunner:
 
         def work(my_steps):
             for i in my_steps:
-                for src in steps[i].get("inputs", {}).values():
-                    if src in producers:
-                        events[producers[src]].wait()
+                # The wait lives inside the try: a raised failure there
+                # still sets this step's event, so dependents hang on
+                # nothing.
                 try:
+                    self._wait_step_inputs(steps[i],
+                                           self._step_engine(steps[i]),
+                                           events, producers)
                     self._step(i, steps[i])
                 except Exception as exc:
                     with self.lock:
@@ -770,9 +863,14 @@ class ChainRunner:
                     # producer was pulled earlier, so the wait is only
                     # for a call already in flight somewhere.
                     i = deferred.pop(0)
-                    for src in steps[i].get("inputs", {}).values():
-                        if src in producers:
-                            events[producers[src]].wait()
+                    try:
+                        self._wait_step_inputs(steps[i], engine_idx,
+                                               events, producers)
+                    except Exception as exc:
+                        with self.lock:
+                            errors.append((i, exc))
+                        events[i].set()
+                        return stop()
                     if failed():
                         events[i].set()
                         return stop()
