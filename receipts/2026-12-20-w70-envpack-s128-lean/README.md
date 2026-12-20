@@ -1,0 +1,74 @@
+# envpack_guN128 + envpack_downK128: exact-S=128 lean packs — -20% block wall, -28% device-sum vs the 144 covering rung
+
+Lane: w70. Date: 2026-12-20. Host: 16-inch M1 Max MacBook Pro (T6001,
+m1max-host), upstream-style ane.ko submit path.
+
+## Question
+
+S=128 decode ran the covering lean rung envpack_guN144/envpack_downK144
+(16 zero-padded rows): mil-hwxc's subset synthesis floored at m>=144
+because the multi-descriptor megatile family has no m128 donor. The
+m<=128 two-descriptor r2rb family does have the {128,2048,2048} donor;
+mil-hwx-compiler #115 decodes its word map and resizes it in place, so
+the exact-S lean pair mints.
+
+## Packs
+
+Built with the patched mil-hwxc (build/mil-hwxc, x86-64) via
+tools/qwen4/build_envpacks.py from the shared weights
+(gate.npy/up.npy/down.npy); encoder `apple-parity-matvec`,
+`--target H13`, one program each.
+
+| pack | shape | input | output | program-0.anec |
+|---|---|---|---|---|
+| envpack_guN128 | {128,2048,1024} | [128,2048] | [128,1024] | 4,199,552 B |
+| envpack_downK128 | {128,512,2048} | [128,512] | [128,2048] | 2,102,400 B |
+
+## On-device verification (h13_run_linux.py, fp64 oracle, m1max-host)
+
+Both packs PASS under the chunked-fp16 envelope
+(|device - reference| <= 0.02 + 0.02*|reference|). The r2rb family is
+not bit-exact vs fp64: the untouched {128,2048,2048} donor drifts the
+same way (maxdiff 0.125, 97.6% exact), so #115 also marks this family's
+output `accumulation: chunked-fp16` in the manifest.
+
+Covering onto the m128 pack is row-independent like the envelope
+family: S=64 and S=96 requests route onto rung 128 and hold
+PARITY-OK vs the block's fp64 oracle (maxdiff 0.007935, identical to
+exact-S=128).
+
+## Result — 3 interleaved pairs, 30 rounds/leg, default pipelined arm
+
+session_wide_block.py at S=128; arm A = exact envpack_guN128 +
+envpack_downK128, arm B = same run with the pair renamed away so the
+picker falls back to the previous best (covering envpack_guN144 +
+envpack_downK144). All legs PARITY-OK.
+
+| leg | median block ms | us/token | tok/s | device-sum ms/block |
+|---|---|---|---|---|
+| A1 exact-128 | 0.33 | 2.7 | 372,844 | 0.885 |
+| B1 cover-144 | 0.42 | 3.4 | 297,523 | 1.195 |
+| A2 exact-128 | 0.33 | 2.6 | 382,033 | 0.837 |
+| B2 cover-144 | 0.42 | 3.4 | 297,375 | 1.154 |
+| A3 exact-128 | 0.34 | 2.7 | 364,260 | 0.837 |
+| B3 cover-144 | 0.41 | 3.3 | 302,417 | 1.179 |
+
+Median block wall 0.42 -> 0.34 ms (-20%); device-sum 1.18 -> 0.85 ms
+(-28%); ~373K vs ~299K tok/s (+25%). Versus the fat packs
+(envpack_gu128/down128, 8.4 MB each) the same block ran ~0.73 ms
+median, so the lean pair is ~2.1x the fat wall.
+
+## Why the drop beats the 16-pad-row napkin
+
+Rows fall 144 -> 128 (-11%), but the r2rb two-descriptor stream is a
+different tile family: crossing 144 -> 128 also drops a 16-row tile
+bucket (144 = 9 tiles, 128 = 8), and the constant image shrinks
+(4.20/2.10 MB vs 4.20/2.10 MB at 144 -- near-identical, so the win is
+eval geometry, not DMA). Measured device-sum lands ~28% lower.
+
+## Files
+
+- packs: m1max-host `qwen4-ane/envpack_guN128/`,
+  `qwen4-ane/envpack_downK128/` (minted by tools/qwen4/build_envpacks.py,
+  `... mil-hwxc WEIGHTS_DIR OUT_ROOT 128`)
+- compiler side: joshuaswarren/mil-hwx-compiler#115
