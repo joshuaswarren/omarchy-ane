@@ -1094,8 +1094,29 @@ class ChainRunner:
             t.start()
         for t in threads:
             t.join()
-        for e in self.engines:
-            if e is not None:
+        live = [e for e in self.engines if e is not None]
+        if len(live) > 1:
+            # A session close frees every retained program serially
+            # inside the kernel (~26 ms per program on t8152) - close
+            # the engines in parallel so the per-engine drains overlap.
+            close_errors = []
+
+            def _close(e):
+                try:
+                    e.close()
+                except Exception as exc:
+                    close_errors.append(exc)
+
+            cts = [threading.Thread(target=_close, args=(e,))
+                   for e in live]
+            for t in cts:
+                t.start()
+            for t in cts:
+                t.join()
+            if close_errors:
+                raise close_errors[0]
+        else:
+            for e in live:
                 e.close()
         if errors:
             index, exc = errors[0]
