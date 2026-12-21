@@ -9,7 +9,7 @@ import pytest
 REPO = pathlib.Path(__file__).resolve().parent.parent
 SCRIPTS = REPO / "receipts" / "2026-12-21-m6-dual-ane-mix-sweep" / "scripts"
 COLS = ["rep", "pos", "label", "n", "dual_us", "single_us", "ratio",
-        "gpu_before", "gpu_after", "rc", "bad_lines", "fw_warn"]
+        "gpu_before", "gpu_after", "rc", "bad_lines", "fw_warn", "wedge_lines"]
 
 
 def _load(name):
@@ -28,10 +28,10 @@ NS = {"A": 4, "B": 4, "C": 4, "D": 4, "AB": 8, "CD": 8, "FULL": 16}
 LABELS = ["A", "B", "C", "D", "AB", "CD", "FULL"]
 
 
-def row(rep, pos, label, n, dual, single=1000, ratio=1.0, rc=0, bad=0, fw=0):
+def row(rep, pos, label, n, dual, single=1000, ratio=1.0, rc=0, bad=0, fw=0, wedge=0):
     return {"rep": rep, "pos": pos, "label": label, "n": n, "dual_us": dual,
             "single_us": single, "ratio": ratio, "gpu_before": 50, "gpu_after": 50,
-            "rc": rc, "bad_lines": bad, "fw_warn": fw}
+            "rc": rc, "bad_lines": bad, "fw_warn": fw, "wedge_lines": wedge}
 
 
 def full_rep(rep, offset=0):
@@ -97,6 +97,19 @@ def test_a_bad_kernel_line_is_not_summed(tmp_path):
     summary = analyze.summarize(analyze.load(write(tmp_path, rows)))
     assert summary["reps"] == 0
     assert summary["failed"] == 1
+
+
+def test_a_wedged_invocation_is_not_summed(tmp_path):
+    # wedge_lines>0 with rc=0 and bad_lines=0: the wedge signature came from the dmesg delta or the
+    # bench log while the call still completed - the row the sweep's stop branch records and rejects.
+    rows = full_rep(1)
+    for rec in rows:
+        if rec["label"] == "B":
+            rec["wedge_lines"] = 1
+    summary = analyze.summarize(analyze.load(write(tmp_path, rows)))
+    assert summary["reps"] == 0
+    assert summary["failed"] == 1
+    assert "B" not in summary["labels"]
 
 
 def test_level_summary_reports_medians_and_per_call(tmp_path):

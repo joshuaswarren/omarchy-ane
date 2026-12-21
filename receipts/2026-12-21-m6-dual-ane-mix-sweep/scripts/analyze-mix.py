@@ -14,7 +14,7 @@ import statistics
 import sys
 
 INT_COLS = ("rep", "pos", "n", "dual_us", "single_us", "gpu_before", "gpu_after",
-            "rc", "bad_lines", "fw_warn")
+            "rc", "bad_lines", "fw_warn", "wedge_lines")
 FLOAT_COLS = ("ratio",)
 LEVELS = {4: "n4", 8: "n8", 16: "n16"}
 EXPECTED = {"n4": 4, "n8": 2, "n16": 1}
@@ -41,9 +41,10 @@ def load(path):
 
 
 def usable(rows):
-    """Invocations with a dual median, a zero rc and a clean kernel-log delta."""
+    """Invocations with a dual median, a zero rc and a clean, wedge-free kernel-log delta."""
     return [r for r in rows
-            if r["dual_us"] is not None and r["rc"] == 0 and r["bad_lines"] == 0]
+            if r["dual_us"] is not None and r["rc"] == 0 and r["bad_lines"] == 0
+            and r["wedge_lines"] == 0]
 
 
 def level_sums(rows):
