@@ -114,9 +114,11 @@ tok/s) — the smaller die's dedicated ANE sustains the back-to-back
 At rows=1024 the model picks `[256,256,256,256]` (measured
 ~2.9 ms wall / ~2.6 ms device, ORACLE-OK all 1024 rows, maxdiff
 0.01079) rather than `[512,512]`: per `_DEV_MS` a 512 block costs
-1.93 ms, more than two 256 blocks (1.78), so the megatile 512 rung
-is strictly dominated and only serves as a degraded fallback when
-256 packs are unavailable.
+1.93 ms, more than two 256 blocks (1.78). rows=1536 likewise picks
+`[256]*6` (~4.0 ms device) over `[1024,512]` (3.86+1.93=5.79
+predicted vs 5.34). Under `_DEV_MS` every megatile rung
+(512/1024/2048) is strictly dominated by 256-blocks and serves
+only as a degraded fallback when 256 packs are unavailable.
 
 Tail-solo ordering also holds on m1: at rows=200 the model picks
 `[224]` (0.49 ms wall / 0.40 device) over both `[256]` (0.43 dev)
