@@ -111,6 +111,13 @@ m1 runs the same partition ORACLE-OK on all 768 rows (maxdiff
 tok/s) — the smaller die's dedicated ANE sustains the back-to-back
 256 blocks better.
 
+At rows=1024 the model picks `[256,256,256,256]` (measured
+~2.9 ms wall / ~2.6 ms device, ORACLE-OK all 1024 rows, maxdiff
+0.01079) rather than `[512,512]`: per `_DEV_MS` a 512 block costs
+1.93 ms, more than two 256 blocks (1.78), so the megatile 512 rung
+is strictly dominated and only serves as a degraded fallback when
+256 packs are unavailable.
+
 ~14% wall gain for the restored arm, matching the `_DEV_MS`
 ordering (3x0.89 < 3x0.87+0.79). The degraded plan is a good
 fail-soft datapoint on its own: it still ran exact-cover rows
