@@ -1,0 +1,19 @@
+[    0.276921] OF: reserved mem: 0x000001000207c000..0x000001000232bfff (2752 KiB) nomap non-reusable ane-firmware-data@1000207c000
+[    0.276924] OF: reserved mem: 0x0000010000c44000..0x0000010000cfffff (752 KiB) nomap non-reusable ane-firmware-text@10000c44000
+[    0.280519] apple-dart 421800000.iommu: params 1e313020 31121003 2a2a0204 00010010, version 0204, 16 streams, AS 42 -> 42, protect 00000002/00000002, diag lock 00000000; 6 tunables (no client partitions), 0 bypass streams, CTC flush off
+[    0.280564] apple-dart 421800000.iommu: cold ANE DART: inherited streams preserved; SID0 only
+[    0.280612] apple-dart 421820000.iommu: params 3e31308a 30120023 2a2a0204 00101010, version 0204, 16 streams, AS 42 -> 42, protect 00000002/00000002, diag lock 00000000; 22 tunables, 0 bypass streams, CTC flush off
+[    0.280656] apple-dart 421820000.iommu: cold ANE DART: inherited streams preserved; SID0 only
+[    0.280708] apple-dart 421840000.iommu: params 3e313044 30200023 2a2a0204 00101010, version 0204, 16 streams, AS 42 -> 42, protect 00000000/00000000, diag lock 00000000; 22 tunables, 0 bypass streams, CTC flush off
+[    0.280753] apple-dart 421840000.iommu: cold ANE DART: inherited streams preserved; SID0 only
+[    0.280797] platform 420000000.ane: Adding to iommu group 13
+[   12.256132] apple-pmgr-pwrstate 380700000.power-management:power-controller@2e8: sync_state() pending due to 420000000.ane
+[   81.572011] platform 420000000.ane: H17 ANE: firmware <train>, TEXT code sha256 9b57486790ff41458e1d334634ed3653a4b4d3cdf443e2177d956d111da7f4c2 (code pin)
+[   81.572065] platform 420000000.ane: H17 ANE: loader hand-off verified; starting the engine
+[   81.572102] ane_t6021 420000000.ane: H17 ANE: bound; ANE_SYS held until the bring-up owns it
+[   81.572139] ane_t6021 420000000.ane: ANE probe: raw-boot evidence and cold child power verified; no writes
+[   81.572183] [drm] Initialized ane 3.3.0 for 420000000.ane on minor 0
+[   81.572193] ane_t6021 420000000.ane: [drm] H17 accel node ready (ABI 3, programs switch within one firmware boot)
+[   81.572230] ane_t6021 420000000.ane: H17 ANE: accel node ready; firmware starts on the first request
+[   81.572267] ane_t6021 420000000.ane: H17 ANE: DARTs off before ANE_SYS: streams were 0x1 0x1 0x1, PMGR 0x23ff
+[   81.874024] apple-isp 4a0000000.isp: no apple/ispane-j704.afpp (-2): no ANE endpoint, no MLVNR
