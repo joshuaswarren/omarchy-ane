@@ -723,7 +723,8 @@ class ChainRunner:
         with self.lock:
             while len(self.engines) <= index:
                 self.engines.append(None)
-            if self.engines[index] is None:
+            if (self.engines[index] is None
+                    or self.engines[index].fd is None):
                 self.engines[index] = self.opener(
                     self.spec["engines"][index]).open()
             return self.engines[index]
@@ -960,7 +961,18 @@ class ChainRunner:
             self.report.append(entry)
         return entry
 
-    def run(self):
+    def run(self, keep_open=False):
+        """Run every spec step once. With keep_open the engine sessions
+        stay open and every retained pack stays resident, so a later
+        run() of the same spec reuses the residency instead of paying
+        retain+teardown again - call close() when done."""
+        for idx, e in enumerate(self.engines):
+            if e is not None and e.fd is None:
+                # A slot entry on a closed session names a dead handle
+                # and a halted mark belongs to the dead session - drop
+                # both so the reopened engine starts cold.
+                self.slots.pop(idx, None)
+                self._dead.discard(idx)
         self.load_programs()
         self.load_data()
         steps = self.spec["steps"]
@@ -1094,30 +1106,8 @@ class ChainRunner:
             t.start()
         for t in threads:
             t.join()
-        live = [e for e in self.engines if e is not None]
-        if len(live) > 1:
-            # A session close frees every retained program serially
-            # inside the kernel (~26 ms per program on t8152) - close
-            # the engines in parallel so the per-engine drains overlap.
-            close_errors = []
-
-            def _close(e):
-                try:
-                    e.close()
-                except Exception as exc:
-                    close_errors.append(exc)
-
-            cts = [threading.Thread(target=_close, args=(e,))
-                   for e in live]
-            for t in cts:
-                t.start()
-            for t in cts:
-                t.join()
-            if close_errors:
-                raise close_errors[0]
-        else:
-            for e in live:
-                e.close()
+        if not keep_open:
+            self.close()
         if errors:
             index, exc = errors[0]
             raise ChainError("step %d failed: %s" % (index, exc)) from exc
@@ -1125,12 +1115,47 @@ class ChainRunner:
             Path(file).write_bytes(self.surfaces[name])
         return self.report
 
+    def close(self):
+        """Close every live engine session. A session close frees its
+        retained programs serially inside the kernel (~26 ms per
+        program on t8152), so the engines close in parallel and the
+        per-engine drains overlap. The closed sessions stay in
+        self.engines and the residency table stays populated for
+        post-run inspection; the next run() sees the dead sessions and
+        resets it before retaining."""
+        live = [e for e in self.engines
+                if e is not None and e.fd is not None]
+        close_errors = []
+
+        def _close(e):
+            try:
+                e.close()
+            except Exception as exc:
+                close_errors.append(exc)
+
+        if len(live) > 1:
+            cts = [threading.Thread(target=_close, args=(e,))
+                   for e in live]
+            for t in cts:
+                t.start()
+            for t in cts:
+                t.join()
+        else:
+            for e in live:
+                _close(e)
+        if close_errors:
+            raise close_errors[0]
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("spec", help="the chain spec JSON")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the resolved plan; open nothing")
+    ap.add_argument("--runs", type=int, default=1,
+                    help="run the spec this many times; sessions stay "
+                         "open between runs so resident packs are "
+                         "reused instead of re-retained")
     args = ap.parse_args()
     spec = json.loads(Path(args.spec).read_text())
     runner = ChainRunner(spec, open_resident)
@@ -1150,12 +1175,27 @@ def main():
             else:
                 print("   embedded call -> outputs %s" % step["outputs"])
         return 0
-    report = runner.run()
-    for entry in sorted(report, key=lambda e: e["step"]):
-        print("step %(step)d engine %(engine)d %(program)s "
-              "%(latency_ns)d ns digest %(digest)s" % entry)
-    print(json.dumps({"steps": sorted(report, key=lambda e: e["step"]),
-                      "residency": runner.stats}))
+    if args.runs < 1:
+        ap.error("--runs must be >= 1")
+    if args.runs == 1:
+        report = runner.run()
+        for entry in sorted(report, key=lambda e: e["step"]):
+            print("step %(step)d engine %(engine)d %(program)s "
+                  "%(latency_ns)d ns digest %(digest)s" % entry)
+        print(json.dumps({"steps": sorted(report,
+                                          key=lambda e: e["step"]),
+                          "residency": runner.stats}))
+        return 0
+    prev = 0
+    try:
+        for i in range(args.runs):
+            report = runner.run(keep_open=i + 1 < args.runs)
+            run_report = sorted(report[prev:], key=lambda e: e["step"])
+            prev = len(report)
+            print(json.dumps({"run": i, "steps": run_report,
+                              "residency": runner.stats}))
+    finally:
+        runner.close()
     return 0
 
 

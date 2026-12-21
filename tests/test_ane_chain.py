@@ -1447,3 +1447,50 @@ def test_a_failing_close_still_closes_the_other_engine(tmp_path):
     with pytest.raises(OSError, match="close refused"):
         ChainRunner(spec, opener).run()
     assert closed == [7]
+
+
+def test_keep_open_reuses_residency_across_runs(tmp_path):
+    """With keep_open the sessions and retained packs survive the run:
+    a second run() reuses the residency - no re-retain, no close - so
+    repeated runs of one spec skip the ~550 ms retain+teardown cycle
+    measured on t8152 (receipts/2026-12-21-w82-m6-chain-parclose)."""
+    spec = _two_engine_spec(tmp_path)
+    devs = {}
+
+    def opener(path):
+        dev = FakeDev()
+        devs[path] = dev
+        return Resident(path, dev)
+
+    r = ChainRunner(spec, opener)
+    r.run(keep_open=True)
+    first = {k: bytes(v) for k, v in r.surfaces.items()}
+    r.run(keep_open=True)
+    assert {k: bytes(v) for k, v in r.surfaces.items()} == first
+    assert len(devs) == 2
+    for dev in devs.values():
+        retains = [w for w in dev.writes if w.startswith(b"retain")]
+        frees = [w for w in dev.writes if w.startswith(b"free")]
+        assert len(retains) == 1 and not frees
+        assert len(dev.ioctls) == 2
+    r.close()
+
+
+def test_run_reopens_fresh_sessions_after_close(tmp_path):
+    """A closed runner is reusable: run() after the teardown opens new
+    sessions and re-retains instead of touching dead handles."""
+    spec = _two_engine_spec(tmp_path)
+    opened = []
+
+    def opener(path):
+        dev = FakeDev()
+        opened.append((path, dev))
+        return Resident(path, dev)
+
+    r = ChainRunner(spec, opener)
+    r.run()
+    r.run()
+    assert len(opened) == 4
+    for _path, dev in opened:
+        retains = [w for w in dev.writes if w.startswith(b"retain")]
+        assert len(retains) == 1
