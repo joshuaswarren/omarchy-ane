@@ -51,6 +51,17 @@ it belonged to that boot's engine state. The remaining difference between the tw
 unidentified; #900's boot had already served resident-node EBUSY contention mid-sweep while this
 boot's twelve runs were clean (all rc=0, zero bad kernel lines).
 
+## Residency ceiling: exactly 16 resident programs per engine
+
+Above n=16 the bench cannot retain the working set at all: n=17, 18, 20, 24 and 32 all fail
+`OSError: [Errno 16] Device or resource busy` inside `retain_all` on engine 0's first arm — the
+resident table, not a timed call, is the binding resource (`data/n17.log`, `n18.log`, `n20.log`,
+`n24-r1.log`, `n32-r1.log`). n=16 passes twice; n=17 fails at retain. This answers the open
+question #900 left: the earlier n=32 `EBUSY` on `write` is a **residency limit**, reproduced on a
+boot where every n ≤ 16 run was clean — it is not a transient busy condition. The dual-ANE
+wavefront's throughput range on this engine is therefore bounded at 16 resident programs per
+engine, and the capacity boundary sits between 16 and 17.
+
 ## Boot path
 
 The machine had cold-rebooted to its disk image; the union kernel was re-fed over USB from the feed
