@@ -1377,3 +1377,73 @@ def test_a_refused_debugfs_free_also_halts_the_session(tmp_path):
     assert [w.split()[0] for w in dev.writes] == [
         b"retain", b"call", b"free"]
     assert 0 in runner._dead
+
+
+class SlowCloseDev(FakeDev):
+    delay = 0.0
+
+    def close(self, fd):
+        time.sleep(self.delay)
+        super().close(fd)
+
+
+class FailingCloseDev(SlowCloseDev):
+    def close(self, fd):
+        time.sleep(self.delay)
+        raise OSError("close refused")
+
+
+def _two_engine_spec(tmp_path):
+    pack = _pack(tmp_path)
+    return {
+        "engines": ["eng0", "eng1"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"x": {"hex": "11" * 32}},
+        "steps": [
+            {"engine": 0, "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "a"}},
+            {"engine": 1, "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "b"}},
+        ],
+    }
+
+
+def test_engine_closes_overlap(tmp_path):
+    """A session close frees every retained program serially inside the
+    kernel (~26 ms each on t8152), so the engines must close in
+    parallel: the wall is one drain, not the sum of them."""
+    spec = _two_engine_spec(tmp_path)
+
+    def opener(path):
+        dev = SlowCloseDev()
+        dev.delay = 0.15
+        return Resident(path, dev)
+
+    t0 = time.monotonic()
+    ChainRunner(spec, opener).run()
+    assert time.monotonic() - t0 < 0.15 * 2 - 0.04
+
+
+def test_a_failing_close_still_closes_the_other_engine(tmp_path):
+    """The parallel close runs every engine's teardown even when one
+    close raises; the first close error surfaces after all joins."""
+    closed = []
+
+    class RecordingSlowDev(SlowCloseDev):
+        def close(self, fd):
+            time.sleep(self.delay)
+            closed.append(fd)
+            super().close(fd)
+
+    spec = _two_engine_spec(tmp_path)
+    devs = {}
+
+    def opener(path):
+        dev = FailingCloseDev() if path == "eng0" else RecordingSlowDev()
+        dev.delay = 0.05
+        devs[path] = dev
+        return Resident(path, dev)
+
+    with pytest.raises(OSError, match="close refused"):
+        ChainRunner(spec, opener).run()
+    assert closed == [7]
