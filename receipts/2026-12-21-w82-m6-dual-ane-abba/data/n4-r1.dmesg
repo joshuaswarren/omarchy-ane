@@ -1,0 +1,8 @@
+[  164.825972] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 13 block iova 0x3ffffbc0400
+[  164.826972] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[  164.838027] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 14 block iova 0x3ffffbc0400
+[  164.838970] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3fffd000000
+[  164.838971] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[  164.839975] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[  164.850971] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 15 block iova 0x3ffffbc0400
+[  164.851971] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0

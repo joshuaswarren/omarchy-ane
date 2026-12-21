@@ -1,0 +1,7 @@
+[ 7299.442330] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
+[ 7299.453272] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x203 slot 2 block iova 0x3ffffbc0400
+[ 7299.454285] ane_h18 419600000.ane: ane_h18 fw FREE of iova 0x3fff6400000
+[ 7299.454285] ane_h18 419600000.ane: ane_h18 write doorbell BIT(5) pa=0x4198a4000 to answer the FREE
+[ 7299.455303] ane_h18 419600000.ane: ane_h18 cmd 0x203 answered after 2ms: header=0x3ffffbc0401 words=0x10,0x0 id=0x203 ack=0x0
+[ 7299.466321] ane_h18 419600000.ane: ane_h18 write doorbell BIT(1) pa=0x4198a4000 for command 0x201 slot 3 block iova 0x3ffffbc0400
+[ 7299.467335] ane_h18 419600000.ane: ane_h18 cmd 0x201 answered after 1ms: header=0x3ffffbc0401 words=0xc,0x0 id=0x201 ack=0x0
