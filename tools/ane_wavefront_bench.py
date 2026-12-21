@@ -165,6 +165,12 @@ def main():
                          "post-idle wake cost")
     ap.add_argument("--warm-ms", type=float, default=3.0,
                     help="keep-warm cadence in ms (default 3)")
+    ap.add_argument("--keepalive-ms", type=float, default=0,
+                    help="arm each engine's session keep-alive at this "
+                         "idle period in ms (0 = off): a daemon "
+                         "re-issues the session's first handle while it "
+                         "idles so a later burst's first call does not "
+                         "pay the post-idle wake stall")
     ap.add_argument("--json", help="write results to this path")
     args = ap.parse_args()
     if args.warm_ms <= 0:
@@ -190,6 +196,9 @@ def main():
     res0 = sessions[0]
     h0 = retain_all(res0, progs[:args.n])
     print("eng0: retained %d handles" % len(h0), flush=True)
+    if args.keepalive_ms > 0:
+        res0.arm_keepalive(h0[0], args.keepalive_ms / 1e3)
+        results["keepalive_ms"] = args.keepalive_ms
     try:
         burst = callm_supported(res0, h0)
         results["mode"] = "callm" if burst else "serial"
@@ -207,6 +216,8 @@ def main():
             res1 = sessions[1]
             h1 = retain_all(res1, progs[args.n:2 * args.n])
             print("eng1: retained %d handles" % len(h1), flush=True)
+            if args.keepalive_ms > 0:
+                res1.arm_keepalive(h1[0], args.keepalive_ms / 1e3)
             try:
                 # serial mode has exact per-call digests: each engine's
                 # dual-arm xor must equal its own solo serial xor
@@ -262,6 +273,9 @@ def main():
                 results["dual_med_ns"] = {
                     "dual": statistics.median(dual),
                     "single": statistics.median(single)}
+                if args.keepalive_ms > 0:
+                    results["keepalive_pings"] = [
+                        res.keepalive.pings for res in (res0, res1)]
                 print("dual med: %.0fus vs single %.0fus ratio=%.3f"
                       % (statistics.median(dual) / 1e3,
                          statistics.median(single) / 1e3,
