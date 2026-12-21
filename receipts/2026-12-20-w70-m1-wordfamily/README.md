@@ -123,6 +123,14 @@ Tail-solo ordering also holds on m1: at rows=200 the model picks
 and the two-block `[160,64]` (0.85 wall / 0.75 device) — solo-pad
 beats a second block's serialize overhead on the smaller chip too.
 
+m1 per-rung device times (median of 5, solo blocks): 32→0.31,
+64→0.32, 96→0.33, 128→0.34, 256→0.40 ms. The m1 curve is nearly
+flat — fixed per-block overhead dominates and row count barely
+matters — and ~2.2x below the m1max `_DEV_MS` values at every rung.
+A flat curve makes fewer/larger blocks and solo-pad tails optimal
+everywhere, which is why the m1max-tuned model keeps picking the
+right plan on m1.
+
 Multi-layer: a 4-layer envelope run at rows=256 (m1max) is
 ORACLE-OK on all rows — layer-1 maxdiff 0.0047, 4-layer 4.65
 against the depth-scaled tolerance 15.03. Layer-boundary chaining
