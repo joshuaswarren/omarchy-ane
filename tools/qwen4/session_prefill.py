@@ -95,23 +95,28 @@ ENVELOPE_ROWS = frozenset((32, 64, 96, 128, 144, 160, 176, 192, 224, 256, 512,
 PACK_FALLBACK_ROOTS = ("/tmp",)
 
 
-# gu+dn device time per envelope block family, in ms. The entries
-# carry two measurement bases: 32/64/96/128 are in-session device-sum
-# medians from the 2026-12-20 m1max-host sweep (the r2rb engine's
-# ~64-lane floor keeps 32 at the 64 level); 144..2048 are gu+dn
-# exec-only medians from the original sweep. The bases sit close
-# enough that the planner's choices were verified unchanged over the
-# receipt's named rows; a family absent from this table scales
-# linearly from the 512-row cost.
-_DEV_MS = {32: 0.69, 64: 0.69, 96: 0.79, 128: 0.85, 144: 0.85, 160: 0.85, 176: 0.86,
-           192: 0.86, 224: 0.87, 256: 0.89, 512: 1.93, 1024: 3.62,
-           2048: 7.43}
-# Host bridge + renorm cost per real row of the trailing block, in
-# ms. A single-block partition takes the sequential path where that
-# work is fully exposed; with two or more blocks it pipelines under
-# the next block's device time and only a thin slice leaks through.
-_TAIL_SOLO_MS_PER_ROW = 0.0007
-_TAIL_PIPE_MS_PER_ROW = 0.0001
+# gu+dn device time per envelope block family, in ms, measured as
+# the marginal cost of one block inside a partition (median device
+# time of an [f,f] two-block pass, halved) on the 2026-12-21
+# m1max-host sweep with all weights restored. The earlier table's
+# 512..2048 entries were captured while the megatile packs ran
+# degraded (missing weights.bin skipped them into per-row chains)
+# and overstated their cost ~2x, so the planner preferred 256-chains
+# that measure 15-68% slower; the lean entries are also re-based to
+# marginal cost (they previously carried solo device incl. the host
+# tail, which the tail terms below then double-counted).
+_DEV_MS = {32: 0.57, 64: 0.57, 96: 0.585, 128: 0.615, 144: 0.715,
+           160: 0.72, 176: 0.735, 192: 0.695, 224: 0.745, 256: 0.645,
+           512: 1.07, 1024: 1.64, 2048: 1.9}
+# Host bridge + renorm cost per row, in ms. For a lone block it is
+# exposed on the FULL block including padding (a padded exec still
+# drains through the host path); for a trailing block it is exposed
+# on the real rows it serves. The 2026-12-21 re-sweep measured the
+# pipelined tail at ~0.0007-0.0008/row -- barely below the solo
+# tail, so the discount over _TAIL_SOLO is small: prefix blocks do
+# NOT hide most of a large trailer's host work.
+_TAIL_SOLO_MS_PER_ROW = 0.0008
+_TAIL_PIPE_MS_PER_ROW = 0.0006
 
 
 def _dev_ms(fam):
@@ -154,7 +159,7 @@ def envelope_partition(rows, fams):
     for last in fams:
         d = _dev_ms(last)
         if last >= rows:                       # lone padded block
-            cand = d + _TAIL_SOLO_MS_PER_ROW * rows
+            cand = d + _TAIL_SOLO_MS_PER_ROW * last
             if cand < best_cost:
                 best_cost, best = cand, [last]
         # Multi-block: prefix blocks sum s < rows (all real), the

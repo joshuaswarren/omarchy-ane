@@ -194,18 +194,20 @@ def test_envelope_partition_wall_aware():
     on every real row, so multi-block covers beat one large block of
     comparable device time; coverage invariants hold for any rows."""
     part = session_prefill.envelope_partition
-    # Two pipelined 1024s beat one 2048 (its full tail shows) and
-    # four 512s (higher device total) -- the measured m1max winner.
-    assert part(2048, [512, 1024, 2048]) == [1024, 1024]
+    # One 2048 block beats two pipelined 1024s and four 512s --
+    # measured m1max device 2.90ms vs 3.28 for [1024,1024]
+    # (2026-12-21 re-sweep; the megatile table no longer carries
+    # the degraded-pack costs).
+    assert part(2048, [512, 1024, 2048]) == [2048]
     # Two pipelined 512s hide the tail a lone 1024 pays in full.
     assert part(1024, [512, 1024]) == [512, 512]
     assert part(1024, [512]) == [512, 512]     # single available fam
     assert part(300, [512]) == [512]           # padded, not chained
     assert part(600, []) == []
-    # A fam that can cover rows alone may still lose to a cheap
-    # prefix + itself as the trailing block: [144]+[2048] pipelines
-    # the 2048-block's host tail, beating the lone [2048] on wall.
-    assert part(2048, [144, 2048]) == [144, 2048]
+    # A lone 2048 wins: the 2026-12-21 re-sweep showed a prefix
+    # block hides little of a big trailer's host tail, so [144,2048]
+    # just pays for an extra block.
+    assert part(2048, [144, 2048]) == [2048]
     fams = sorted(session_prefill.ENVELOPE_ROWS)
     for n in (1, 8, 100, 143, 300, 513, 530, 600, 700, 1500, 2048):
         blocks = part(n, fams)
@@ -239,15 +241,14 @@ def test_envelope_plan_falls_back_to_available_sizes(tmp_path):
 
 
 def test_envelope_plan_sparse_big_last(tmp_path):
-    """A dir whose only big pack covers rows whole still prefers a
-    cheap prefix block + the big block as trailer -- [144, 2048]
-    pipelines the 2048 host tail under the 144 exec and beats the
-    lone [2048] on estimated wall."""
+    """A dir whose only big pack covers rows whole runs it solo --
+    the re-swept tail model no longer buys a cheap prefix block to
+    hide a big trailer's host tail, so [2048] beats [144, 2048]."""
     _pair(tmp_path, 144)
     _pair(tmp_path, 2048)
     env, blocks = session_prefill.envelope_plan(
         2048, str(tmp_path), "none")
-    assert blocks == [144, 2048] and set(env) == {144, 2048}
+    assert blocks == [2048] and set(env) == {2048}
 
 
 def test_envelope_plan_empty_dir_chains(tmp_path):

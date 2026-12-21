@@ -111,19 +111,42 @@ m1 runs the same partition ORACLE-OK on all 768 rows (maxdiff
 tok/s) — the smaller die's dedicated ANE sustains the back-to-back
 256 blocks better.
 
-At rows=1024 the model picks `[256,256,256,256]` (measured
-~2.9 ms wall / ~2.6 ms device, ORACLE-OK all 1024 rows, maxdiff
-0.01079) rather than `[512,512]`: per `_DEV_MS` a 512 block costs
-1.93 ms, more than two 256 blocks (1.78). rows=1536 likewise picks
-`[256]*6` (~4.0 ms device) over `[1024,512]` (3.86+1.93=5.79
-predicted vs 5.34). Under `_DEV_MS` every megatile rung
-(512/1024/2048) is strictly dominated by 256-blocks and serves
-only as a degraded fallback when 256 packs are unavailable.
+## `_DEV_MS` re-sweep (2026-12-21): the megatile rungs were mis-costed
 
-Tail-solo ordering also holds on m1: at rows=200 the model picks
-`[224]` (0.49 ms wall / 0.40 device) over both `[256]` (0.43 dev)
-and the two-block `[160,64]` (0.85 wall / 0.75 device) — solo-pad
-beats a second block's serialize overhead on the smaller chip too.
+With all weights restored, a paired-block re-measure of every rung
+on m1max showed the shipped `_DEV_MS` entries for 512/1024/2048
+were captured while those packs ran **degraded** (missing
+weights.bin → skipped into the per-row chain) and overstated their
+cost ~2x. The planner therefore preferred 256-chains that measure
+slower:
+
+| rows | stale-table pick | measured dev | re-swept pick | measured dev |
+|------|------------------|--------------|---------------|--------------|
+| 512  | [256,256]        | ~1.5 ms      | [256,256] (tie, [512]~1.4) | ~1.5 ms |
+| 768  | [256,256,256]    | 1.90 ms      | [512,256]     | 1.66 ms |
+| 1024 | [256,256,256,256]| ~2.6 ms      | [512,512]     | 2.14 ms |
+| 1536 | [256]*6          | ~4.0 ms      | [1024,512]    | 2.67 ms |
+| 2048 | [256]*8          | 4.87 ms      | [2048]        | 2.89 ms |
+
+The fix re-bases `_DEV_MS` on marginal per-block cost (paired
+device ÷ 2) and re-fits the tail terms: solo tails charge on the
+full padded block, and the pipelined-trailer discount is small
+(0.0006 vs 0.0008/row) — a prefix block measured as hiding little
+of a large trailer's host tail, so `[2048]` now beats `[144,2048]`
+and `[64,2048]` in-model too ([64,2048] measured wall 4.93 vs solo
+4.62 — the old fiction would have picked the slower arm).
+
+Marginal costs are non-monotonic across the lean/megatile seam:
+the 256 pack is the most efficient lean block (0.645) and 224 the
+priciest (0.745), consistent with the earlier solo measurements.
+
+Tail-solo ordering also holds on m1 (measured under the earlier
+table): at rows=200 `[224]` runs 0.49 ms wall / 0.40 device vs
+`[256]` 0.43 dev and the two-block `[160,64]` 0.85 wall / 0.75
+device — solo-pad beats a second block's serialize overhead on the
+smaller chip too. Under the re-swept table the planner picks
+`[256]` at rows=200 on both hosts; the measured arms are within
+~10% of each other.
 
 m1 per-rung device times (median of 5, solo blocks): 32→0.31,
 64→0.32, 96→0.33, 128→0.34, 256→0.40 ms. The m1 curve is nearly
