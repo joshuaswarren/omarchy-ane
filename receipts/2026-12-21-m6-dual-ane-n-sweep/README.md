@@ -98,9 +98,17 @@ is not a driver fault. n=8 therefore has 3 measured reps, not 5.
 An earlier direct run also failed at n=32, with `EBUSY` raised by a **write** in `ane_chain.py`
 (line 561) while the single-engine arm retained 32 programs on one engine. Two things follow. The
 dual arm at n=32 would need 64 programs in the spec and the spec holds 32, so that size is out of
-range for this spec whatever the write error means. And the write `EBUSY` alone still does not
-distinguish a residency limit from a transient busy condition, so my earlier "capacity limit"
-description was too strong.
+range for this spec whatever the write error means. And the write `EBUSY` alone does not
+distinguish a residency limit from a transient busy condition.
+
+Settled after this receipt merged: `receipts/2026-12-21-w82-m6-dual-ane-abba` (#907) reproduces the
+ceiling on a clean boot and identifies it. Above 16 resident programs per engine the bench cannot
+retain the working set at all: n = 17, 18, 20, 24 and 32 all fail `EBUSY` inside `retain_all` on
+engine 0's first arm, so the resident table is the binding resource. That makes this receipt's n=32
+failure a residency limit rather than a transient busy condition, and means the "capacity limit"
+description I had retracted was closer to right than the retraction implied. The two failures are
+not shown to be the same call site: that receipt's are in `retain_all`, this one is a write at
+`ane_chain.py` line 561.
 
 ## Batched A/B: four 4-program batches against one 16-program batch
 

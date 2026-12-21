@@ -134,6 +134,21 @@ two-engine scaling number. That receipt attributes the per-call slowdown to shar
 bandwidth; at 0.31 ms per call this receipt sees no such penalty, and the dual arm is slightly
 faster than half the single wall.
 
+`receipts/2026-12-21-w82-m6-dual-ane-abba` (merged as #907) measures the same quantity on the same
+boot as this receipt, `8a74c7bf`, with the same module build and the same serial mode: dual wall
+against single wall, six alternating pairs per run, two reps per n, giving 1.81–2.20 across
+n = 4–16. It reaches this receipt's conclusion independently, that the n = 8 collapse in #900
+belonged to that boot's engine state rather than to the program count. Its per-point ratios and
+this receipt's per-n medians (2.054–2.181) differ most at n = 4, where it reads 1.806 and 2.019
+against a median of 2.054 here; the two designs differ in pairs per run and in reps, and neither
+set is a general two-engine scaling number.
+
+That receipt also settles what this receipt left open about the n = 32 failure: above 16 resident
+programs per engine the bench cannot retain the working set at all, and n = 17, 18, 20, 24 and 32
+all fail `EBUSY` inside `retain_all` on engine 0's first arm, so the resident table is the binding
+resource. The n = 32 `EBUSY` seen on the earlier boot is that residency ceiling, not a fault. This
+receipt's n = 16 level sits exactly at the ceiling, which is why no larger level was measured.
+
 ## Limits
 
 - The re-run used the earlier receipt's script unmodified, for comparability. That script has no
@@ -150,8 +165,12 @@ faster than half the single wall.
 
 ## Files
 
+This pull request carries the receipt and its data. The harness that produced the data is the
+layer below it in the same stack, so the three scripts are not in this diff: they are committed in
+the pull request this one is stacked on.
+
 - `data/mix-m6-8a74c7bf-201624.tsv`: the mix-controlled sweep, 35 invocations.
 - `data/nsweep-rerun-m6-8a74c7bf-202101.tsv`: the re-run of the earlier design, 35 runs.
-- `scripts/ane-mix-sweep.sh`, `scripts/mk-mix-specs.py`, `scripts/analyze-mix.py`: this receipt's
-  harness. The n-sweep script and analyzer are the ones in
+- `scripts/ane-mix-sweep.sh`, `scripts/mk-mix-specs.py`, `scripts/analyze-mix.py`: the harness, in
+  the layer below. The n-sweep script and analyzer are the ones in
   `receipts/2026-12-21-m6-dual-ane-n-sweep/scripts/`, unchanged.
