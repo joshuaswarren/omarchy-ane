@@ -118,6 +118,12 @@ At rows=1024 the model picks `[256,256,256,256]` (measured
 is strictly dominated and only serves as a degraded fallback when
 256 packs are unavailable.
 
+Multi-layer: a 4-layer envelope run at rows=256 (m1max) is
+ORACLE-OK on all rows — layer-1 maxdiff 0.0047, 4-layer 4.65
+against the depth-scaled tolerance 15.03. Layer-boundary chaining
+through the r2rb packs is clean; fp16 drift accumulates inside the
+scaled envelope.
+
 ~14% wall gain for the restored arm, matching the `_DEV_MS`
 ordering (3x0.89 < 3x0.87+0.79). The degraded plan is a good
 fail-soft datapoint on its own: it still ran exact-cover rows
