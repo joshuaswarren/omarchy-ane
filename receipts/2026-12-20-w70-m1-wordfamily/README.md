@@ -118,6 +118,11 @@ At rows=1024 the model picks `[256,256,256,256]` (measured
 is strictly dominated and only serves as a degraded fallback when
 256 packs are unavailable.
 
+Tail-solo ordering also holds on m1: at rows=200 the model picks
+`[224]` (0.49 ms wall / 0.40 device) over both `[256]` (0.43 dev)
+and the two-block `[160,64]` (0.85 wall / 0.75 device) — solo-pad
+beats a second block's serialize overhead on the smaller chip too.
+
 Multi-layer: a 4-layer envelope run at rows=256 (m1max) is
 ORACLE-OK on all rows — layer-1 maxdiff 0.0047, 4-layer 4.65
 against the depth-scaled tolerance 15.03. Layer-boundary chaining
