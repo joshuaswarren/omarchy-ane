@@ -42,6 +42,7 @@ class FakeDev:
         self.mem = {}
         self.next_addr = 0x1000
         self.handle = 0x100000000
+        self.fail_frees = 0
 
     def open(self, path, flags):
         self.path = path
@@ -60,7 +61,11 @@ class FakeDev:
         elif toks[0] == "call":
             self.replies.append(b"ns=111 digest=00000000000000ab\n")
         elif toks[0] == "free":
-            self.replies.append(b"ok\n")
+            if self.fail_frees > 0:
+                self.fail_frees -= 1
+                self.replies.append(b"fail\n")
+            else:
+                self.replies.append(b"ok\n")
 
     def read(self, fd, size):
         return self.replies.pop(0) if self.replies else b""
@@ -96,7 +101,8 @@ def _pack(tmp_path, name="p.anep", data=None):
     return path
 
 
-def _runner(tmp_path, steps, engines=None, data=None, programs=None):
+def _runner(tmp_path, steps, engines=None, data=None, programs=None,
+            spec_extra=None):
     pack = _pack(tmp_path)
     devs = {}
 
@@ -111,6 +117,7 @@ def _runner(tmp_path, steps, engines=None, data=None, programs=None):
         "data": data or {},
         "steps": steps,
     }
+    spec.update(spec_extra or {})
     return ChainRunner(spec, opener), devs
 
 
@@ -687,13 +694,15 @@ def _distinct_pack(tmp_path, name, cls=0):
 def test_lru_evicts_the_oldest_program_at_the_slot_cap(tmp_path):
     """17 programs on one engine: the 17th retain frees program 0's
     handle first - free precedes retain so the freed IOVA slot never
-    coexists with the incoming program."""
+    coexists with the incoming program. The "lru" policy is pinned:
+    "opt" prefrees each single-use program right after its step."""
     n = ane_chain.ANE_H18_RES_SLOTS
     programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i)
                 for i in range(n + 1)}
     steps = [{"program": "p%d" % i, "outputs": {}}
              for i in range(n + 1)]
-    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner, devs = _runner(tmp_path, steps, programs=programs,
+                           spec_extra={"eviction": "lru"})
     runner.run()
     writes = next(iter(devs.values())).writes
     retains = [w for w in writes if w.startswith(b"retain")]
@@ -716,7 +725,8 @@ def test_lru_hit_marks_the_program_most_recent(tmp_path):
     steps = ([{"program": "p%d" % i, "outputs": {}} for i in range(n)]
              + [{"program": "p0", "outputs": {}},
                 {"program": "p%d" % n, "outputs": {}}])
-    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner, devs = _runner(tmp_path, steps, programs=programs,
+                           spec_extra={"eviction": "lru"})
     runner.run()
     writes = next(iter(devs.values())).writes
     retains = [w for w in writes if w.startswith(b"retain")]
@@ -743,6 +753,76 @@ def test_slot_cap_is_per_engine(tmp_path):
         assert not [w for w in dev.writes if w.startswith(b"free")]
     assert runner.stats[0]["retained"] == n
     assert runner.stats[1]["retained"] == n
+
+
+def test_opt_evicts_the_farthest_next_use_at_the_slot_cap(tmp_path):
+    """17 programs all reused in a second round: at the overflow the
+    "opt" policy frees the resident whose next use is farthest out
+    (p15 at step 32), not the LRU head (p0)."""
+    n = ane_chain.ANE_H18_RES_SLOTS
+    programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i)
+                for i in range(n + 1)}
+    steps = ([{"program": "p%d" % i, "outputs": {}} for i in range(n)]
+             + [{"program": "p%d" % n, "outputs": {}}]
+             + [{"program": "p%d" % i, "outputs": {}}
+                for i in range(n + 1)])
+    runner, devs = _runner(tmp_path, steps, programs=programs,
+                           spec_extra={"eviction": "opt"})
+    runner.run()
+    writes = next(iter(devs.values())).writes
+    retains = [w for w in writes if w.startswith(b"retain")]
+    frees = [w for w in writes if w.startswith(b"free")]
+    # p15's handle was the 16th retain reply; it is evicted at step 16
+    # because its next use (step 32) is the farthest of all residents.
+    assert frees[0] == b"free %016x\n" % (0x100000001 + n - 1)
+    # p15 is retained a second time when step 32 runs it again.
+    assert len(retains) == n + 2
+    assert runner.stats[0]["evicted"] == 1
+    assert runner.stats[0]["retained"] == n + 2
+
+
+def test_opt_prefree_reclaims_slots_before_the_next_retain(tmp_path):
+    """A linear 18-program chain never overflows: each program's FREE
+    is submitted right after its last use, so every retain finds room
+    without an on-path eviction."""
+    n = ane_chain.ANE_H18_RES_SLOTS
+    programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i)
+                for i in range(n + 2)}
+    steps = [{"program": "p%d" % i, "outputs": {}}
+             for i in range(n + 2)]
+    runner, devs = _runner(tmp_path, steps, programs=programs,
+                           spec_extra={"eviction": "opt"})
+    runner.run()
+    writes = next(iter(devs.values())).writes
+    retains = [w for w in writes if w.startswith(b"retain")]
+    frees = [w for w in writes if w.startswith(b"free")]
+    assert len(retains) == n + 2
+    assert runner.stats[0]["evicted"] == 0
+    # p0..p16 are freed after their steps; p17's step is the plan's
+    # last, left to the session teardown.
+    assert len(frees) == n + 1
+    assert runner.stats[0]["prefreed"] == n + 1
+
+
+def test_opt_prefree_failure_halts_the_engine(tmp_path):
+    """A FREE submitted ahead of time that fails halts the engine the
+    same way an on-path eviction failure does: the next retain drains
+    the future and raises."""
+    n = ane_chain.ANE_H18_RES_SLOTS
+    programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i)
+                for i in range(n + 2)}
+    steps = [{"program": "p%d" % i, "outputs": {}}
+             for i in range(n + 2)]
+    runner, devs = _runner(tmp_path, steps, programs=programs,
+                           spec_extra={"eviction": "opt"})
+    runner._engine(0)  # open eagerly so the dev exists to flag
+    devs["eng0"].fail_frees = 1
+    try:
+        runner.run()
+    except ChainError as exc:
+        assert "session halted" in str(exc)
+    else:
+        raise AssertionError("the failed free must halt the engine")
 
 
 def test_resident_class_is_the_one_its_own_retain_used(tmp_path):
@@ -865,7 +945,8 @@ def test_resident_slots_override(tmp_path):
     programs = {"p%d" % i: _distinct_pack(tmp_path, "p%d" % i, i + 1)
                 for i in range(3)}
     steps = [{"program": "p%d" % i, "outputs": {}} for i in range(3)]
-    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner, devs = _runner(tmp_path, steps, programs=programs,
+                           spec_extra={"eviction": "lru"})
     runner.spec["resident_slots"] = 2
     runner.slot_cap = 2
     runner.run()
