@@ -47,6 +47,18 @@ model family; the resident-slot math also improves (2 slots/engine/layer vs 24, 
 residency goes from ~2 layers to ~32). Not changed here: `DEFAULT_TILES` itself, since the
 geometry consumers are pack specs, not the tool's default.
 
+## Multi-layer residency check
+
+A 4-layer fused chain (same weights, distinct pack prefixes f8/f8b/f8c/f8d at disjoint iova
+bases, staged to /lib/firmware): 16 programs retained in 0.1 s, 20-round pass p50 **5.962 ms**
+-> **1.491 ms/layer**, 130.9 tok/s at 41 model layers. Per-layer cost vs the isolated 1.423 ms
+is +5% - serial layer dependency, no cliff. Two gotchas hit while chaining:
+
+- Retain is keyed on pack basename per engine: re-using one spec twice in a chain fails
+  `EBUSY` on the second retain of the same name. Distinct prefixes per chain slot fix it.
+- Each resident spec needs a disjoint `--iova` base (this run used 0x30000000 + 0x04000000
+  steps), per the multi-layer residency receipt's rule; colliding bases were not re-tested here.
+
 ## What is next, in order
 
 1. Re-tile the H18 Qwen4 draft's pack spec to fused and re-measure the full draft layer pass.
