@@ -1,0 +1,6 @@
+n=4 rep=1 rc=0 bad=0
+n=4 rep=2 rc=0 bad=0
+n=8 rep=1 rc=0 bad=0
+n=8 rep=2 rc=0 bad=0
+n=16 rep=1 rc=0 bad=0
+n=16 rep=2 rc=0 bad=0

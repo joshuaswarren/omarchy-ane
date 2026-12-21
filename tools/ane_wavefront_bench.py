@@ -31,12 +31,19 @@ EINVAL, ENOTTY or ENOSYS) is detected up front. The bench then runs in
 calls, and each engine's xor digest in the dual arm is checked against
 its own solo serial run before any timing is reported. The JSON carries
 "mode": "callm" or "serial" so a receipt names the path it measured.
+
+Engine paths come from /dev/accel/accelN when a kernel exports the accel
+ABI (one node per engine), else the debugfs resident nodes. Each arm is
+bracketed with an ane_stats busy_ns/jobs read per engine (the coreglass
+producer contract), so the JSON carries per-arm engine busy fractions
+under "ane_stats" alongside the walls.
 """
 
 import argparse
 import glob
 import json
 import math
+import os
 import statistics
 import sys
 import time
@@ -150,12 +157,45 @@ def burst_arms(res0, h0, pairs, results):
              / results["med_ns"]["callm"]), flush=True)
 
 
+def eng_stats(path):
+    """busy_ns/jobs for an accel session path - the ane_stats file the
+    coreglass producer contract samples. None for debugfs sessions or
+    drivers that export no file."""
+    f = "/sys/class/accel/%s/device/ane_stats" % os.path.basename(path)
+    try:
+        out = {}
+        for ln in Path(f).read_text().splitlines():
+            k, _, v = ln.partition(" ")
+            if v.lstrip("-").isdigit():
+                out[k] = int(v)
+        return out
+    except OSError:
+        return None
+
+
+def eng_stats_delta(before, after, wall_ns):
+    """Per-path counter delta with the busy fraction of the arm's wall."""
+    out = {}
+    for path in after:
+        if before.get(path) is None or after[path] is None:
+            continue
+        d = {k: after[path].get(k, 0) - before[path].get(k, 0)
+             for k in ("busy_ns", "jobs") if k in after[path]}
+        if wall_ns and "busy_ns" in d:
+            d["busy"] = round(d["busy_ns"] / wall_ns, 3)
+        if d:
+            out[path] = d
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--spec", required=True,
                     help="manifest json with a programs[] list")
     ap.add_argument("--engines", default="0,1",
-                    help="debugfs resident index list, e.g. 0,1 or 0")
+                    help="engine index list, e.g. 0,1 or 0 - indexes the "
+                         "/dev/accel nodes when a kernel exports them, "
+                         "else the debugfs resident nodes")
     ap.add_argument("--n", type=int, default=16,
                     help="programs per engine (callm burst depth)")
     ap.add_argument("--pairs", type=int, default=6)
@@ -187,7 +227,10 @@ def main():
         raise ane_chain.ChainError(
             "spec has %d programs, --n wants %d" % (len(progs), args.n))
 
-    paths = sorted(glob.glob("/sys/kernel/debug/*/resident"))
+    # accel kernels expose one node per engine; older kernels expose the
+    # debugfs resident nodes instead - prefer the accel ABI where it exists.
+    paths = (sorted(glob.glob("/dev/accel/accel[0-9]*"))
+             or sorted(glob.glob("/sys/kernel/debug/*/resident")))
     idxs = [int(i) for i in args.engines.split(",")]
     sessions = [ane_chain.open_resident(paths[i]).open() for i in idxs]
     results = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -205,11 +248,17 @@ def main():
     try:
         burst = callm_supported(res0, h0)
         results["mode"] = "callm" if burst else "serial"
+        arm_paths = [paths[i] for i in idxs]
+        st0 = {p: eng_stats(p) for p in arm_paths}
+        t_a = time.perf_counter_ns()
         if burst:
             burst_arms(res0, h0, args.pairs, results)
         else:
             print("kernel has no callm verb: serial mode (plain calls in "
                   "both arms)", flush=True)
+        results["ane_stats"] = {"burst_arm": eng_stats_delta(
+            st0, {p: eng_stats(p) for p in arm_paths},
+            time.perf_counter_ns() - t_a)}
 
         if len(sessions) > 1:
             if len(progs) < 2 * args.n:
@@ -227,6 +276,8 @@ def main():
                 refs = None if burst else [serial_wave(res0, h0)[2],
                                            serial_wave(res1, h1)[2]]
                 dual, single = [], []
+                st0 = {p: eng_stats(p) for p in arm_paths}
+                t_a = time.perf_counter_ns()
                 for i in range(args.pairs):
                     t0 = time.perf_counter_ns()
                     waves = parallel_wavefront([res0, res1], [h0, h1])
@@ -276,6 +327,9 @@ def main():
                 results["dual_med_ns"] = {
                     "dual": statistics.median(dual),
                     "single": statistics.median(single)}
+                results["ane_stats"]["dual_arm"] = eng_stats_delta(
+                    st0, {p: eng_stats(p) for p in arm_paths},
+                    time.perf_counter_ns() - t_a)
                 if args.keepalive_ms > 0:
                     results["keepalive_pings"] = [
                         res.keepalive.pings for res in (res0, res1)]
