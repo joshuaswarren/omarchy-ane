@@ -1,0 +1,76 @@
+== single leg ane0 ==
+{"leg": "single-ane0", "n": 40, "digests": ["390a7a97700ab0e3"], "bit_exact": true, "engine": "ane0", "retain_s": 0.173, "ms_median": 81.386, "ms_min": 78.97, "ms_max": 83.409, "wall_s": 3.474}
+== single leg ane1 ==
+{"leg": "single-ane1", "n": 40, "digests": ["390a7a97700ab0e3"], "bit_exact": true, "engine": "ane1", "retain_s": 0.174, "ms_median": 82.033, "ms_min": 69.927, "ms_max": 127.899, "wall_s": 3.685}
+== dual leg ane0+ane1 ==
+{"leg": "dual-ane0", "n": 40, "digests": ["390a7a97700ab0e3"], "bit_exact": true, "engine": "ane0", "retain_s": 0.183, "ms_median": 100.549, "ms_min": 89.545, "ms_max": 105.827, "exception": null}
+{"leg": "dual-ane1", "n": 40, "digests": ["390a7a97700ab0e3"], "bit_exact": true, "engine": "ane1", "retain_s": 0.191, "ms_median": 100.746, "ms_min": 88.695, "ms_max": 106.377, "exception": null}
+{
+ "boot_id": "0d833ec9-db28-4192-9154-cbd31d7517ef",
+ "bootpin": "m6-0d833ec9",
+ "fw": "ane_h18_prog-parakeet-whole.bin",
+ "calls_per_leg": 40,
+ "ts_utc": "2026-12-21T16:33:27Z",
+ "uname": "7.3.0-m6-union+",
+ "legs": [
+  {
+   "leg": "single-ane0",
+   "n": 40,
+   "digests": [
+    "390a7a97700ab0e3"
+   ],
+   "bit_exact": true,
+   "engine": "ane0",
+   "retain_s": 0.173,
+   "ms_median": 81.386,
+   "ms_min": 78.97,
+   "ms_max": 83.409,
+   "wall_s": 3.474
+  },
+  {
+   "leg": "single-ane1",
+   "n": 40,
+   "digests": [
+    "390a7a97700ab0e3"
+   ],
+   "bit_exact": true,
+   "engine": "ane1",
+   "retain_s": 0.174,
+   "ms_median": 82.033,
+   "ms_min": 69.927,
+   "ms_max": 127.899,
+   "wall_s": 3.685
+  },
+  {
+   "leg": "dual-ane0",
+   "n": 40,
+   "digests": [
+    "390a7a97700ab0e3"
+   ],
+   "bit_exact": true,
+   "engine": "ane0",
+   "retain_s": 0.183,
+   "ms_median": 100.549,
+   "ms_min": 89.545,
+   "ms_max": 105.827,
+   "exception": null
+  },
+  {
+   "leg": "dual-ane1",
+   "n": 40,
+   "digests": [
+    "390a7a97700ab0e3"
+   ],
+   "bit_exact": true,
+   "engine": "ane1",
+   "retain_s": 0.191,
+   "ms_median": 100.746,
+   "ms_min": 88.695,
+   "ms_max": 106.377,
+   "exception": null
+  }
+ ],
+ "dual_wall_s": 4.274,
+ "dual_total_calls": 80,
+ "dual_jobs_per_s": 18.717
+}
