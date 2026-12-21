@@ -82,6 +82,7 @@ holds bytes behind the 0x4000 const window.
 
 import argparse
 import concurrent.futures
+import errno
 import fcntl
 import json
 import math
@@ -252,6 +253,13 @@ CONST_BYTES = 0x4000
 MULTI_REQ = "<IIQII" + "IIQ" * ANE_H18_RES_MAX_USER_IO * 2 + "QQII"
 assert struct.calcsize(MULTI_REQ) == 304
 
+# struct ane_h18_res_call_multi_io flags: ANE_H18_RES_CALL_F_NODIGEST
+# skips the kernel's FNV-1a pass over the whole output surface - the
+# single largest per-call host cost on big tiles. digest comes back 0;
+# callers that only move bytes (the shexp layer bench) opt in, callers
+# that read digest as a check keep flags=0.
+CALL_F_NODIGEST = 0x1
+
 # struct ane_h18_res_callm_io: version, flags, n, reserved0, then
 # ANE_H18_RES_CALLM_MAX handles, then latency_ns, digest, done, reserved1.
 CALLM_REQ = "<IIII" + "Q" * ANE_H18_RES_CALLM_MAX + "QQII"
@@ -397,9 +405,9 @@ class Resident:
         if reply != "ok":
             raise ChainError("free: %r" % reply)
 
-    def call_multi(self, handle, inputs, outputs):
+    def call_multi(self, handle, inputs, outputs, flags=0):
         out = _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
-                             handle, inputs, outputs)
+                             handle, inputs, outputs, flags)
         self._last_call_ns = time.monotonic_ns()
         return out
 
@@ -527,26 +535,26 @@ class AccelResident:
         self._keepalive.stop_if_handle(handle)
         self._one(DRM_IOCTL_ACCEL_FREE, handle)
 
-    def call_multi(self, handle, inputs, outputs):
+    def call_multi(self, handle, inputs, outputs, flags=0):
         with self._call_lock:
             out = _call_multi_io(self.dev, self.fd,
                                  DRM_IOCTL_ACCEL_CALL_MULTI_IO,
-                                 handle, inputs, outputs)
+                                 handle, inputs, outputs, flags)
         self._last_call_ns = time.monotonic_ns()
         return out
 
 
-def _call_multi_io(dev, fd, nr, handle, inputs, outputs):
+def _call_multi_io(dev, fd, nr, handle, inputs, outputs, flags=0):
     """inputs [(surface_id, bytes)]; outputs [(surface_id, len)] ->
-    (latency_ns, digest, [bytes])."""
+    (latency_ns, digest, [bytes]). flags=CALL_F_NODIGEST asks the kernel
+    to skip the output-surface hash; a driver that predates the flag
+    EINVALs it and the call retries with flags=0."""
     if not (1 <= len(inputs) <= ANE_H18_RES_MAX_USER_IO
             and 1 <= len(outputs) <= ANE_H18_RES_MAX_USER_IO):
         raise ChainError("call_multi needs 1..%d io surfaces each"
                          % ANE_H18_RES_MAX_USER_IO)
     in_mem = [bytearray(d) for _sid, d in inputs]
     out_mem = [bytearray(n) for _sid, n in outputs]
-    fields = [ANE_H18_RES_ABI_VERSION, 0, handle,
-              len(inputs), len(outputs)]
     descs = []
     for (sid, _d), mem in zip(inputs, in_mem):
         descs += [sid, len(mem), dev.pin(mem)]
@@ -554,9 +562,16 @@ def _call_multi_io(dev, fd, nr, handle, inputs, outputs):
     for (sid, _n), mem in zip(outputs, out_mem):
         descs += [sid, len(mem), dev.pin(mem)]
     descs += [0] * (3 * (ANE_H18_RES_MAX_USER_IO - len(outputs)))
-    fields += descs + [0, 0, 0, 0]
-    req = bytearray(struct.pack(MULTI_REQ, *fields))
-    dev.ioctl(fd, nr, req)
+    for fl in dict.fromkeys((flags, 0)):
+        fields = [ANE_H18_RES_ABI_VERSION, fl, handle,
+                  len(inputs), len(outputs)] + descs + [0, 0, 0, 0]
+        req = bytearray(struct.pack(MULTI_REQ, *fields))
+        try:
+            dev.ioctl(fd, nr, req)
+            break
+        except OSError as e:
+            if not fl or e.errno != errno.EINVAL:
+                raise
     latency, digest = struct.unpack_from("<QQ", req, 280)
     return latency, digest, [bytes(m) for m in out_mem]
 

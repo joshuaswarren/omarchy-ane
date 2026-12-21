@@ -4550,12 +4550,14 @@ struct ane_h18_res_io_req {
 
 static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *slot,
 				 const struct ane_h18_res_io_req *io, unsigned int want,
+				 unsigned int flags,
 				 u64 *ns_out, u64 *digest_out, unsigned int *done_out)
 {
 	const struct ane_h18_pdesc *p = &slot->pd;
 	u8 *cmd = ane->res_cmd, *blk;
 	unsigned int i, j, k, waited, submitted = 0;
 	bool fin = false;
+	bool want_digest = !(flags & ANE_H18_RES_CALL_F_NODIGEST);
 	u64 digest = 0, out_hash = 0, t0n, t1n;
 	u32 last_pend = 0;
 	int ret;
@@ -4725,7 +4727,7 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 		for (j = 0; j < io->out_count; j++) {
 			unsigned int idx = io->out_idx[j];
 
-			if (j == 0) {
+			if (j == 0 && want_digest) {
 				const u32 *o = slot->pg_io[idx].va;
 				unsigned int k2, words = p->io[idx].size / 4;
 				u64 h = 0xcbf29ce484222325ULL;
@@ -4738,7 +4740,7 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 			}
 			memcpy(io->out_buf[j], slot->pg_io[idx].va, io->out_len[j]);
 		}
-	} else {
+	} else if (want_digest) {
 		for (i = 0; i < p->nio; i++) {
 			if (p->io[i].dir == 1) {
 				const u32 *o = slot->pg_io[i].va;
@@ -4982,7 +4984,7 @@ static int ane_h18_res_call_one(struct ane_h18 *ane, u64 handle, u64 *ns_out, u6
 	slot = ane_h18_res_lookup(&ane->res_tab, handle, &err);
 	if (!slot)
 		return err;
-	return ane_h18_res_call_exec(ane, slot, NULL, 1, ns_out, digest_out, NULL);
+	return ane_h18_res_call_exec(ane, slot, NULL, 1, 0, ns_out, digest_out, NULL);
 }
 
 static int ane_h18_res_call_many(struct ane_h18 *ane, u64 handle, unsigned int want,
@@ -4996,7 +4998,7 @@ static int ane_h18_res_call_many(struct ane_h18 *ane, u64 handle, unsigned int w
 	slot = ane_h18_res_lookup(&ane->res_tab, handle, &err);
 	if (!slot)
 		return err;
-	return ane_h18_res_call_exec(ane, slot, NULL, want, ns_out, digest_out, done_out);
+	return ane_h18_res_call_exec(ane, slot, NULL, want, 0, ns_out, digest_out, done_out);
 }
 
 static int ane_h18_res_free_one(struct ane_h18 *ane, u64 handle)
@@ -5357,6 +5359,7 @@ static void ane_h18_res_to_multi(const struct ane_h18_res_call_io *sreq,
 {
 	memset(mreq, 0, sizeof(*mreq));
 	mreq->version = sreq->version;
+	mreq->flags = sreq->flags;
 	mreq->handle = sreq->handle;
 	mreq->in_count = 1;
 	mreq->out_count = 1;
@@ -5372,7 +5375,8 @@ static int ane_h18_res_check_multi(const struct ane_h18_res_call_multi_io *mreq)
 {
 	unsigned int j;
 
-	if (mreq->version != ANE_H18_RES_ABI_VERSION || mreq->flags || mreq->reserved || mreq->pad ||
+	if (mreq->version != ANE_H18_RES_ABI_VERSION ||
+	    (mreq->flags & ~ANE_H18_RES_CALL_F_NODIGEST) || mreq->reserved || mreq->pad ||
 	    !mreq->in_count || mreq->in_count > ANE_H18_RES_MAX_USER_IO ||
 	    !mreq->out_count || mreq->out_count > ANE_H18_RES_MAX_USER_IO)
 		return -EINVAL;
@@ -5507,7 +5511,8 @@ static int ane_h18_res_call_kreq(struct ane_h18 *ane, struct ane_h18_res_call_mu
 	mutex_lock(&ane->res_lock);
 	slot = ane_h18_res_resolve(ane, mreq, &io, &ret);
 	if (slot)
-		ret = ane_h18_res_call_exec(ane, slot, &io, 1, &ns, &digest, NULL);
+		ret = ane_h18_res_call_exec(ane, slot, &io, 1, mreq->flags,
+					    &ns, &digest, NULL);
 	mutex_unlock(&ane->res_lock);
 
 	if (!ret) {
@@ -5542,7 +5547,8 @@ static long ane_h18_res_ioctl_multi(struct ane_h18 *ane, void __user *argp,
 	if (is_single) {
 		if (copy_from_user(&sreq, argp, sizeof(sreq)))
 			return -EFAULT;
-		if (sreq.version != ANE_H18_RES_ABI_VERSION || sreq.flags || sreq.reserved ||
+		if (sreq.version != ANE_H18_RES_ABI_VERSION ||
+		    (sreq.flags & ~ANE_H18_RES_CALL_F_NODIGEST) || sreq.reserved ||
 		    !sreq.in_len || !sreq.out_len || !sreq.in_ptr || !sreq.out_ptr)
 			return -EINVAL;
 		ane_h18_res_to_multi(&sreq, &mreq);
@@ -5615,7 +5621,8 @@ static int ane_h18_accel_call_io(struct drm_device *drm, void *data,
 	if (!drm_dev_enter(drm, &idx))
 		return -ENODEV;
 	ane = drm->dev_private;
-	if (sreq->version != ANE_H18_RES_ABI_VERSION || sreq->flags || sreq->reserved ||
+	if (sreq->version != ANE_H18_RES_ABI_VERSION ||
+	    (sreq->flags & ~ANE_H18_RES_CALL_F_NODIGEST) || sreq->reserved ||
 	    !sreq->in_len || !sreq->out_len || !sreq->in_ptr || !sreq->out_ptr) {
 		ret = -EINVAL;
 		goto out;
