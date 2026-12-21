@@ -41,6 +41,10 @@ Agreement across three independent runs on this boot, median ratio:
 - Around every run: the kernel-log delta, a count of engine firmware event-address warnings, and
   RX 7600 busy percent before and after.
 - 35 runs, 0 runs with a bad kernel line (oops, BUG, KASAN, "Unable to handle", panic, slab).
+- Arm semantics, from the bench: engine 0 receives the first n programs of the spec and engine 1 the
+  next n, so the spec must hold at least 2n programs. Per pair the dual arm runs n calls on each
+  engine and the single arm runs 2n serial calls on engine 0, and the reported medians are taken
+  over the 6 pairs.
 
 ## Predictions, scored
 
@@ -70,8 +74,54 @@ engine 0's resident node. Their kernel-log deltas hold only ordinary surface-set
 is not a driver fault. n=8 therefore has 3 measured reps, not 5.
 
 An earlier direct run also failed at n=32, with `EBUSY` raised by a **write** in `ane_chain.py`
-(line 561). I previously described that as a capacity limit; the error alone does not distinguish
-a residency limit from a transient busy condition, so that characterization was too strong.
+(line 561) while the single-engine arm retained 32 programs on one engine. Two things follow. The
+dual arm at n=32 would need 64 programs in the spec and the spec holds 32, so that size is out of
+range for this spec whatever the write error means. And the write `EBUSY` alone still does not
+distinguish a residency limit from a transient busy condition, so my earlier "capacity limit"
+description was too strong.
+
+## Batched A/B: four 4-program batches against one 16-program batch
+
+The sweep suggested that small batches are about 1.29× more efficient per call than one large
+batch. That estimate excludes per-batch open, load and teardown, so this A/B measures both arms
+with that cost inside the number.
+
+Both arms cover the same 32 programs over 6 pairs, 16 per engine, on engines 0 and 1. The one-batch
+arm is a single bench run at n=16 against the full spec. The four-batch arm is four bench runs at
+n=4 against 8-program subsets that keep the same program-to-engine mapping, each with its own open,
+load and teardown. 5 reps, all rc 0, zero bad kernel lines, zero firmware warnings.
+
+| arm | median wall |
+|---|---|
+| one batch of 16 per engine | 6649 µs |
+| four batches of 4 per engine | 6136 µs |
+
+The median of the per-rep one/four ratios is 1.058 (range 0.930–1.226, four of five reps faster),
+and the ratio of the two medians is 1.084. The one-batch arm's own dual/single ratio was
+1.459–1.737, inside the 1.45–1.75 band predicted from the three earlier runs.
+
+Predictions, pre-registered in the ticket label before the run:
+
+| prediction | outcome |
+|---|---|
+| four-batch sum lower than one-batch wall, median ratio at least 1.15 | **missed**: median 1.058 |
+| one-batch ratio between 1.45 and 1.75 | held (1.459–1.737) |
+| every rep rc 0 with zero bad kernel lines | held |
+
+| falsifier | outcome |
+|---|---|
+| median ratio at or below 1.0 | not fired (1.058) |
+| any nonzero rc or bad kernel line | not fired |
+| one-batch ratio outside 1.45–1.75 | not fired |
+
+So batching small is directionally better at this size but worth about 6–8%, not the 29% the
+steady-state per-call figures suggested, and one rep in five was slower.
+
+The four-batch arm is also the noisier one. Individual batches ranged 1195–2347 µs and 5 of 20
+exceeded 1800 µs. By position: subset A (first) 0 of 5 slow, B 3 of 5, C 0 of 5, D 2 of 5. The
+first batch after the longest idle gap, A, was never the slow one, which argues against a plain
+post-idle wake explanation. The cause is not established; the bench's `--warm` option, which keeps
+one engine busy through the serial arm, is the obvious next thing to try.
 
 ## What this closes and what it opens
 
@@ -86,12 +136,12 @@ Opens:
   of the range rather than at the top.
 - Whether the two n=8 open failures and the efficiency minimum share a cause. They coincide; I
   have no evidence they are related.
-- Whether dispatching the same total work as several small batches beats one large batch. Per unit
-  of work (dual wall per program-per-engine per pair, `dual_median / (6n)`) the sweep gives 54.0 µs
-  at n=4, 81.3 at n=6, 97.6 at n=8, 80.8 at n=10, 75.9 at n=12, 70.4 at n=14 and 69.4 at n=16, so
-  n=4 looks about 1.29× more efficient than n=16. That is a hypothesis, not a result: the arm
-  medians are steady-state figures and do not include per-batch load and teardown, and running the
-  bench four times at n=4 would repeat the same four programs rather than cover sixteen.
+- Whether dispatching the same total work as several small batches beats one large batch. Per call
+  (`dual_median / n`, the n calls each engine makes in one pair) the sweep gives 324.0 µs at n=4,
+  487.7 at n=6, 585.6 at n=8, 484.9 at n=10, 455.5 at n=12, 422.6 at n=14 and 416.4 at n=16. The
+  batched A/B above measured that question directly and found about 6–8%, not 29%.
+- Why some 4-program batches cost about 1.8× the others, and whether the bench's `--warm` option
+  removes it. If it does, the batching advantage should come back.
 
 ## Limits
 
@@ -116,8 +166,13 @@ Opens:
 - `data/guarded-051036.tsv`, `data/direct-050731.tsv` — the two earlier runs, 9 columns (no
   firmware-warning column).
 - `scripts/ane-n-sweep.sh` — the sweep runner, as staged and run.
-- `scripts/analyze-sweep.py` — per-n medians, overhead, failure and warning totals, collapse point.
-- `tests/test_analyze_sweep.py` at the repository root — 8 tests; 9 mutants of the analyzer, all
+- `data/batchab-102136.tsv` — the batched A/B summary, one row per rep.
+- `data/batchab-102136-arms.tsv` — per-arm medians for the same run (the one batch plus subsets A–D).
+- `scripts/ane-batch-ab.sh`, `scripts/mk-batch-specs.py` — the A/B runner and the subset builder, as
+  staged and run (sha6 `16f88d` and `33e214`).
+- `scripts/analyze-sweep.py` — per-n medians, overhead, failure and warning totals, collapse point,
+  and `--batch` for the A/B summary.
+- `tests/test_analyze_sweep.py` at the repository root — 12 tests; 17 mutants of the analyzer, all
   killed against a green baseline.
 
 Raw per-run logs and JSON stayed on the host; only the summaries are committed here.

@@ -36,6 +36,19 @@ def row(n, rep, dual, single, ratio, rc="0", bad="0", fw="0"):
     }
 
 
+def batch_row(rep, one, one_ratio, four, ratio, rc="0", bad="0", fw="0"):
+    return {
+        "rep": str(rep),
+        "one_batch_us": str(one),
+        "one_ratio": str(one_ratio),
+        "four_batch_us": str(four),
+        "ratio": str(ratio),
+        "rc": str(rc),
+        "bad_lines": str(bad),
+        "fw_warn": str(fw),
+    }
+
+
 ROWS = [
     row(4, 1, 1000, 2000, "2.0"),
     row(4, 2, 1100, 2100, "1.8"),
@@ -47,6 +60,13 @@ ROWS = [
     row(16, 1, 6000, 9000, "1.7", bad="1", fw="2"),
     row(16, 2, 6100, 9100, "1.6", fw="1"),
     row(16, 3, 6200, 9200, "1.6"),
+]
+
+BATCH_ROWS = [
+    batch_row(1, 1000, "1.5", 1000, "1.000"),
+    batch_row(2, 2000, "1.6", 1000, "2.000"),
+    batch_row(3, 3000, "1.7", 3000, "1.000", bad="1", fw="2"),
+    batch_row(4, "NA", "NA", "NA", "NA", rc="1"),
 ]
 
 
@@ -119,3 +139,35 @@ def test_load_parses_a_tab_separated_file(tmp_path):
     assert rows[0]["n"] == "4"
     assert rows[1]["ratio"] == "1.2"
     assert mod.summarize(rows)["argmin_n"] == 8
+
+
+def test_batch_medians_and_ratio_of_medians():
+    s = mod.batch_summary(BATCH_ROWS)
+    assert s["one_median_us"] == pytest.approx(2000)
+    assert s["four_median_us"] == pytest.approx(1000)
+    assert s["ratio_of_medians"] == pytest.approx(2.0)
+
+
+def test_batch_ratio_spread_and_faster_reps():
+    s = mod.batch_summary(BATCH_ROWS)
+    assert s["ratio_median"] == pytest.approx(1.0)
+    assert s["ratio_min"] == pytest.approx(1.0)
+    assert s["ratio_max"] == pytest.approx(2.0)
+    assert s["faster_reps"] == 1
+    assert s["one_ratio_min"] == pytest.approx(1.5)
+    assert s["one_ratio_max"] == pytest.approx(1.7)
+
+
+def test_batch_failures_and_warnings():
+    s = mod.batch_summary(BATCH_ROWS)
+    assert s["runs"] == 4
+    assert s["failed"] == 1
+    assert s["bad_line_runs"] == 1
+    assert s["fw_warn_total"] == 2
+
+
+def test_batch_render_reports_key_numbers():
+    text = mod.render_batch(mod.batch_summary(BATCH_ROWS))
+    assert "ratio_of_medians=2.000" in text
+    assert "faster_reps=1" in text
+    assert "runs=4 failed=1 bad_line_runs=1 fw_warn=2" in text

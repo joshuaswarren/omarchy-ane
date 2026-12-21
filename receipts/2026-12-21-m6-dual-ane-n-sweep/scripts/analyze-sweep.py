@@ -88,11 +88,63 @@ def render(summary):
     return "\n".join(lines)
 
 
+def batch_summary(rows):
+    """Summarize a batched A/B summary.tsv, one row per rep."""
+    ones = [v for v in (_num(r.get("one_batch_us")) for r in rows) if v is not None]
+    fours = [v for v in (_num(r.get("four_batch_us")) for r in rows) if v is not None]
+    ratios = [v for v in (_num(r.get("ratio")) for r in rows) if v is not None]
+    one_ratios = [v for v in (_num(r.get("one_ratio")) for r in rows) if v is not None]
+    failed = sum(1 for r in rows if _num(r.get("rc")) != 0)
+    bad = sum(1 for r in rows if (_num(r.get("bad_lines")) or 0) > 0)
+    fw = sum(int(_num(r.get("fw_warn")) or 0) for r in rows)
+    one_med = statistics.median(ones) if ones else None
+    four_med = statistics.median(fours) if fours else None
+    return {
+        "runs": len(rows),
+        "failed": failed,
+        "bad_line_runs": bad,
+        "fw_warn_total": fw,
+        "one_median_us": one_med,
+        "four_median_us": four_med,
+        "ratio_of_medians": (one_med / four_med) if one_med and four_med else None,
+        "ratio_median": statistics.median(ratios) if ratios else None,
+        "ratio_min": min(ratios) if ratios else None,
+        "ratio_max": max(ratios) if ratios else None,
+        "one_ratio_min": min(one_ratios) if one_ratios else None,
+        "one_ratio_max": max(one_ratios) if one_ratios else None,
+        "faster_reps": sum(1 for v in ratios if v > 1.0),
+    }
+
+
+def render_batch(summary):
+    def fmt(value, spec="%.3f"):
+        return "NA" if value is None else spec % value
+
+    return "\n".join([
+        "runs=%d failed=%d bad_line_runs=%d fw_warn=%d"
+        % (summary["runs"], summary["failed"], summary["bad_line_runs"], summary["fw_warn_total"]),
+        "one_median_us=%s four_median_us=%s ratio_of_medians=%s"
+        % (fmt(summary["one_median_us"], "%.0f"), fmt(summary["four_median_us"], "%.0f"),
+           fmt(summary["ratio_of_medians"])),
+        "ratio_median=%s ratio_min=%s ratio_max=%s faster_reps=%d"
+        % (fmt(summary["ratio_median"]), fmt(summary["ratio_min"]), fmt(summary["ratio_max"]),
+           summary["faster_reps"]),
+        "one_ratio_min=%s one_ratio_max=%s"
+        % (fmt(summary["one_ratio_min"]), fmt(summary["one_ratio_max"])),
+    ])
+
+
 def main(argv):
-    if len(argv) != 2:
-        print("usage: analyze-sweep.py SUMMARY.tsv", file=sys.stderr)
+    args = argv[1:]
+    batch = False
+    if args and args[0] == "--batch":
+        batch = True
+        args = args[1:]
+    if len(args) != 1:
+        print("usage: analyze-sweep.py [--batch] SUMMARY.tsv", file=sys.stderr)
         return 2
-    print(render(summarize(load(argv[1]))))
+    rows = load(args[0])
+    print(render_batch(batch_summary(rows)) if batch else render(summarize(rows)))
     return 0
 
 
