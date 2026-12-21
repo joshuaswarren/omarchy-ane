@@ -1,0 +1,6 @@
+rep	one_batch_us	one_ratio	four_batch_us	ratio	gpu_before	gpu_after	rc	bad_lines	fw_warn
+1	6263	1.459	6136	1.021	80	98	0	0	0
+2	6513	1.737	6158	1.058	97	61	0	0	0
+3	6649	1.712	5769	1.153	96	98	0	0	0
+4	6969	1.628	7490	0.930	96	61	0	0	0
+5	6708	1.695	5473	1.226	97	98	0	0	0
