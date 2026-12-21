@@ -47,6 +47,20 @@ noise (m1max-host 2048: table 1.9 marginal + 0.0008 solo tail over
 2048 rows is ~3.5 predicted vs 2.87 measured — the model is
 conservative; the ordering is what it exists for).
 
+## Correctness (post-restore)
+
+The megatile packs' `weights.bin` were restored late in the sweep
+day, so each megatile rung was re-verified against the fp64 oracle
+on merged main. `ORACLE-OK` on every row, both chips, with
+*identical* per-run maxdiffs — the same determinism the r2rb family
+showed:
+
+| rows | partition | m1max-host maxdiff | m1-host maxdiff |
+|---|---|---|---|
+| 1024 | `[512,512]` | 0.01079 | 0.01079 |
+| 1536 | `[1024,512]` | 0.01201 | 0.01201 |
+| 2048 | `[2048]` | 0.01115 | 0.01115 |
+
 ## Caveats
 
 - m1-host's libane build predates the resident-group API, so its
