@@ -16,7 +16,8 @@ Takes a resident-style spec whose "programs" carry the retain layout
 Programs must use embedded inputs - callm submits PROCEDURE_CALL
 elements only, so a burst carries no per-call IO. The first --n
 programs go to engine 0; when two engines are given, programs --n..2n
-go to engine 1 and the dual arm times one wavefront per engine against
+go to engine 1 (or the same first --n under --same-progs, the strictly
+matched split) and the dual arm times one wavefront per engine against
 the same total work back-to-back on engine 0.
 
     tools/ane_wavefront_bench.py --spec out/manifest.json \
@@ -199,6 +200,11 @@ def main():
     ap.add_argument("--n", type=int, default=16,
                     help="programs per engine (callm burst depth)")
     ap.add_argument("--pairs", type=int, default=6)
+    ap.add_argument("--same-progs", action="store_true",
+                    help="engine 1 retains the same first-n programs as "
+                         "engine 0 instead of programs n..2n, so the "
+                         "dual arm runs identical work on both engines "
+                         "(the strictly matched split)")
     ap.add_argument("--warm", action="store_true",
                     help="keep the idle engine calling through the "
                          "serial arm (ANE_PREWARM-style keep-warm), so "
@@ -261,13 +267,18 @@ def main():
             time.perf_counter_ns() - t_a)}
 
         if len(sessions) > 1:
-            if len(progs) < 2 * args.n:
+            want = args.n if args.same_progs else 2 * args.n
+            if len(progs) < want:
                 raise ane_chain.ChainError(
                     "dual arm wants %d programs, spec has %d"
-                    % (2 * args.n, len(progs)))
+                    % (want, len(progs)))
             res1 = sessions[1]
-            h1 = retain_all(res1, progs[args.n:2 * args.n])
-            print("eng1: retained %d handles" % len(h1), flush=True)
+            progs1 = (progs[:args.n] if args.same_progs
+                      else progs[args.n:2 * args.n])
+            h1 = retain_all(res1, progs1)
+            print("eng1: retained %d handles%s"
+                  % (len(h1), " (same set as eng0)"
+                     if args.same_progs else ""), flush=True)
             if args.keepalive_ms > 0:
                 res1.arm_keepalive(h1[0], args.keepalive_ms / 1e3)
             try:

@@ -1,0 +1,82 @@
+{
+ "ts": "2026-12-21T20:05:54Z",
+ "engines": [
+  "/dev/accel/accel0",
+  "/dev/accel/accel1"
+ ],
+ "n": 12,
+ "warm_ms": null,
+ "cpu_pin": [
+  0,
+  7,
+  8,
+  9,
+  10,
+  11
+ ],
+ "mode": "serial",
+ "ane_stats": {
+  "burst_arm": {
+   "/dev/accel/accel0": {
+    "busy_ns": 0,
+    "jobs": 0,
+    "busy": 0.0
+   },
+   "/dev/accel/accel1": {
+    "busy_ns": 0,
+    "jobs": 0,
+    "busy": 0.0
+   }
+  },
+  "dual_arm": {
+   "/dev/accel/accel0": {
+    "busy_ns": 68339231,
+    "jobs": 216,
+    "busy": 0.96
+   },
+   "/dev/accel/accel1": {
+    "busy_ns": 21985954,
+    "jobs": 72,
+    "busy": 0.309
+   }
+  }
+ },
+ "dual_pairs": [
+  {
+   "dual_ns": 3806541,
+   "single_ns": 8004289
+  },
+  {
+   "dual_ns": 3728582,
+   "single_ns": 8121746
+  },
+  {
+   "dual_ns": 3817207,
+   "single_ns": 8012747
+  },
+  {
+   "dual_ns": 3787664,
+   "single_ns": 8152122
+  },
+  {
+   "dual_ns": 3776748,
+   "single_ns": 8102622
+  },
+  {
+   "dual_ns": 3819622,
+   "single_ns": 7964372
+  }
+ ],
+ "dual_parity": {
+  "eng0": {
+   "identical": true
+  },
+  "eng1": {
+   "identical": true
+  }
+ },
+ "dual_med_ns": {
+  "dual": 3797102.5,
+  "single": 8057684.5
+ }
+}

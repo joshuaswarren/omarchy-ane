@@ -62,6 +62,32 @@ boot where every n ≤ 16 run was clean — it is not a transient busy condition
 wavefront's throughput range on this engine is therefore bounded at 16 resident programs per
 engine, and the capacity boundary sits between 16 and 17.
 
+## Matched-split pass (`--same-progs`) — and the 3:1 busy asymmetry explained
+
+The first pass gave engine 0 programs 0..n-1 and engine 1 programs n..2n-1 — different program
+sets. A second pass (`matched/`, `--same-progs`, same boot) retained the **identical** first-n set
+on both engines, so the dual arm runs byte-identical work per engine. Ratios unchanged — the
+scaling claim does not depend on the split choice:
+
+| n    | rep1  | rep2  |
+|------|-------|-------|
+| 4    | 2.078 | 2.155 |
+| 8    | 2.115 | 2.070 |
+| 10   | 2.126 | 1.929 |
+| 12   | 2.185 | 2.122 |
+| 14   | 2.150 | 2.087 |
+| 16   | 2.188 | 2.154 |
+
+All 12 runs rc=0, `dual_parity` identical on both engines, zero bad kernel-log lines.
+
+The identical-work pass also resolves the per-engine `ane_stats` asymmetry (accel0 busy ≈0.95,
+accel1 ≈0.31; jobs 3:1). It is **not** a driver bug and not uneven program work: the stats window
+covers the whole arm, and in each pair engine 0 runs 3n calls (n in the dual wave, then 2n on the
+single side) while engine 1 runs n — exactly the 3:1 jobs ratio, at every n, for both splits.
+accel1's 0.31 is its true duty cycle: it idles during the single-engine side by ABBA design —
+it must, or it would contaminate the single-engine measurement. The counters were accurate;
+the interpretation needed the matched control to prove it.
+
 ## Boot path
 
 The machine had cold-rebooted to its disk image; the union kernel was re-fed over USB from the feed
@@ -87,6 +113,8 @@ live on this same host). To keep this run's evidence honest without the fix, the
   root-only on this boot; the accel ABI needs no root).
 - Captures `ane_stats` (`busy_ns`/`jobs`/`busy` deltas) per device around the burst and dual arms and
   writes them into the result JSON under `ane_stats`.
+- Adds `--same-progs`: engine 1 retains the same first-n programs as engine 0 (the strictly matched
+  split), which also drops the spec-size requirement from 2n to n for the dual arm.
 
 ## What this does not show
 
