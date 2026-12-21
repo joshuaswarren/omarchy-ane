@@ -72,11 +72,13 @@ holds bytes behind the 0x4000 const window.
 import argparse
 import fcntl
 import json
+import math
 import os
 import queue
 import struct
 import sys
 import threading
+import time
 import zlib
 from pathlib import Path
 
@@ -91,6 +93,121 @@ ANE_H18_RES_SLOTS = 16
 # ane_h18_main.c ANE_H18_RES_CALLM_MAX: the most distinct programs one
 # callm verb submits in one batch.
 ANE_H18_RES_CALLM_MAX = 16
+
+
+class _SessionKeepAlive:
+    """Idle ping for one resident session: while armed, a daemon thread
+    re-issues the armed handle's call() whenever the session has had no
+    call for `period` seconds. An engine left idle past its wake
+    threshold (about 3 ms on the M6 build measured in
+    receipts/2026-12-18-m6-dual-ane-first-call-stall-fresh-boot) answers
+    its next call roughly 0.6 to 1.5 ms late in wall time; a burst that
+    follows an idle gap pays the stall on its first call. Keeping the
+    engine warm moves that wake cost off the critical path.
+
+    The ping is a plain call of a caller-chosen handle: it runs the
+    program's embedded inputs, writes the program's own output BOs, and
+    is idempotent against chain surfaces (call() returns no surface
+    bytes). Any error auto-disarms: a dead engine or a freed handle
+    must not spin a daemon. Opt-in only - arming burns device cycles
+    while the engine would otherwise idle."""
+
+    def __init__(self, session):
+        self._s = session
+        self._cv = threading.Condition()
+        self._handle = None
+        self._period = None
+        self._thread = None
+        self._stop = False
+        self.pings = 0
+        self.error = None
+
+    @staticmethod
+    def _validate_period(period):
+        try:
+            valid = math.isfinite(period) and period > 0
+        except TypeError:
+            valid = False
+        if not valid:
+            raise ValueError(
+                "keep-alive period must be a finite number > 0 s (got %r)"
+                % (period,))
+
+    def arm(self, handle, period):
+        self._validate_period(period)
+        with self._cv:
+            self._handle = handle
+            self._period = period
+            self.error = None
+            if self._thread is None or not self._thread.is_alive():
+                self._stop = False
+                self._thread = threading.Thread(target=self._loop,
+                                                daemon=True)
+                self._thread.start()
+            self._cv.notify_all()
+
+    def disarm(self):
+        with self._cv:
+            self._handle = None
+            self._cv.notify_all()
+
+    def _join_thread(self, thread):
+        if thread is not None and thread is not threading.current_thread():
+            thread.join()
+        with self._cv:
+            if self._thread is thread:
+                self._thread = None
+
+    def close(self):
+        """Stop and join the daemon thread. Idempotent; callers that
+        close a device fd or free the armed handle must call this first
+        so no ping can touch the closed fd or freed handle."""
+        with self._cv:
+            self._handle = None
+            self._stop = True
+            self._cv.notify_all()
+            thread = self._thread
+        self._join_thread(thread)
+
+    stop = close
+
+    def stop_if_handle(self, handle):
+        """Stop and join when `handle` is the armed handle. Returns True
+        if this call stopped the thread."""
+        with self._cv:
+            if self._handle != handle:
+                return False
+            self._handle = None
+            self._stop = True
+            self._cv.notify_all()
+            thread = self._thread
+        self._join_thread(thread)
+        return True
+
+    def _loop(self):
+        while True:
+            with self._cv:
+                if self._stop:
+                    return
+                handle, period = self._handle, self._period
+                if handle is None:
+                    self._cv.wait()
+                    continue
+                idle_s = (time.monotonic_ns()
+                          - self._s._last_call_ns) / 1e9
+                wait_s = period - idle_s
+                if wait_s > 0:
+                    self._cv.wait(timeout=wait_s)
+                    continue
+            try:
+                self._s._keepalive_ping(handle)
+            except Exception as exc:
+                with self._cv:
+                    self.error = exc
+                    if self._handle == handle:
+                        self._handle = None
+            else:
+                self.pings += 1
 
 # DRM driver-private ioctls on /dev/accel/accelN (ioctl base 'd',
 # DRM_COMMAND_BASE + n): the same retain/call/free/call_io protocol the
@@ -188,22 +305,48 @@ class Resident:
         self.path = path
         self.dev = dev or OsDev()
         self.fd = None
+        # _cmd is a write+read pair: the keep-alive daemon and a caller
+        # must never interleave on the serial protocol or replies
+        # misattribute. The accel session needs no lock - every verb
+        # there is one ioctl.
+        self._call_lock = threading.Lock()
+        self._last_call_ns = 0
+        self._keepalive = _SessionKeepAlive(self)
 
     def open(self):
         self.fd = self.dev.open(self.path, os.O_RDWR)
         return self
 
     def close(self):
-        if self.fd is not None:
-            self.dev.close(self.fd)
-            self.fd = None
+        self._keepalive.close()
+        with self._call_lock:
+            if self.fd is not None:
+                self.dev.close(self.fd)
+                self.fd = None
 
     def _cmd(self, text):
-        self.dev.write(self.fd, text.encode() + b"\n")
-        reply = self.dev.read(self.fd, 256)
-        if not reply or not reply.endswith(b"\n"):
-            raise ChainError("malformed resident reply %r" % reply)
-        return reply[:-1].decode()
+        with self._call_lock:
+            self.dev.write(self.fd, text.encode() + b"\n")
+            reply = self.dev.read(self.fd, 256)
+            if not reply or not reply.endswith(b"\n"):
+                raise ChainError("malformed resident reply %r" % reply)
+            return reply[:-1].decode()
+
+    def arm_keepalive(self, handle, period_s):
+        """Re-issue call(handle) whenever the session idles past
+        period_s, so the engine never reaches its post-idle slow first
+        call. Opt-in: the pings are real device work."""
+        self._keepalive.arm(handle, period_s)
+
+    def disarm_keepalive(self):
+        self._keepalive.disarm()
+
+    @property
+    def keepalive(self):
+        return self._keepalive
+
+    def _keepalive_ping(self, handle):
+        self.call(handle)
 
     def retain(self, name, bufs, text, text_const, kern, kern_slot):
         reply = self._cmd("retain %s %x %x %x %x %u"
@@ -215,6 +358,7 @@ class Resident:
     def call(self, handle):
         reply = self._cmd("call %016x" % handle)
         fields = dict(kv.split("=") for kv in reply.split())
+        self._last_call_ns = time.monotonic_ns()
         return int(fields["ns"]), int(fields["digest"], 16)
 
     def callm(self, handles):
@@ -231,17 +375,21 @@ class Resident:
         reply = self._cmd("callm " + " ".join("%016x" % h
                                               for h in handles))
         fields = dict(kv.split("=") for kv in reply.split())
+        self._last_call_ns = time.monotonic_ns()
         return (int(fields["ns"]), int(fields["digest"], 16),
                 int(fields["n"]))
 
     def free(self, handle):
+        self._keepalive.stop_if_handle(handle)
         reply = self._cmd("free %016x" % handle)
         if reply != "ok":
             raise ChainError("free: %r" % reply)
 
     def call_multi(self, handle, inputs, outputs):
-        return _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
-                              handle, inputs, outputs)
+        out = _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
+                             handle, inputs, outputs)
+        self._last_call_ns = time.monotonic_ns()
+        return out
 
 
 class AccelResident:
@@ -255,20 +403,42 @@ class AccelResident:
         self.path = path
         self.dev = dev or OsDev()
         self.fd = None
+        self._call_lock = threading.Lock()
+        self._last_call_ns = 0
+        self._keepalive = _SessionKeepAlive(self)
 
     def open(self):
         self.fd = self.dev.open(self.path, os.O_RDWR)
         return self
 
     def close(self):
-        if self.fd is not None:
-            self.dev.close(self.fd)
-            self.fd = None
+        self._keepalive.close()
+        with self._call_lock:
+            if self.fd is not None:
+                self.dev.close(self.fd)
+                self.fd = None
+
+    def arm_keepalive(self, handle, period_s):
+        """Re-issue call(handle) whenever the session idles past
+        period_s, so the engine never reaches its post-idle slow first
+        call. Opt-in: the pings are real device work."""
+        self._keepalive.arm(handle, period_s)
+
+    def disarm_keepalive(self):
+        self._keepalive.disarm()
+
+    @property
+    def keepalive(self):
+        return self._keepalive
+
+    def _keepalive_ping(self, handle):
+        self.call(handle)
 
     def _one(self, nr, handle):
         req = bytearray(struct.pack(ONE_REQ, ANE_H18_RES_ABI_VERSION, 0,
                                     handle, 0, 0, 0))
-        self.dev.ioctl(self.fd, nr, req)
+        with self._call_lock:
+            self.dev.ioctl(self.fd, nr, req)
         return req
 
     def retain(self, name, bufs, text, text_const, kern, kern_slot):
@@ -279,7 +449,8 @@ class AccelResident:
         req = bytearray(struct.pack(RETAIN_REQ, ANE_H18_RES_ABI_VERSION, 0,
                                     bufs, text, kern, 0, text_const,
                                     kern_slot, name.encode(), 0, 0))
-        self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_RETAIN, req)
+        with self._call_lock:
+            self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_RETAIN, req)
         handle = struct.unpack_from("<Q", req, 32)[0]
         if not handle:
             raise ChainError("retain %s: zero handle" % name)
@@ -305,7 +476,8 @@ class AccelResident:
                                     bufs, text, kern, 0, text_const,
                                     kern_slot, self.dev.pin(blob),
                                     len(blob), 0, 0))
-        self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_RETAIN_MEM, req)
+        with self._call_lock:
+            self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_RETAIN_MEM, req)
         handle = struct.unpack_from("<Q", req, 32)[0]
         if not handle:
             raise ChainError("retain_mem: zero handle")
@@ -314,6 +486,7 @@ class AccelResident:
     def call(self, handle):
         req = self._one(DRM_IOCTL_ACCEL_CALL_ONE, handle)
         _v, _f, _h, latency, digest, _r = struct.unpack(ONE_REQ, req)
+        self._last_call_ns = time.monotonic_ns()
         return latency, digest
 
     def callm(self, handles):
@@ -331,17 +504,24 @@ class AccelResident:
         fields += [0] * (ANE_H18_RES_CALLM_MAX - len(handles))
         fields += [0, 0, 0, 0]
         req = bytearray(struct.pack(CALLM_REQ, *fields))
-        self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_CALLM, req)
-        latency, digest, done, _r1 = struct.unpack_from("<QQII", req, 144)
+        with self._call_lock:
+            self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_CALLM, req)
+            latency, digest, done, _r1 = struct.unpack_from("<QQII", req,
+                                                            144)
+        self._last_call_ns = time.monotonic_ns()
         return latency, digest, done
 
     def free(self, handle):
+        self._keepalive.stop_if_handle(handle)
         self._one(DRM_IOCTL_ACCEL_FREE, handle)
 
     def call_multi(self, handle, inputs, outputs):
-        return _call_multi_io(self.dev, self.fd,
-                              DRM_IOCTL_ACCEL_CALL_MULTI_IO,
-                              handle, inputs, outputs)
+        with self._call_lock:
+            out = _call_multi_io(self.dev, self.fd,
+                                 DRM_IOCTL_ACCEL_CALL_MULTI_IO,
+                                 handle, inputs, outputs)
+        self._last_call_ns = time.monotonic_ns()
+        return out
 
 
 def _call_multi_io(dev, fd, nr, handle, inputs, outputs):
@@ -527,6 +707,7 @@ class ChainRunner:
         self.slot_cap = int(spec.get("resident_slots", ANE_H18_RES_SLOTS))
         if self.slot_cap < 1:
             raise ChainError("resident_slots must be >= 1")
+        self._ka_s = float(spec.get("keepalive_ms", 0)) / 1e3
         self._classes = {}
         self._homes = {}
         self._class_engines = {}
@@ -649,6 +830,12 @@ class ChainRunner:
             handle = engine.retain(prog["fw_name"], **layout)
         slots[name] = {"handle": handle, "ios": ios, "cls": cls}
         self._stat(engine_idx, "retained")
+        # keepalive_ms: ping the newest handle on an idle engine so a
+        # later step does not pay the post-idle wake stall. Re-arming on
+        # every retain keeps the armed handle at the MRU end, where the
+        # LRU is least likely to evict (and auto-disarm) it.
+        if self._ka_s > 0:
+            engine.arm_keepalive(handle, self._ka_s)
         return slots[name]
 
     def load_programs(self):
