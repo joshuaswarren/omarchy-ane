@@ -33,6 +33,28 @@ Agreement across three independent runs on this boot, median ratio:
 
 `argmin_n=8` in all three.
 
+## Correction (added 2026-12-21, after this receipt merged)
+
+The shape in the Result section does not reproduce on a later boot of the same host. Boot `8a74c7bf`
+ran the same design (same script sha6 `86f844`, same bench sha6 `53d395`, same spec sha6 `1c6f4e`,
+same module sha256 `95c5f3bd…`, same `pmc_floor=1`) with 35 runs, all measured: the per-n median
+ratio is 2.054–2.181 across n=4 to 16, `argmin_n=4`, and there is no collapse at n=8.
+
+The single arm is the same on both boots, within 2.1% at every n. The dual arm on boot `35cbef7c` is
+1% slower at n=4 and 34–84% slower at every n from 6 to 16. So the collapse at n=8, and the
+efficiency profile this receipt reports across the usable range, are properties of boot `35cbef7c`
+rather than of programs per engine. The data here stands as a record of that boot; the
+interpretation does not generalise.
+
+The batched A/B below does not reproduce either. On boot `8a74c7bf`, with the program mix and the
+program-to-engine mapping held constant, the n=16 level is 2% faster than the sum of the four n=4
+specs (inside the rep-to-rep range), where this receipt's A/B found four small batches 6–8% faster.
+The slow-batch observation does not reproduce either: on that boot the four n=4 specs sit within 1.7%
+of each other and no spec's max/min across reps exceeds 1.106, where here subsets B and D were slow
+in 5 of their 10 batches.
+
+Measurements: `receipts/2026-12-21-m6-dual-ane-mix-sweep`.
+
 ## What ran
 
 - `scripts/ane-n-sweep.sh ROOT 4 6 8 10 12 14 16`, 5 reps per point, sha6 `86f844`.
