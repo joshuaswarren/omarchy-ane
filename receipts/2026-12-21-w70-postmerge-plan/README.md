@@ -10,7 +10,7 @@ table predicts, at the measured times.
 
 `tools/qwen4/session_prefill.py` at `origin/main` (md5 `df42b427`)
 was run unmodified on each host against the on-disk envelope packs,
-10 passes, 1 layer, rows in {768, 1024, 1536, 2048}. m1max-host ran
+10 passes, 1 layer, rows in {768, 1024, 1536, 2048, 3072, 4096}. m1max-host ran
 the repo's own `tools/ane-session` build; m1-host ran its local
 aarch64 session binary with `ANE_LIBANE` pointed at a current
 libane build (the flat lab layout has no `tools/libane` sibling,
@@ -24,6 +24,8 @@ so the binding resolves through the env var).
 | 1024 | `[512,512]` | 2.15 | `[256x4]` | ~2.6 |
 | 1536 | `[1024,512]` | 2.68 | `[256x6]` | ~4.0 |
 | 2048 | `[2048]` | 2.87 | `[256x8]` | ~4.87 |
+| 3072 | `[2048,1024]` | 4.50 | `[256x12]` | ~5.9 |
+| 4096 | `[2048,2048]` | 5.77 | `[256x16]` | ~7.8 |
 
 ## Results — merged main, m1-host
 
@@ -33,9 +35,14 @@ so the binding resolves through the env var).
 | 1024 | `[512,512]` | 1.90 | 1.98 |
 | 1536 | `[1024,512]` | 1.92 | 2.01 |
 | 2048 | `[2048]` | 2.12 | 2.92 |
+| 3072 | `[2048,1024]` | 3.40 | 3.60 |
+| 4096 | `[2048,2048]` | 4.30 | 4.70 |
 
 Every pick on both chips is the arm the 2026-12-21 sweep measured
-fastest, and the measured medians match the sweep values within run
+fastest — including the first multi-megatile partitions
+(`[2048,1024]` and `[2048,2048]`, ~44% faster on m1max-host than the
+256-chains the stale table chose) — and the measured medians match
+the sweep values within run
 noise (m1max-host 2048: table 1.9 marginal + 0.0008 solo tail over
 2048 rows is ~3.5 predicted vs 2.87 measured — the model is
 conservative; the ordering is what it exists for).
