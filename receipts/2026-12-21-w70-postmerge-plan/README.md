@@ -61,6 +61,12 @@ showed:
 | 1536 | `[1024,512]` | 0.01201 | 0.01201 |
 | 2048 | `[2048]` | 0.01115 | 0.01115 |
 
+Multi-layer chaining on a megatile partition was verified at
+`--layers 8`, `[512,512]` @ 1024 on m1max-host: ORACLE-OK all 1024
+rows, depth maxdiff 38.86 inside the depth-scaled tolerance 219.03;
+layer-1 maxdiff 0.01079 is identical to the single-layer run, so
+the chained products carry no extra error across block boundaries.
+
 ## Caveats
 
 - m1-host's libane build predates the resident-group API, so its
