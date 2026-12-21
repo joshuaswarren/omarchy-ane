@@ -131,10 +131,14 @@ class Layer:
         nblocks, kblocks, n_t, k_t = self.topo[m]
         y_len = self.s * n_t * 2
         for nb in range(nblocks):
-            if self.h["%s-n%d-k0" % (m, nb)][0] != eng:
-                continue
             for kb in range(kblocks):
                 e, handle = self.h["%s-n%d-k%d" % (m, nb, kb)]
+                # Filter per tile, not per n-block row: the fused gu
+                # topology splits K-tiles across engines inside one row,
+                # so a row-level check on the k0 tile strands the partner
+                # engine's tiles on the wrong leg.
+                if e != eng:
+                    continue
                 x = np.ascontiguousarray(x8[:, kb * k_t:(kb + 1) * k_t])
                 yb = self.nodes[e].call(handle, x, y_len)
                 acc[:, nb * n_t:(nb + 1) * n_t] += np.frombuffer(
