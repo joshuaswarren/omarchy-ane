@@ -14,13 +14,21 @@ pairs per run, plain `call` on both sides, two reps per n:
 | 4 | r2 | 2601 µs | 1288 µs | 2.019 |
 | 8 | r1 | 5090 µs | 2477 µs | 2.055 |
 | 8 | r2 | 5037 µs | 2433 µs | 2.070 |
+| 10 | r1 | 6857 µs | 3116 µs | 2.201 |
+| 10 | r2 | 6719 µs | 3164 µs | 2.123 |
+| 12 | r1 | 7981 µs | 3763 µs | 2.121 |
+| 12 | r2 | 8163 µs | 3791 µs | 2.153 |
+| 14 | r1 | 7793 µs | 4004 µs | 1.946 |
+| 14 | r2 | 9218 µs | 4410 µs | 2.090 |
 | 16 | r1 | 11035 µs | 5200 µs | 2.122 |
 | 16 | r2 | 11217 µs | 5210 µs | 2.153 |
 
-Every run exited 0, every `dual_parity` check is identical on both engines (each engine's dual-arm
-xor digest equals its own solo serial xor in every pair), and every kernel-log delta holds only the
-driver's ordinary doorbell/command-trace lines — zero oops, timeout, or WARN lines across the six
-runs (`data/n*-r*.dmesg`, `data/summary.txt`).
+Every run exited 0 and every `dual_parity` check is identical on both engines (each engine's
+dual-arm xor digest equals its own solo serial xor in every pair). The n = 4/8/16 runs carry
+per-run kernel-log deltas (`data/n*-r*.dmesg`) holding only the driver's ordinary
+doorbell/command-trace lines; the n = 10/12/14 runs were added after and their kernel-log evidence
+is the post-sweep `dmesg` grep — zero oops, timeout, or WARN lines across all twelve runs
+(`data/summary.txt`).
 
 Both engines were demonstrably busy during each dual arm: the new per-arm `ane_stats` deltas in the
 bench JSON show engine 0 at busy ≈ 0.93–0.97 and engine 1 at ≈ 0.31–0.34 of the measurement window,
@@ -33,10 +41,15 @@ The n-sweep receipt earlier today (boot `35cbef7c`, same module sha, same serial
 median ratio of 1.191 at n=8 — a collapse it predicted and saw in all three of its runs, with two
 n=8 reps failing `EBUSY` on engine 0's resident node. On this boot the same bench, same spec, same
 engines and same pair count measure 2.055–2.070 at n=8, above the 1.8 bar that receipt set for
-healthy scaling at n=4. Scaling here is flat-to-rising across the range (1.81 → 2.15), so the
-collapse is not a stable property of the workload at n=8 — it belonged to that boot's engine state.
-The remaining difference between the two boots is unidentified; #900's boot had already served
-resident-node EBUSY contention mid-sweep while this boot's six runs were clean.
+healthy scaling at n=4.
+
+The falsifier #900 pre-registered — *a median ratio at n=10, 12 or 14 at or above 1.9* — **fires on
+this boot at all three points**: 2.16 at n=10, 2.14 at n=12, 2.02 at n=14 (means of two reps). On
+#900's boot those same points read 1.386, 1.503 and 1.602. Scaling here is flat-to-rising across the
+whole range (1.81 → 2.20), so the mid-range collapse is not a stable property of the program count —
+it belonged to that boot's engine state. The remaining difference between the two boots is
+unidentified; #900's boot had already served resident-node EBUSY contention mid-sweep while this
+boot's twelve runs were clean (all rc=0, zero bad kernel lines).
 
 ## Boot path
 
