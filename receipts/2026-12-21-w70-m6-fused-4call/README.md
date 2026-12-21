@@ -43,16 +43,29 @@ Correctness: `ane_shexp_layer.py --spec packs-fused/spec-f8.json --verify --npy 
 
 Any path minting shexp layer packs with the default 48-tile geometry pays ~5x the layer wall it
 needs to. `--fused` (or any wider `--tiles` envelope member) should be the mint default for this
-model family; the resident-slot math also improves (2 slots/engine/layer vs 24, so multi-layer
-residency goes from ~2 layers to ~32). Not changed here: `DEFAULT_TILES` itself, since the
-geometry consumers are pack specs, not the tool's default.
+model family; the resident-slot math also improves (2 slots/engine/layer vs 24, so the whole
+41-layer model holds in residency where the 48-tile layout fit ~2 - measured below). Not
+changed here: `DEFAULT_TILES` itself, since the geometry consumers are pack specs, not the
+tool's default.
 
 ## Multi-layer residency check
 
-A 4-layer fused chain (same weights, distinct pack prefixes f8/f8b/f8c/f8d at disjoint iova
-bases, staged to /lib/firmware): 16 programs retained in 0.1 s, 20-round pass p50 **5.962 ms**
--> **1.491 ms/layer**, 130.9 tok/s at 41 model layers. Per-layer cost vs the isolated 1.423 ms
-is +5% - serial layer dependency, no cliff. Two gotchas hit while chaining:
+Fused chains of N distinct layer specs (same weights, distinct pack prefixes at disjoint iova
+bases stepped 0x04000000 from 0x30000000, staged to /lib/firmware):
+
+| layers | programs | slots/engine | pass p50 | ms/layer |
+|---|---|---|---|---|
+| 4 | 16 | 8 | 5.962 ms | 1.491 |
+| 8 | 32 | 16 | 11.855 ms | 1.482 |
+| 16 | 64 | 32 | 24.352 ms | 1.522 |
+| 32 | 128 | 64 | 47.958 ms | 1.499 |
+| 33 | 132 | 66 | 48.952 ms | 1.483 |
+| 41 | 164 | 82 | 63.758 ms | 1.555 |
+
+Flat ~1.5 ms/layer all the way to the full 41-layer model - including past the nominal
+64-slot-per-engine residency cap (32 layers), where the driver evicts and refaults
+transparently. Per-layer cost vs the isolated 1.423 ms is ~+5% serial-dependency overhead, no
+cliff. 125.5 tok/s equivalent end-to-end on the 41-layer pass. Two gotchas hit while chaining:
 
 - Retain is keyed on pack basename per engine: re-using one spec twice in a chain fails
   `EBUSY` on the second retain of the same name. Distinct prefixes per chain slot fix it.
