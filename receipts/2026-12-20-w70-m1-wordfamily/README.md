@@ -100,10 +100,16 @@ guN256 then verifies ORACLE-OK on all rows on both chips.
 With the 256 pack visible again the partition model picks the
 megatile rung where it should and is measurably right to do so:
 
-| rows | partition | median wall | device-sum |
-|---|---|---|---|
-| 768 | [256,256,256] (restored) | 2.33 ms | ~2.00 ms |
-| 768 | [224,224,224,96] (degraded, pre-restore) | 2.71 ms | ~2.45 ms |
+| rows | host | partition | median wall | device-sum |
+|---|---|---|---|---|
+| 768 | m1max | [256,256,256] (restored) | 2.33 ms | ~2.00 ms |
+| 768 | m1max | [224,224,224,96] (degraded, pre-restore) | 2.71 ms | ~2.45 ms |
+| 768 | m1 | [256,256,256] | 1.40 ms | ~1.30 ms |
+
+m1 runs the same partition ORACLE-OK on all 768 rows (maxdiff
+0.01079) and is *faster* than m1max at this shape (~550k vs ~330k
+tok/s) — the smaller die's dedicated ANE sustains the back-to-back
+256 blocks better.
 
 ~14% wall gain for the restored arm, matching the `_DEV_MS`
 ordering (3x0.89 < 3x0.87+0.79). The degraded plan is a good
