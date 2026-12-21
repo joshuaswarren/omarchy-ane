@@ -1,0 +1,17 @@
+== omarchy-ane-dt status
+node=present source=kernel dtb=t8142-j704.dtb kernel=7.3.0-1-61-ARCH path=/soc/ane@420000000
+dtbs_source=unknown
+
+== omarchy-ane-check
+omarchy-ane-check: kernel 7.3.0-1-61-ARCH
+  dtbs_source=unknown
+  driver_source=intree (ane_t6021: /lib/modules/7.3.0-1-61-ARCH/kernel/drivers/accel/ane/ane_t6021.ko); in-tree kernel: userspace + smoke + firmware fetch only; do not install omarchy-ane-dkms
+UNTESTED SoC: t8142
+  FAIL  no omarchy-ane driver supports the t8142 ANE
+omarchy-ane-check: FAILED
+check_exit=1
+
+== omarchy-ane-smoke
+omarchy-ane-smoke: unavailable: t8142: no omarchy-ane driver for this chip
+{"name": "add-fixture", "chip": "t8142", "die": 0, "available": false, "reason": "t8142: no omarchy-ane driver for this chip"}
+smoke_exit=2

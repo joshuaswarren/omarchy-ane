@@ -1,0 +1,39 @@
+== model
+Apple MacBook Pro (14-inch, M5, 2025)
+== product/compatible
+apple,j704
+apple,t8142
+apple,arm-platform
+== ane node
+apple,t8142-ane
+(no status property -> implicit okay)
+== driver bind
+../../../../bus/platform/drivers/ane_t6021
+== accel0
+crw-rw----+ 1 root accel 261, 0 Dec 21 01:25 /dev/accel/accel0
+../../../../bus/platform/drivers/ane_t6021
+DRIVER=ane_t6021
+OF_NAME=ane
+OF_FULLNAME=/soc/ane@420000000
+OF_COMPATIBLE_0=apple,t8142-ane
+OF_COMPATIBLE_N=1
+MODALIAS=of:NaneT(null)Capple,t8142-ane
+== sysfs ane
+ane_stats:
+busy_ns 0
+jobs 0
+firmware_stage:
+probe
+wedged:
+0
+== modules
+ane_t6021             425984  2 apple_isp
+ane_fw_pages           49152  1 ane_t6021
+ane_h16_preload        49152  1 ane_t6021
+ane_h16_program       114688  1 ane_t6021
+ane_h16_load           49152  1 ane_h16_program
+ane_h16_hwx            49152  3 ane_t6021,ane_h16_program,ane_h16_load
+apple_isp             196608  0
+== reserved
+[    0.276921] OF: reserved mem: 0x000001000207c000..0x000001000232bfff (2752 KiB) nomap non-reusable ane-firmware-data@1000207c000
+[    0.276924] OF: reserved mem: 0x0000010000c44000..0x0000010000cfffff (752 KiB) nomap non-reusable ane-firmware-text@10000c44000
