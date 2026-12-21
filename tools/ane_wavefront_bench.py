@@ -36,6 +36,7 @@ its own solo serial run before any timing is reported. The JSON carries
 import argparse
 import glob
 import json
+import math
 import statistics
 import sys
 import time
@@ -176,6 +177,8 @@ def main():
     if args.warm_ms <= 0:
         ap.error("--warm-ms must be > 0 (0 would busy-call the "
                  "engine between stop checks)")
+    if not math.isfinite(args.keepalive_ms) or args.keepalive_ms < 0:
+        ap.error("--keepalive-ms must be finite and >= 0 (0 = off)")
 
     pinned = pcore_mask.pin_fast_cluster()
     man = json.loads(Path(args.spec).read_text())
