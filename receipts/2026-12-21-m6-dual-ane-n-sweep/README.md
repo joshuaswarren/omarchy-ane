@@ -41,6 +41,10 @@ Agreement across three independent runs on this boot, median ratio:
 - Around every run: the kernel-log delta, a count of engine firmware event-address warnings, and
   RX 7600 busy percent before and after.
 - 35 runs, 0 runs with a bad kernel line (oops, BUG, KASAN, "Unable to handle", panic, slab).
+- Arm semantics, from the bench: engine 0 receives the first n programs of the spec and engine 1 the
+  next n, so the spec must hold at least 2n programs. Per pair the dual arm runs n calls on each
+  engine and the single arm runs 2n serial calls on engine 0, and the reported medians are taken
+  over the 6 pairs.
 
 ## Predictions, scored
 
@@ -70,8 +74,11 @@ engine 0's resident node. Their kernel-log deltas hold only ordinary surface-set
 is not a driver fault. n=8 therefore has 3 measured reps, not 5.
 
 An earlier direct run also failed at n=32, with `EBUSY` raised by a **write** in `ane_chain.py`
-(line 561). I previously described that as a capacity limit; the error alone does not distinguish
-a residency limit from a transient busy condition, so that characterization was too strong.
+(line 561) while the single-engine arm retained 32 programs on one engine. Two things follow. The
+dual arm at n=32 would need 64 programs in the spec and the spec holds 32, so that size is out of
+range for this spec whatever the write error means. And the write `EBUSY` alone still does not
+distinguish a residency limit from a transient busy condition, so my earlier "capacity limit"
+description was too strong.
 
 ## What this closes and what it opens
 
@@ -86,12 +93,12 @@ Opens:
   of the range rather than at the top.
 - Whether the two n=8 open failures and the efficiency minimum share a cause. They coincide; I
   have no evidence they are related.
-- Whether dispatching the same total work as several small batches beats one large batch. Per unit
-  of work (dual wall per program-per-engine per pair, `dual_median / (6n)`) the sweep gives 54.0 µs
-  at n=4, 81.3 at n=6, 97.6 at n=8, 80.8 at n=10, 75.9 at n=12, 70.4 at n=14 and 69.4 at n=16, so
-  n=4 looks about 1.29× more efficient than n=16. That is a hypothesis, not a result: the arm
-  medians are steady-state figures and do not include per-batch load and teardown, and running the
-  bench four times at n=4 would repeat the same four programs rather than cover sixteen.
+- Whether dispatching the same total work as several small batches beats one large batch. Per call
+  (`dual_median / n`, the n calls each engine makes in one pair) the sweep gives 324.0 µs at n=4,
+  487.7 at n=6, 585.6 at n=8, 484.9 at n=10, 455.5 at n=12, 422.6 at n=14 and 416.4 at n=16, so
+  n=4 looks about 1.29× more efficient than n=16. That is a hypothesis, not a result: these are
+  steady-state medians and exclude per-batch open, load and teardown, and a fair test also needs
+  each batch to cover different programs rather than repeating the same four.
 
 ## Limits
 
