@@ -27,6 +27,10 @@ so the binding resolves through the env var).
 | 3072 | `[2048,1024]` | 4.50 | `[256x12]` | ~5.9 |
 | 4096 | `[2048,2048]` | 5.77 | `[256x16]` | ~7.8 |
 
+Baseline on the same host and input: numpy fp32 does the 1024-row
+block in 23.8 ms — the ANE envelope (2.1 ms device, ~2.35 ms wall)
+is ~10x faster. `--gpu` was skipped on this host (no mlx).
+
 ## Results — merged main, m1-host
 
 | rows | merged-main pick | device ms (median) | wall ms (median) |
