@@ -1,0 +1,32 @@
+Dec 21 17:16:49 m6 kernel: ane_h18 419600000.ane: ane_h18 resident retain ane_h18_prog-matvec.bin -> handle=0000000a00000000 slot=0 prog=0x9 proc=0x9
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 resident call timed out (prog=0x9 proc=0x9 waited=5000ms)
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: IPI pending = 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: TERMINAL +0x0 = 0x3fffdff0002 0x52
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: TERMINAL +0x10 = 0x0 0xa5623157
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: TERMINAL +0x40 = 0x3fffdff0082 0x14
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: TERMINAL +0x50 = 0x0 0xa56231d6
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: TERMINAL has 568 nonzero lines, 564 not printed
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: IO slot 0 = 0x3ffffbc0401 0x210 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: IO slot 1 = 0x3ffffbc0401 0x210 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: DEBUG slot 0 = 0x1 0x0 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: DEBUG slot 1 = 0x1 0x0 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: BUF_H2T slot 0 = 0x1 0x0 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: BUF_H2T slot 1 = 0x1 0x0 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: BUF_T2H +0x0 = 0x1 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: BUF_T2H +0x40 = 0x1 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: BUF_T2H +0x80 = 0x1 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: BUF_T2H +0xc0 = 0x1 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: BUF_T2H has 64 nonzero lines, 60 not printed
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: SHAREDMALLOC +0x0 = 0x1 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: SHAREDMALLOC +0x10 = 0x0 0x170a5ccb1
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: SHAREDMALLOC +0x40 = 0x3ffcf600001 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: SHAREDMALLOC +0x50 = 0x6 0x17da96849
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: SHAREDMALLOC has 16 nonzero lines, 12 not printed
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: IO_T2H +0x0 = 0x3fffdfc3f01 0x60
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: IO_T2H +0x10 = 0x0 0x18d006427
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: IO_T2H +0x40 = 0x3fffdfc0001 0x60
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: IO_T2H +0x50 = 0x0 0x18d00cbb4
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: IO_T2H has 128 nonzero lines, 124 not printed
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: DATA_CHAIN_H2T slot 0 = 0x1 0x0 0x0
+Dec 21 17:16:54 m6 kernel: ane_h18 419600000.ane: ane_h18 chan snapshot resident call timeout: DATA_CHAIN_H2T slot 1 = 0x1 0x0 0x0
+Dec 21 17:16:59 m6 kernel: ane_h18 419600000.ane: ane_h18 resident call recovery failed (term=-110 destroy=0): slot HELD, engine broken until reboot
