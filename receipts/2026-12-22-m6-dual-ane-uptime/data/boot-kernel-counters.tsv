@@ -1,0 +1,5 @@
+boot_id	event_addr_warnings	slot_held	no_answer	note
+8a74c7bf	4550	0	0	current boot; re-measured at 11.0h uptime, after the 11h run in this receipt
+e48ded52	0	0	0	short-lived boot
+0d833ec9	0	1	1	wedged with no event-address warnings
+35cbef7c	3827	2	2	the boot whose dual arm was degraded and which later wedged
