@@ -289,6 +289,18 @@ class TestFusedTopology(unittest.TestCase):
         self.assertEqual(leg_tiles(0), ["gu-n0-k0"])
         self.assertEqual(leg_tiles(1), ["gu-n0-k1"])
 
+    def test_chained_fp32_input_reaches_the_tiles_as_fp16(self):
+        # Layer.run returns fp32 and a chained pass feeds that straight
+        # into the next layer. The tiles read fp16, so raw fp32 bytes are
+        # garbage values at twice the length.
+        s = 8
+        rng = np.random.default_rng(7)
+        x32 = (rng.standard_normal((s, 2048)) * 0.25).astype(np.float32)
+        _dev, layer = make_layer(s, tiles=FUSED_TILES)
+        want = layer.run(x32.astype(np.float16))
+        got = layer.run(x32)
+        np.testing.assert_array_equal(got, want)
+
     def test_fused_tile_weights_concat(self):
         with tempfile.TemporaryDirectory() as td:
             wg = np.full((512, 2048), 2.0, np.float32)

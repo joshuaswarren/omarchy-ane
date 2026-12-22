@@ -50,6 +50,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ane_chain  # noqa: E402
 import ane_wavefront  # noqa: E402
+import pcore_mask  # noqa: E402
 
 T = 256
 IN_ID, OUT_ID = 5, 4
@@ -145,6 +146,9 @@ class Layer:
                     yb, np.float16).reshape(self.s, n_t)
 
     def run(self, x8):
+        # A chained layer is handed the previous layer's fp32 output; the
+        # tiles read their input surface as fp16.
+        x8 = x8.astype(np.float16, copy=False)
         d_in = self.topo["down"][1] * self.topo["down"][3]
         d_out = self.topo["down"][0] * self.topo["down"][2]
         d = np.zeros((self.s, d_out), np.float32)
@@ -222,6 +226,11 @@ def main():
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
+    # The driver hashes the whole output surface inside every call, so a
+    # submitter on an efficiency core pays that at the lower clock. Before
+    # the pool starts: its workers inherit the mask. ANE_PIN_FAST=0 skips it.
+    pinned = pcore_mask.pin_fast_cluster()
+
     specs = [json.loads(Path(p).read_text()) for p in args.spec]
     s = specs[0]["rows"]
     paths = sorted(glob.glob("/sys/kernel/debug/*/resident"))
@@ -258,9 +267,9 @@ def main():
     per_layer = p50 / len(layers)
     if not args.quiet:
         print("engines=%s rows=%d rounds=%d layers=%d programs=%d "
-              "retained_in=%.1fs"
+              "retained_in=%.1fs pinned=%s"
               % (picked, s, args.rounds, len(layers),
-                 sum(len(x.h) for x in layers), retain_s))
+                 sum(len(x.h) for x in layers), retain_s, pinned))
     print("%d-layer pass p50=%.3fms min=%.3f max=%.3f -> %.3fms/layer"
           % (len(layers), p50 * 1e3, ts[0] * 1e3, ts[-1] * 1e3,
              per_layer * 1e3))
