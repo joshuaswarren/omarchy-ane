@@ -1,0 +1,21 @@
+pre boot=8a74c7bf pairs=7200 n=16 up_s=98000
+pre 98000 60734 265429369691 95195974567 100
+bench rc=0 seconds=146 log_lines=7205
+post 98146 62968 406623810695 129339106485 100
+jobs0_added=345616 jobs1_added=115216 expect0=345600 expect1=115200
+kernel_bad_added=0 fw_warn_added=1185 bench_wedge_lines=0 chain_error_lines=0
+bin pairs dual_med_us single_med_us ratio dual_p90_us
+0 720 6726.0 14417.1 2.144 6864.4
+1 720 6796.2 14629.0 2.153 6932.2
+2 720 6737.7 14396.7 2.137 6847.8
+3 720 6015.4 11946.2 1.986 6743.8
+4 720 6680.4 14266.1 2.136 6826.4
+5 720 6712.7 14304.5 2.131 6874.3
+6 720 6735.7 14417.6 2.140 6867.9
+7 720 6729.8 14455.0 2.148 6843.9
+8 720 6038.8 12053.0 1.996 6777.7
+9 720 6741.1 14405.6 2.137 6863.9
+pairs=7200 dual_drift=+0.0023 single_drift=-0.0008 dual_spread=1.1298 ratio_span=1.0839
+overall dual_med_us=6684.8 single_med_us=14255.3 ratio=2.132
+temp_first_c=61 temp_peak_c=89 eng0_busy_frac=0.974 eng1_busy_frac=0.235
+done rc=0 analysis_rc=0
