@@ -14,6 +14,7 @@ Rows are filtered through the analyzer's own usability rule, so a wedged or fail
 never counted here either.
 """
 import importlib.util
+import math
 import pathlib
 import statistics
 import sys
@@ -36,9 +37,18 @@ def _sibling(name):
 _an = _sibling("analyze-mix.py")
 
 
+def _batch_size(rec):
+    """The invocation's batch size, or a clear input error when it is missing or unusable."""
+    n = rec["n"]
+    if not isinstance(n, int) or n <= 0:
+        raise ValueError("row rep=%r pos=%r label=%r has no usable batch size n=%r"
+                         % (rec.get("rep"), rec.get("pos"), rec.get("label"), n))
+    return n
+
+
 def _value(rec, per_call):
     """The dual wall, or the per-call cost it implies for that invocation's batch size."""
-    return rec["dual_us"] / float(rec["n"]) if per_call else rec["dual_us"]
+    return rec["dual_us"] / float(_batch_size(rec)) if per_call else rec["dual_us"]
 
 
 def histogram(values, bucket):
@@ -47,7 +57,7 @@ def histogram(values, bucket):
     A bin is [lo, hi). Only bins that hold a value are returned, so a gap between two clusters
     shows as the absence of a bin rather than as a zero row.
     """
-    if bucket <= 0:
+    if not (bucket > 0):
         raise ValueError("bucket must be positive, got %r" % (bucket,))
     vals = [v for v in values if v is not None]
     if not vals:
@@ -82,7 +92,7 @@ def batch_histogram(rows, bucket, per_call=True):
     """Per batch size, a histogram over the usable invocations. Keyed by n."""
     by = {}
     for rec in _an.usable(rows):
-        by.setdefault(rec["n"], []).append(_value(rec, per_call))
+        by.setdefault(_batch_size(rec), []).append(_value(rec, per_call))
     return {n: {"bucket": bucket, "count": len(vals), "bins": histogram(vals, bucket)}
             for n, vals in sorted(by.items())}
 
@@ -91,7 +101,7 @@ def level_variance(rows, per_call=False):
     """Per batch size, the variance of the usable invocations. Keyed by n."""
     by = {}
     for rec in _an.usable(rows):
-        by.setdefault(rec["n"], []).append(_value(rec, per_call))
+        by.setdefault(_batch_size(rec), []).append(_value(rec, per_call))
     return {n: variance_stats(vals) for n, vals in sorted(by.items())}
 
 
@@ -104,7 +114,12 @@ def spec_variance(rows):
 
 
 def assert_spread_within(stats_by_key, bound, what):
-    """Raise AssertionError naming every key whose spread exceeds bound, or is undefined."""
+    """Raise AssertionError naming every key whose spread exceeds bound, or is undefined.
+
+    An empty table violates too: a bound asked of zero usable observations cannot pass.
+    """
+    if not stats_by_key:
+        raise AssertionError("spread bound %.3f has no usable %s observations" % (bound, what))
     offenders = []
     for key in sorted(stats_by_key, key=str):
         spread = stats_by_key[key].get("spread")
@@ -128,7 +143,12 @@ def _parse(argv):
             idx += 1
             if idx >= len(rest):
                 raise ValueError("%s needs a value" % arg)
-            value = float(rest[idx])
+            try:
+                value = float(rest[idx])
+            except ValueError:
+                raise ValueError("%s needs a number, got %r" % (arg, rest[idx])) from None
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError("%s needs a positive finite number, got %r" % (arg, rest[idx]))
             if arg == "--bucket":
                 opts["bucket"] = value
             elif arg == "--max-level-spread":
@@ -166,6 +186,12 @@ def main(argv):
         return 2
 
     rows = _an.load(path)
+    try:
+        for rec in _an.usable(rows):
+            _batch_size(rec)
+    except ValueError as exc:
+        print("%s: %s" % (path, exc), file=sys.stderr)
+        return 2
     for n, hist in batch_histogram(rows, opts["bucket"], per_call=True).items():
         print("level %d per-call histogram count=%d bucket=%gus"
               % (n, hist["count"], hist["bucket"]))

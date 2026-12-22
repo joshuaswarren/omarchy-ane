@@ -191,3 +191,43 @@ def test_cli_exits_nonzero_when_a_bound_is_violated(tmp_path, capsys):
 
 def test_cli_exits_two_without_a_summary_path():
     assert telemetry.main(["ane-batch-telemetry.py"]) == 2
+
+
+def test_assert_spread_within_fails_on_no_observations():
+    """A bound asked of zero usable observations is a violation, not a pass."""
+    with pytest.raises(AssertionError, match="no usable level observations"):
+        telemetry.assert_spread_within({}, 1.5, "level")
+
+
+def test_cli_fails_explicitly_when_bounds_have_no_usable_rows(tmp_path, capsys):
+    rows = [row(1, 1, "A", 4, 1000, rc=1), row(2, 1, "A", 4, 1100, rc=1)]
+    rc = telemetry.main(["ane-batch-telemetry.py", write(tmp_path, rows),
+                         "--max-level-spread", "1.01", "--max-spec-spread", "1.01"])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "no usable" in out
+
+
+def test_cli_fails_explicitly_on_a_header_only_summary(tmp_path, capsys):
+    rc = telemetry.main(["ane-batch-telemetry.py", write(tmp_path, []),
+                         "--max-level-spread", "1.01"])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "no usable" in out
+
+
+@pytest.mark.parametrize("option,bad", [("--max-level-spread", "nan"), ("--max-spec-spread", "inf"),
+                                        ("--max-level-spread", "0"), ("--bucket", "-5"),
+                                        ("--bucket", "nan")])
+def test_cli_rejects_a_non_finite_or_nonpositive_option(tmp_path, capsys, option, bad):
+    rows = [row(1, 1, "A", 4, 1000), row(2, 1, "A", 4, 1050)]
+    rc = telemetry.main(["ane-batch-telemetry.py", write(tmp_path, rows), option, bad])
+    assert rc == 2
+    assert "finite" in capsys.readouterr().err
+
+
+def test_cli_reports_a_usable_row_without_a_batch_size(tmp_path, capsys):
+    rows = [row(1, 1, "A", "NA", 1000), row(2, 1, "A", 4, 1100)]
+    rc = telemetry.main(["ane-batch-telemetry.py", write(tmp_path, rows)])
+    assert rc == 2
+    assert "batch size" in capsys.readouterr().err
