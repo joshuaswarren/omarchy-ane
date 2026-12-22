@@ -231,3 +231,35 @@ def test_cli_reports_a_usable_row_without_a_batch_size(tmp_path, capsys):
     rc = telemetry.main(["ane-batch-telemetry.py", write(tmp_path, rows)])
     assert rc == 2
     assert "batch size" in capsys.readouterr().err
+
+
+DATA_TSV = SCRIPTS.parent / "data" / "mix-m6-8a74c7bf-201624.tsv"
+
+
+def test_cli_passes_the_committed_receipt_within_bounds(capsys):
+    """The receipt's own 35-row TSV passes bounds above its real spreads
+    (level max 1.127, spec max 1.106)."""
+    rc = telemetry.main(["ane-batch-telemetry.py", str(DATA_TSV),
+                         "--max-level-spread", "1.2", "--max-spec-spread", "1.2"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "level 4" in out
+    assert "spec n4a" in out
+
+
+def test_cli_fails_when_every_receipt_row_failed(tmp_path, capsys):
+    """w7C's repro on the real file: all 35 committed rows rc=1 leaves no evidence."""
+    lines = DATA_TSV.read_text().splitlines()
+    rc_col = lines[0].split("\t").index("rc")
+    failed = [lines[0]]
+    for line in lines[1:]:
+        cols = line.split("\t")
+        cols[rc_col] = "1"
+        failed.append("\t".join(cols))
+    path = tmp_path / "all-failed.tsv"
+    path.write_text("\n".join(failed) + "\n")
+    rc = telemetry.main(["ane-batch-telemetry.py", str(path),
+                         "--max-level-spread", "1.01", "--max-spec-spread", "1.01"])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "no usable" in out
