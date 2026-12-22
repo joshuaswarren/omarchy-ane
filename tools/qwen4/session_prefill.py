@@ -76,9 +76,9 @@ import session_mlp
 import session_mlp_plan
 
 try:
-    from ane_direct import Prog          # needs libane.so on this host
+    from ane_direct import Prog, link_resident  # needs libane.so on this host
 except OSError:                          # no libane -> chain path only
-    Prog = None
+    Prog = link_resident = None
 
 STRIDE = 32
 TILE_BYTES = 32768
@@ -334,13 +334,18 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
     rmsn = _load_rmsnorm_bridge()
     # One Prog pair per block (not shared per family): a Prog owns its
     # surfaces, so only private handles let the host stage block i+1's
-    # input while block i is still on the device.
+    # input while block i is still on the device. All of them ride the
+    # first one's fd and name each other's buffers (link_resident): the
+    # ABI-1 driver otherwise remaps the DART on every gu/dn switch.
+    # QWEN4_ANE_RESIDENT=0 is the unlinked arm.
     progs, blocks = [], []
     row0 = 0
     for fam in (sizes if sizes is not None
                 else envelope_partition(rows, sorted(packs))):
-        gu, dn = Prog(packs[fam][0]), Prog(packs[fam][1])
-        progs += [gu, dn]
+        gu = Prog(packs[fam][0], share=progs[0] if progs else None)
+        progs.append(gu)
+        dn = Prog(packs[fam][1], share=progs[0])
+        progs.append(dn)
         real = min(fam, rows - row0)
         # The programs' tile channels are driver mmaps, so when
         # src_view/dst_view resolve the host writes inputs and reads
@@ -365,6 +370,7 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
                        "gu": gu, "dn": dn, "direct": direct,
                        "xin": xin, "gu_out": gu_out, "xp": xp, "y": y})
         row0 += real
+    link_resident(progs)
 
     def bridge(b, s0, n):
         g = b["gu_out"][s0:s0 + n, :512].astype(np.float32)
@@ -611,7 +617,7 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
     finally:
         if dagx is not None:
             dagx.close()
-        for p in progs:
+        for p in reversed(progs):        # the shared fd's owner last
             p.free()
         fcntl.flock(lock, fcntl.LOCK_UN)
     return products, stamps, layer1

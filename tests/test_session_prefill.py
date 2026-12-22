@@ -357,9 +357,10 @@ def test_rmsnorm_bridge_numeric_parity():
     _assert_within_fp16_ulp(out, ref, diff)
 
 
-def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2):
+def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2, link=None):
     """Run envelope_run against fake Progs. Returns
-    (products, stamps, layer1, made) or raises the watchdog error."""
+    (products, stamps, layer1, made) or raises the watchdog error.
+    link replaces link_resident, which needs real libane handles."""
     import threading
 
     import numpy as np
@@ -387,17 +388,18 @@ def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2):
     result = {}
 
     def call():
-        old = (session_prefill.Prog,
+        old = (session_prefill.Prog, session_prefill.link_resident,
                session_prefill._load_swiglu_bridge,
                session_prefill._load_rmsnorm_bridge)
         try:
             session_prefill.Prog = cls
+            session_prefill.link_resident = link or (lambda progs: 0)
             session_prefill._load_swiglu_bridge = lambda: None
             session_prefill._load_rmsnorm_bridge = lambda: None
             result["r"] = session_prefill.envelope_run(
                 packs, xs, rows, rounds, layers)
         finally:
-            (session_prefill.Prog,
+            (session_prefill.Prog, session_prefill.link_resident,
              session_prefill._load_swiglu_bridge,
              session_prefill._load_rmsnorm_bridge) = old
 
@@ -417,7 +419,7 @@ def _staged_prog_cls(fold, tile, fake_span, made):
     import numpy as np
 
     class FakeProg:
-        def __init__(self, path):
+        def __init__(self, path, share=None):
             self.kind = "gu" if "guN" in path else "dn"
             self._in = []
             self.execs = 0
@@ -455,7 +457,7 @@ def _direct_prog_cls(fold, tile, fake_span, made):
     import numpy as np
 
     class FakeProg:
-        def __init__(self, path):
+        def __init__(self, path, share=None):
             self.kind = "gu" if "guN" in path else "dn"
             self._src = None
             self._dst = None
@@ -593,6 +595,37 @@ def test_pipelined_direct_staged_parity():
     assert np.array_equal(a_l, b_l)
 
 
+def test_envelope_programs_share_one_fd_and_link():
+    """Every program rides the first one's fd, all are linked once before
+    any exec, and the fd's owner is freed last: a peer freed while the
+    owner's fd is gone, or a link after the first exec, breaks libane's
+    ane_resident_link contract."""
+    shares, linked, freed = [], [], []
+
+    def prog_cls(fold, tile, fake_span, made):
+        base = _direct_prog_cls(fold, tile, fake_span, made)
+
+        class SharedProg(base):
+            def __init__(self, path, share=None):
+                super().__init__(path)
+                shares.append(share)
+
+            def free(self):
+                freed.append(self)
+
+        return SharedProg
+
+    def link(progs):
+        linked.append((list(progs), [p.execs for p in progs]))
+        return 0
+
+    *_, made, _xs, fams = _run_pipelined(prog_cls, link=link)
+    assert len(made) == 2 * len(fams)
+    assert shares == [None] + [made[0]] * (len(made) - 1)
+    assert linked == [(made, [0] * len(made))]
+    assert freed == made[::-1]
+
+
 if __name__ == "__main__":
     import tempfile
     with tempfile.TemporaryDirectory() as td:
@@ -618,7 +651,8 @@ if __name__ == "__main__":
                test_rmsnorm_bridge_numeric_parity,
                test_pipelined_scheduler_products,
                test_pipelined_scheduler_direct_products,
-               test_pipelined_direct_staged_parity):
+               test_pipelined_direct_staged_parity,
+               test_envelope_programs_share_one_fd_and_link):
         fn()
         print(f"{fn.__name__}: ok")
     print("session-prefill host checks: all ok")
