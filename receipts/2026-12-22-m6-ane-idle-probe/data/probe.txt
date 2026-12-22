@@ -1,0 +1,14 @@
+window_seconds=180
+start warnings=4550 held=0
+start accel0 busy_ns=9732082524 jobs=31355
+start accel1 busy_ns=3318353000 jobs=10926
+--- lsof at start ---
+end warnings=4550 held=0
+end accel0 busy_ns=9732082524 jobs=31355
+end accel1 busy_ns=3318353000 jobs=10926
+--- lsof at end ---
+--- deltas ---
+warnings_delta=0
+held_delta=0
+accel0_busy_delta=0 accel0_jobs_delta=0
+accel1_busy_delta=0 accel1_jobs_delta=0
