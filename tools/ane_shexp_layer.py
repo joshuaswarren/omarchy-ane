@@ -145,6 +145,9 @@ class Layer:
                     yb, np.float16).reshape(self.s, n_t)
 
     def run(self, x8):
+        # A chained layer is handed the previous layer's fp32 output; the
+        # tiles read their input surface as fp16.
+        x8 = x8.astype(np.float16, copy=False)
         d_in = self.topo["down"][1] * self.topo["down"][3]
         d_out = self.topo["down"][0] * self.topo["down"][2]
         d = np.zeros((self.s, d_out), np.float32)
