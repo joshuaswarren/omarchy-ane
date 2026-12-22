@@ -46,14 +46,21 @@ efficiency profile this receipt reports across the usable range, are properties 
 rather than of programs per engine. The data here stands as a record of that boot; the
 interpretation does not generalise.
 
-The batched A/B below does not reproduce either. On boot `8a74c7bf`, with the program mix and the
-program-to-engine mapping held constant, the n=16 level is 2% faster than the sum of the four n=4
-specs (inside the rep-to-rep range), where this receipt's A/B found four small batches 6–8% faster.
-The slow-batch observation does not reproduce either: on that boot the four n=4 specs sit within 1.7%
-of each other and no spec's max/min across reps exceeds 1.106, where here subsets B and D were slow
-in 5 of their 10 batches.
+The batched A/B below does not reproduce either, and that is now measured directly rather than
+inferred. Repeating this A/B unchanged on boot `8a74c7bf` (same script sha6 `16f88d`, same spec
+sha6s, same 6 pairs and 5 reps) gives a median per-rep one/four ratio of 0.975 with spread 0.109,
+where this receipt's run gave 1.058 with spread 0.296: one 16-program batch is 2.5% faster than four
+4-program batches, the reverse of the 6–8% reported here. Both arms got faster on the healthy boot,
+the one-batch arm by 29.8% and the four-batch arm by 17.1%, so the degraded state penalised the
+large batch more.
 
-Measurements: `receipts/2026-12-21-m6-dual-ane-mix-sweep`.
+The slow-batch observation does not reproduce either: on that boot the four n=4 subsets have medians
+of 1267–1287 us and max/min spreads of 1.104–1.119, where here subsets B and D were slow in 5 of
+their 10 batches with spreads of 1.796 and 1.816. The slow batches were a property of that boot, not
+of those program subsets.
+
+Measurements: `receipts/2026-12-21-m6-dual-ane-mix-sweep`, and the direct repeat in
+`receipts/2026-12-22-m6-dual-ane-batchab-rerun`.
 
 ## What ran
 
