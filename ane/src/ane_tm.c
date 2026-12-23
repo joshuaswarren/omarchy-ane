@@ -97,8 +97,8 @@ static const int TQ_PRTY_TABLE[ANE_TQ_COUNT] = { 0x1, 0x2, 0x3,	 0x4,
  *
  * ane_tm_enqueue() writes 36 registers for every job through a non-posted mapping, and ANE_TILE_COUNT (32) of them
  * are the TQ_BAR1 words, one per channel. A channel the job has no buffer on gets 0. On the 16-inch M1 Max the 36
- * writes take 12.3 to 12.7 us, about a fifth of a lean one-task job, and a member of the 20-program MLP chain has
- * 4.5 channels in use on average (2026-12-23, receipts/2026-12-23-m1max-tq-bar-shadow).
+ * writes take about 12.5 us, a fifth of a lean one-task job, and for a member of the 20-program MLP chain 27.5 of
+ * the 32 words are 0 and were 0 in the job before (2026-12-23, receipts/2026-12-23-m1max-tq-bar-shadow).
  *
  *   0  write every word for every job
  *   1  skip a word that is 0 in this job and was 0 when this driver last wrote it: a channel the last job had no

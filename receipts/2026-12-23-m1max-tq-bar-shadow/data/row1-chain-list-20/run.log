@@ -1,0 +1,50 @@
+2026-12-23T19:37:57Z start boot=2a3d20c7 kernel=7.3.0-6-2-egpu-ARCH host=jw16-linux
+2026-12-23T19:38:06Z built: base 8078b5ff91b55c0c patch 8c74e936068b41f6
+2026-12-23T19:38:06Z leg 01S arm=S block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:06Z leg 1 arm S returned nonzero
+2026-12-23T19:38:06Z leg 02L arm=L block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:06Z leg 2 arm L returned nonzero
+2026-12-23T19:38:06Z leg 03L arm=L block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:06Z leg 3 arm L returned nonzero
+2026-12-23T19:38:06Z leg 04S arm=S block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:06Z leg 4 arm S returned nonzero
+2026-12-23T19:38:07Z leg 05S arm=S block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 5 arm S returned nonzero
+2026-12-23T19:38:07Z leg 06L arm=L block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 6 arm L returned nonzero
+2026-12-23T19:38:07Z leg 07L arm=L block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 7 arm L returned nonzero
+2026-12-23T19:38:07Z leg 08S arm=S block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 8 arm S returned nonzero
+2026-12-23T19:38:07Z leg 09S arm=S block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 9 arm S returned nonzero
+2026-12-23T19:38:07Z leg 10L arm=L block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 10 arm L returned nonzero
+2026-12-23T19:38:07Z leg 11L arm=L block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 11 arm L returned nonzero
+2026-12-23T19:38:07Z leg 12S arm=S block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 12 arm S returned nonzero
+2026-12-23T19:38:07Z leg 13S arm=S block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 13 arm S returned nonzero
+2026-12-23T19:38:07Z leg 14L arm=L block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 14 arm L returned nonzero
+2026-12-23T19:38:07Z leg 15L arm=L block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 15 arm L returned nonzero
+2026-12-23T19:38:07Z leg 16S arm=S block=A ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:07Z leg 16 arm S returned nonzero
+2026-12-23T19:38:07Z leg 17S arm=S block=B ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=192801294 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:08Z leg 18L arm=L block=B ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=187977008 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:08Z leg 19L arm=L block=B ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194299971 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:08Z leg 20S arm=S block=B ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=189090601 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:09Z leg 21S arm=S block=B ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=188520749 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:09Z leg 22L arm=L block=B ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=186123135 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:09Z leg 23L arm=L block=B ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=193685185 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:10Z leg 24S arm=S block=B ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=187808717 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:10Z leg 25C arm=C block=C ANE_SESSION_CPUS=2-5 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=183669103 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:10Z leg 26L arm=L block=C ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:10Z leg 26 arm L returned nonzero
+2026-12-23T19:38:10Z leg 27L arm=L block=C ANE_SESSION_CPUS=2-5 rc=127 digest=none jobs=0 busy_ns=0 loadavg: 2.18 2.06 1.61
+2026-12-23T19:38:10Z leg 27 arm L returned nonzero
+2026-12-23T19:38:11Z leg 28C arm=C block=C ANE_SESSION_CPUS=2-5 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=184949572 loadavg: 2.16 2.05 1.62
+2026-12-23T19:38:11Z done
+2026-12-23T19:38:11Z finish: bad_lines=0

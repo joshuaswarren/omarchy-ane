@@ -21,6 +21,15 @@ the pass from 1.540 to 1.24-1.44 ms. The in-tree rows are this morning's,
 from the boot before the swap (the swap log's kernel stamps are 659 s into
 a new boot), so the in-tree comparison crosses a reboot.
 
+Second correction, same day: the bullet below that SUBMIT_BATCH adds nothing for
+this shape compared two serial arms. `ane-session` takes its list path only for
+chains of 2 to 16 members in which no program repeats; the MLP pass is 20
+members of 15 programs, so the default arm and the serial-forced arm both
+issued 20 SUBMITs per pass. On the 2-member fixture chain, where the list path
+is taken (one ring entry of two tasks), a batch saved under 1 us per CHAIN
+(`receipts/2026-12-23-m1max-tq-bar-shadow`). The bullet's conclusion holds for
+that chain and is untested for the MLP chain.
+
 ## Results
 
 20-member qwen4 MLP chain (blocks=1, 40 rounds per leg, 4+4 ABBA legs, arms:

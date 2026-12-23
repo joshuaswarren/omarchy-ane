@@ -1,0 +1,14 @@
+make -C ../libane libane
+make[1]: Entering directory '/home/joshuawarren/scratch/g3-list/patch/libane'
+gcc -I. -Wall -Werror -Wextra -Wdeclaration-after-statement -O3 -fPIC -std=gnu99 -I/usr/include/libdrm -I../ane/src/uapi/drm -c ane.c -o ane.o
+gcc -I. -Wall -Werror -Wextra -Wdeclaration-after-statement -O3 -fPIC -std=gnu99 -I/usr/include/libdrm -I../ane/src/uapi/drm -c ane_m2.c -o ane_m2.o
+gcc -I. -Wall -Werror -Wextra -Wdeclaration-after-statement -O3 -fPIC -std=gnu99 -I/usr/include/libdrm -I../ane/src/uapi/drm -c ane_v3.c -o ane_v3.o
+gcc -I. -Wall -Werror -Wextra -Wdeclaration-after-statement -O3 -fPIC -std=gnu99 -I/usr/include/libdrm -I../ane/src/uapi/drm -c ane_h15.c -o ane_h15.o
+gcc -I. -Wall -Werror -Wextra -Wdeclaration-after-statement -O3 -fPIC -std=gnu99 -I/usr/include/libdrm -I../ane/src/uapi/drm -c ane_h15_firmware.c -o ane_h15_firmware.o
+gcc -I. -Wall -Werror -Wextra -Wdeclaration-after-statement -O3 -fPIC -std=gnu99 -I/usr/include/libdrm -I../ane/src/uapi/drm -c ane_sha256.c -o ane_sha256.o
+gcc -I. -Wall -Werror -Wextra -Wdeclaration-after-statement -O3 -fPIC -std=gnu99 -I/usr/include/libdrm -I../ane/src/uapi/drm -c ane_h18_resident.c -o ane_h18_resident.o
+gcc -I. -Wall -Werror -Wextra -Wdeclaration-after-statement -O3 -fPIC -std=gnu99 -I/usr/include/libdrm -I../ane/src/uapi/drm -c ane_h18res.c -o ane_h18res.o
+ld -r ./ane.o ./ane_m2.o ./ane_v3.o ./ane_h15.o ./ane_h15_firmware.o ./ane_sha256.o ./ane_h18_resident.o ./ane_h18res.o -o ./libane.o
+ar rcs ./libane.a ./libane.o
+make[1]: Leaving directory '/home/joshuawarren/scratch/g3-list/patch/libane'
+gcc -I../libane -I../ane/src/uapi/drm -Wall -Werror -Wextra -Wdeclaration-after-statement -O3 -std=gnu99 -pthread -o ane-session ane-session.c ane_chain_plan.c ../libane/libane.a -lm
