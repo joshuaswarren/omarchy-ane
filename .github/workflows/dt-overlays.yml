@@ -11,7 +11,9 @@ name: dt-overlays
 # checks data/ane-soc/*.json and the README data-only table
 # (docs/ane-soc-data.md); the overlays job compiles and applies the data-only
 # overlays where a linux-asahi board device tree exists. The overlays job also
-# runs dkms against dkms.conf (tools/test_dkms_exclusive.py).
+# runs dkms against dkms.conf (tools/test_dkms_exclusive.py). The tools-check
+# job compiles every tools binary (ane-session included) and runs their host
+# suites, which until now ran only in promotion.yml.
 on:
   push:
     branches: [main]
@@ -151,3 +153,12 @@ jobs:
           python3 tools/test_hwx_ports.py
           python3 tools/test_hwx2anep.py
           python3 tools/test_anec_compare.py
+
+  tools-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libdrm-dev
+      - name: tools host suites (compiles ane-session and every tools test)
+        run: make -C tools check
