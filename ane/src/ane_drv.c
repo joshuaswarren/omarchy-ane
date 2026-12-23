@@ -779,9 +779,16 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 	uint64_t stats_push_ns = 0;
 	if (stats) {
 		stats_submit_ns = ktime_get_ns();
+		/* aux = ANE clock level + 1, 0 = no level known. Read
+		 * without the dvfs lock: the field only moves at runtime
+		 * PM transitions and a stale level on one ring entry is
+		 * harmless for a diagnostic. */
 		stats_ticket = ane_stats_begin(&ane->stats_ctrs,
 					       &ane->stats_ring,
-					       stats_submit_ns, req.td_count);
+					       stats_submit_ns, req.td_count,
+					       ane->dvfs.active ?
+						       ane->dvfs.level + 1u :
+						       0u);
 	}
 	err = ane_tm_execute(ane, &req, &stats_push_ns);
 	if (stats) {
@@ -875,7 +882,10 @@ static int ane_submit_batch(struct drm_device *drm, void *data,
 		stats_submit_ns = ktime_get_ns();
 		stats_ticket = ane_stats_begin(&ane->stats_ctrs,
 					       &ane->stats_ring,
-					       stats_submit_ns, td_total);
+					       stats_submit_ns, td_total,
+					       ane->dvfs.active ?
+						       ane->dvfs.level + 1u :
+						       0u);
 	}
 	for (u32 i = 0; i < args->count; i++) {
 		err = ane_tm_enqueue(ane, &reqs[i]);
@@ -1198,8 +1208,19 @@ static ssize_t ane_stats_show(struct device *dev,
 			      struct device_attribute *attr, char *buf)
 {
 	struct ane_device *ane = dev_get_drvdata(dev);
+	int n = ane_stats_emit(buf, &ane->stats_ctrs);
 
-	return ane_stats_emit(buf, &ane->stats_ctrs);
+	/* Device-side diagnostics the shared counters cannot carry:
+	 * the clock level this driver asks the pmgr for (read without
+	 * the dvfs lock; it only moves at runtime PM transitions) and
+	 * whether the CPU-cluster QoS boost is held right now. -1
+	 * means no DVFS windows: the DT does not name them, the
+	 * pre-dvfs state, so every job runs at the firmware's level. */
+	if (n > 0)
+		n += sysfs_emit_at(buf, n, "dvfs_level %d\nboost_held %u\n",
+				   ane->dvfs.active ? (int)ane->dvfs.level : -1,
+				   ane->boost.on ? 1u : 0u);
+	return n;
 }
 static DEVICE_ATTR_RO(ane_stats);
 
