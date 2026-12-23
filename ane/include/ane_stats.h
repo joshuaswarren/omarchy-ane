@@ -18,7 +18,11 @@
  *     in flight: the show callback adds the open period's live tail.
  *   - debugfs ane_timeline: preallocated ring of the last N submissions
  *     with seq, submit_ns, start_ns, end_ns, tasks, rc (and tmst raw
- *     when known). Head counter is atomic; per-slot seqlock so the
+ *     when known), plus the trailing aux column: a driver-defined
+ *     per-submit word taken at begin. ane.ko stores the ANE clock
+ *     level + 1 (0 = no level known: no DVFS windows, or ane_t6021,
+ *     which has none), so a reader can tell a level-0 job from a
+ *     level-5 one without a second file. Head counter is atomic; per-slot seqlock so the
  *     reader never blocks the producer and torn reads are detected.
  *   - `stats` module parameter bool, default 1; stats=0 makes the hot
  *     path one predictable branch and skips sysfs/debugfs creation.
@@ -207,6 +211,7 @@ struct ane_stats_ring_entry {
 	ane_stats_atomic_u32	tasks;
 	ane_stats_atomic_u32	rc;
 	ane_stats_atomic_u64	tmst;		/* raw TM tick on ane.ko; 0 = unavailable */
+	ane_stats_atomic_u32	aux;		/* driver word, taken at begin: ane.ko = dvfs level + 1, 0 = unknown */
 };
 
 /*
@@ -259,7 +264,8 @@ static inline void ane_stats_counters_init(struct ane_stats_counters *ctrs,
  */
 static inline uint64_t ane_stats_begin(struct ane_stats_counters *ctrs,
 				       struct ane_stats_ring *ring,
-				       uint64_t submit_ns, uint32_t tasks)
+				       uint64_t submit_ns, uint32_t tasks,
+				       uint32_t aux)
 {
 	uint64_t ticket = ane_stats_atomic64_fetch_add(1ull, &ring->head) + 1ull;
 	struct ane_stats_ring_entry *e =
@@ -317,6 +323,7 @@ static inline uint64_t ane_stats_begin(struct ane_stats_counters *ctrs,
 	ane_stats_atomic_set(&e->tasks, tasks);
 	ane_stats_atomic_set(&e->rc, (uint32_t)0xFFFFFFFFu); /* sentinel: not done */
 	ane_stats_atomic64_set_release(&e->tmst, 0ull);
+	ane_stats_atomic_set(&e->aux, aux);
 	return ticket;
 }
 /*
