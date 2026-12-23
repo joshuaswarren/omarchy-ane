@@ -88,7 +88,7 @@ MLP digest is the same at both clock levels.
 
 `data/results.tsv` (one row per leg), `data/run.log`, `data/analysis.txt` (the scoring), `data/identity.txt` and
 `data/build-identity.txt` (hashes of the modules, tools and inputs), `data/logs/` (per-leg output and level
-samples), `data/dmesg-ane-lines.txt` (the `ane` and `pmp` lines of the kernel log delta; the full delta had 113
+samples; the run wrote `*.out`, stored here as `*.out.txt`), `data/dmesg-ane-lines.txt` (the `ane` and `pmp` lines of the kernel log delta; the full delta had 113
 lines and none matched the bad-line pattern in `g3spin-run.sh`), the scripts as run, and `data/poll-spin.patch`.
 `data/SHA256SUMS` covers them. The host model test for the patch (`ane/test/tm_transient_fault_test.py` with the
 spin cases) passed before the load, and three mutants of the patch each failed it.

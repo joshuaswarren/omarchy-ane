@@ -1,0 +1,10 @@
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+serial n= 20 median=  123.0us min=   117 max=   128
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+list   n= 20 median=  122.0us min=   117 max=   131
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+list   n= 20 median=  122.0us min=   120 max=   127
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+serial n= 20 median=  123.0us min=   116 max=   123
+== serial: n=40 median=123.0us p10=119 p90=123
+== list: n=40 median=122.0us p10=120 p90=125

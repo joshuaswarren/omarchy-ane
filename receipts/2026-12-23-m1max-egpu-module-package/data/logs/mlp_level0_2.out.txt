@@ -1,0 +1,43 @@
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+pass 0: wall 1.79 ms device 1.333 ms
+pass 1: wall 1.68 ms device 1.339 ms
+pass 2: wall 1.68 ms device 1.495 ms
+pass 3: wall 1.56 ms device 1.447 ms
+pass 4: wall 1.63 ms device 1.503 ms
+pass 5: wall 1.57 ms device 1.451 ms
+pass 6: wall 1.53 ms device 1.44 ms
+pass 7: wall 1.56 ms device 1.443 ms
+pass 8: wall 1.54 ms device 1.44 ms
+pass 9: wall 1.56 ms device 1.438 ms
+pass 10: wall 1.63 ms device 1.523 ms
+pass 11: wall 1.54 ms device 1.435 ms
+pass 12: wall 1.56 ms device 1.442 ms
+pass 13: wall 1.54 ms device 1.45 ms
+pass 14: wall 1.58 ms device 1.455 ms
+pass 15: wall 1.57 ms device 1.455 ms
+pass 16: wall 1.57 ms device 1.449 ms
+pass 17: wall 1.56 ms device 1.448 ms
+pass 18: wall 2.8 ms device 2.55 ms
+pass 19: wall 1.57 ms device 1.344 ms
+pass 20: wall 1.61 ms device 1.488 ms
+pass 21: wall 1.58 ms device 1.466 ms
+pass 22: wall 1.56 ms device 1.462 ms
+pass 23: wall 1.56 ms device 1.462 ms
+pass 24: wall 1.54 ms device 1.445 ms
+pass 25: wall 1.55 ms device 1.457 ms
+pass 26: wall 1.55 ms device 1.457 ms
+pass 27: wall 1.59 ms device 1.479 ms
+pass 28: wall 1.58 ms device 1.453 ms
+pass 29: wall 3.95 ms device 3.807 ms
+pass 30: wall 1.58 ms device 1.439 ms
+pass 31: wall 1.55 ms device 1.449 ms
+pass 32: wall 1.57 ms device 1.447 ms
+pass 33: wall 1.55 ms device 1.443 ms
+pass 34: wall 1.57 ms device 1.453 ms
+pass 35: wall 1.58 ms device 1.455 ms
+pass 36: wall 1.58 ms device 1.447 ms
+pass 37: wall 1.56 ms device 1.43 ms
+pass 38: wall 1.56 ms device 1.451 ms
+pass 39: wall 1.58 ms device 1.45 ms
+saved 131072 B -> /home/joshuawarren/scratch/g3-spin/deploy-20261223T150622Z/outs/mlp_level0_2.bin
+ANE-MLP-DONE

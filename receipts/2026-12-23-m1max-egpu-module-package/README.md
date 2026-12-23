@@ -51,5 +51,6 @@ To go back: `pacman -R omarchy-ane-modules-aurora-egpu-6.2`, then `rmmod ane` an
 ## Files
 
 `data/results.tsv`, `data/run.log` (with the pacman transcript), `data/identity.txt` and `data/pkg-identity.txt`
-(hashes of the package, its module, the tools and the inputs), `data/post-state.txt`, `data/logs/`,
+(hashes of the package, its module, the tools and the inputs), `data/post-state.txt`, `data/logs/` (the run wrote
+`*.out`, stored here as `*.out.txt`),
 `data/dmesg-ane-lines.txt`, and the two scripts as run. `data/SHA256SUMS` covers them.
