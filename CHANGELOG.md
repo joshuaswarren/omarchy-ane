@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `tools/qwen4`: `session_mlp.py` and the scripts that use its `Session` no longer wait forever when they start inside a ticket that already holds `/var/tmp/ane-run.lock`. The session gets the fd named by `ANE_LOCK_HELD_FD`, as `qwen_prog_run` does.
 - `tools`: ane-session keys its program cache with XXH64, read in pieces, instead of a byte-serial FNV-1a over a copy; opening a program set takes 68 to 87% less time on the M1 Max, with the same outputs and the same program sharing.
 
 ## 0.5.15 (2026-12-20)

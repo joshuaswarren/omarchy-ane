@@ -1,0 +1,15 @@
+enc	intree	1	2026-12-23T15:06:23Z	rc=1	none-none	jobs=0	median_ms=NA	level=perf_state=none,dvfs_level=none,boost_held=none,runtime=active
+enc	level5	1	2026-12-23T15:06:31Z	rc=0	5fdcffd63b7127fb-c05bc26754851723	jobs=20	median_ms=198.961	level=perf_state=level-5,dvfs_level=5,boost_held=1,runtime=active
+mlp	level5	1	2026-12-23T15:06:31Z	rc=0	715b3244779915ac	jobs=800	busy_per_job_ms=0.0457	wall_median_ms=1.2400	level=perf_state=level-5,dvfs_level=5,boost_held=1,runtime=active
+mlp	level5	2	2026-12-23T15:06:31Z	rc=0	715b3244779915ac	jobs=800	busy_per_job_ms=0.0459	wall_median_ms=1.2500	level=perf_state=level-5,dvfs_level=5,boost_held=1,runtime=active
+mlp	level5	3	2026-12-23T15:06:31Z	rc=0	715b3244779915ac	jobs=800	busy_per_job_ms=0.0458	wall_median_ms=1.2400	level=perf_state=level-5,dvfs_level=5,boost_held=1,runtime=active
+mlp	level5	4	2026-12-23T15:06:31Z	rc=0	715b3244779915ac	jobs=800	busy_per_job_ms=0.0465	wall_median_ms=1.2700	level=perf_state=level-5,dvfs_level=5,boost_held=1,runtime=active
+enc	level0	1	2026-12-23T15:06:42Z	rc=0	5fdcffd63b7127fb-c05bc26754851723	jobs=20	median_ms=438.454	level=perf_state=level-0-by-parameter,dvfs_level=-1,boost_held=1,runtime=active
+enc	level0	2	2026-12-23T15:06:51Z	rc=0	5fdcffd63b7127fb-c05bc26754851723	jobs=20	median_ms=438.416	level=perf_state=level-0-by-parameter,dvfs_level=-1,boost_held=1,runtime=active
+mlp	level0	1	2026-12-23T15:06:51Z	rc=0	715b3244779915ac	jobs=800	busy_per_job_ms=0.0555	wall_median_ms=1.5500	level=perf_state=level-0-by-parameter,dvfs_level=-1,boost_held=1,runtime=active
+mlp	level0	2	2026-12-23T15:06:51Z	rc=0	715b3244779915ac	jobs=800	busy_per_job_ms=0.0596	wall_median_ms=1.5700	level=perf_state=level-0-by-parameter,dvfs_level=-1,boost_held=1,runtime=active
+mlp	level5	5	2026-12-23T15:06:53Z	rc=0	715b3244779915ac	jobs=800	busy_per_job_ms=0.0455	wall_median_ms=1.2400	level=
+mlp	level5	6	2026-12-23T15:06:53Z	rc=0	715b3244779915ac	jobs=800	busy_per_job_ms=0.0460	wall_median_ms=1.2500	level=perf_state=level-5,dvfs_level=5,boost_held=1,runtime=active
+mlp	level5	7	2026-12-23T15:06:53Z	rc=0	715b3244779915ac	jobs=800	busy_per_job_ms=0.0494	wall_median_ms=1.3300	level=perf_state=level-5,dvfs_level=5,boost_held=1,runtime=active
+mlp	level5	8	2026-12-23T15:06:53Z	rc=0	715b3244779915ac	jobs=800	busy_per_job_ms=0.0472	wall_median_ms=1.3450	level=perf_state=level-5,dvfs_level=5,boost_held=1,runtime=active
+enc	level5	2	2026-12-23T15:06:58Z	rc=0	5fdcffd63b7127fb-c05bc26754851723	jobs=20	median_ms=198.996	level=perf_state=level-5,dvfs_level=5,boost_held=1,runtime=active

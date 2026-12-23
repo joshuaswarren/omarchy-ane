@@ -50,6 +50,9 @@ import time
 
 import numpy as np
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from ane_run_lock import held_lock_fd
+
 STRIDE = 32
 
 # (prefix, pack dir)
@@ -111,10 +114,12 @@ def pack(v):
 
 class Session:
     def __init__(self, binary, lock="/var/tmp/ane-run.lock"):
+        held = held_lock_fd(lock)
         self.proc = subprocess.Popen(
             [binary, "--lock", lock],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
+            pass_fds=() if held is None else (held,),
         )
 
     def _line(self):
