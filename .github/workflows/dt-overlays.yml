@@ -101,6 +101,8 @@ jobs:
           python3 tools/test_ane_shexp_layer.py
           python3 tools/test_h13_qwen_decode.py
           python3 tools/test_ane_memory_budget.py
+          python3 tools/test_qwen_session_lock_fd.py
+          python3 tools/test_ane_session_cpus.py
 
   overlays:
     runs-on: ubuntu-24.04
