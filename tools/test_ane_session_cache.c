@@ -306,6 +306,40 @@ int main(void)
 	      "scenario 1: 15 BO_INITs for three LOADs of one key");
 	free(out);
 
+	/* Scenario 1b: the port table is half of the key. The same program
+	 * with a byte-different port file is another program: sharing it would
+	 * answer calls with the first file's ports. */
+	{
+		char ports2[] = "/tmp/test_sess_ports2-XXXXXX";
+		void *text = NULL;
+		uint64_t size = 0;
+		size_t clen = 2 * strlen(anec) + strlen(ports) + 128;
+		char *cmds = malloc(clen);
+
+		fd = mkstemp(ports2);
+		fp = fd < 0 ? NULL : fdopen(fd, "wb");
+		check(fp && !read_file_all(ports, &text, &size),
+		      "scenario 1b: made a second port file");
+		if (!fp || !text) {
+			return 1;
+		}
+		fwrite(text, 1, (size_t)size, fp);
+		fputc('\n', fp);
+		fclose(fp);
+		free(text);
+		inits_before = n_bo_inits;
+		snprintf(cmds, clen, "LOAD a %s %s\nLOAD b %s %s\nQUIT\n", anec,
+			 ports, anec, ports2);
+		rc = run_session(lockpath, cmds, cmdpath, outpath, 0, &out);
+		check(rc == 0 && count_sub(out, "OK LOAD") == 2,
+		      "scenario 1b: both port files load");
+		check(n_bo_inits - inits_before == 30,
+		      "scenario 1b: different port files never share a program");
+		free(out);
+		free(cmds);
+		unlink(ports2);
+	}
+
 	/* Scenario 2 (--max-progs 2): FREEd names keep their keys, so a
 	 * THIRD distinct key must hit the cache bound with
 	 * key-cache-full and no device work. */

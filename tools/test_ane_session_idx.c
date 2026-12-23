@@ -40,6 +40,7 @@
 static int fake_fd = -1;
 static unsigned n_bo_inits;
 static unsigned n_execs;
+static unsigned n_file_maps;
 static int failures;
 
 static void check(int cond, const char *what)
@@ -89,6 +90,7 @@ void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fd,
 		  off_t off)
 {
 	if (fd != fake_fd) {
+		n_file_maps += fd >= 0;
 		return __real_mmap(addr, len, prot, flags, fd, off);
 	}
 	return __real_mmap(NULL, len, prot, MAP_PRIVATE | MAP_ANONYMOUS, -1,
@@ -355,6 +357,7 @@ int main(void)
 		char *copies[3] = { same, mid, last };
 		void *img = NULL;
 		uint64_t size = 0;
+		unsigned loader_maps;
 		int i;
 
 		check(!read_file_all(anec, &img, &size) && size,
@@ -382,12 +385,25 @@ int main(void)
 
 		clen = 4 * (strlen(anec) + 64);
 		cmds = malloc(clen);
+		/* A key never maps the file: a mapped file cut short by another
+		 * process kills the session with SIGBUS. What the loader maps
+		 * for the one real load is counted first. */
+		n_file_maps = 0;
+		snprintf(cmds, clen, "LOADIDX a %s 0 0\nQUIT\n", anec);
+		rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+				 &out, &out_len);
+		free(out);
+		loader_maps = n_file_maps;
+
 		n_bo_inits = 0;
+		n_file_maps = 0;
 		snprintf(cmds, clen,
 			 "LOADIDX a %s 0 0\nLOADIDX b %s 0 0\nQUIT\n", anec,
 			 same);
 		rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
 				 &out, &out_len);
+		check(n_file_maps == loader_maps && loader_maps <= 1,
+		      "scenario 3: hashing a file does not map it");
 		check(rc == 0 && count_sub(out, "OK LOADIDX") == 2,
 		      "scenario 3: the original and its copy load");
 		check(n_bo_inits == probe_inits,
@@ -424,16 +440,47 @@ int main(void)
 	check(n_bo_inits == 0, "scenario 4: no device work for it");
 	free(out);
 
-	/* An empty file cannot be mapped. It still gets a key, and the loader
-	 * is what refuses it, as before. */
+	/* An empty file still gets a key, and the loader is what refuses it. */
 	snprintf(cmds, clen, "LOADIDX empty /dev/null 0 0\nQUIT\n");
 	rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
 			 &out, &out_len);
 	check(rc == 1 &&
 	      count_sub(out, "ERR LOADIDX empty device-open-failed") == 1,
-	      "scenario 4: an unmappable file reaches the loader");
+	      "scenario 4: an empty file reaches the loader");
 	free(out);
 	free(cmds);
+
+	/* Scenario 5: a file longer than one read has the key of all its bytes,
+	 * around the 64 KiB piece too. */
+	{
+		static const size_t sizes[] = { 0, 31, 65535, 65536, 65537,
+						131072, 200003 };
+		char big[] = "/tmp/test_sidx_big-XXXXXX";
+		uint8_t *bytes = malloc(200003);
+		uint64_t key = 0;
+		size_t i;
+
+		fd = mkstemp(big);
+		check(fd >= 0 && bytes, "scenario 5: made a file");
+		if (fd < 0 || !bytes) {
+			return 1;
+		}
+		for (i = 0; i < 200003; i++) {
+			bytes[i] = (uint8_t)(i * 131 + (i >> 8) * 17);
+		}
+		for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+			check(!ftruncate(fd, 0) &&
+				      pwrite(fd, bytes, sizes[i], 0) ==
+					      (ssize_t)sizes[i],
+			      "scenario 5: wrote the file");
+			check(!file_key(big, &key) &&
+				      key == ane_xxh64(bytes, sizes[i]),
+			      "scenario 5: the key covers the whole file");
+		}
+		close(fd);
+		unlink(big);
+		free(bytes);
+	}
 
 	if (!failures) {
 		printf("PASS session-idx\n");

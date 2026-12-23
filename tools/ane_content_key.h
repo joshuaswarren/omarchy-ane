@@ -56,34 +56,61 @@ static inline uint64_t ane_xxh_merge(uint64_t h, uint64_t lane)
 	return (h ^ ane_xxh_round(0, lane)) * ANE_XXH_P1 + ANE_XXH_P4;
 }
 
-static inline uint64_t ane_xxh64(const void *data, size_t len)
+struct ane_xxh64 {
+	uint64_t a, b, c, d;
+	uint64_t len;
+};
+
+static inline void ane_xxh64_init(struct ane_xxh64 *s)
+{
+	s->a = ANE_XXH_P1 + ANE_XXH_P2;
+	s->b = ANE_XXH_P2;
+	s->c = 0;
+	s->d = 0 - ANE_XXH_P1;
+	s->len = 0;
+}
+
+/* Take the whole 32-byte blocks of data and return the bytes taken. Only the
+ * last piece of an input may leave a rest, and that rest goes to
+ * ane_xxh64_end. */
+static inline size_t ane_xxh64_blocks(struct ane_xxh64 *s, const void *data,
+				      size_t len)
 {
 	const uint8_t *p = (const uint8_t *)data;
-	size_t left = len;
-	uint64_t h;
+	uint64_t a = s->a, b = s->b, c = s->c, d = s->d;
+	size_t taken = len & ~(size_t)31;
+	size_t left;
 
-	if (left >= 32) {
-		uint64_t a = ANE_XXH_P1 + ANE_XXH_P2;
-		uint64_t b = ANE_XXH_P2;
-		uint64_t c = 0;
-		uint64_t d = 0 - ANE_XXH_P1;
-
-		for (; left >= 32; p += 32, left -= 32) {
-			a = ane_xxh_round(a, ane_xxh_rd64(p));
-			b = ane_xxh_round(b, ane_xxh_rd64(p + 8));
-			c = ane_xxh_round(c, ane_xxh_rd64(p + 16));
-			d = ane_xxh_round(d, ane_xxh_rd64(p + 24));
-		}
-		h = ane_xxh_rotl(a, 1) + ane_xxh_rotl(b, 7) +
-		    ane_xxh_rotl(c, 12) + ane_xxh_rotl(d, 18);
-		h = ane_xxh_merge(h, a);
-		h = ane_xxh_merge(h, b);
-		h = ane_xxh_merge(h, c);
-		h = ane_xxh_merge(h, d);
-	} else {
-		h = ANE_XXH_P5;
+	for (left = taken; left; p += 32, left -= 32) {
+		a = ane_xxh_round(a, ane_xxh_rd64(p));
+		b = ane_xxh_round(b, ane_xxh_rd64(p + 8));
+		c = ane_xxh_round(c, ane_xxh_rd64(p + 16));
+		d = ane_xxh_round(d, ane_xxh_rd64(p + 24));
 	}
-	h += (uint64_t)len;
+	s->a = a;
+	s->b = b;
+	s->c = c;
+	s->d = d;
+	s->len += taken;
+	return taken;
+}
+
+/* Finish with the last 0 to 31 bytes. */
+static inline uint64_t ane_xxh64_end(const struct ane_xxh64 *s,
+				     const void *rest, size_t left)
+{
+	const uint8_t *p = (const uint8_t *)rest;
+	uint64_t h = ANE_XXH_P5;
+
+	if (s->len) {
+		h = ane_xxh_rotl(s->a, 1) + ane_xxh_rotl(s->b, 7) +
+		    ane_xxh_rotl(s->c, 12) + ane_xxh_rotl(s->d, 18);
+		h = ane_xxh_merge(h, s->a);
+		h = ane_xxh_merge(h, s->b);
+		h = ane_xxh_merge(h, s->c);
+		h = ane_xxh_merge(h, s->d);
+	}
+	h += s->len + left;
 
 	for (; left >= 8; p += 8, left -= 8) {
 		h ^= ane_xxh_round(0, ane_xxh_rd64(p));
@@ -106,6 +133,16 @@ static inline uint64_t ane_xxh64(const void *data, size_t len)
 	h *= ANE_XXH_P3;
 	h ^= h >> 32;
 	return h;
+}
+
+static inline uint64_t ane_xxh64(const void *data, size_t len)
+{
+	struct ane_xxh64 s;
+	size_t taken;
+
+	ane_xxh64_init(&s);
+	taken = ane_xxh64_blocks(&s, data, len);
+	return ane_xxh64_end(&s, (const uint8_t *)data + taken, len - taken);
 }
 
 #endif /* __ANE_CONTENT_KEY_H__ */
