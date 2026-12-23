@@ -25,11 +25,12 @@
  * that holds the lowest CPU number (policy2, CPUs 2-5). Measured on the
  * 16-inch M1 Max, receipts/2026-12-23-m1max-submitter-cluster: a 20-program
  * chain pass takes 1.18 ms of device time when the submitting thread runs on
- * CPUs 2-5 and 1.33 ms when it runs on CPUs 6-9 (16 legs of 200 passes under
- * taskset, no overlap), and under the eight-CPU mask the scheduler moves the
- * thread between the two clusters every few milliseconds. The clock of the
- * two clusters differs by 3 percent; the cause is not known. No other chip
- * has been measured, so every other chip keeps every tied policy.
+ * CPUs 2-5 and 1.33 ms when it runs on CPUs 6-9 (20 legs of 200 passes under
+ * taskset: 1.17 to 1.19 ms against 1.32 to 1.33 ms), and under the eight-CPU
+ * mask the scheduler moves the thread between the two clusters every few
+ * milliseconds. The clock of the two clusters differed by 3 percent; the
+ * cause is not known. No other chip has been measured, so every other chip
+ * keeps every tied policy.
  * ANE_PIN_FAST=all asks for every tied policy on any chip and
  * ANE_PIN_FAST=first for the first one on any chip.
  *
