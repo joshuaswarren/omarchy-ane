@@ -20,6 +20,18 @@ ORIG=$(modinfo -F filename ane 2>/dev/null) || die "no loaded ane module to repl
 [ -f "$ORIG" ] || die "loaded ane module file missing: $ORIG"
 [ "$(id -u)" = 0 ] || die "run under sudo"
 
+# --rollback dispatches before anything it doesn't need: it takes the module
+# path as its first argument and touches neither a kernel tree nor a source
+# tree, so the SRC/KERNELDIR resolution below must not run first.
+if [ "${1:-}" = "--rollback" ]; then
+	[ -n "${2:-}" ] || die "--rollback needs the original module path"
+	[ -f "$2" ] || die "rollback module missing: $2"
+	log "rolling back to $2"
+	rmmod ane && insmod "$2" || die "rollback failed"
+	log "rolled back; loaded: $(modinfo -F filename ane)"
+	exit 0
+fi
+
 KERNELDIR=${KERNELDIR:-/usr/src/linux-aurora}
 [ -f "$KERNELDIR/Makefile" ] || die "kernel build tree missing: $KERNELDIR"
 [ -f "$KERNELDIR/Module.symvers" ] || die "kernel build tree lacks Module.symvers"
@@ -37,15 +49,6 @@ fi
 [ -f "$SRC/tools/ane-session.c" ] || die "$SRC does not look like an omarchy-ane checkout"
 
 ane_stats_path() { find /sys/devices/platform/soc -maxdepth 2 -name ane_stats 2>/dev/null | head -1; }
-
-if [ "${1:-}" = "--rollback" ]; then
-	[ -n "${2:-}" ] || die "--rollback needs the original module path"
-	[ -f "$2" ] || die "rollback module missing: $2"
-	log "rolling back to $2"
-	rmmod ane && insmod "$2" || die "rollback failed"
-	log "rolled back; loaded: $(modinfo -F filename ane)"
-	exit 0
-fi
 
 # preflight: engine idle, no live guard job, tree builds
 JOBS=$(pgrep -fc 'idle-guard-ane-job|bin/fill-run' 2>/dev/null || true)
@@ -87,8 +90,16 @@ if ! insmod "$NEW"; then
 	die "new module refused to load; original restored"
 fi
 sleep 1
-[ "$(modinfo -F filename ane)" = "$NEW" ] || { log "swap verify failed"; "$0" --rollback "$ORIG"; die "swap did not take; rolled back"; }
-log "loaded repo driver ($(modinfo -F srcversion ane 2>/dev/null || echo unknown))"
+# a loaded module's modinfo resolves through /sys/module/<name>, which does
+# not carry the insmod path, so compare srcversion against the built file's.
+NEW_SRCV=$(modinfo -F srcversion "$NEW" 2>/dev/null || echo unknown)
+LOAD_SRCV=$(cat /sys/module/ane/srcversion 2>/dev/null || echo unknown)
+if [ "$LOAD_SRCV" != "$NEW_SRCV" ] || [ "$LOAD_SRCV" = "unknown" ]; then
+	log "swap verify failed (built $NEW_SRCV, loaded $LOAD_SRCV)"
+	"$0" --rollback "$ORIG" || die "swap did not take AND rollback failed - module may be in an unknown state"
+	die "swap did not take; original module restored"
+fi
+log "loaded repo driver (srcversion $LOAD_SRCV)"
 
 # sanity call takes the ANE lock and exercises a real submit: the add
 # program (two 32K fp16 inputs, 48K out), zero payload from /dev/zero
@@ -101,8 +112,8 @@ if [ -x "$SESS" ] && [ -f "$FIX/add/program-0.anec" ]; then
 		log "sanity call ok; busy_ns now: $(awk '$1=="busy_ns"{print $2}' "$(ane_stats_path)")"
 	else
 		log "sanity call failed; rolling back"
-		"$0" --rollback "$ORIG" || true
-		die "sanity call failed; rolled back"
+		"$0" --rollback "$ORIG" || die "sanity call failed AND rollback failed - module may be in an unknown state"
+		die "sanity call failed; original module restored"
 	fi
 else
 	log "no sanity assets; loaded module verified by sysfs only"
