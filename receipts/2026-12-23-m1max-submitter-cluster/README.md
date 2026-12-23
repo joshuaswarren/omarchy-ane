@@ -113,8 +113,9 @@ Row 7 ran the branch's `session_mlp.py` on the machine:
 | mean wall per pass, 2-5 against unset | 1.2828 against 1.3788 ms (-7.0 percent, 4 legs each) |
 
 The failed line: the 13 passes over the 1.26 ms split in that leg lie between 1.26 and 1.66 ms and come in groups of
-one to three passes spread over the leg (passes 71, 92, 97 to 99, 132, 133, 136, 145, 151, 161, 173 and 189 of 199),
-not as a run at 1.33 ms; the leg's median is 1.186 ms. The limit was set before the run and the leg is over it.
+one to three passes spread over the leg (numbers 71, 92, 97 to 99, 132, 133, 136, 145, 151, 161, 173 and 189 of the
+199 measured passes, counted from 0), not as a run at 1.33 ms; the leg's median is 1.186 ms. The limit was set before
+the run and the leg is over it.
 
 ## Limits
 
