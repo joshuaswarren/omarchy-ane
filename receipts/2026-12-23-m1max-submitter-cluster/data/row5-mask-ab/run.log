@@ -1,0 +1,27 @@
+2026-12-23T17:34:29Z start boot=2a3d20c7 kernel=7.3.0-6-2-egpu-ARCH host=jw16-linux
+2026-12-23T17:34:32Z leg 01N arm=N rc=0 digest=715b3244779915ac jobs=4000 busy_ns=185834065 loadavg: 2.55 2.29 2.16
+2026-12-23T17:34:34Z leg 02O arm=O rc=0 digest=715b3244779915ac jobs=4000 busy_ns=193965310 loadavg: 2.55 2.29 2.16
+2026-12-23T17:34:35Z leg 03O arm=O rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194848224 loadavg: 2.75 2.33 2.17
+2026-12-23T17:34:37Z leg 04N arm=N rc=0 digest=715b3244779915ac jobs=4000 busy_ns=183146005 loadavg: 2.75 2.33 2.17
+2026-12-23T17:34:38Z leg 05N arm=N rc=0 digest=715b3244779915ac jobs=4000 busy_ns=182862253 loadavg: 2.75 2.33 2.17
+2026-12-23T17:34:40Z leg 06O arm=O rc=0 digest=715b3244779915ac jobs=4000 busy_ns=191555935 loadavg: 2.93 2.38 2.19
+2026-12-23T17:34:41Z leg 07O arm=O rc=0 digest=715b3244779915ac jobs=4000 busy_ns=193601017 loadavg: 2.93 2.38 2.19
+2026-12-23T17:34:42Z leg 08N arm=N rc=0 digest=715b3244779915ac jobs=4000 busy_ns=182616260 loadavg: 2.93 2.38 2.19
+2026-12-23T17:34:44Z leg 09N arm=N rc=0 digest=715b3244779915ac jobs=4000 busy_ns=183952314 loadavg: 2.77 2.35 2.18
+2026-12-23T17:34:46Z leg 10O arm=O rc=0 digest=715b3244779915ac jobs=4000 busy_ns=192971569 loadavg: 2.77 2.35 2.18
+2026-12-23T17:34:47Z leg 11O arm=O rc=0 digest=715b3244779915ac jobs=4000 busy_ns=190917769 loadavg: 2.77 2.35 2.18
+2026-12-23T17:34:49Z leg 12N arm=N rc=0 digest=715b3244779915ac jobs=4000 busy_ns=182544829 loadavg: 2.77 2.35 2.18
+2026-12-23T17:34:50Z leg 13N arm=N rc=0 digest=715b3244779915ac jobs=4000 busy_ns=183318844 loadavg: 2.87 2.38 2.19
+2026-12-23T17:34:52Z leg 14O arm=O rc=0 digest=715b3244779915ac jobs=4000 busy_ns=193984573 loadavg: 2.87 2.38 2.19
+2026-12-23T17:34:53Z leg 15O arm=O rc=0 digest=715b3244779915ac jobs=4000 busy_ns=196939195 loadavg: 2.87 2.38 2.19
+2026-12-23T17:34:54Z leg 16N arm=N rc=0 digest=715b3244779915ac jobs=4000 busy_ns=182823872 loadavg: 2.96 2.41 2.20
+2026-12-23T17:34:56Z leg 17N arm=N rc=0 digest=715b3244779915ac jobs=4000 busy_ns=184293285 loadavg: 2.96 2.41 2.20
+2026-12-23T17:34:57Z leg 18O arm=O rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194349842 loadavg: 2.96 2.41 2.20
+2026-12-23T17:34:59Z leg 19O arm=O rc=0 digest=715b3244779915ac jobs=4000 busy_ns=189253805 loadavg: 2.88 2.40 2.20
+2026-12-23T17:35:01Z leg 20N arm=N rc=0 digest=715b3244779915ac jobs=4000 busy_ns=183006867 loadavg: 2.88 2.40 2.20
+2026-12-23T17:35:03Z leg 21M arm=M rc=0 digest=715b3244779915ac jobs=4000 busy_ns=201068898 loadavg: 2.88 2.40 2.20
+2026-12-23T17:35:06Z leg 22M arm=M rc=0 digest=715b3244779915ac jobs=4000 busy_ns=200347610 loadavg: 2.97 2.43 2.21
+2026-12-23T17:35:10Z encoder enc_default rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=198.985
+2026-12-23T17:35:14Z encoder enc_cpus2-5 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=199.009
+2026-12-23T17:35:14Z done
+2026-12-23T17:35:15Z finish: bad_lines=0

@@ -1,0 +1,10 @@
+2026-12-23T16:17:11Z start boot=2a3d20c7 kernel=7.3.0-6-2-egpu-ARCH host=jw16-linux
+2026-12-23T16:17:19Z arm L5a load=none (alive at end: 0) rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=198.991 loadavg: 2.09 2.15 2.24
+2026-12-23T16:17:26Z arm spinP load=spinP (alive at end: 1) rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=199.007 loadavg: 2.32 2.20 2.26
+2026-12-23T16:17:33Z arm mem load=mem (alive at end: 2) rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=199.100 loadavg: 3.04 2.36 2.31
+2026-12-23T16:17:40Z arm L5b load=none (alive at end: 0) rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=199.000 loadavg: 3.11 2.38 2.32
+2026-12-23T16:17:47Z arm spinE load=spinE (alive at end: 1) rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=198.978 loadavg: 3.11 2.39 2.32
+2026-12-23T16:18:00Z arm L0 load=none (alive at end: 0) rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=438.470 loadavg: 2.94 2.39 2.32
+2026-12-23T16:18:08Z arm L5c load=none (alive at end: 0) rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=199.008 loadavg: 2.72 2.36 2.31
+2026-12-23T16:18:08Z done
+2026-12-23T16:18:08Z finish: bad_lines=0

@@ -1,0 +1,22 @@
+/home/joshuawarren/src/omarchy-ane/tools/ane-run sha256 327d7149f2a38b291b0450fc66b46ca84a47195e7f16c56eeaa56153c8060503
+/home/joshuawarren/src/omarchy-ane-g3d/tools/ane-session sha256 8078b5ff91b55c0ca0c90c224b2b2d35f1e64335454ee50219cde2b092fb105a
+/home/joshuawarren/scratch/g3-mem/main-tools/tools/qwen4/session_mlp.py sha256 acdae9913ea822abcd7a7050aa62602d0cd6b4541cba256eb0012d7fd6c032ac
+/home/joshuawarren/scratch/g3-mem/main-tools/tools/ane_run_lock.py sha256 c0494adbc50c4853eca4bd1743d39a97063fc212a2e5d203ece75ebf266943b0
+/home/joshuawarren/.local/share/apple-silicon-lab/artifacts/g3-ane-profile/20261223-mlp-groups/input/x.npy sha256 cb88168be4c9dd5e9a4a537de811890ee590cf5eb5ac5ef66ac8912cb943360a
+/home/joshuawarren/scratch/g3-mem/g3mem-probe2.sh sha256 50b499d487bad02516f287590400c8653c0e16c1d581c31dfb6b971f9031d646
+/home/joshuawarren/scratch/g3-mem/g3mem-sampler.py sha256 0f8b8d7f41b7f07594c5ae2cc1c5fdd84bc4e7190c4b17984d643359f254c70c
+/home/joshuawarren/scratch/g3-mem/g3mem-summary2.py sha256 e9fcc298f4b9e07a206847a2c97f3affd2f7337653261337cad70a2e9c3f435c
+anec sha256 13c744231524d440b0a774155343df9ade0bbcbc37edc4b1ccf9698e580d5453 bytes 458018816
+ane.ko /lib/modules/7.3.0-6-2-egpu-ARCH/updates/ane.ko version 0.5.15.be0e5dc build-id f6797638b173faee1b73c9af1f1210ec76251faf
+param allow_unqualified=N
+param autosuspend_ms=1500
+param boost_idle_ms=100
+param dart_contain=Y
+param dvfs_level=5
+param map_batch=Y
+param map_mode=3
+param stats=Y
+param tm_timeout_ms=1000
+governors: performance performance performance 
+idle dcs_ps=0x00000777 fabric_ps=0x00000333
+ 10:29:50 up  4:29,  7 users,  load average: 1.92, 3.09, 3.11

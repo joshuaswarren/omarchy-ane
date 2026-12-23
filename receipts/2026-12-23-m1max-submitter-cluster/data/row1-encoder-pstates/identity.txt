@@ -1,0 +1,19 @@
+ane-run /home/joshuawarren/src/omarchy-ane/tools/ane-run sha256 327d7149f2a38b291b0450fc66b46ca84a47195e7f16c56eeaa56153c8060503
+anec sha256 13c744231524d440b0a774155343df9ade0bbcbc37edc4b1ccf9698e580d5453 bytes 458018816
+g3mem-probe.sh sha256 fafd5207218525a30a5b1a02a429403b5379a66bcd982296670b14accc1baca3
+g3mem-load.py sha256 8d1c2d1962a26c82956d7918b9e6516c41aa27ddd3cfaaf96fe6114cef427da0
+g3mem-sampler.py sha256 b02f8b66eba4b86d4325e371c9666fbf90bee01db8bafd66f1641aa1dbc3260b
+g3mem-summary.py sha256 bc087403647960780e2424c58ff33388fc9f3139020eae8a73a796d76d15e7e4
+ane.ko /lib/modules/7.3.0-6-2-egpu-ARCH/updates/ane.ko version 0.5.15.be0e5dc build-id f6797638b173faee1b73c9af1f1210ec76251faf
+param allow_unqualified=N
+param autosuspend_ms=1500
+param boost_idle_ms=100
+param dart_contain=Y
+param dvfs_level=5
+param map_batch=Y
+param map_mode=3
+param stats=Y
+param tm_timeout_ms=1000
+governors: performance performance performance 
+idle dcs_ps=0x00000777 fabric_ps=0x00000333
+ 10:17:11 up  4:17,  6 users,  load average: 2.01, 2.14, 2.24

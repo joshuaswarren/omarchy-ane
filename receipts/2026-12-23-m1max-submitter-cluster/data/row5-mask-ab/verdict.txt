@@ -1,0 +1,38 @@
+leg	arm	rc	digest	wall_median_ms	device_median_ms	slow_share	submitter_cpus
+01N	N	rc=0	715b3244779915ac	1.340	1.191	3.0%	cpu2:26 cpu3:69 cpu4:68 cpu5:60
+02O	O	rc=0	715b3244779915ac	1.390	1.232	46.2%	cpu2:17 cpu3:28 cpu4:28 cpu5:67 cpu7:27 cpu8:49 cpu9:29
+03O	O	rc=0	715b3244779915ac	1.420	1.327	63.8%	cpu2:29 cpu3:35 cpu4:33 cpu7:82 cpu8:10 cpu9:55
+04N	N	rc=0	715b3244779915ac	1.320	1.179	1.0%	cpu2:1 cpu3:56 cpu4:48 cpu5:136
+05N	N	rc=0	715b3244779915ac	1.240	1.175	0.5%	cpu2:79 cpu3:50 cpu5:99
+06O	O	rc=0	715b3244779915ac	1.450	1.319	54.3%	cpu2:80 cpu3:30 cpu6:13 cpu7:25 cpu8:20 cpu9:82
+07O	O	rc=0	715b3244779915ac	1.440	1.322	59.8%	cpu2:30 cpu3:44 cpu5:29 cpu6:74 cpu7:35 cpu8:36 cpu9:5
+08N	N	rc=0	715b3244779915ac	1.280	1.176	0.0%	cpu2:59 cpu3:156 cpu5:29
+09N	N	rc=0	715b3244779915ac	1.300	1.181	1.5%	cpu2:90 cpu3:59 cpu5:82
+10O	O	rc=0	715b3244779915ac	1.430	1.322	53.3%	cpu2:29 cpu3:45 cpu5:43 cpu6:13 cpu7:11 cpu8:52 cpu9:54
+11O	O	rc=0	715b3244779915ac	1.380	1.251	49.7%	cpu2:52 cpu3:36 cpu5:27 cpu6:50 cpu7:2 cpu8:14 cpu9:56
+12N	N	rc=0	715b3244779915ac	1.260	1.174	0.0%	cpu2:122 cpu3:57 cpu5:49
+13N	N	rc=0	715b3244779915ac	1.260	1.178	0.0%	cpu2:133 cpu3:67 cpu5:35
+14O	O	rc=0	715b3244779915ac	1.400	1.322	66.8%	cpu2:26 cpu3:31 cpu5:22 cpu6:85 cpu7:19 cpu8:23 cpu9:48
+15O	O	rc=0	715b3244779915ac	1.440	1.333	71.9%	cpu2:29 cpu3:21 cpu5:34 cpu7:86 cpu8:46 cpu9:44
+16N	N	rc=0	715b3244779915ac	1.250	1.176	0.0%	cpu2:118 cpu3:62 cpu5:47
+17N	N	rc=0	715b3244779915ac	1.270	1.187	0.0%	cpu2:85 cpu3:141
+18O	O	rc=0	715b3244779915ac	1.390	1.325	78.9%	cpu2:26 cpu3:28 cpu6:68 cpu7:34 cpu8:29 cpu9:71
+19O	O	rc=0	715b3244779915ac	1.290	1.190	33.7%	cpu2:97 cpu5:44 cpu6:13 cpu7:29 cpu8:21 cpu9:30
+20N	N	rc=0	715b3244779915ac	1.260	1.176	0.0%	cpu2:29 cpu3:140 cpu5:61
+21M	M	rc=0	715b3244779915ac	1.760	1.397	100.0%	cpu5:334
+22M	M	rc=0	715b3244779915ac	1.750	1.387	100.0%	cpu5:329
+
+arm N: 10 legs, wall mean per pass: mean 1.2844 ms (min 1.248, max 1.359); wall median per pass: mean 1.2780 ms (min 1.240, max 1.340); device: mean 1.1793 ms; slow share: mean 0.6% (max 3.0%)
+arm O: 10 legs, wall mean per pass: mean 1.4105 ms (min 1.357, max 1.465); wall median per pass: mean 1.4030 ms (min 1.290, max 1.450); device: mean 1.2943 ms; slow share: mean 57.8% (max 78.9%)
+arm M: 2 legs, wall mean per pass: mean 1.7561 ms (min 1.752, max 1.760); wall median per pass: mean 1.7550 ms (min 1.750, max 1.760); device: mean 1.3920 ms; slow share: mean 100.0% (max 100.0%)
+
+encoder enc_default: rc=0 hashes 5fdcffd63b7127fb-c05bc26754851723 median 198.985 ms
+encoder enc_cpus2-5: rc=0 hashes 5fdcffd63b7127fb-c05bc26754851723 median 199.009 ms
+wall mean per pass, N against O: -8.94 percent (95 percent interval over legs -10.70 to -7.01)
+device median per pass, N against O: -8.89 percent (95 percent interval over legs -10.77 to -6.60)
+M legs (mask 4,5, memory traffic on cpus 2 and 3): slow share 100.0%, 100.0%; device median 1.397, 1.387 ms (not a criterion)
+
+PASS: criterion 1 every leg rc=0, MLP digest and encoder hashes as recorded, encoder medians within 0.5 percent
+PASS: criterion 2 every N leg: submitter sampled only on cpus 2-5 and slow share under 5 percent
+PASS: criterion 3 N mean wall per pass below O, 95 percent interval below zero
+VERDICT: ALL PASS
