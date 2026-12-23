@@ -1,0 +1,253 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 315K of event 'cpu-clock'
+# Event count (approx.): 31682813250
+#
+# Overhead  Shared Object      Symbol                              IPC   [IPC Coverage]
+# ........  .................  ..................................  ....................
+#
+     1.80%  [kernel.kallsyms]  [k] arch_timer_read_cntvct_el0      -      -            
+            |
+            ---arch_timer_read_cntvct_el0
+               arch_counter_read
+               |          
+                --1.79%--ktime_get
+                          |          
+                          |--1.03%--usleep_range_state
+                          |          ane_tm_execute
+                          |          ane_submit
+                          |          drm_ioctl_kernel
+                          |          drm_ioctl
+                          |          ane_drm_unlocked_ioctl
+                          |          __arm64_sys_ioctl
+                          |          invoke_syscall
+                          |          do_el0_svc
+                          |          el0_svc
+                          |          el0t_64_sync_handler
+                          |          el0t_64_sync
+                          |          ioctl
+                          |          ane_exec_map
+                          |          call_one.constprop.0
+                          |          cmd_chain_run.isra.0
+                          |          main
+                          |          0xffffa3662d94
+                          |          __libc_start_main
+                          |          _start
+                          |          
+                           --0.50%--ane_submit
+                                     drm_ioctl_kernel
+                                     drm_ioctl
+                                     ane_drm_unlocked_ioctl
+                                     __arm64_sys_ioctl
+                                     invoke_syscall
+                                     do_el0_svc
+                                     el0_svc
+                                     el0t_64_sync_handler
+                                     el0t_64_sync
+                                     ioctl
+                                     ane_exec_map
+                                     call_one.constprop.0
+                                     cmd_chain_run.isra.0
+                                     main
+                                     0xffffa3662d94
+                                     __libc_start_main
+                                     _start
+     0.81%  [kernel.kallsyms]  [k] ane_tm_enqueue                  -      -            
+            |
+            ---ane_tm_enqueue
+               drm_ioctl_kernel
+               drm_ioctl
+               ane_drm_unlocked_ioctl
+               __arm64_sys_ioctl
+               invoke_syscall
+               do_el0_svc
+               el0_svc
+               el0t_64_sync_handler
+               el0t_64_sync
+               ioctl
+               ane_exec_map
+               call_one.constprop.0
+               cmd_chain_run.isra.0
+               main
+               0xffffa3662d94
+               __libc_start_main
+               _start
+     0.68%  [kernel.kallsyms]  [k] ane_tm_execute                  -      -            
+            |
+            ---ane_tm_execute
+               ane_submit
+               drm_ioctl_kernel
+               drm_ioctl
+               ane_drm_unlocked_ioctl
+               __arm64_sys_ioctl
+               invoke_syscall
+               do_el0_svc
+               el0_svc
+               el0t_64_sync_handler
+               el0t_64_sync
+               ioctl
+               ane_exec_map
+               call_one.constprop.0
+               cmd_chain_run.isra.0
+               main
+               0xffffa3662d94
+               __libc_start_main
+               _start
+     0.35%  [kernel.kallsyms]  [k] preempt_count_sub               -      -            
+     0.29%  [kernel.kallsyms]  [k] finish_task_switch              -      -            
+     0.29%  [kernel.kallsyms]  [k] ane_tm_collect_events           -      -            
+     0.08%  [kernel.kallsyms]  [k] usleep_range_state              -      -            
+     0.08%  [kernel.kallsyms]  [k] ktime_get                       -      -            
+     0.05%  libc.so.6          [.] memcpy                          -      -            
+     0.04%  [kernel.kallsyms]  [k] schedule_hrtimeout_range_clock  -      -            
+     0.04%  [kernel.kallsyms]  [k] mutex_spin_on_owner             -      -            
+     0.03%  [kernel.kallsyms]  [k] __arch_copy_from_user           -      -            
+     0.02%  [kernel.kallsyms]  [k] dynamic_might_resched           -      -            
+     0.02%  [kernel.kallsyms]  [k] mutex_lock                      -      -            
+     0.02%  [kernel.kallsyms]  [k] hrtimer_try_to_cancel           -      -            
+     0.01%  [kernel.kallsyms]  [k] el0_svc                         -      -            
+     0.01%  [kernel.kallsyms]  [k] ane_boost_end                   -      -            
+     0.01%  [kernel.kallsyms]  [k] hrtimer_cancel                  -      -            
+     0.01%  [kernel.kallsyms]  [k] __pi_clear_page                 -      -            
+     0.01%  libc.so.6          [.] ioctl                           -      -            
+     0.01%  [kernel.kallsyms]  [k] drm_ioctl                       -      -            
+     0.01%  [vdso]             [.] __kernel_clock_gettime          -      -            
+     0.01%  [kernel.kallsyms]  [k] arch_counter_read               -      -            
+     0.01%  [kernel.kallsyms]  [k] ane_submit_prep_one             -      -            
+     0.01%  ane-session        [.] ane_exec_map                    -      -            
+     0.00%  [kernel.kallsyms]  [k] arch_stack_walk                 -      -            
+     0.00%  [kernel.kallsyms]  [k] ane_submit                      -      -            
+     0.00%  [kernel.kallsyms]  [k] check_preemption_disabled       -      -            
+     0.00%  ane-session        [.] cmd_chain_run.isra.0            -      -            
+     0.00%  [kernel.kallsyms]  [k] unwind_find_stack               -      -            
+     0.00%  [kernel.kallsyms]  [k] __arch_copy_to_user             -      -            
+     0.00%  [kernel.kallsyms]  [k] _raw_spin_lock_irqsave          -      -            
+     0.00%  [kernel.kallsyms]  [k] __pi_memset_generic             -      -            
+     0.00%  [kernel.kallsyms]  [k] ane_drm_unlocked_ioctl          -      -            
+     0.00%  [kernel.kallsyms]  [k] do_el0_svc                      -      -            
+     0.00%  [kernel.kallsyms]  [k] hrtimer_setup_sleeper_on_stack  -      -            
+     0.00%  [kernel.kallsyms]  [k] save_return_addr                -      -            
+     0.00%  [kernel.kallsyms]  [k] __rcu_read_unlock               -      -            
+     0.00%  [kernel.kallsyms]  [k] __schedule                      -      -            
+     0.00%  [kernel.kallsyms]  [k] arch_counter_get_cntvct         -      -            
+     0.00%  [kernel.kallsyms]  [k] fdget                           -      -            
+     0.00%  [kernel.kallsyms]  [k] invoke_syscall                  -      -            
+     0.00%  [kernel.kallsyms]  [k] unwind_consume_stack            -      -            
+     0.00%  libc.so.6          [.] strcmp                          -      -            
+     0.00%  [kernel.kallsyms]  [k] debug_smp_processor_id          -      -            
+     0.00%  [kernel.kallsyms]  [k] drm_ioctl_kernel                -      -            
+     0.00%  [kernel.kallsyms]  [k] preempt_count_add               -      -            
+     0.00%  [kernel.kallsyms]  [k] schedule                        -      -            
+     0.00%  [kernel.kallsyms]  [k] tlb_flush_mmu_tlbonly           -      -            
+     0.00%  ane-session        [.] call_prep_in                    -      -            
+     0.00%  [kernel.kallsyms]  [k] _raw_spin_lock                  -      -            
+     0.00%  [kernel.kallsyms]  [k] hrtimer_sleeper_start_expires   -      -            
+     0.00%  [kernel.kallsyms]  [k] in_lock_functions               -      -            
+     0.00%  [kernel.kallsyms]  [k] objects_lookup                  -      -            
+     0.00%  [kernel.kallsyms]  [k] sched_balance_domains           -      -            
+     0.00%  [kernel.kallsyms]  [k] stackinfo_get_overflow          -      -            
+     0.00%  [kernel.kallsyms]  [k] __srcu_read_unlock              -      -            
+     0.00%  [kernel.kallsyms]  [k] get_mem_cgroup_from_objcg       -      -            
+     0.00%  [kernel.kallsyms]  [k] idr_find                        -      -            
+     0.00%  [kernel.kallsyms]  [k] preempt_count                   -      -            
+     0.00%  [kernel.kallsyms]  [k] radix_tree_lookup               -      -            
+     0.00%  [kernel.kallsyms]  [k] return_address                  -      -            
+     0.00%  [kernel.kallsyms]  [k] audit_reset_context             -      -            
+     0.00%  [kernel.kallsyms]  [k] drm_gem_object_lookup           -      -            
+     0.00%  [kernel.kallsyms]  [k] el0_da                          -      -            
+     0.00%  [kernel.kallsyms]  [k] ktime_get_mono_fast_ns          -      -            
+     0.00%  [kernel.kallsyms]  [k] mod_delayed_work_on             -      -            
+     0.00%  [kernel.kallsyms]  [k] stackinfo_get_irq               -      -            
+     0.00%  ane-session        [.] call_finish_out.isra.0          -      -            
+     0.00%  ane-session        [.] call_one.constprop.0            -      -            
+     0.00%  ane-session        [.] file_key.constprop.0            -      -            
+     0.00%  libc.so.6          [.] __strtok_r                      -      -            
+     0.00%  libc.so.6          [.] cfree                           -      -            
+     0.00%  libc.so.6          [.] strspn                          -      -            
+     0.00%  [kernel.kallsyms]  [k] __audit_syscall_entry           -      -            
+     0.00%  [kernel.kallsyms]  [k] __audit_syscall_exit            -      -            
+     0.00%  [kernel.kallsyms]  [k] __kmalloc_noprof                -      -            
+     0.00%  [kernel.kallsyms]  [k] __kmem_cache_free_bulk          -      -            
+     0.00%  [kernel.kallsyms]  [k] __refill_obj_stock              -      -            
+     0.00%  [kernel.kallsyms]  [k] _copy_from_iter                 -      -            
+     0.00%  [kernel.kallsyms]  [k] ane_boost_begin                 -      -            
+     0.00%  [kernel.kallsyms]  [k] audit_filter_inodes             -      -            
+     0.00%  [kernel.kallsyms]  [k] auditd_test_task                -      -            
+     0.00%  [kernel.kallsyms]  [k] hook_file_ioctl                 -      -            
+     0.00%  [kernel.kallsyms]  [k] kmem_cache_free                 -      -            
+     0.00%  [kernel.kallsyms]  [k] memcg_rstat_updated             -      -            
+     0.00%  [kernel.kallsyms]  [k] mod_node_state                  -      -            
+     0.00%  [kernel.kallsyms]  [k] obj_cgroup_charge_pages         -      -            
+     0.00%  libc.so.6          [.] 0x0000000000085094              -      -            
+     0.00%  [kernel.kallsyms]  [k] __alloc_frozen_pages_noprof     -      -            
+     0.00%  [kernel.kallsyms]  [k] __arm64_sys_ioctl               -      -            
+     0.00%  [kernel.kallsyms]  [k] __arm64_sys_write               -      -            
+     0.00%  [kernel.kallsyms]  [k] __audit_inode                   -      -            
+     0.00%  [kernel.kallsyms]  [k] __d_alloc                       -      -            
+     0.00%  [kernel.kallsyms]  [k] __free_frozen_pages             -      -            
+     0.00%  [kernel.kallsyms]  [k] __put_task_struct               -      -            
+     0.00%  [kernel.kallsyms]  [k] __rcu_read_lock                 -      -            
+     0.00%  [kernel.kallsyms]  [k] _raw_spin_unlock                -      -            
+     0.00%  [kernel.kallsyms]  [k] _raw_spin_unlock_irqrestore     -      -            
+     0.00%  [kernel.kallsyms]  [k] alloc_pages_node_noprof         -      -            
+     0.00%  [kernel.kallsyms]  [k] ane_dart_faulted                -      -            
+     0.00%  [kernel.kallsyms]  [k] ane_stats_begin                 -      -            
+     0.00%  [kernel.kallsyms]  [k] anon_pipe_read                  -      -            
+     0.00%  [kernel.kallsyms]  [k] anon_pipe_write                 -      -            
+     0.00%  [kernel.kallsyms]  [k] audit_filter_syscall            -      -            
+     0.00%  [kernel.kallsyms]  [k] call_rcu                        -      -            
+     0.00%  [kernel.kallsyms]  [k] copy_page_to_iter               -      -            
+     0.00%  [kernel.kallsyms]  [k] down_read                       -      -            
+     0.00%  [kernel.kallsyms]  [k] dput                            -      -            
+     0.00%  [kernel.kallsyms]  [k] drm_dev_exit                    -      -            
+     0.00%  [kernel.kallsyms]  [k] drm_file_update_pid             -      -            
+     0.00%  [kernel.kallsyms]  [k] drm_gem_release                 -      -            
+     0.00%  [kernel.kallsyms]  [k] el1_abort                       -      -            
+     0.00%  [kernel.kallsyms]  [k] exit_creds                      -      -            
+     0.00%  [kernel.kallsyms]  [k] fdget_pos                       -      -            
+     0.00%  [kernel.kallsyms]  [k] folios_put_refs                 -      -            
+     0.00%  [kernel.kallsyms]  [k] get_free_pages_noprof           -      -            
+     0.00%  [kernel.kallsyms]  [k] get_page_from_freelist          -      -            
+     0.00%  [kernel.kallsyms]  [k] get_random_u32                  -      -            
+     0.00%  [kernel.kallsyms]  [k] hrtimer_start_range_ns_user     -      -            
+     0.00%  [kernel.kallsyms]  [k] i_callback                      -      -            
+     0.00%  [kernel.kallsyms]  [k] inode_free_by_rcu               -      -            
+     0.00%  [kernel.kallsyms]  [k] kfree                           -      -            
+     0.00%  [kernel.kallsyms]  [k] mapping_rmap_tree_insert        -      -            
+     0.00%  [kernel.kallsyms]  [k] page_counter_cancel             -      -            
+     0.00%  [kernel.kallsyms]  [k] path_put                        -      -            
+     0.00%  [kernel.kallsyms]  [k] percpu_counter_add_batch        -      -            
+     0.00%  [kernel.kallsyms]  [k] rcu_free_sheaf                  -      -            
+     0.00%  [kernel.kallsyms]  [k] refill_stock                    -      -            
+     0.00%  [kernel.kallsyms]  [k] sched_balance_softirq           -      -            
+     0.00%  [kernel.kallsyms]  [k] syscall_trace_exit              -      -            
+     0.00%  [kernel.kallsyms]  [k] trace_hrtimer_setup             -      -            
+     0.00%  [kernel.kallsyms]  [k] trace_kmalloc                   -      -            
+     0.00%  [kernel.kallsyms]  [k] try_charge_memcg                -      -            
+     0.00%  [kernel.kallsyms]  [k] uncharge_batch                  -      -            
+     0.00%  [kernel.kallsyms]  [k] unwind_init_common              -      -            
+     0.00%  [kernel.kallsyms]  [k] work_grab_pending               -      -            
+     0.00%  ane-session        [.] ane_chan_map                    -      -            
+     0.00%  ane-session        [.] strcmp@plt                      -      -            
+     0.00%  libc.so.6          [.] _IO_default_xsputn              -      -            
+     0.00%  libc.so.6          [.] _IO_fflush                      -      -            
+     0.00%  libc.so.6          [.] _IO_file_xsputn                 -      -            
+     0.00%  libc.so.6          [.] _IO_fwrite                      -      -            
+     0.00%  libc.so.6          [.] __errno_location                -      -            
+     0.00%  libc.so.6          [.] clock_gettime                   -      -            
+     0.00%  libc.so.6          [.] malloc                          -      -            
+     0.00%  libc.so.6          [.] memchr                          -      -            
+     0.00%  libc.so.6          [.] mmap                            -      -            
+     0.00%  libc.so.6          [.] read                            -      -            
+     0.00%  libc.so.6          [.] 0x00000000000561ec              -      -            
+     0.00%  libc.so.6          [.] 0x00000000000566ec              -      -            
+     0.00%  libc.so.6          [.] 0x0000000000057284              -      -            
+     0.00%  libc.so.6          [.] 0x000000000005834c              -      -            
+     0.00%  libc.so.6          [.] 0x000000000007eddc              -      -            
+     0.00%  libc.so.6          [.] 0x0000000000098cdc              -      -            
+#
+# (Tip: Show user configuration overrides: perf config --user --list)
+#
