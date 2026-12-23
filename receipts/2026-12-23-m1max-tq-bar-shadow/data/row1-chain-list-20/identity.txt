@@ -1,0 +1,26 @@
+/home/joshuawarren/scratch/g3-list/base/tools/ane-session sha256 8078b5ff91b55c0ca0c90c224b2b2d35f1e64335454ee50219cde2b092fb105a
+/home/joshuawarren/scratch/g3-list/patch/tools/ane-session sha256 8c74e936068b41f6e96fcdb5ead15d499c2d111e9b9736d71be8b906f594cf35
+/home/joshuawarren/scratch/g3-list/base/tools/ane-session.c sha256 6676cf3b38b319c0afb01af150622c1b337de87e7526caf5cf1eeb619ebe71b6
+/home/joshuawarren/scratch/g3-list/patch/tools/ane-session.c sha256 e4446df9344e7799f62c49b781f120509d3fc9bc5abd53c69ea6a4e562edb934
+/home/joshuawarren/scratch/g3-list/base/libane/ane.c sha256 2faca21b1846757ac198eb97c5f773a90691874161f86fd31df6924693bee2c6
+/home/joshuawarren/scratch/g3-list/patch/libane/ane.c sha256 5d55cd0658674cd2f499e329108b6b5234e8e7c44761f8e1156db71ac1ac4d9a
+/home/joshuawarren/scratch/g3-list/base/tools/qwen4/session_mlp.py sha256 8ba05e6bf4d958281db9bccd4eac373219b51cad770221ca7760c9949065c909
+/home/joshuawarren/.local/share/apple-silicon-lab/artifacts/g3-ane-profile/20261223-mlp-groups/input/x.npy sha256 cb88168be4c9dd5e9a4a537de811890ee590cf5eb5ac5ef66ac8912cb943360a
+/home/joshuawarren/scratch/g3-list/g3list.sh sha256 ebec65cd38baccbe1a393497a7c32e9e3eb61584801e22558fdb2eb7548c733a
+/home/joshuawarren/scratch/g3-list/g3list-verdict.py sha256 4383331aba11eb3ffe14760d163c333f96252abe88f604feca714914c1347ee0
+cc: cc (GCC) 16.1.1 20260430
+ane.ko /lib/modules/7.3.0-6-2-egpu-ARCH/updates/ane.ko version 0.5.15.be0e5dc build-id f6797638b173faee1b73c9af1f1210ec76251faf
+param allow_unqualified=N
+param autosuspend_ms=1500
+param boost_idle_ms=100
+param dart_contain=Y
+param dvfs_level=5
+param map_batch=Y
+param map_mode=3
+param stats=Y
+param tm_timeout_ms=1000
+policy0 cpus=0 1 governor=performance cur=2064000
+policy2 cpus=2 3 4 5 governor=performance cur=3228000
+policy6 cpus=6 7 8 9 governor=performance cur=3228000
+busiest processes:  6 101 13275760 python; 8 26.9 9914912 llama-server; 4 15.3 3520 bash; 8 7.0 3552 bash; 8 6.5 3536 bash; 5 3.1 1224592 python;
+ 13:38:06 up  7:37, 16 users,  load average: 2.18, 2.06, 1.61

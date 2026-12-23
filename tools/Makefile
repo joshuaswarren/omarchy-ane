@@ -356,6 +356,7 @@ check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_bind_safe
 	$(PYTHON) ../ane/test/tm_close_test.py
 	$(PYTHON) ../ane/test/tm_recovery_guard_test.py
 	$(PYTHON) ../ane/test/tm_telemetry_test.py
+	$(PYTHON) ../ane/test/tm_bar_cache_test.py
 	$(PYTHON) test_ane_run_expect_bind.py
 	$(PYTHON) test_h15_load.py
 	./test_cpu_floor

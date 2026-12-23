@@ -1,0 +1,16 @@
+make: Entering directory '/usr/lib/modules/7.3.0-6-1-ARCH/build'
+make[1]: Entering directory '/home/joshuawarren/scratch/g3-bar/kbuild/ane'
+  CC [M]  src/ane_drv.o
+  CC [M]  src/ane_tm.o
+  CC [M]  src/ane_dart.o
+  CC [M]  src/ane_boost.o
+  CC [M]  src/ane_dvfs.o
+  CC [M]  ane_stats_show.o
+  LD [M]  ane.o
+  MODPOST Module.symvers
+  CC [M]  ane.mod.o
+  CC [M]  .module-common.o
+  LD [M]  ane.ko
+  BTF [M] ane.ko
+make[1]: Leaving directory '/home/joshuawarren/scratch/g3-bar/kbuild/ane'
+make: Leaving directory '/usr/lib/modules/7.3.0-6-1-ARCH/build'

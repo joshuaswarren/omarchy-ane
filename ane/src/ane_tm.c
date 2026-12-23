@@ -92,6 +92,67 @@ static const int TQ_PRTY_TABLE[ANE_TQ_COUNT] = { 0x1, 0x2, 0x3,	 0x4,
 #define tm_write32(ane, off, val) (writel(val, ane->engine + ANE_TM_BASE + off))
 #define tq_write32(ane, off, val) (writel(val, ane->engine + ANE_TQ_BASE + off))
 
+/*
+ * The base-address words of a queue entry: leave the unused channels alone.
+ *
+ * ane_tm_enqueue() writes 36 registers for every job through a non-posted mapping, and ANE_TILE_COUNT (32) of them
+ * are the TQ_BAR1 words, one per channel. A channel the job has no buffer on gets 0. On the 16-inch M1 Max the 36
+ * writes take about 12.5 us, a fifth of a lean one-task job, and for a member of the 20-program MLP chain 27.5 of
+ * the 32 words are 0 and were 0 in the job before (2026-12-23, receipts/2026-12-23-m1max-tq-bar-shadow).
+ *
+ *   0  write every word for every job
+ *   1  skip a word that is 0 in this job and was 0 when this driver last wrote it: a channel the last job had no
+ *      buffer on and this job has none on either. While the queue file keeps its values between jobs (what 2
+ *      measures), the registers at the doorbell are word for word what 0 leaves: only a 0 over a 0 is not
+ *      written. Words of channels in use are written for every job.
+ *   2  audit: write every word as 0 does, and first read back each word that equals the value this driver last
+ *      wrote; a register that agrees is counted as verified, one that disagrees as a mismatch, and reported.
+ *      The engine sees exactly what it sees at 0. It shows on a chip whether the queue file keeps its values
+ *      across a job.
+ *
+ * The driver's copy is dropped wherever the queue file may have changed behind it: when the task manager is armed
+ * (every runtime resume and every recovery), before a partition cycle or a quiesce, and after a job that did not
+ * complete cleanly. The next job then writes all 32 words. The counts are in the device's tq_bar file.
+ */
+#define ANE_TQ_BAR_ALL		0
+#define ANE_TQ_BAR_UNUSED	1
+#define ANE_TQ_BAR_AUDIT	2
+static unsigned int tq_bar_cache = ANE_TQ_BAR_ALL;
+
+static int ane_tq_bar_cache_set(const char *val, const struct kernel_param *kp)
+{
+	unsigned int mode;
+	int err;
+
+	err = kstrtouint(val, 0, &mode);
+	if (err)
+		return err;
+	if (mode > ANE_TQ_BAR_AUDIT)
+		return -EINVAL;
+	WRITE_ONCE(*(unsigned int *)kp->arg, mode);
+	return 0;
+}
+
+static const struct kernel_param_ops ane_tq_bar_cache_ops = {
+	.set = ane_tq_bar_cache_set,
+	.get = param_get_uint,
+};
+
+module_param_cb(tq_bar_cache, &ane_tq_bar_cache_ops, &tq_bar_cache, 0644);
+MODULE_PARM_DESC(tq_bar_cache,
+		 "queue base-address words per job: 0 write all 32 (default), 1 skip the channels that stay unused, 2 write all and read back the unchanged ones");
+
+unsigned int ane_tm_bar_cache_mode(void)
+{
+	return READ_ONCE(tq_bar_cache);
+}
+
+/* The queue file may no longer hold what this driver wrote. */
+static void ane_tq_bar_forget(struct ane_device *ane)
+{
+	ane->tq_bar.valid = false;
+}
+
 /* The ane SET block (m1n1 ANE.ps_map) maps the pmgr power-state words
  * for this engine (set0, base, set1..4). pmgr reads are always safe and
  * give recovery its ACTUAL power evidence; the SET words themselves are
@@ -186,6 +247,7 @@ void ane_tm_enable(struct ane_device *ane, bool rec)
 		      : readl(tq_en);
 	char reg[24];
 
+	ane_tq_bar_forget(ane);
 	val |= 0x1000;
 	if (rec)
 		ane_rec_writel(ane, "TM_TQ_EN tm+0x0c", tq_en, val);
@@ -224,13 +286,42 @@ u32 ane_tm_status(struct ane_device *ane)
 
 int ane_tm_enqueue(struct ane_device *ane, struct ane_request *req)
 {
+	struct ane_tq_bar *sh = &ane->tq_bar;
+	unsigned int mode = READ_ONCE(tq_bar_cache);
 	int qid = req->qid;
+	bool known = mode != ANE_TQ_BAR_ALL && sh->valid && sh->qid == qid;
 
 	tq_write32(ane, TQ_STATUS(qid), 0x1);
 
 	for (int bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
-		tq_write32(ane, TQ_BAR1(qid, bdx), req->bar[bdx]);
+		u32 want = req->bar[bdx];
+
+		if (known && sh->val[bdx] == want) {
+			u32 have;
+
+			if (mode == ANE_TQ_BAR_UNUSED && !want) {
+				sh->skipped++;
+				continue;
+			}
+			if (mode == ANE_TQ_BAR_AUDIT) {
+				have = tq_read32(ane, TQ_BAR1(qid, bdx));
+				if (have == want) {
+					sh->verified++;
+					sh->verified_nonzero += want != 0;
+				} else {
+					sh->mismatch++;
+					dev_warn_ratelimited(ane->dev,
+							     "TQ_BAR1[%d] reads %#x, last written %#x\n",
+							     bdx, have, want);
+				}
+			}
+		}
+		tq_write32(ane, TQ_BAR1(qid, bdx), want);
+		sh->val[bdx] = want;
+		sh->written++;
 	}
+	sh->qid = qid;
+	sh->valid = true;
 
 	tq_write32(ane, TQ_SIZE1(qid), ((req->td_size >> 2) - 1) << 0x10);
 	tq_write32(ane, TQ_ADDR1(qid), req->btsp_iova);
@@ -384,6 +475,7 @@ int ane_tm_execute(struct ane_device *ane, struct ane_request *req,
 		tq_write32(ane, TQ_STATUS(req->qid), 0x0);
 		ane_dart_release_scratch(ane, scratch, scratch_pages);
 		ane_dart_unmask(ane);
+		ane_tq_bar_forget(ane);
 		dev_err(ane->dev,
 			"DART fault contained: status=%#x iova=%#llx scratch=%d\n",
 			fault_status, fault_iova, scratch_pages);
@@ -409,6 +501,7 @@ int ane_tm_execute(struct ane_device *ane, struct ane_request *req,
 	return 0;
 
 wedge:
+	ane_tq_bar_forget(ane);
 	/* Report while the DART latch is still masked and readable. */
 	if (atomic_xchg(&ane->wedged, 1) == 0) {
 		__module_get(THIS_MODULE);
@@ -511,6 +604,7 @@ static int ane_pd_cycle(struct ane_device *ane)
 {
 	int err = 0;
 
+	ane_tq_bar_forget(ane);
 	ane->recovering = true;
 	if (ane->pd_count > 1) {
 		int gated = 0;
@@ -674,6 +768,7 @@ int ane_tm_quiesce(struct ane_device *ane)
 	int err = 0;
 
 	lockdep_assert_held(&ane->engine_lock);
+	ane_tq_bar_forget(ane);
 	ane_tm_drain_retained(ane);
 
 	ane->recovering = true;

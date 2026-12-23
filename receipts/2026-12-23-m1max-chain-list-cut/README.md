@@ -79,8 +79,10 @@ per member inside a list as well, so a list removes only the ioctl boundary. `da
 holds the `ane-session` rows of the system-wide report and the idle row; the rows of other processes on the machine are
 not published, so that directory's `SHA256SUMS` was rewritten for the files kept here.
 
-Lane g3 ran rows on a tile-address shadow in the driver (`g3/tq-bar-shadow`) on this machine at 20:06Z and 20:23Z the
-same day; that work is theirs and is not part of this change. The two numbers above were taken independently of it.
+That queue write is what `receipts/2026-12-23-m1max-tq-bar-shadow` (the `tq_bar_cache` parameter, merged the same
+day while this change was in review) measures directly, at 12.3 to 12.8 us per enqueue, and shortens. The two
+figures above were taken without knowledge of that work and are of the same order. Both rows here ran on the
+installed driver, which has no `tq_bar_cache`; the list change on top of `tq_bar_cache=1` was not measured.
 
 ## Row 1 (`data/run-20261223T195725Z`), the null
 

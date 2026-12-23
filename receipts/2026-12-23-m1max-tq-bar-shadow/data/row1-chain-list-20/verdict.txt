@@ -1,0 +1,42 @@
+leg	block	arm	rc	digest	passes	jobs	wall_med_ms	session_exec_med_ms	ring
+01S	A	S	127	none	0	0	None	None	None
+02L	A	L	127	none	0	0	None	None	None
+03L	A	L	127	none	0	0	None	None	None
+04S	A	S	127	none	0	0	None	None	None
+05S	A	S	127	none	0	0	None	None	None
+06L	A	L	127	none	0	0	None	None	None
+07L	A	L	127	none	0	0	None	None	None
+08S	A	S	127	none	0	0	None	None	None
+09S	A	S	127	none	0	0	None	None	None
+10L	A	L	127	none	0	0	None	None	None
+11L	A	L	127	none	0	0	None	None	None
+12S	A	S	127	none	0	0	None	None	None
+13S	A	S	127	none	0	0	None	None	None
+14L	A	L	127	none	0	0	None	None	None
+15L	A	L	127	none	0	0	None	None	None
+16S	A	S	127	none	0	0	None	None	None
+17S	B	S	0	715b3244779915ac	200	4000	1.42	1.321	{'tasks': [1], 'entries': 256, 'passes': 11, 'span_us': 1349.9, 'busy_us': 921.5, 'gap_us': 17.46}
+18L	B	L	0	715b3244779915ac	200	4000	1.31	1.192	{'tasks': [1], 'entries': 256, 'passes': 11, 'span_us': 1215.8, 'busy_us': 878.5, 'gap_us': 15.29}
+19L	B	L	0	715b3244779915ac	200	4000	1.39	1.326	{'tasks': [1], 'entries': 256, 'passes': 11, 'span_us': 1197.0, 'busy_us': 880.3, 'gap_us': 13.54}
+20S	B	S	0	715b3244779915ac	200	4000	1.28	1.191	{'tasks': [1], 'entries': 256, 'passes': 11, 'span_us': 1323.5, 'busy_us': 916.3, 'gap_us': 17.46}
+21S	B	S	0	715b3244779915ac	200	4000	1.31	1.189	{'tasks': [1], 'entries': 256, 'passes': 11, 'span_us': 1326.4, 'busy_us': 920.1, 'gap_us': 17.42}
+22L	B	L	0	715b3244779915ac	200	4000	1.25	1.185	{'tasks': [1], 'entries': 256, 'passes': 11, 'span_us': 1326.8, 'busy_us': 921.0, 'gap_us': 17.42}
+23L	B	L	0	715b3244779915ac	200	4000	1.39	1.321	{'tasks': [1], 'entries': 256, 'passes': 11, 'span_us': 1198.6, 'busy_us': 880.5, 'gap_us': 13.54}
+24S	B	S	0	715b3244779915ac	200	4000	1.26	1.187	{'tasks': [1], 'entries': 256, 'passes': 11, 'span_us': 1328.3, 'busy_us': 921.6, 'gap_us': 17.42}
+25C	C	C	0	715b3244779915ac	200	4000	1.25	1.18	{'tasks': [1], 'entries': 256, 'passes': 11, 'span_us': 1187.9, 'busy_us': 869.5, 'gap_us': 13.58}
+26L	C	L	127	none	0	0	None	None	None
+27L	C	L	127	none	0	0	None	None	None
+28C	C	C	0	715b3244779915ac	200	4000	1.25	1.188	{'tasks': [1], 'entries': 256, 'passes': 11, 'span_us': 1194.5, 'busy_us': 872.2, 'gap_us': 13.62}
+
+block B (ANE_SESSION_CPUS unset), no criterion
+S leg medians ms: [1.42, 1.28, 1.31, 1.26]
+L leg medians ms: [1.31, 1.39, 1.25, 1.39]
+L against S, median of leg medians: +4.25 percent (95 percent interval -7.04 to +9.45)
+ring pass span us: S [1349.9, 1323.5, 1326.4, 1328.3] L [1215.8, 1197.0, 1326.8, 1198.6]
+
+criterion 1 every leg rc 0, 200 passes, output digest 715b3244779915ac: FAIL
+criterion 2 path: L legs one ring entry of 20 tasks per pass, S and C legs 20 entries of 1 task: FAIL
+criterion 3 speed, block A: L at least 2 percent below S in wall per pass and the interval below 0: FAIL
+criterion 4 control: C within 3 percent of the S legs of block A: FAIL
+criterion 5 no bad kernel line, module and clock level as before, no session left: PASS
+NOT ALL PASS
