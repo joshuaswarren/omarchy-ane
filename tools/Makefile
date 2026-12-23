@@ -29,7 +29,7 @@ ane-run: ane-run.c ane_f16_add.h ane_check_band.h ane_input_magic.h ane_timing.h
 
 # Resident session (qwen_m2_decode --resident): includes ane-run.c for the
 # strict port-table reader, so it rebuilds whenever ane-run.c changes.
-ane-session: ane-session.c ane-run.c ane_chain_plan.c ane_chain_plan.h ane_f16_add.h ane_check_band.h ane_timing.h ane_cpu_floor.h ane_cpu_affinity.h $(LIB) ../libane/ane.h \
+ane-session: ane-session.c ane_content_key.h ane-run.c ane_chain_plan.c ane_chain_plan.h ane_f16_add.h ane_check_band.h ane_timing.h ane_cpu_floor.h ane_cpu_affinity.h $(LIB) ../libane/ane.h \
 	../libane/ane_m2.h
 	$(CC) $(CFLAGS) -pthread -o $@ ane-session.c ane_chain_plan.c $(LIB) -lm
 
@@ -40,6 +40,10 @@ ane-selfcheck: ane-selfcheck.c ane_f16_add.h $(LIB) ../libane/ane.h \
 # Lane acceptance of ane-run --check matvec and rms, host only (no device).
 test_check_band: test_check_band.c ane_check_band.h
 	$(CC) $(CFLAGS) -o $@ test_check_band.c -lm
+
+# The ane-session program cache key against the reference XXH64, host only.
+test_ane_content_key: test_ane_content_key.c ane_content_key.h
+	$(CC) $(CFLAGS) -o $@ test_ane_content_key.c
 
 # Input magic validation (ane_input_magic.h): rejects ANEP containers and
 # flag mismatches before any device opens, host only (no device).
@@ -204,7 +208,7 @@ test_t6021_legtab: test_t6021_legtab.c ../ane/t6021/ane_t6021_legtab.h ane_pool_
 
 # ane-session LOAD cache: drives the real session main over the fake
 # DRM node and counts the BO_INITs a repeated LOAD issues.
-test_ane_session_cache: test_ane_session_cache.c ane-session.c ane-run.c ane_chain_plan.c ane_cpu_floor.h \
+test_ane_session_cache: test_ane_session_cache.c ane-session.c ane_content_key.h ane-run.c ane_chain_plan.c ane_cpu_floor.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
@@ -214,7 +218,7 @@ test_ane_session_cache: test_ane_session_cache.c ane-session.c ane-run.c ane_cha
 # ane-session STATE and RESET (resident states): the real session over the fake DRM node with a
 # fake device that writes nonzero padding; no argument runs the checks, any argument serves the
 # session protocol for test_qwen_resident_states.py. Mutation proof: test_ane_session_state_mutants.py.
-test_ane_session_state: test_ane_session_state.c ane-session.c ane-run.c ane_chain_plan.c ane_cpu_floor.h \
+test_ane_session_state: test_ane_session_state.c ane-session.c ane_content_key.h ane-run.c ane_chain_plan.c ane_cpu_floor.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -Wno-error=maybe-uninitialized -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
@@ -224,7 +228,7 @@ test_ane_session_state: test_ane_session_state.c ane-session.c ane-run.c ane_cha
 # ane-session LOADIDX (M1-family index path): the real session over the
 # fake DRM node; one (anec, ins, outs) key of device work, dedup on a
 # second LOADIDX, position refusal, and the CALL wire's exact byte count.
-test_ane_session_idx: test_ane_session_idx.c ane-session.c ane-run.c ane_chain_plan.c ane_cpu_floor.h \
+test_ane_session_idx: test_ane_session_idx.c ane-session.c ane_content_key.h ane-run.c ane_chain_plan.c ane_cpu_floor.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
@@ -236,7 +240,7 @@ test_ane_session_idx: test_ane_session_idx.c ane-session.c ane-run.c ane_chain_p
 # steady-state resident-state CALL, and CALL payloads bit-exact against the
 # host model of the fake device. Any argument serves the session protocol
 # on stdin/stdout (the ABBA bench drives that mode).
-test_ane_session_reply: test_ane_session_reply.c ane-session.c ane-run.c ane_chain_plan.c ane_cpu_floor.h \
+test_ane_session_reply: test_ane_session_reply.c ane-session.c ane_content_key.h ane-run.c ane_chain_plan.c ane_cpu_floor.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
@@ -248,7 +252,7 @@ test_ane_session_reply: test_ane_session_reply.c ane-session.c ane-run.c ane_cha
 # ane-session LINK over the fake DRM node; the consumer's input borrows
 # the producer's BO, linked ports leave the CALL wire in both
 # directions, and every BO_INIT is matched by exactly one BO_FREE.
-test_ane_session_link: test_ane_session_link.c ane-session.c ane-run.c ane_cpu_floor.h \
+test_ane_session_link: test_ane_session_link.c ane-session.c ane_content_key.h ane-run.c ane_cpu_floor.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
@@ -259,7 +263,7 @@ test_ane_session_link: test_ane_session_link.c ane-session.c ane-run.c ane_cpu_f
 # the chain's internal edge and a broadcast input as borrows, linked
 # ports leave the CALL wire in both directions, and the emitted output
 # still answers its tile.
-test_ane_session_plan: test_ane_session_plan.c ane-session.c ane-run.c ane_cpu_floor.h \
+test_ane_session_plan: test_ane_session_plan.c ane-session.c ane_content_key.h ane-run.c ane_cpu_floor.h \
 	ane_chain_plan.c ane_chain_plan.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
@@ -302,7 +306,7 @@ NUMPY_OK := $(shell $(PYTHON) -c 'import numpy' >/dev/null 2>&1 && echo yes)
 ASAN_OK := $(shell echo 'int main(void){return 0;}' | $(CC) -fsanitize=address -x c - -o /dev/null 2>/dev/null && echo yes)
 # ASan dies at startup (exit 139) under ASLR when vm.mmap_rnd_bits > 28 (README.md); empty where setarch is missing.
 NOASLR := $(shell setarch $$(uname -m) -R true 2>/dev/null && echo setarch $$(uname -m) -R)
-test_ane_session_cache_lsan: test_ane_session_cache.c ane-session.c ane-run.c ane_chain_plan.c ane_cpu_floor.h \
+test_ane_session_cache_lsan: test_ane_session_cache.c ane-session.c ane_content_key.h ane-run.c ane_chain_plan.c ane_cpu_floor.h \
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
 	$(CC) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) -std=gnu99 -O1 -g \
@@ -311,7 +315,7 @@ test_ane_session_cache_lsan: test_ane_session_cache.c ane-session.c ane-run.c an
 		-o $@ test_ane_session_cache.c ane_chain_plan.c $(LIBANE_SRC) -lm
 
 check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_bind_safety test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_t6021_progtab test_t6021_mring test_t6021_legtab \
-	test_ane_session_cache test_ane_session_state test_ane_session_idx test_ane_session_link test_ane_session_plan test_ane_bo_probe test_tools_hardening test_t6021_prog_lookup test_check_band test_ane_timing test_ane_latency \
+	test_ane_session_cache test_ane_session_state test_ane_session_idx test_ane_session_link test_ane_session_plan test_ane_bo_probe test_tools_hardening test_t6021_prog_lookup test_check_band test_ane_content_key test_ane_timing test_ane_latency \
 	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan test_input_magic test_ane_devname test_ane_h18res test_ane_stream_fill test_ane_stream_fill_stnp_asm
 	sh test_ane_run_tile_shift.sh ./ane-run
 	./test_input_magic
@@ -337,6 +341,7 @@ check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_bind_safe
 	./test_tools_hardening
 	./test_t6021_prog_lookup
 	./test_check_band
+	./test_ane_content_key
 	./test_ane_timing
 	./test_ane_latency
 	./test_ane_latency off
@@ -406,7 +411,7 @@ else
 endif
 
 clean:
-	rm -f ane-run ane-session ane-selfcheck test_libane_ioctl test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_ane_session_cache test_ane_session_cache_lsan test_ane_session_state test_ane_session_idx test_ane_session_link test_ane_session_plan test_ane_bo_probe test_tools_hardening test_t6021_prog_lookup test_t6021_prog_lookup_a64 test_sha256_a64.log test_check_band test_ane_timing test_cpu_floor test_cpu_floor_serve test_chain_plan
+	rm -f ane-run ane-session ane-selfcheck test_libane_ioctl test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_ane_session_cache test_ane_session_cache_lsan test_ane_session_state test_ane_session_idx test_ane_session_link test_ane_session_plan test_ane_bo_probe test_tools_hardening test_t6021_prog_lookup test_t6021_prog_lookup_a64 test_sha256_a64.log test_check_band test_ane_content_key test_ane_timing test_cpu_floor test_cpu_floor_serve test_chain_plan
 	rm -f test_libane_h18_resident test_libane_bind_safety test_ane_h18res
 
 # Install the ANE smoke userspace: the program the qualification kit calls by

@@ -286,6 +286,8 @@ static int run_session(const char *lockpath, const char *cmds,
 	argv[0] = (char *)"ane-session";
 	argv[1] = (char *)"--lock";
 	argv[2] = (char *)lockpath;
+	/* The last session closed its node: that fd number may now be a file's. */
+	n_fake_fds = 0;
 	rc = ane_session_main(3, argv);
 	fflush(stdout);
 	dup2(save_out, 1);

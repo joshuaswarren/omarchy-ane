@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- (nothing yet)
+- `tools`: ane-session keys its program cache with XXH64 over a mapping instead of a byte-serial FNV-1a over a copy; opening a program set takes 72 to 89% less time on the M1 Max, with the same outputs and the same program sharing.
 
 ## 0.5.15 (2026-12-20)
 

@@ -213,6 +213,8 @@ static int run_session(const char *lockpath, const char *cmds,
 		argv[argc++] = (char *)"--max-progs";
 		argv[argc++] = (char *)"2";
 	}
+	/* The last session closed its node: that fd number may now be a file's. */
+	fake_fd = -1;
 	rc = ane_session_main(argc, argv);
 	fflush(stdout);
 	dup2(save_out, 1);
