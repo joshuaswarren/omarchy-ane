@@ -1183,12 +1183,34 @@ static ssize_t space_preserved_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(space_preserved);
 
+/* TQ base-address words since probe (ane_tm.c, tq_bar_cache): the mode
+ * now, and how many words were written, skipped, read back equal and
+ * read back different; the _nonzero counts are the part of skipped and
+ * verified whose value was not 0. Reads take no lock. */
+static ssize_t tq_bar_show(struct device *dev, struct device_attribute *attr,
+			   char *buf)
+{
+	struct ane_device *ane = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf,
+			  "mode %u\nwritten %llu\nskipped %llu\nskipped_nonzero %llu\nverified %llu\nverified_nonzero %llu\nmismatch %llu\n",
+			  ane_tm_bar_cache_mode(),
+			  (unsigned long long)ane->tq_bar.written,
+			  (unsigned long long)ane->tq_bar.skipped,
+			  (unsigned long long)ane->tq_bar.skipped_nonzero,
+			  (unsigned long long)ane->tq_bar.verified,
+			  (unsigned long long)ane->tq_bar.verified_nonzero,
+			  (unsigned long long)ane->tq_bar.mismatch);
+}
+static DEVICE_ATTR_RO(tq_bar);
+
 static struct attribute *ane_dev_attrs[] = {
 	&dev_attr_wedged.attr,
 	&dev_attr_reset.attr,
 	&dev_attr_space_total.attr,
 	&dev_attr_space_held.attr,
 	&dev_attr_space_preserved.attr,
+	&dev_attr_tq_bar.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(ane_dev);

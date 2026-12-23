@@ -12,6 +12,8 @@ u32 ane_ps_act(struct ane_device *ane);
 u32 ane_ps_act_probe(struct ane_device *ane);
 bool ane_tm_islands_on(struct ane_device *ane, u32 *act);
 int ane_tm_enqueue(struct ane_device *ane, struct ane_request *req);
+/* tq_bar_cache: 0 every base-address word per job, 1 skip unused channels, 2 skip unchanged words, 3 audit. */
+unsigned int ane_tm_bar_cache_mode(void);
 int ane_tm_execute(struct ane_device *ane, struct ane_request *req,
 			   u64 *push_ns);
 int ane_tm_recover(struct ane_device *ane);

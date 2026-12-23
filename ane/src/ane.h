@@ -189,6 +189,23 @@ struct ane_device {
 	} dvfs;
 
 	/*
+	 * The TQ base-address words this driver last wrote (ane_tm.c, tq_bar_cache): with the cache on, a word is
+	 * written again only when the next job needs another value. valid is cleared wherever the queue file may
+	 * have changed behind the driver. Written under engine_lock; the tq_bar file reads the counts without it.
+	 */
+	struct ane_tq_bar {
+		u32 val[ANE_TILE_COUNT];
+		int qid;
+		bool valid;
+		u64 written;
+		u64 skipped;
+		u64 skipped_nonzero;
+		u64 verified;
+		u64 verified_nonzero;
+		u64 mismatch;
+	} tq_bar;
+
+	/*
 	 * ane_stats producer (out-of-tree coreglass producer contract).
 	 * Counters and ring are preallocated at probe and read-only over
 	 * sysfs/debugfs. The `stats` module parameter governs creation
