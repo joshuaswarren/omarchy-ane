@@ -66,7 +66,8 @@ MLP digest is the same at both clock levels.
 1. **The clock level, on one module and one boot.** Encoder 438.372 ms at the boot level against 199.0 ms at level
    5: 2.20x. MLP chain pass 1.540 ms against 1.24 to 1.44 ms. Outputs bit-exact across levels.
 2. **The driver from this repository runs at level 5 on this boot.** `perf_state` read `level-5` and `ane_stats`
-   read `dvfs_level 5` in every sample taken while a job ran. `perf_state` reads `level-0` whenever the device is
+   read `dvfs_level 5` in every sample taken while a job ran at the default `dvfs_level` (all 24 sweep legs and
+   the four encoder runs have one). `perf_state` reads `level-0` whenever the device is
    runtime-suspended, so a read between jobs does not tell the level. The receipt
    `2026-12-23-jw16-repo-driver-mlp-speedup` read it that way; its statement that both sides of its comparison ran
    at level 0 is corrected there.

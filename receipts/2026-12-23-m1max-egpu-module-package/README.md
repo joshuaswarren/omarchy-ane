@@ -19,7 +19,9 @@ The loaded module's build id was compared with `updates/ane.ko` after the load. 
 
 ## Results
 
-All 14 rows on the packaged module returned 0. Clock level sampled while jobs ran.
+All 14 rows on the packaged module returned 0. The clock level was sampled every 250 ms and the table gives the
+samples taken while a job ran. One row has none: MLP leg 5 at level 5 (about 0.05 s of device time) ended between two
+samples; its 1.240 ms matches the other level-5 legs, and the level-0 legs read 1.55 ms.
 
 | workload | `dvfs_level` | sampled level | result | output |
 |---|---|---|---|---|
