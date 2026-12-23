@@ -121,6 +121,7 @@
 #include <limits.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -137,6 +138,7 @@
 /* The PLAN command reads ANCP chain-plan images (see
  * tools/ane_chain_plan.py and ane_chain_plan.h). */
 #include "ane_chain_plan.h"
+#include "ane_content_key.h"
 
 #define ANE_SESSION_MAX_PROGS 250
 #define ANE_SESSION_MAX_LINKS 64
@@ -368,22 +370,36 @@ static struct session_prog *session_prog_find(struct session *s,
 	return NULL;
 }
 
-/* FNV-1a 64 over a file's bytes: LOAD cache-key material. */
-static int fnv_file(const char *path, uint64_t *out)
+/* XXH64 over a file's bytes: LOAD cache-key material. The file is hashed in
+ * the page cache through a mapping; one that cannot be mapped (empty, or not a
+ * regular file) is read into a buffer first. Every LOAD pays this, a cache hit
+ * included, so it stays a content key: a path or an mtime would miss a file
+ * rewritten in place. */
+static int file_key(const char *path, uint64_t *out)
 {
+	struct stat st;
 	void *buf;
 	uint64_t size;
-	uint64_t h = 0xcbf29ce484222325ull;
-	uint8_t *b;
-	uint64_t i;
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
 
+	if (fd >= 0) {
+		void *map = MAP_FAILED;
+
+		if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0) {
+			map = mmap(NULL, (size_t)st.st_size, PROT_READ,
+				   MAP_PRIVATE, fd, 0);
+		}
+		close(fd);
+		if (map != MAP_FAILED) {
+			*out = ane_xxh64(map, (size_t)st.st_size);
+			munmap(map, (size_t)st.st_size);
+			return 0;
+		}
+	}
 	if (read_file_all(path, &buf, &size))
 		return -1;
-	b = buf;
-	for (i = 0; i < size; i++)
-		h = (h ^ b[i]) * 0x100000001b3ull;
+	*out = ane_xxh64(buf, (size_t)size);
 	free(buf);
-	*out = h;
 	return 0;
 }
 
@@ -610,7 +626,7 @@ static int cmd_load(struct session *s, const char *name, const char *anec,
 		s->failed = 1;
 		return -1;
 	}
-	if (fnv_file(anec, &ha) || fnv_file(ports_path, &hp)) {
+	if (file_key(anec, &ha) || file_key(ports_path, &hp)) {
 		replyf("ERR LOAD %s unreadable\n", name);
 		free_port_read(&pr);
 		s->failed = 1;
@@ -772,7 +788,7 @@ static int cmd_loadidx(struct session *s, const char *name,
 		s->failed = 1;
 		return -1;
 	}
-	if (fnv_file(anec, &ha)) {
+	if (file_key(anec, &ha)) {
 		replyf("ERR LOADIDX %s unreadable\n", name);
 		s->failed = 1;
 		return -1;

@@ -58,8 +58,9 @@ def _libdrm_cflags():
 
 
 SUPPORT = ["ane-run.c", "ane_chain_plan.c", "ane_chain_plan.h",
-           "ane_cpu_floor.h", "ane_f16_add.h", "ane_check_band.h",
-           "ane_timing.h", "ane_input_magic.h"]
+           "ane_cpu_floor.h", "ane_cpu_affinity.h", "ane_f16_add.h",
+           "ane_check_band.h", "ane_timing.h", "ane_input_magic.h",
+           "ane_content_key.h"]
 
 
 def _stage(workdir: Path, session_c: bytes):

@@ -297,6 +297,8 @@ static int run_session_bin(const struct sbuf *cmds, struct sbuf *reply)
 	if (!freopen(cmdpath, "rb", stdin) || !freopen(outpath, "wb", stdout)) {
 		return -1;
 	}
+	/* The last session closed its node: that fd number may now be a file's. */
+	n_fake_fds = 0;
 	rc = ane_session_main(3, argv);
 	fflush(stdout);
 	dup2(save_out, 1);

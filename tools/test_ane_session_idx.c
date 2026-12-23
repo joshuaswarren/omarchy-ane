@@ -206,6 +206,8 @@ static int run_session(const char *lockpath, const char *cmds,
 	argv[0] = (char *)"ane-session";
 	argv[1] = (char *)"--lock";
 	argv[2] = (char *)lockpath;
+	/* The last session closed its node: that fd number may now be a file's. */
+	fake_fd = -1;
 	rc = ane_session_main(3, argv);
 	fflush(stdout);
 	dup2(save_out, 1);
@@ -272,7 +274,7 @@ int main(void)
 	n_execs = 0;
 
 	/* Scenario 1: LOADIDX twice under two names (one program's
-	 * device work -- the FNV cache dedups), FREE + LOADIDX of the
+	 * device work -- the content key dedups), FREE + LOADIDX of the
 	 * same key adds none, CALL runs one exec and wires out_tile
 	 * bytes back. */
 	clen = 3 * strlen(anec) + 512 + in_tile + 1;
@@ -340,6 +342,96 @@ int main(void)
 	check(rc == 1, "scenario 2: session exit 1 (failed LOADIDX)");
 	check(count_sub(out, "no-input-channel 99") == 1,
 	      "scenario 2: position 99 refused no-input-channel");
+	free(out);
+	free(cmds);
+
+	/* Scenario 3: the cache key is the file's content. A byte-identical
+	 * copy at another path shares the loaded program; a copy with one
+	 * byte changed, in the middle or at the very end, does not. */
+	{
+		char same[] = "/tmp/test_sidx_same-XXXXXX";
+		char mid[] = "/tmp/test_sidx_mid-XXXXXX";
+		char last[] = "/tmp/test_sidx_last-XXXXXX";
+		char *copies[3] = { same, mid, last };
+		void *img = NULL;
+		uint64_t size = 0;
+		int i;
+
+		check(!read_file_all(anec, &img, &size) && size,
+		      "scenario 3: read the fixture");
+		for (i = 0; i < 3 && img; i++) {
+			uint8_t *b = img;
+			FILE *fp;
+
+			fd = mkstemp(copies[i]);
+			fp = fd < 0 ? NULL : fdopen(fd, "wb");
+			check(fp != NULL, "scenario 3: created a copy");
+			if (!fp) {
+				return 1;
+			}
+			if (i) {
+				b[i == 1 ? size / 2 : size - 1] ^= 1;
+			}
+			fwrite(b, 1, (size_t)size, fp);
+			if (i) {
+				b[i == 1 ? size / 2 : size - 1] ^= 1;
+			}
+			fclose(fp);
+		}
+		free(img);
+
+		clen = 4 * (strlen(anec) + 64);
+		cmds = malloc(clen);
+		n_bo_inits = 0;
+		snprintf(cmds, clen,
+			 "LOADIDX a %s 0 0\nLOADIDX b %s 0 0\nQUIT\n", anec,
+			 same);
+		rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+				 &out, &out_len);
+		check(rc == 0 && count_sub(out, "OK LOADIDX") == 2,
+		      "scenario 3: the original and its copy load");
+		check(n_bo_inits == probe_inits,
+		      "scenario 3: a byte-identical copy shares the program");
+		free(out);
+
+		n_bo_inits = 0;
+		snprintf(cmds, clen,
+			 "LOADIDX a %s 0 0\nLOADIDX b %s 0 0\n"
+			 "LOADIDX c %s 0 0\nQUIT\n", anec, mid, last);
+		rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+				 &out, &out_len);
+		check(rc == 0 && count_sub(out, "OK LOADIDX") == 3,
+		      "scenario 3: three different files load");
+		check(n_bo_inits == 3 * probe_inits,
+		      "scenario 3: different bytes never share a program");
+		free(out);
+		free(cmds);
+		for (i = 0; i < 3; i++) {
+			unlink(copies[i]);
+		}
+	}
+
+	/* Scenario 4: a file that cannot be read is refused by name, before
+	 * any device work. */
+	clen = 128;
+	cmds = malloc(clen);
+	n_bo_inits = 0;
+	snprintf(cmds, clen, "LOADIDX gone /nonexistent/p.anec 0 0\nQUIT\n");
+	rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+			 &out, &out_len);
+	check(rc == 1 && count_sub(out, "ERR LOADIDX gone unreadable") == 1,
+	      "scenario 4: a missing file is refused as unreadable");
+	check(n_bo_inits == 0, "scenario 4: no device work for it");
+	free(out);
+
+	/* An empty file cannot be mapped. It still gets a key, and the loader
+	 * is what refuses it, as before. */
+	snprintf(cmds, clen, "LOADIDX empty /dev/null 0 0\nQUIT\n");
+	rc = run_session(lockpath, cmds, strlen(cmds), cmdpath, outpath,
+			 &out, &out_len);
+	check(rc == 1 &&
+	      count_sub(out, "ERR LOADIDX empty device-open-failed") == 1,
+	      "scenario 4: an unmappable file reaches the loader");
 	free(out);
 	free(cmds);
 
