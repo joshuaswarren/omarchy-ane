@@ -38,7 +38,7 @@ not cover that.
 | blocks | loads | before #923 | this change | change |
 |---|---|---|---|---|
 | 1 | 20 | 11.93 [11.53, 12.89] | 3.77 [3.36, 4.41] | -68.4% |
-| 2 | 40 | 21.57 [20.97, 22.92] | 5.12 [4.53, 5.72] | -76.3% |
+| 2 | 40 | 21.56 [20.97, 22.92] | 5.11 [4.53, 5.72] | -76.3% |
 | 8 | 160 | 80.67 [76.89, 88.24] | 10.90 [10.41, 13.42] | -86.5% |
 
 The bound set beforehand was at most 10% above main, and it was missed. The entry said the fix ships in that case and the
