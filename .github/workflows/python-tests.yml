@@ -47,7 +47,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -e
-          { echo ".venv/"; echo "squeal-parts/"; echo "squeal-results-*.json.gz"; echo "squeal-run.json"; } >> .git/info/exclude
+          { echo ".venv/"; echo "squeal-parts/"; echo "squeal-results-*.json.gz"; echo "squeal-run.json"; } >> "$(git rev-parse --git-path info/exclude)"
           node "$SQUEAL_CLI" start >/dev/null || true
           # Wait for the shared export (published on every main push) to be
           # imported; squeal run --base selects without one, so this only
