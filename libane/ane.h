@@ -243,6 +243,10 @@ int ane_exec_batch(struct ane_nn *nn, uint32_t batch);
 int ane_exec_list(struct ane_nn **nns,
 		  const struct ane_borrow *const *borrows,
 		  const uint32_t *nborrows, uint32_t n);
+/* The longest list ane_exec_list takes when nn is its first element
+ * (16 on t6021, 64 on the M1 ABI-1 surface); 0 when nn's backend has
+ * no list path. A longer list answers -EINVAL with nothing posted. */
+uint32_t ane_exec_list_max(const struct ane_nn *nn);
 int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,
 		  uint32_t state_src_idx, uint32_t state_dst_idx);
 uint64_t ane_kernel_capacity(struct ane_nn *nn);

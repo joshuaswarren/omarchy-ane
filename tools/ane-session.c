@@ -1994,9 +1994,13 @@ static int cmd_call(struct session *s, const char *name)
 	return s->failed ? -1 : 0;
 }
 
-/* The channel-1 ring depth EXEC_LIST posts into (uapi
- * ANE_M2_EXEC_LIST_MAX). */
-#define ANE_SESSION_LIST_MAX 16
+/* The longest chain one list ioctl can carry on any backend: the M1
+ * SUBMIT_BATCH array bound. The bound of the chain's own backend is
+ * ane_exec_list_max() (16 on t6021, the channel-1 ring depth EXEC_LIST
+ * posts into); this one sizes the arrays below. */
+#define ANE_SESSION_LIST_MAX DRM_ANE_SUBMIT_BATCH_MAX
+_Static_assert(ANE_SESSION_LIST_MAX >= ANE_M2_EXEC_LIST_MAX,
+	       "the list arrays must hold the longest list of every backend");
 
 /* Every member's inputs sent, one EXEC_LIST ioctl, every member's
  * outputs read. Runs the members in array order device-side, so a
@@ -2182,13 +2186,14 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 		free(names_copy);
 		return -1;
 	}
-	/* Exec-list fast path: n in 2..16, every member on one shared
-	 * fd (t6021 EXEC_LIST, or SUBMIT_BATCH for M1-family index
-	 * programs), one ioctl posts the whole chain back-to-back. A
-	 * driver or backend without a list path falls back to the serial
-	 * loop below; ANE_SESSION_CHAIN_SERIAL pins serial for A/B
-	 * measurement. */
-	if (n > 1 && n <= ANE_SESSION_LIST_MAX && !s->no_list_exec) {
+	/* Exec-list fast path: n from 2 to the backend's list bound (16
+	 * for t6021 EXEC_LIST, 64 for SUBMIT_BATCH on M1-family index
+	 * programs), every member on one shared fd, one ioctl posts the
+	 * whole chain back-to-back. A longer chain, or a driver or backend
+	 * without a list path, takes the serial loop below;
+	 * ANE_SESSION_CHAIN_SERIAL pins serial for A/B measurement. */
+	if (n > 1 && n <= ANE_SESSION_LIST_MAX &&
+	    n <= ane_exec_list_max(progs[0]->key->nn) && !s->no_list_exec) {
 		uint32_t i, j;
 		int can_list = !getenv("ANE_SESSION_CHAIN_SERIAL");
 

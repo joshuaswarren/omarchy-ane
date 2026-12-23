@@ -1611,7 +1611,9 @@ int ane_exec_list(struct ane_nn **nns,
 	uint32_t k;
 	int ret;
 
-	if (!n || n > ANE_M2_EXEC_LIST_MAX) {
+	/* Each backend bounds its own list (ane_exec_list_max): the t6021
+	 * ring depth must not cap an M1 SUBMIT_BATCH. */
+	if (!n) {
 		return -EINVAL;
 	}
 	for (k = 0; k < n; k++) {
@@ -1625,6 +1627,17 @@ int ane_exec_list(struct ane_nn **nns,
 		ret = ane_v1_exec_list(nns, borrows, nborrows, n);
 	timing_end("exec", t, 0);
 	return ret;
+}
+
+/* The longest list ane_exec_list takes when nn is its first element:
+ * the t6021 EXEC_LIST ring depth, the SUBMIT_BATCH array bound on the
+ * M1 ABI-1 surface, 0 for a backend with no list path. */
+uint32_t ane_exec_list_max(const struct ane_nn *nn)
+{
+	if (!nn || nn->v3 || nn->h18) {
+		return 0;
+	}
+	return nn->m2 ? ANE_M2_EXEC_LIST_MAX : DRM_ANE_SUBMIT_BATCH_MAX;
 }
 
 int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,

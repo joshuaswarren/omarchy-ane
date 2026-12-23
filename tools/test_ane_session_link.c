@@ -61,6 +61,9 @@ static unsigned n_fake_fds;
 static unsigned n_bo_inits;
 static unsigned n_bo_frees;
 static unsigned n_execs;
+static unsigned n_submit_ioctls; /* DRM_IOCTL_ANE_SUBMIT calls */
+static unsigned n_batch_ioctls;  /* DRM_IOCTL_ANE_SUBMIT_BATCH calls */
+static uint32_t last_batch_count;
 static uint32_t last_bo_handle;
 static uint32_t exec_handles[8][ANE_TILE_COUNT];
 static int failures;
@@ -183,6 +186,7 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 			       sizeof(exec_handles[n_execs]));
 		}
 		n_execs++;
+		n_submit_ioctls++;
 		return 0;
 	case DRM_IOCTL_ANE_SUBMIT_BATCH: {
 		struct drm_ane_submit_batch *b = arg;
@@ -193,6 +197,8 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 		if (!b->count || b->count > DRM_ANE_SUBMIT_BATCH_MAX ||
 		    !subs)
 			return refuse("SUBMIT_BATCH bad array", request);
+		n_batch_ioctls++;
+		last_batch_count = b->count;
 		for (i = 0; i < b->count; i++) {
 			if (n_execs < 8) {
 				memcpy(exec_handles[n_execs],
@@ -771,6 +777,113 @@ int main(void)
 		      "scenario 10: c's unlinked CSV pos 1 (slot 5) untouched");
 		check(n_bo_frees == n_bo_inits,
 		      "scenario 10: every BO freed once");
+		free(out);
+		free(cmds);
+	}
+
+	/* Scenario 11: a chain longer than the t6021 ring depth (16) still
+	 * leaves as ONE SUBMIT_BATCH on the M1 ABI-1 surface, whose own
+	 * bound is DRM_ANE_SUBMIT_BATCH_MAX. Every h14 fixture is one
+	 * member, and each fixture with two or more inputs is a second
+	 * member under the swapped input order (a different cached key, so
+	 * a different nn: the list path needs distinct nns). No LINK: every
+	 * input is on the wire. A session that caps the list at 16 runs
+	 * this chain as one SUBMIT per member instead. */
+	{
+		static const char *const fx[] = {
+			"add", "add-scalar", "clip-high", "clip-low",
+			"island-a-attn-p1", "island-a-kt",
+			"island-b-select-runtime", "island-c-pv", "matvec",
+			"mul", "mul-scalar", "real-div-scalar", "relu",
+			"rms-c2048-gamma",
+		};
+		enum { NFX = sizeof(fx) / sizeof(fx[0]) };
+		char path[NFX][128];
+		uint32_t nin[NFX], nout[NFX];
+		uint64_t inb[NFX];
+		uint64_t payload = 0;
+		unsigned members = 0, f;
+		char *p;
+
+		for (f = 0; f < NFX; f++) {
+			uint32_t i;
+
+			snprintf(path[f], sizeof(path[f]),
+				 "../fixtures/h14-anec/%s/program-0.anec",
+				 fx[f]);
+			probe = __ane_init(path[f], 0);
+			check(probe != NULL, "scenario 11: fixture binds");
+			if (!probe) {
+				return 1;
+			}
+			nin[f] = ane_src_count(probe);
+			nout[f] = ane_dst_count(probe);
+			inb[f] = 0;
+			for (i = 0; i < nin[f]; i++) {
+				inb[f] += __ane_src_size(probe, i);
+			}
+			ane_free(probe);
+			members += nin[f] >= 2 ? 2 : 1;
+			payload += inb[f] * (nin[f] >= 2 ? 2 : 1);
+		}
+		check(members > ANE_M2_EXEC_LIST_MAX &&
+		      members <= DRM_ANE_SUBMIT_BATCH_MAX,
+		      "scenario 11: the fixtures give more than 16 and at most 64 distinct programs");
+		n_execs = 0;
+		n_submit_ioctls = 0;
+		n_batch_ioctls = 0;
+		last_batch_count = 0;
+		clen = (size_t)members * 256 + 64 + (size_t)payload;
+		cmds = malloc(clen);
+		p = cmds;
+		for (f = 0; f < NFX; f++) {
+			int twin;
+
+			for (twin = 0; twin < (nin[f] >= 2 ? 2 : 1); twin++) {
+				uint32_t i;
+
+				p += sprintf(p, "LOADIDX m%u%c %s ", f,
+					     twin ? 'r' : 'i', path[f]);
+				for (i = 0; i < nin[f]; i++) {
+					/* twin: inputs 0 and 1 swapped */
+					uint32_t v = (twin && i < 2) ? 1 - i : i;
+
+					p += sprintf(p, "%s%u", i ? "," : "",
+						     (unsigned)v);
+				}
+				*p++ = ' ';
+				for (i = 0; i < nout[f]; i++) {
+					p += sprintf(p, "%s%u", i ? "," : "",
+						     (unsigned)i);
+				}
+				*p++ = '\n';
+			}
+		}
+		p += sprintf(p, "CHAIN");
+		for (f = 0; f < NFX; f++) {
+			p += sprintf(p, " m%ui", f);
+			if (nin[f] >= 2) {
+				p += sprintf(p, " m%ur", f);
+			}
+		}
+		*p++ = '\n';
+		memset(p, 0, (size_t)payload);
+		p += payload;
+		p += sprintf(p, "QUIT\n");
+		clen = (size_t)(p - cmds);
+		rc = run_session(lockpath, cmds, clen, cmdpath, outpath, &out,
+				 &out_len);
+		check(rc == 0, "scenario 11: session exit 0 (long CHAIN)");
+		check(count_sub(out, out_len, "OK CHAIN ") == 1,
+		      "scenario 11: the long CHAIN answered OK");
+		check(count_sub(out, out_len, "OK LOADIDX ") == members,
+		      "scenario 11: every member loaded");
+		check(n_execs == members,
+		      "scenario 11: one exec per member");
+		check(n_batch_ioctls == 1 && last_batch_count == members,
+		      "scenario 11: the whole chain left as one SUBMIT_BATCH");
+		check(n_submit_ioctls == 0,
+		      "scenario 11: no member left as a SUBMIT of its own");
 		free(out);
 		free(cmds);
 	}
