@@ -62,6 +62,6 @@ cost is reported, because it removes a crash. The cost is the copy out of the pa
 
 ```
 python3 scripts/truncate_while_loading.py SESSION_BIN ANEC OTHER_ANEC WORKDIR
-python3 scripts/key_mutants.py TREE
+python3 scripts/key_mutants.py TREE   # like the script above, exits nonzero on a failure
 python3 ../2026-12-23-m1max-session-load-key/scripts/session_load_abba.py TREE A_BIN B_BIN PACK_BASE X_NPY OUT.json --cycles 10
 ```

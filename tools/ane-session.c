@@ -372,9 +372,9 @@ static struct session_prog *session_prog_find(struct session *s,
 /* XXH64 over a file's bytes: LOAD cache-key material. Read in pieces and never
  * mapped: a mapped file that another process cuts short while it is hashed
  * kills this one with SIGBUS, and a file rewritten in place is what a content
- * key is for. A file that changes meanwhile gets the key of the bytes read, and
- * the loader then checks the file itself. Every LOAD pays this, a cache hit
- * included. */
+ * key is for. The loader opens the file again and does not compare it with the
+ * bytes hashed here, so replace a file by rename, not in place. Every LOAD pays
+ * this, a cache hit included. */
 static int file_key(const char *path, uint64_t *out)
 {
 	static uint8_t buf[64 * 1024]; /* whole 32-byte blocks */

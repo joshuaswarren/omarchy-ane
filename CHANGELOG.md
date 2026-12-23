@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `tools`: ane-session keys its program cache with XXH64, read in pieces, instead of a byte-serial FNV-1a over a copy; opening a program set takes 68 to 87% less time on the M1 Max, with the same outputs and the same program sharing. A program file that is cut short while it is loaded again no longer kills the session (#923).
+- `tools`: ane-session keys its program cache with XXH64, read in pieces, instead of a byte-serial FNV-1a over a copy; opening a program set takes 68 to 87% less time on the M1 Max, with the same outputs and the same program sharing.
 
 ## 0.5.15 (2026-12-20)
 
