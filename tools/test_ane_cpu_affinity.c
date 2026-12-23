@@ -127,6 +127,12 @@ static void rm_tree(const char *root)
 	}
 	snprintf(path, sizeof(path), "%s/cpufreq", root);
 	rmdir(path);
+	snprintf(path, sizeof(path), "%s/compat-t6001", root);
+	unlink(path);
+	snprintf(path, sizeof(path), "%s/compat-t6021", root);
+	unlink(path);
+	snprintf(path, sizeof(path), "%s/compat-near", root);
+	unlink(path);
 	rmdir(root);
 }
 
@@ -167,6 +173,11 @@ static int all_allowed(int lo, int hi)
 
 /* fork a child that (optionally) narrows its own mask, pins, and reports the
  * resulting lo/hi/count over a pipe; the exit code is pin()'s return. */
+static const char *child_dt = "/dev/null";	/* no chip named */
+/* When set, the child narrows itself to exactly these two CPUs first (the
+ * pre_lo/pre_hi range of child_pin needs neighbours; a cpuset may be sparse). */
+static int child_pair[2] = { -1, -1 };
+
 static int child_pin(const char *root, const char *kill_env,
 		     int pre_lo, int pre_hi, int *out_lo, int *out_hi,
 		     int *out_count)
@@ -192,6 +203,7 @@ static int child_pin(const char *root, const char *kill_env,
 			unsetenv("ANE_PIN_FAST");
 		}
 		setenv(ANE_AFFINITY_SYSFS_ENV, root, 1);
+		setenv(ANE_AFFINITY_DT_ENV, child_dt, 1);
 		if (pre_lo >= 0) {
 			cpu_set_t want;
 			int c;
@@ -199,6 +211,15 @@ static int child_pin(const char *root, const char *kill_env,
 			CPU_ZERO(&want);
 			for (c = pre_lo; c <= pre_hi; c++)
 				CPU_SET(c, &want);
+			if (sched_setaffinity(0, sizeof(want), &want) != 0)
+				_exit(9);
+		}
+		if (child_pair[0] >= 0) {
+			cpu_set_t want;
+
+			CPU_ZERO(&want);
+			CPU_SET(child_pair[0], &want);
+			CPU_SET(child_pair[1], &want);
 			if (sched_setaffinity(0, sizeof(want), &want) != 0)
 				_exit(9);
 		}
@@ -388,6 +409,133 @@ int main(void)
 		expect(r == 1, "case7 allowed fast set pins");
 		expect(lo == allowed[0] && hi == allowed[3] &&
 		       count == 4, "case7 mask is the fast set");
+		}
+	}
+
+	/* 8-15: two tied fast policies (the M1 Max split: 2-5 and 6-9), built
+	 * from four CPUs the caller holds. The chip named by the device tree
+	 * decides between every tied policy and the one that holds the lowest
+	 * CPU number; ANE_PIN_FAST=all and =first override the chip. */
+	{
+		cpu_set_t cur;
+		int al[4], na = 0, c, whole;
+		char t6001[160], other[160], near[160];
+
+		sched_getaffinity(0, sizeof(cur), &cur);
+		for (c = 0; c < CPU_SETSIZE && na < 4; c++)
+			if (CPU_ISSET(c, &cur))
+				al[na++] = c;
+		if (na == 4) {
+			/* A caller that holds exactly these four CPUs is
+			 * already on the whole fast set: pin() then has
+			 * nothing to do and returns 0. */
+			whole = self_count == 4 ? 0 : 1;
+			rm_tree(root);
+			snprintf(root, sizeof(root), "/tmp/ane-aff-test-%d",
+				 (int)getpid());
+			mkdirs(root);
+			put_policy(root, 0, 2064000UL, al[0], al[0]);
+			/* The policy with the higher number holds the lowest
+			 * CPUs: the choice is by CPU, not by name or by the
+			 * order readdir returns. */
+			put_policy(root, 6, 3228000UL, al[0], al[0]);
+			{
+				char cpus[64];
+
+				snprintf(cpus, sizeof(cpus), "%d %d ",
+					 al[0], al[1]);
+				put(root, "cpufreq/policy6/related_cpus", cpus);
+				put_policy(root, 2, 3228000UL, al[2], al[2]);
+				snprintf(cpus, sizeof(cpus), "%d %d ",
+					 al[2], al[3]);
+				put(root, "cpufreq/policy2/related_cpus", cpus);
+			}
+			snprintf(t6001, sizeof(t6001), "%s/compat-t6001", root);
+			snprintf(other, sizeof(other), "%s/compat-t6021", root);
+			snprintf(near, sizeof(near), "%s/compat-near", root);
+			{
+				static const char a[] =
+					"apple,j316c\0apple,t6001\0apple,arm-platform";
+				static const char b[] =
+					"apple,j414c\0apple,t6021\0apple,arm-platform";
+				static const char n[] =
+					"apple,t60010\0xapple,t6001\0apple,t600";
+				FILE *f;
+
+				f = fopen(t6001, "wb");
+				io_or_die(f && fwrite(a, 1, sizeof(a), f) == sizeof(a));
+				fclose(f);
+				f = fopen(other, "wb");
+				io_or_die(f && fwrite(b, 1, sizeof(b), f) == sizeof(b));
+				fclose(f);
+				f = fopen(near, "wb");
+				io_or_die(f && fwrite(n, 1, sizeof(n), f) == sizeof(n));
+				fclose(f);
+			}
+
+			child_dt = t6001;
+			r = child_pin(root, NULL, -1, -1, &lo, &hi, &count);
+			expect(r == 1, "case8 T6001 pins");
+			expect(lo == al[0] && hi == al[1] && count == 2,
+			       "case8 T6001 mask is the tied policy with the lowest CPU");
+
+			child_dt = other;
+			r = child_pin(root, NULL, -1, -1, &lo, &hi, &count);
+			expect(r == whole, "case9 another chip pins every tied policy");
+			expect(lo == al[0] && hi == al[3] && count == 4,
+			       "case9 another chip mask is both tied policies");
+
+			child_dt = t6001;
+			r = child_pin(root, "all", -1, -1, &lo, &hi, &count);
+			expect(r == whole, "case10 ANE_PIN_FAST=all on T6001");
+			expect(lo == al[0] && hi == al[3] && count == 4,
+			       "case10 all: both tied policies");
+
+			child_dt = other;
+			r = child_pin(root, "first", -1, -1, &lo, &hi, &count);
+			expect(r == 1, "case11 ANE_PIN_FAST=first on another chip");
+			expect(lo == al[0] && hi == al[1] && count == 2,
+			       "case11 first: one tied policy");
+
+			/* A caller on the other tied policy is not moved. */
+			child_dt = t6001;
+			child_pair[0] = al[2];
+			child_pair[1] = al[3];
+			r = child_pin(root, NULL, -1, -1, &lo, &hi, &count);
+			expect(r == 0, "case12 caller on the other cluster returns 0");
+			expect(lo == al[2] && hi == al[3] && count == 2,
+			       "case12 caller on the other cluster keeps its mask");
+			/* One CPU of each tied policy: not a superset of the
+			 * target either, so it is kept too. */
+			child_pair[0] = al[1];
+			child_pair[1] = al[2];
+			r = child_pin(root, NULL, -1, -1, &lo, &hi, &count);
+			expect(r == 0, "case12 caller across both clusters returns 0");
+			expect(lo == al[1] && hi == al[2] && count == 2,
+			       "case12 caller across both clusters keeps its mask");
+			child_pair[0] = child_pair[1] = -1;
+
+			/* A name that only starts like, ends like or is a
+			 * prefix of the chip's is another chip. */
+			child_dt = near;
+			r = child_pin(root, NULL, -1, -1, &lo, &hi, &count);
+			expect(r == whole, "case13 near-miss chip name");
+			expect(lo == al[0] && hi == al[3] && count == 4,
+			       "case13 near miss: both tied policies");
+
+			child_dt = t6001;
+			r = child_pin(root, "0", -1, -1, &lo, &hi, &count);
+			expect(r == 0, "case14 kill switch on T6001 returns 0");
+			expect(lo == self_lo && hi == self_hi &&
+			       count == self_count, "case14 kill switch mask untouched");
+
+			/* An unreadable compatible file names no chip. */
+			child_dt = "/nonexistent/compatible";
+			r = child_pin(root, NULL, -1, -1, &lo, &hi, &count);
+			expect(r == whole, "case15 unreadable device tree");
+			expect(lo == al[0] && hi == al[3] && count == 4,
+			       "case15 unreadable device tree: both tied policies");
+			child_dt = "/dev/null";
 		}
 	}
 
