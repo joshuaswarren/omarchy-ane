@@ -75,7 +75,9 @@ taken while arm O ran 2000 passes (40,000 jobs), `ane_tm_enqueue` has 0.81 perce
 `ane_tm_execute` itself 0.68 percent (5.4 us), `ane_tm_collect_events` 0.29 percent (2.3 us),
 `arch_timer_read_cntvct_el0` in the session thread 1.80 percent (14.2 us, the completion poll's clock reads).
 `ane_tm_enqueue` writes 36 queue registers per job, 32 of them tile addresses (`ANE_TILE_COUNT` 0x20). That cost is
-per member inside a list as well, so a list removes only the ioctl boundary. `data/run2-.../perf-flat.txt`.
+per member inside a list as well, so a list removes only the ioctl boundary. `data/run2-.../perf-flat-ane-session.txt`
+holds the `ane-session` rows of the system-wide report and the idle row; the rows of other processes on the machine are
+not published, so that directory's `SHA256SUMS` was rewritten for the files kept here.
 
 Lane g3 ran rows on a tile-address shadow in the driver (`g3/tq-bar-shadow`) on this machine at 20:06Z and 20:23Z the
 same day; that work is theirs and is not part of this change. The two numbers above were taken independently of it.
@@ -122,6 +124,6 @@ this change.
 
 `data/run-20261223T195725Z` and `data/run2-20261223T203212Z`: `results.tsv`, `verdict.txt`, `identity.txt`,
 `post-state.txt`, `run.log`, `dmesg-delta.txt`, per-leg stamps, session output and gzipped ring under `logs/`, saved
-outputs under `outs/`, `SHA256SUMS`; row 2 also `perf-flat.txt` and `perf-ane-session-callers.txt`. `data/scripts`:
+outputs under `outs/`, `SHA256SUMS`; row 2 also `perf-flat-ane-session.txt` and `perf-ane-session-callers.txt`. `data/scripts`:
 the two runners, the two verdict scripts, the cross-build script, the two queue tickets and their requirement
 lists.
