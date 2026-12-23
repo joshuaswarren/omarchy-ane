@@ -17,8 +17,8 @@ buffer on gets 0.
   fifth of what a lean job costs.
 - For a member of the 20-program MLP chain 27.5 of the 32 words, on average, are 0 and were 0 in the job before.
   The other 4.5 are in use or have just been cleared.
-- The queue file keeps its values: with every word still written, 363,773 unchanged words were read back before the
-  next write and all agreed, 6,733 of them non-zero, in each of the two runs.
+- On this chip the queue file keeps its values between jobs: with every word still written, 363,773 unchanged words
+  were read back before the next write and all agreed, 6,733 of them non-zero, in each of the two runs.
 
 ## The change
 
@@ -30,9 +30,11 @@ buffer on gets 0.
 | 1 | not the words that are 0 in this job and were 0 when the driver last wrote them |
 | 2 | all 32 words; before each, the driver reads back the word if it equals its copy, and counts agreement or mismatch |
 
-A word mode 1 skips belongs to a channel that neither the last job nor this one has a buffer on. The 0 in it is not
-an address a job uses: a program that read through such a channel would fault with every word written, too. Words
-of channels in use are written for every job. The driver drops its copy when the task manager is armed (every
+Mode 1 only leaves a 0 unwritten over a 0. If the queue file keeps its values between jobs, the registers at the
+doorbell are then word for word what mode 0 leaves; mode 2 is the measurement of that "if" on a chip, and the two
+runs below are that measurement for the M1 Max. Apart from it, a skipped word belongs to a channel that neither the
+last job nor this one has a buffer on; that such a word cannot matter to the job is an argument, not something
+measured here. Words of channels in use are written for every job. The driver drops its copy when the task manager is armed (every
 runtime resume and every recovery), before a partition cycle or a quiesce, and after a job that did not complete
 cleanly; the next job then writes all 32. The counts are in the device's `tq_bar` file.
 
@@ -41,8 +43,9 @@ Mode 2 is for checking another chip before mode 1 is used there: the engine sees
 ## Results
 
 Two runs of the same sequence. Run 1 used the first commit of the branch (d0658ea3), which also had a mode that
-skipped unchanged non-zero words. Its audit showed that mode would save half a word per job, so it was removed; run
-2 is the code as proposed (e03e3b5f) and repeats everything. All seven registered criteria passed in both.
+skipped unchanged non-zero words (value 2 there; the audit was value 3, which is what its files call it). Its audit
+showed that mode would save half a word per job, so it was removed; run 2 is the code as proposed (e03e3b5f, audit
+is value 2) and repeats everything. All seven registered criteria passed in both.
 
 Sequence: build the module and two tools; the installed module (2 MLP legs, the fixture pair, the encoder); swap;
 mode 0 (1 leg); audit (3 MLP legs, the fixture pair, the encoder, a runtime suspend in between); 16 MLP legs in the
@@ -107,7 +110,8 @@ batch before its loop): 12.54 to 12.71 us in six leg pairs.
 ## What this does not show
 
 - Any other chip. T8103, T6000 and T6002 run the same code and were not run. Mode 2 is the check for each.
-- A soak. Each run is about 83,000 jobs under the new build in under a minute.
+- A soak. Each run is 83,052 jobs under the new build (80,000 of the MLP chain in 20 legs, 2,952 of the fixture
+  pair, 100 of the encoder) in under a minute.
 - A fault or a wedge at mode 1. None happened. That the copy is dropped on the two failure exits of
   `ane_tm_execute`, at arming, at a partition cycle and at a quiesce is checked on the host only.
 - A decode. The workloads are the MLP chain, the 2-member fixture chain and the Parakeet encoder.

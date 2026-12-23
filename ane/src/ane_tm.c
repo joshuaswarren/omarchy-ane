@@ -102,8 +102,9 @@ static const int TQ_PRTY_TABLE[ANE_TQ_COUNT] = { 0x1, 0x2, 0x3,	 0x4,
  *
  *   0  write every word for every job
  *   1  skip a word that is 0 in this job and was 0 when this driver last wrote it: a channel the last job had no
- *      buffer on and this job has none on either. The 0 is not an address; a program that read through such a
- *      channel would fault with every word written, too. Words of channels in use are written for every job.
+ *      buffer on and this job has none on either. While the queue file keeps its values between jobs (what 2
+ *      measures), the registers at the doorbell are word for word what 0 leaves: only a 0 over a 0 is not
+ *      written. Words of channels in use are written for every job.
  *   2  audit: write every word as 0 does, and first read back each word that equals the value this driver last
  *      wrote; a register that agrees is counted as verified, one that disagrees as a mismatch, and reported.
  *      The engine sees exactly what it sees at 0. It shows on a chip whether the queue file keeps its values
