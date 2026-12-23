@@ -2186,36 +2186,39 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 	}
 	/* Exec-list fast path: every member on one shared fd (t6021
 	 * EXEC_LIST, or SUBMIT_BATCH for M1-family index programs), the
-	 * chain posted back-to-back as consecutive lists of at most
-	 * ANE_SESSION_LIST_MAX members, one ioctl each (a 20-member chain
-	 * used to fall to 20 serial submits). A driver or backend without
-	 * a list path falls back to the serial loop below;
-	 * ANE_SESSION_CHAIN_SERIAL pins serial for A/B measurement. */
-	if (n > 1 && !s->no_list_exec) {
-		uint32_t j;
-		int can_list = !getenv("ANE_SESSION_CHAIN_SERIAL");
+	 * chain posted back-to-back as consecutive lists, one ioctl each
+	 * (a chain of more than ANE_SESSION_LIST_MAX members, or with one
+	 * repeated program, used to fall to serial submits as a whole).
+	 * A driver or backend without a list path falls back to the
+	 * serial loop below; ANE_SESSION_CHAIN_SERIAL pins serial for A/B
+	 * measurement. */
+	if (n > 1 && !s->no_list_exec &&
+	    !getenv("ANE_SESSION_CHAIN_SERIAL")) {
+		while (done < n) {
+			uint32_t m, j;
+			uint64_t eu = 0;
+			int rc;
 
-		for (i = 0; can_list && i < n; i++) {
-			/* Same-key members share one nn's BOs: the list
-			 * path preps all inputs before any exec, so a
-			 * repeated program would read the last member's
-			 * input and write one output. Serial keeps the
-			 * per-call input/exec/read order. */
-			for (j = 0; j < i; j++) {
-				if (progs[j]->key->nn == progs[i]->key->nn) {
-					can_list = 0;
+			/* A list ends at ANE_SESSION_LIST_MAX members or
+			 * before a member whose nn it already holds.
+			 * Same-key members share one nn's BOs, and a list
+			 * places every input before any exec: a repeated
+			 * program would read the last member's input and
+			 * write one output. Lists run in order, each one's
+			 * outputs read before the next one's inputs. */
+			for (m = 1; done + m < n && m < ANE_SESSION_LIST_MAX;
+			     m++) {
+				for (j = 0; j < m &&
+				     progs[done + j]->key->nn !=
+				     progs[done + m]->key->nn; j++) {
+				}
+				if (j < m) {
 					break;
 				}
 			}
-		}
-		while (can_list && done < n) {
-			uint32_t m = n - done < ANE_SESSION_LIST_MAX ?
-				n - done : ANE_SESSION_LIST_MAX;
-			uint64_t eu = 0;
-			int rc = chain_exec_list(s, progs + done, m,
-						 direct_in ? NULL : inbuf + off,
-						 outbuf + out_off, reuse, &eu);
-
+			rc = chain_exec_list(s, progs + done, m,
+					     direct_in ? NULL : inbuf + off,
+					     outbuf + out_off, reuse, &eu);
 			if (rc == -2) {
 				/* No list path (old driver, backend mix):
 				 * nothing of this list was posted. Its

@@ -954,6 +954,45 @@ int main(void)
 		}
 	}
 
+	/* Scenario 13: two names on one cached key share one program's
+	 * BOs, so they never sit in one list (a list places every input
+	 * before any exec). The chain is cut before the repeat instead of
+	 * running serially as a whole: x b | y.
+	 * Mutation: no cut posts one list of 3, y's input over x's. */
+	{
+		char *p;
+		int k;
+
+		clen = 2 * strlen(add) + strlen(mul) + 512 +
+		       4 * (size_t)a_in + (size_t)m_in;
+		cmds = malloc(clen);
+		n_execs = n_submits = n_batches = 0;
+		p = cmds;
+		p += sprintf(p, "LOADIDX x %s 0,1 0\n", add);
+		p += sprintf(p, "LOADIDX b %s 0 0\n", mul);
+		p += sprintf(p, "LOADIDX y %s 0,1 0\n", add);
+		p += sprintf(p, "CHAIN x b y\n");
+		for (k = 0; k < (int)(4 * a_in + m_in); k++) {
+			*p++ = (char)(k & 0x5a);
+		}
+		p += sprintf(p, "QUIT\n");
+		rc = run_session(lockpath, cmds, (size_t)(p - cmds), cmdpath,
+				 outpath, &out, &out_len);
+		check(rc == 0, "scenario 13: session exit 0 (repeated key)");
+		check(!count_sub(out, out_len, "ERR"),
+		      "scenario 13: no ERR replies");
+		check(n_execs == 3 && n_submits == 0,
+		      "scenario 13: three execs, none as a single SUBMIT");
+		check(n_batches == 2 && batch_counts[0] == 2 &&
+		      batch_counts[1] == 1,
+		      "scenario 13: the list is cut before the repeated key");
+		check(chain_payload_bytes(out, out_len, "OK CHAIN ") ==
+		      (long)(2 * a_out + m_out),
+		      "scenario 13: the chain wires all three output tiles");
+		free(out);
+		free(cmds);
+	}
+
 	unlink(cmdpath);
 	unlink(outpath);
 	unlink(lockpath);
