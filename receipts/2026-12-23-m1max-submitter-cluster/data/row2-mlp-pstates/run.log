@@ -1,0 +1,16 @@
+2026-12-23T16:29:49Z start boot=2a3d20c7 kernel=7.3.0-6-2-egpu-ARCH host=jw16-linux
+2026-12-23T16:29:51Z leg mlp_1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=189951812 loadavg: 1.92 3.09 3.11
+2026-12-23T16:29:53Z leg mlp_2 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194227085 loadavg: 2.01 3.09 3.11
+2026-12-23T16:29:55Z leg mlp_3 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=195187040 loadavg: 2.01 3.09 3.11
+2026-12-23T16:29:57Z leg mlp_4 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=189856526 loadavg: 2.01 3.09 3.11
+2026-12-23T16:29:59Z leg mlp_5 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=188660123 loadavg: 2.09 3.09 3.11
+2026-12-23T16:30:01Z leg mlp_6 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=193135516 loadavg: 2.09 3.09 3.11
+2026-12-23T16:30:07Z arm encF rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=199.038 loadavg: 2.24 3.10 3.11
+2026-12-23T16:30:09Z leg mlp_7 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=188745813 loadavg: 2.30 3.10 3.11
+2026-12-23T16:30:11Z leg mlp_8 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=190131143 loadavg: 2.30 3.10 3.11
+2026-12-23T16:30:13Z leg mlp_9 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194069953 loadavg: 2.30 3.10 3.11
+2026-12-23T16:30:15Z leg mlp_10 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=189466126 loadavg: 2.28 3.08 3.10
+2026-12-23T16:30:17Z leg mlp_11 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=197113323 loadavg: 2.28 3.08 3.10
+2026-12-23T16:30:19Z leg mlp_12 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194408755 loadavg: 2.18 3.05 3.09
+2026-12-23T16:30:19Z done
+2026-12-23T16:30:19Z finish: bad_lines=0

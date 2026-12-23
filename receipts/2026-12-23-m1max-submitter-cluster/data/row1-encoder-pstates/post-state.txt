@@ -1,0 +1,7 @@
+modinfo -n ane: /lib/modules/7.3.0-6-2-egpu-ARCH/updates/ane.ko
+loaded version: 0.5.15.be0e5dc
+parameters: dvfs_level=5 boost_idle_ms=100
+ane_stats: busy_ns 58536158419 jobs 8220 dvfs_level 5 boost_held 0 
+dcs_ps=0x00000777 fabric_ps=0x00000333
+governors: performance performance performance 
+leftover load processes: 0

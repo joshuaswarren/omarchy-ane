@@ -1,0 +1,24 @@
+leg	arm	rc	digest	wall_mean_ms	wall_median_ms	device_median_ms	slow_share	submitter_cpus	driver_cpus
+01N	N	rc=0	715b3244779915ac	1.3210	1.310	1.178	3.0%	cpu2:170 cpu3:3 cpu4:70 cpu5:6	cpu2:8 cpu3:85 cpu4:72 cpu5:80 cpu7:3 cpu9:1
+02O	O	rc=0	715b3244779915ac	1.4343	1.440	1.326	71.4%	cpu2:8 cpu3:16 cpu4:24 cpu5:26 cpu7:47 cpu8:82 cpu9:46	cpu0:9 cpu1:3 cpu2:10 cpu3:3 cpu4:18 cpu5:29 cpu7:115 cpu8:45 cpu9:17
+03O	O	rc=0	715b3244779915ac	1.4344	1.450	1.328	66.3%	cpu2:27 cpu3:17 cpu4:13 cpu5:29 cpu7:19 cpu8:68 cpu9:89	cpu0:67 cpu1:1 cpu3:2 cpu4:39 cpu5:28 cpu7:63 cpu8:44 cpu9:18
+04N	N	rc=0	715b3244779915ac	1.2455	1.240	1.173	0.0%	cpu2:93 cpu3:31 cpu4:76 cpu5:25	cpu2:82 cpu3:42 cpu4:77 cpu5:24
+05N	N	rc=0	715b3244779915ac	1.2577	1.250	1.181	0.0%	cpu2:52 cpu3:52 cpu4:88 cpu5:35	cpu2:53 cpu3:53 cpu4:71 cpu5:49 cpu7:1
+06O	O	rc=0	715b3244779915ac	1.2821	1.240	1.175	17.6%	cpu2:92 cpu3:44 cpu4:27 cpu5:19 cpu7:4 cpu8:19 cpu9:25	cpu2:79 cpu3:55 cpu4:30 cpu5:18 cpu7:13 cpu8:12 cpu9:23
+07O	O	rc=0	715b3244779915ac	1.3643	1.320	1.190	34.7%	cpu2:76 cpu3:32 cpu4:24 cpu5:13 cpu7:43 cpu8:19 cpu9:37	cpu0:38 cpu2:83 cpu3:58 cpu4:5 cpu7:2 cpu8:27 cpu9:31
+08N	N	rc=0	715b3244779915ac	1.3069	1.290	1.186	6.5%	cpu2:94 cpu3:31 cpu4:57 cpu5:48	cpu2:84 cpu3:8 cpu4:51 cpu5:50 cpu7:37
+09F	F	rc=0	715b3244779915ac	1.4616	1.450	1.326	100.0%	cpu7:99 cpu8:53 cpu9:110	cpu0:49 cpu1:1 cpu2:26 cpu3:3 cpu7:26 cpu8:45 cpu9:112
+
+arm N: 4 legs, wall mean per pass 1.2828 ms, device median 1.1795 ms, slow share mean 2.4%
+arm O: 4 legs, wall mean per pass 1.3788 ms, device median 1.2548 ms, slow share mean 47.5%
+arm F: 1 legs, wall mean per pass 1.4616 ms, device median 1.3260 ms, slow share mean 100.0%
+negative control: rc=1 jobs=0 message lines=1
+
+PASS: criterion 1 every leg rc=0 with the recorded digest
+FAIL: criterion 2 every N leg: submitter sampled only on cpus 2-5, slow share under 5 percent
+PASS: criterion 3 the driver is not confined: sampled outside cpus 2-5 in at least one N leg
+PASS: criterion 4 every O leg: submitter sampled on both clusters
+PASS: criterion 5 the F leg: submitter sampled only on cpus 6-9
+PASS: criterion 6 a CPU that does not exist stops the launch: non-zero exit, the message, no job
+PASS: criterion 7 N mean wall per pass below O's (direction; the size is the A/B row's)
+VERDICT: NOT MET

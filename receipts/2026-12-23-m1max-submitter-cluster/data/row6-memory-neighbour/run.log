@@ -1,0 +1,17 @@
+2026-12-23T17:41:33Z start boot=2a3d20c7 kernel=7.3.0-6-2-egpu-ARCH host=jw16-linux
+2026-12-23T17:41:35Z leg 01-c45-none mask=4,5 mem=none (alive at end: 0) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=181882281 loadavg: 2.52 2.44 2.28
+2026-12-23T17:41:39Z leg 02-c45-mem23 mask=4,5 mem=2,3 (alive at end: 2) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=199545626 loadavg: 2.52 2.44 2.28
+2026-12-23T17:41:41Z leg 03-c45-mem67 mask=4,5 mem=6,7 (alive at end: 2) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=186332548 loadavg: 2.64 2.47 2.29
+2026-12-23T17:41:44Z leg 04-c45-mem2 mask=4,5 mem=2 (alive at end: 1) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=204019674 loadavg: 2.75 2.49 2.30
+2026-12-23T17:41:45Z leg 05-c89-none mask=8,9 mem=none (alive at end: 0) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=197147176 loadavg: 2.75 2.49 2.30
+2026-12-23T17:41:48Z leg 06-c89-mem23 mask=8,9 mem=2,3 (alive at end: 2) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=197883325 loadavg: 2.75 2.49 2.30
+2026-12-23T17:41:52Z leg 07-c89-mem67 mask=8,9 mem=6,7 (alive at end: 2) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=212129716 loadavg: 3.01 2.55 2.32
+2026-12-23T17:41:55Z leg 08-c89-mem67 mask=8,9 mem=6,7 (alive at end: 2) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=211186252 loadavg: 3.09 2.58 2.33
+2026-12-23T17:41:58Z leg 09-c89-mem23 mask=8,9 mem=2,3 (alive at end: 2) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=198106405 loadavg: 3.09 2.58 2.33
+2026-12-23T17:41:59Z leg 10-c89-none mask=8,9 mem=none (alive at end: 0) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=197195889 loadavg: 3.08 2.58 2.33
+2026-12-23T17:42:02Z leg 11-c45-mem2 mask=4,5 mem=2 (alive at end: 1) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=204233869 loadavg: 3.08 2.58 2.33
+2026-12-23T17:42:05Z leg 12-c45-mem67 mask=4,5 mem=6,7 (alive at end: 2) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=188943671 loadavg: 3.16 2.61 2.34
+2026-12-23T17:42:08Z leg 13-c45-mem23 mask=4,5 mem=2,3 (alive at end: 2) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=200179897 loadavg: 3.16 2.61 2.34
+2026-12-23T17:42:09Z leg 14-c45-none mask=4,5 mem=none (alive at end: 0) rc=0 digest=715b3244779915ac jobs=4000 busy_ns=183256395 loadavg: 3.14 2.62 2.34
+2026-12-23T17:42:09Z done
+2026-12-23T17:42:10Z finish: bad_lines=0

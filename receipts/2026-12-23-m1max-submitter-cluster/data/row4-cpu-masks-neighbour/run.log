@@ -1,0 +1,15 @@
+2026-12-23T16:43:51Z start boot=2a3d20c7 kernel=7.3.0-6-2-egpu-ARCH host=jw16-linux
+2026-12-23T16:43:53Z leg T45a mask=4,5 spin=none sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=188359491 loadavg: 2.25 2.20 2.52
+2026-12-23T16:43:54Z leg T89a mask=8,9 spin=none sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=197631720 loadavg: 2.15 2.18 2.52
+2026-12-23T16:43:56Z leg T23a mask=2,3 spin=none sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=183467454 loadavg: 2.15 2.18 2.52
+2026-12-23T16:43:57Z leg T67a mask=6,7 spin=none sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=196898952 loadavg: 2.15 2.18 2.52
+2026-12-23T16:43:59Z leg T45s3a mask=4,5 spin=3 sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=183192236 loadavg: 2.30 2.21 2.52
+2026-12-23T16:44:00Z leg T89s7a mask=8,9 spin=7 sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=198056908 loadavg: 2.30 2.21 2.52
+2026-12-23T16:44:01Z leg T89s7b mask=8,9 spin=7 sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=197351456 loadavg: 2.30 2.21 2.52
+2026-12-23T16:44:03Z leg T45s3b mask=4,5 spin=3 sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=182774142 loadavg: 2.30 2.21 2.52
+2026-12-23T16:44:04Z leg T67b mask=6,7 spin=none sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=197386385 loadavg: 2.27 2.21 2.52
+2026-12-23T16:44:06Z leg T23b mask=2,3 spin=none sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=181479929 loadavg: 2.27 2.21 2.52
+2026-12-23T16:44:07Z leg T89b mask=8,9 spin=none sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=197601646 loadavg: 2.27 2.21 2.52
+2026-12-23T16:44:08Z leg T45b mask=4,5 spin=none sampler=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=183426436 loadavg: 2.33 2.22 2.52
+2026-12-23T16:44:08Z done
+2026-12-23T16:44:09Z finish: bad_lines=0

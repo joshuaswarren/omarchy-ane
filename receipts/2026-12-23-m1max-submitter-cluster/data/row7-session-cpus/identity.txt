@@ -1,0 +1,24 @@
+/home/joshuawarren/src/omarchy-ane-g3d/tools/ane-session sha256 8078b5ff91b55c0ca0c90c224b2b2d35f1e64335454ee50219cde2b092fb105a
+/home/joshuawarren/scratch/g3-mem/knob-tools/tools/qwen4/session_mlp.py sha256 8ba05e6bf4d958281db9bccd4eac373219b51cad770221ca7760c9949065c909
+/home/joshuawarren/scratch/g3-mem/knob-tools/tools/ane_run_lock.py sha256 c0494adbc50c4853eca4bd1743d39a97063fc212a2e5d203ece75ebf266943b0
+/home/joshuawarren/scratch/g3-mem/knob-tools/tools/ane_session_cpus.py sha256 857266001420d1f7ceaa70ee855d44bc76ced5be4176d6dcd51492c4d22651ce
+/home/joshuawarren/.local/share/apple-silicon-lab/artifacts/g3-ane-profile/20261223-mlp-groups/input/x.npy sha256 cb88168be4c9dd5e9a4a537de811890ee590cf5eb5ac5ef66ac8912cb943360a
+/home/joshuawarren/scratch/g3-mem/g3knob.sh sha256 79e49d9f1d5a25967931d1dbcf0932ea8da27b78cd87dcfe94d756c719bed601
+/home/joshuawarren/scratch/g3-mem/g3cpu-sampler.py sha256 8c8e6b2cfb333cab9f204d69eb7613e7e1e83ec621fe19ae8c80288b639ea218
+/home/joshuawarren/scratch/g3-mem/g3cpu-summary4.py sha256 e6b4823871aff8271add34c7ea8f1bbe03cc37bbbcb5482608ab1388558b41dc
+/home/joshuawarren/scratch/g3-mem/g3knob-verdict.py sha256 422aa5c30d86e02fd84a841fd6971be8a4d978283455609dccc1160715a2e65d
+ane.ko /lib/modules/7.3.0-6-2-egpu-ARCH/updates/ane.ko version 0.5.15.be0e5dc build-id f6797638b173faee1b73c9af1f1210ec76251faf
+param allow_unqualified=N
+param autosuspend_ms=1500
+param boost_idle_ms=100
+param dart_contain=Y
+param dvfs_level=5
+param map_batch=Y
+param map_mode=3
+param stats=Y
+param tm_timeout_ms=1000
+policy0 cpus=0 1 governor=performance cur=2064000 hw=2064000 max=2064000
+policy2 cpus=2 3 4 5 governor=performance cur=3228000 hw=3228000 max=3228000
+policy6 cpus=6 7 8 9 governor=performance cur=3228000 hw=3228000 max=3228000
+busiest processes:  0 57.5 1491440 python; 3 24.7 9245136 llama-server; 0 2.6 173680 darkhorse-daemo; 4 0.4 15328 systemd; 2 0.4 70496 tailscaled; 4 0.3 14672 systemd;
+ 11:50:25 up  5:50, 11 users,  load average: 2.29, 2.46, 2.38

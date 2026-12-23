@@ -1,0 +1,9 @@
+01N	N	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=184608408	spin=cpus:2-5	load=2.29 2.46 2.38
+02O	O	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=194557166	spin=cpus:unset	load=2.29 2.46 2.38
+03O	O	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=193375617	spin=cpus:unset	load=2.29 2.46 2.38
+04N	N	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=181984536	spin=cpus:2-5	load=2.27 2.45 2.37
+05N	N	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=183613532	spin=cpus:2-5	load=2.27 2.45 2.37
+06O	O	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=185225460	spin=cpus:unset	load=2.27 2.45 2.37
+07O	O	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=189475858	spin=cpus:unset	load=2.17 2.43 2.37
+08N	N	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=187648857	spin=cpus:2-5	load=2.17 2.43 2.37
+09F	F	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=197854903	spin=cpus:6-9	load=2.17 2.43 2.37

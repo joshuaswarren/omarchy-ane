@@ -1,0 +1,12 @@
+T45a	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=188359491	spin=none	load=2.25 2.20 2.52
+T89a	8,9	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=197631720	spin=none	load=2.15 2.18 2.52
+T23a	2,3	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=183467454	spin=none	load=2.15 2.18 2.52
+T67a	6,7	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=196898952	spin=none	load=2.15 2.18 2.52
+T45s3a	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=183192236	spin=3	load=2.30 2.21 2.52
+T89s7a	8,9	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=198056908	spin=7	load=2.30 2.21 2.52
+T89s7b	8,9	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=197351456	spin=7	load=2.30 2.21 2.52
+T45s3b	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=182774142	spin=3	load=2.30 2.21 2.52
+T67b	6,7	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=197386385	spin=none	load=2.27 2.21 2.52
+T23b	2,3	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=181479929	spin=none	load=2.27 2.21 2.52
+T89b	8,9	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=197601646	spin=none	load=2.27 2.21 2.52
+T45b	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=183426436	spin=none	load=2.33 2.22 2.52

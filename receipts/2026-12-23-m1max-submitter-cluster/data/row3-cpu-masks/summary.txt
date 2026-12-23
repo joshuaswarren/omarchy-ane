@@ -1,0 +1,13 @@
+leg	mask	sampler	rc	digest	passes	wall_median_ms	device_median_ms	slow_share	state_changes	fast_median	slow_median	busy_per_job_us	submitter_cpu_share	slow_share_by_cpu	driver_cpu_share
+D1	default	1	rc=0	715b3244779915ac	199	1.420	1.325	66.3%	23	1.193	1.330	48.44	cpu2:4% cpu3:10% cpu4:6% cpu5:16% cpu7:36% cpu8:18% cpu9:11%	cpu2:12%of8 cpu3:16%of19 cpu4:0%of12 cpu5:3%of31 cpu7:100%of71 cpu8:94%of36 cpu9:100%of22	cpu0:4% cpu1:1% cpu2:2% cpu3:5% cpu4:18% cpu5:8% cpu7:18% cpu8:26% cpu9:19%
+A1	2-5	1	rc=0	715b3244779915ac	199	1.280	1.188	3.5%	14	1.187	1.573	46.92	cpu2:14% cpu3:19% cpu4:51% cpu5:16%	cpu2:7%of28 cpu3:5%of38 cpu4:2%of101 cpu5:3%of32	cpu2:8% cpu3:14% cpu4:45% cpu5:33%
+B1	6-9	1	rc=0	715b3244779915ac	199	1.400	1.325	100.0%	0	NA	1.325	49.24	cpu7:29% cpu8:41% cpu9:30%	cpu7:100%of58 cpu8:100%of81 cpu9:100%of60	cpu7:24% cpu8:43% cpu9:33%
+T45a	4,5	1	rc=0	715b3244779915ac	199	1.300	1.188	1.5%	6	1.188	1.560	46.19	cpu4:53% cpu5:47%	cpu4:3%of105 cpu5:0%of94	cpu4:47% cpu5:53%
+T89a	8,9	1	rc=0	715b3244779915ac	199	1.400	1.330	100.0%	0	NA	1.330	49.35	cpu8:51% cpu9:49%	cpu8:100%of102 cpu9:100%of97	cpu8:45% cpu9:55%
+N1	default	0	rc=0	715b3244779915ac	199	1.260	1.188	18.1%	5	1.186	1.341	46.89	NA	NA	NA
+N2	default	0	rc=0	715b3244779915ac	199	1.420	1.323	54.3%	17	1.189	1.333	47.87	NA	NA	NA
+T89b	8,9	1	rc=0	715b3244779915ac	199	1.460	1.329	100.0%	0	NA	1.329	49.35	cpu8:63% cpu9:37%	cpu8:100%of125 cpu9:100%of74	cpu8:28% cpu9:72%
+T45b	4,5	1	rc=0	715b3244779915ac	199	1.250	1.179	0.0%	0	1.179	NA	45.71	cpu4:45% cpu5:55%	cpu4:0%of89 cpu5:0%of110	cpu4:48% cpu5:52%
+B2	6-9	1	rc=0	715b3244779915ac	199	1.410	1.329	100.0%	0	NA	1.329	49.59	cpu7:30% cpu8:28% cpu9:42%	cpu7:100%of59 cpu8:100%of56 cpu9:100%of84	cpu7:32% cpu8:21% cpu9:47%
+A2	2-5	1	rc=0	715b3244779915ac	199	1.260	1.181	2.0%	6	1.181	1.472	46.12	cpu2:47% cpu3:21% cpu4:19% cpu5:13%	cpu2:1%of94 cpu3:0%of41 cpu4:5%of38 cpu5:4%of26	cpu2:38% cpu3:20% cpu4:27% cpu5:15%
+D2	default	1	rc=0	715b3244779915ac	199	1.270	1.181	17.6%	13	1.179	1.333	46.80	cpu2:19% cpu3:49% cpu5:19% cpu7:6% cpu8:3% cpu9:6%	cpu2:8%of37 cpu3:4%of97 cpu5:0%of37 cpu7:100%of11 cpu8:100%of6 cpu9:100%of11	cpu0:1% cpu1:2% cpu2:7% cpu3:45% cpu4:2% cpu5:30% cpu7:2% cpu8:7% cpu9:4%
