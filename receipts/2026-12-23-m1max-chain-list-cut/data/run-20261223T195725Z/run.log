@@ -1,0 +1,27 @@
+2026-12-23T19:57:25Z start boot=2a3d20c7 kernel=7.3.0-6-2-egpu-ARCH host=jw16-linux
+2026-12-23T19:57:25Z leg 01N arm=N blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=193772112 loadavg: 1.51 2.01 1.99
+2026-12-23T19:57:26Z leg 02O arm=O blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=195360831 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:26Z leg 03O arm=O blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194471787 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:26Z leg 04N arm=N blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=186734968 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:27Z leg 05N arm=N blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=188912776 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:27Z leg 06O arm=O blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=192179070 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:28Z leg 07O arm=O blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194540610 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:28Z leg 08N arm=N blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=193651639 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:28Z leg 09N arm=N blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194398962 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:29Z leg 10O arm=O blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=187380501 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:29Z leg 11O arm=O blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=192788896 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:29Z leg 12N arm=N blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=190404571 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:30Z leg 13N arm=N blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=186321446 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:30Z leg 14O arm=O blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=187365342 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:31Z leg 15O arm=O blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=198204155 loadavg: 1.63 2.03 2.00
+2026-12-23T19:57:31Z leg 16N arm=N blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=193524747 loadavg: 2.06 2.11 2.02
+2026-12-23T19:57:31Z leg 17N arm=N blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=192760859 loadavg: 2.06 2.11 2.02
+2026-12-23T19:57:32Z leg 18O arm=O blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=191364343 loadavg: 2.06 2.11 2.02
+2026-12-23T19:57:32Z leg 19O arm=O blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=183858018 loadavg: 2.06 2.11 2.02
+2026-12-23T19:57:32Z leg 20N arm=N blocks=1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=193757549 loadavg: 2.06 2.11 2.02
+2026-12-23T19:57:33Z leg 21N8 arm=N blocks=8 rc=0 digest=0babac0349b90910 jobs=6400 busy_ns=337913954 loadavg: 2.06 2.11 2.02
+2026-12-23T19:57:34Z leg 22O8 arm=O blocks=8 rc=0 digest=0babac0349b90910 jobs=6400 busy_ns=341237850 loadavg: 2.06 2.11 2.02
+2026-12-23T19:57:34Z leg 23O8 arm=O blocks=8 rc=0 digest=0babac0349b90910 jobs=6400 busy_ns=331977691 loadavg: 2.06 2.11 2.02
+2026-12-23T19:57:35Z leg 24N8 arm=N blocks=8 rc=0 digest=0babac0349b90910 jobs=6400 busy_ns=342532686 loadavg: 2.06 2.11 2.02
+2026-12-23T19:57:35Z done
+2026-12-23T19:57:35Z finish: bad_lines=0

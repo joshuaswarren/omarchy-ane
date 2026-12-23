@@ -61,6 +61,9 @@ static unsigned n_fake_fds;
 static unsigned n_bo_inits;
 static unsigned n_bo_frees;
 static unsigned n_execs;
+static unsigned n_submits;		/* plain SUBMIT ioctls */
+static unsigned n_batches;		/* SUBMIT_BATCH ioctls */
+static uint32_t batch_counts[8];	/* member count of each of the first 8 */
 static uint32_t last_bo_handle;
 static uint32_t exec_handles[8][ANE_TILE_COUNT];
 static int failures;
@@ -83,6 +86,25 @@ static void check(int cond, const char *what)
 		fprintf(stderr, "FAIL %s\n", what);
 		failures++;
 	}
+}
+
+/* A list call the test makes libane refuse before anything is posted,
+ * as it does for a backend mix; -1 refuses none. */
+static int fail_list_at = -1;
+static int list_calls;
+
+int __real_ane_exec_list(struct ane_nn **nns,
+			 const struct ane_borrow *const *borrows,
+			 const uint32_t *nborrows, uint32_t n);
+
+int __wrap_ane_exec_list(struct ane_nn **nns,
+			 const struct ane_borrow *const *borrows,
+			 const uint32_t *nborrows, uint32_t n)
+{
+	if (list_calls++ == fail_list_at) {
+		return -EOPNOTSUPP;
+	}
+	return __real_ane_exec_list(nns, borrows, nborrows, n);
 }
 
 int __real_open(const char *path, int flags, ...);
@@ -183,6 +205,7 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 			       sizeof(exec_handles[n_execs]));
 		}
 		n_execs++;
+		n_submits++;
 		return 0;
 	case DRM_IOCTL_ANE_SUBMIT_BATCH: {
 		struct drm_ane_submit_batch *b = arg;
@@ -193,6 +216,10 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 		if (!b->count || b->count > DRM_ANE_SUBMIT_BATCH_MAX ||
 		    !subs)
 			return refuse("SUBMIT_BATCH bad array", request);
+		if (n_batches < 8) {
+			batch_counts[n_batches] = b->count;
+		}
+		n_batches++;
 		for (i = 0; i < b->count; i++) {
 			if (n_execs < 8) {
 				memcpy(exec_handles[n_execs],
@@ -344,6 +371,92 @@ static long call_payload_bytes(const char *out, long out_len,
 		}
 	}
 	return -1;
+}
+
+/* Byte count wired after the first "OK <verb> " reply line, up to the
+ * next reply; same zero-page argument as call_payload_bytes. */
+static long chain_payload_bytes(const char *out, long out_len,
+				const char *verb)
+{
+	const char *line = NULL, *nl, *p, *end = out + out_len;
+	size_t vlen = strlen(verb);
+
+	for (p = out; p + vlen < end; p++) {
+		if (!memcmp(p, verb, vlen)) {
+			line = p;
+			break;
+		}
+	}
+	if (!line) {
+		return -1;
+	}
+	for (nl = line + vlen; nl < end && *nl != '\n'; nl++) {
+	}
+	for (p = nl; p + 1 < end; p++) {
+		if (p[0] == 'O' && p[1] == 'K') {
+			return p - nl - 1;
+		}
+	}
+	return -1;
+}
+
+/* LONG_N copies of one fixture, each with its last byte changed, so
+ * every copy has its own content key and its own program. */
+#define LONG_N 36
+
+static int long_fixtures(const char *src, char paths[LONG_N][40])
+{
+	FILE *fp = fopen(src, "rb");
+	uint8_t *buf;
+	long len;
+	int k;
+
+	if (!fp) {
+		return -1;
+	}
+	fseek(fp, 0, SEEK_END);
+	len = ftell(fp);
+	fseek(fp, 0, SEEK_SET);
+	buf = malloc((size_t)len);
+	if (len < 1 || !buf || fread(buf, 1, (size_t)len, fp) != (size_t)len) {
+		fclose(fp);
+		free(buf);
+		return -1;
+	}
+	fclose(fp);
+	for (k = 0; k < LONG_N; k++) {
+		int fd;
+
+		strcpy(paths[k], "/tmp/test_slnk_prog-XXXXXX");
+		fd = mkstemp(paths[k]);
+		buf[len - 1] ^= (uint8_t)(k + 1);
+		if (fd < 0 || write(fd, buf, (size_t)len) != len) {
+			free(buf);
+			return -1;
+		}
+		buf[len - 1] ^= (uint8_t)(k + 1);
+		close(fd);
+	}
+	free(buf);
+	return 0;
+}
+
+/* With `load`, "LOADIDX p<k> ..." for the first n copies; then
+ * "<verb> p0 ... p<n-1>\n". */
+static char *long_chain_cmds(char *p, char paths[LONG_N][40], int n,
+			     int load, const char *verb)
+{
+	int k;
+
+	for (k = 0; load && k < n; k++) {
+		p += sprintf(p, "LOADIDX p%d %s 0 0\n", k, paths[k]);
+	}
+	p += sprintf(p, "%s", verb);
+	for (k = 0; k < n; k++) {
+		p += sprintf(p, " p%d", k);
+	}
+	*p++ = '\n';
+	return p;
 }
 
 int main(void)
@@ -553,32 +666,11 @@ int main(void)
 	      "scenario 5: CHAIN answered OK");
 	check(!count_sub(out, out_len, "ERR"), "scenario 5: no ERR replies");
 	check(n_execs == 2, "scenario 5: two execs inside the chain");
-	{
-		/* Bytes between the OK CHAIN newline and the next reply
-		 * are the concatenated wire outputs: a wires none (its
-		 * output is carried), b wires its output tile. */
-		const char *line = NULL, *nl = NULL, *p, *end = out + out_len;
-		long pay = -1;
-
-		for (p = out; p + 9 < end; p++) {
-			if (!memcmp(p, "OK CHAIN ", 9)) {
-				line = p;
-				break;
-			}
-		}
-		if (line) {
-			for (nl = line + 9; nl < end && *nl != '\n'; nl++) {
-			}
-			for (p = nl; p + 1 < end; p++) {
-				if (p[0] == 'O' && p[1] == 'K') {
-					pay = p - nl - 1;
-					break;
-				}
-			}
-		}
-		check(pay == (long)m_out,
-		      "scenario 5: CHAIN wires exactly b's output tile");
-	}
+	/* Bytes between the OK CHAIN newline and the next reply are the
+	 * concatenated wire outputs: a wires none (its output is
+	 * carried), b wires its output tile. */
+	check(chain_payload_bytes(out, out_len, "OK CHAIN ") == (long)m_out,
+	      "scenario 5: CHAIN wires exactly b's output tile");
 	free(out);
 	free(cmds);
 	n_execs = 0;
@@ -771,6 +863,132 @@ int main(void)
 		      "scenario 10: c's unlinked CSV pos 1 (slot 5) untouched");
 		check(n_bo_frees == n_bo_inits,
 		      "scenario 10: every BO freed once");
+		free(out);
+		free(cmds);
+	}
+
+	/* Scenario 11: a chain longer than one list posts as consecutive
+	 * lists of at most ANE_SESSION_LIST_MAX members, not as one SUBMIT
+	 * per member (20 members: 16 + 4), and CHAINR takes the same path.
+	 * Mutation: the old `n <= ANE_SESSION_LIST_MAX` gate posts 20
+	 * SUBMITs and no batch. */
+	{
+		char paths[LONG_N][40];
+		char *p;
+		int k;
+
+		check(!long_fixtures(mul, paths),
+		      "scenario 11: fixture copies written");
+		clen = LONG_N * (64 + 8 + (size_t)m_in) * 2 + 512;
+		cmds = malloc(clen);
+		n_execs = n_submits = n_batches = 0;
+		list_calls = 0;
+		p = long_chain_cmds(cmds, paths, 20, 1, "CHAIN");
+		for (k = 0; k < (int)(20 * m_in); k++) {
+			*p++ = (char)(k & 0x5a);
+		}
+		p = long_chain_cmds(p, paths, 20, 0, "CHAINR");
+		p += sprintf(p, "QUIT\n");
+		rc = run_session(lockpath, cmds, (size_t)(p - cmds), cmdpath,
+				 outpath, &out, &out_len);
+		check(rc == 0, "scenario 11: session exit 0 (20-member CHAIN)");
+		check(!count_sub(out, out_len, "ERR"),
+		      "scenario 11: no ERR replies");
+		check(count_sub(out, out_len, "OK CHAIN ") == 1 &&
+		      count_sub(out, out_len, "OK CHAINR ") == 1,
+		      "scenario 11: CHAIN and CHAINR answered OK");
+		check(n_execs == 40, "scenario 11: 20 execs per chain pass");
+		check(n_submits == 0,
+		      "scenario 11: no member posted as a single SUBMIT");
+		check(n_batches == 4 && batch_counts[0] == 16 &&
+		      batch_counts[1] == 4 && batch_counts[2] == 16 &&
+		      batch_counts[3] == 4,
+		      "scenario 11: each pass is a list of 16 and a list of 4");
+		check(chain_payload_bytes(out, out_len, "OK CHAIN ") ==
+		      (long)(20 * m_out) &&
+		      chain_payload_bytes(out, out_len, "OK CHAINR ") ==
+		      (long)(20 * m_out),
+		      "scenario 11: each pass wires all 20 output tiles");
+		free(out);
+
+		/* Scenario 12: the second of three lists is refused before
+		 * anything is posted (36 members: 16 listed, 20 serial). The
+		 * refused list's wire inputs are already in the BOs; the
+		 * last four members' are still on the stream and must be
+		 * read, or the CALL after the chain is never parsed.
+		 * Mutation: skipping every wire read after a refusal leaves
+		 * 4 input tiles on the stream. */
+		n_execs = n_submits = n_batches = 0;
+		list_calls = 0;
+		fail_list_at = 1;
+		p = long_chain_cmds(cmds, paths, LONG_N, 1, "CHAIN");
+		for (k = 0; k < (int)(LONG_N * m_in); k++) {
+			*p++ = (char)(k & 0x5a);
+		}
+		p += sprintf(p, "CALL p0\n");
+		for (k = 0; k < (int)m_in; k++) {
+			*p++ = (char)(k & 0x5a);
+		}
+		p += sprintf(p, "QUIT\n");
+		rc = run_session(lockpath, cmds, (size_t)(p - cmds), cmdpath,
+				 outpath, &out, &out_len);
+		fail_list_at = -1;
+		check(rc == 0, "scenario 12: session exit 0 (refused list)");
+		check(!count_sub(out, out_len, "ERR"),
+		      "scenario 12: no ERR replies");
+		check(count_sub(out, out_len, "OK CHAIN ") == 1,
+		      "scenario 12: CHAIN answered OK");
+		check(n_batches == 1 && batch_counts[0] == 16,
+		      "scenario 12: the first list was posted");
+		check(n_submits == 20 + 1,
+		      "scenario 12: the other 20 members ran serially, then the CALL");
+		check(chain_payload_bytes(out, out_len, "OK CHAIN ") ==
+		      (long)(LONG_N * m_out),
+		      "scenario 12: the chain wires all 36 output tiles");
+		check(count_sub(out, out_len, "OK CALL p0 ") == 1,
+		      "scenario 12: the CALL after the chain is parsed");
+		free(out);
+		free(cmds);
+		for (k = 0; k < LONG_N; k++) {
+			unlink(paths[k]);
+		}
+	}
+
+	/* Scenario 13: two names on one cached key share one program's
+	 * BOs, so they never sit in one list (a list places every input
+	 * before any exec). The chain is cut before the repeat instead of
+	 * running serially as a whole: x b | y.
+	 * Mutation: no cut posts one list of 3, y's input over x's. */
+	{
+		char *p;
+		int k;
+
+		clen = 2 * strlen(add) + strlen(mul) + 512 +
+		       4 * (size_t)a_in + (size_t)m_in;
+		cmds = malloc(clen);
+		n_execs = n_submits = n_batches = 0;
+		p = cmds;
+		p += sprintf(p, "LOADIDX x %s 0,1 0\n", add);
+		p += sprintf(p, "LOADIDX b %s 0 0\n", mul);
+		p += sprintf(p, "LOADIDX y %s 0,1 0\n", add);
+		p += sprintf(p, "CHAIN x b y\n");
+		for (k = 0; k < (int)(4 * a_in + m_in); k++) {
+			*p++ = (char)(k & 0x5a);
+		}
+		p += sprintf(p, "QUIT\n");
+		rc = run_session(lockpath, cmds, (size_t)(p - cmds), cmdpath,
+				 outpath, &out, &out_len);
+		check(rc == 0, "scenario 13: session exit 0 (repeated key)");
+		check(!count_sub(out, out_len, "ERR"),
+		      "scenario 13: no ERR replies");
+		check(n_execs == 3 && n_submits == 0,
+		      "scenario 13: three execs, none as a single SUBMIT");
+		check(n_batches == 2 && batch_counts[0] == 2 &&
+		      batch_counts[1] == 1,
+		      "scenario 13: the list is cut before the repeated key");
+		check(chain_payload_bytes(out, out_len, "OK CHAIN ") ==
+		      (long)(2 * a_out + m_out),
+		      "scenario 13: the chain wires all three output tiles");
 		free(out);
 		free(cmds);
 	}

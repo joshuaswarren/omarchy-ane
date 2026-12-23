@@ -1,0 +1,43 @@
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+pass 0: wall 8.06 ms device 7.454 ms
+pass 1: wall 7.98 ms device 7.479 ms
+pass 2: wall 8.51 ms device 8.137 ms
+pass 3: wall 8.4 ms device 8.096 ms
+pass 4: wall 8.37 ms device 8.085 ms
+pass 5: wall 8.44 ms device 8.116 ms
+pass 6: wall 8.44 ms device 8.14 ms
+pass 7: wall 8.44 ms device 8.112 ms
+pass 8: wall 8.46 ms device 8.125 ms
+pass 9: wall 8.5 ms device 8.173 ms
+pass 10: wall 8.47 ms device 8.139 ms
+pass 11: wall 8.49 ms device 8.169 ms
+pass 12: wall 8.57 ms device 8.041 ms
+pass 13: wall 8.65 ms device 8.173 ms
+pass 14: wall 8.55 ms device 8.175 ms
+pass 15: wall 8.6 ms device 8.238 ms
+pass 16: wall 8.56 ms device 8.206 ms
+pass 17: wall 7.84 ms device 7.42 ms
+pass 18: wall 7.71 ms device 7.405 ms
+pass 19: wall 7.73 ms device 7.387 ms
+pass 20: wall 7.79 ms device 7.416 ms
+pass 21: wall 8.55 ms device 8.171 ms
+pass 22: wall 7.67 ms device 7.395 ms
+pass 23: wall 8.05 ms device 7.721 ms
+pass 24: wall 7.73 ms device 7.391 ms
+pass 25: wall 8.41 ms device 8.022 ms
+pass 26: wall 8.58 ms device 8.219 ms
+pass 27: wall 7.8 ms device 7.424 ms
+pass 28: wall 8.65 ms device 8.137 ms
+pass 29: wall 8.06 ms device 7.616 ms
+pass 30: wall 7.68 ms device 7.404 ms
+pass 31: wall 7.98 ms device 7.703 ms
+pass 32: wall 7.65 ms device 7.385 ms
+pass 33: wall 7.91 ms device 7.55 ms
+pass 34: wall 7.84 ms device 7.469 ms
+pass 35: wall 7.89 ms device 7.529 ms
+pass 36: wall 8.38 ms device 7.999 ms
+pass 37: wall 8.14 ms device 7.78 ms
+pass 38: wall 8.64 ms device 8.154 ms
+pass 39: wall 8.67 ms device 8.202 ms
+saved 131072 B -> /home/joshuawarren/scratch/a1-chain/run2-20261223T203212Z/outs/54O8.bin
+ANE-MLP-DONE
