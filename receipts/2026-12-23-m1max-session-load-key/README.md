@@ -4,6 +4,10 @@
 heap buffer and hashed it one byte at a time (FNV-1a), and only then asked libane to load the file. A cache hit paid the
 same: `session_mlp --blocks 8` loads 20 files under 160 names, so 140 of its loads did nothing but hash.
 
+This receipt is for #923 as merged. Its mapping of the file could kill the session and is gone again:
+`receipts/2026-12-23-m1max-session-key-read` has the fix, what it costs, and a mutant script for the new code.
+`scripts/key_mutants.py` here matches the source of #923 only.
+
 The key is now XXH64 over a mapping of the file. It is still a content key, so the same files share a program as before.
 
 ## Profile before the change
@@ -30,7 +34,7 @@ legs in ms, range in brackets.
 | 2 | 1 | 20 | 20 | 12.32 [11.48, 13.31] | 3.24 [2.96, 3.50] | -73.7% |
 | 2 | 2 | 40 | 20 | 21.99 [21.19, 23.32] | 4.40 [3.77, 5.13] | -80.0% |
 | 2 | 8 | 160 | 20 | 81.25 [77.11, 87.68] | 9.04 [8.35, 10.67] | -88.9% |
-| 3 | 1 | 20 | 120 | 11.90 [11.41, 15.61] | 3.29 [2.85, 4.06] | -72.4% |
+| 3 | 1 | 20 | 120 | 11.89 [11.41, 15.61] | 3.28 [2.85, 4.06] | -72.4% |
 
 From the first load to the first output (loads, links, first CHAIN), run 2: 15.3 to 6.1 ms (-60.0%), 27.9 to 10.2 ms
 (-63.3%) and 109.3 to 30.4 ms (-72.2%).
@@ -47,7 +51,7 @@ fastest leg of main (85.9 ms).
 - **Sharing.** 56 loads of 7 files issue the same 55 device ioctls in both arms (`scripts/ioctl_census.py`).
 - **Calls.** The change must not touch them. Run 2 read +5.1% exec at one block, past the 2% limit set beforehand.
   The legs fall in two groups, near 2.21 and 2.47 ms, in both arms (11 and 9 of 20 on main, 10 and 10 here), and the two
-  medians landed in different groups (permutation p = 0.97). Run 3 repeated it with 120 legs per arm: -0.09%, p = 0.82.
+  medians landed in different groups (permutation p = 0.97). Run 3 repeated it with 120 legs per arm: -0.09%, p = 0.84.
 - **Tests.** The hash matches the reference xxHash library for every length from 0 to 256 and an unaligned start. A
   byte-identical copy at another path shares the program; one changed byte, mid-file or last, does not. The sharing
   tests also pass on the old code. 11 mutants of the key code are all killed (`scripts/key_mutants.py`).

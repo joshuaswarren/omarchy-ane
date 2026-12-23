@@ -121,7 +121,6 @@
 #include <limits.h>
 #include <string.h>
 #include <sys/file.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -370,36 +369,42 @@ static struct session_prog *session_prog_find(struct session *s,
 	return NULL;
 }
 
-/* XXH64 over a file's bytes: LOAD cache-key material. The file is hashed in
- * the page cache through a mapping; one that cannot be mapped (empty, or not a
- * regular file) is read into a buffer first. Every LOAD pays this, a cache hit
- * included, so it stays a content key: a path or an mtime would miss a file
- * rewritten in place. */
+/* XXH64 over a file's bytes: LOAD cache-key material. Read in pieces and never
+ * mapped: a mapped file that another process cuts short while it is hashed
+ * kills this one with SIGBUS, and a file rewritten in place is what a content
+ * key is for. A file that changes meanwhile gets the key of the bytes read, and
+ * the loader then checks the file itself. Every LOAD pays this, a cache hit
+ * included. */
 static int file_key(const char *path, uint64_t *out)
 {
-	struct stat st;
-	void *buf;
-	uint64_t size;
+	static uint8_t buf[64 * 1024]; /* whole 32-byte blocks */
+	struct ane_xxh64 state;
+	size_t have, taken;
+	ssize_t got;
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
 
-	if (fd >= 0) {
-		void *map = MAP_FAILED;
-
-		if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0) {
-			map = mmap(NULL, (size_t)st.st_size, PROT_READ,
-				   MAP_PRIVATE, fd, 0);
-		}
-		close(fd);
-		if (map != MAP_FAILED) {
-			*out = ane_xxh64(map, (size_t)st.st_size);
-			munmap(map, (size_t)st.st_size);
-			return 0;
-		}
-	}
-	if (read_file_all(path, &buf, &size))
+	if (fd < 0) {
+		fprintf(stderr, "ane-session: failed to open %s\n", path);
 		return -1;
-	*out = ane_xxh64(buf, (size_t)size);
-	free(buf);
+	}
+	ane_xxh64_init(&state);
+	do {
+		have = 0;
+		do {
+			got = read(fd, buf + have, sizeof(buf) - have);
+			if (got > 0) {
+				have += (size_t)got;
+			}
+		} while (have < sizeof(buf) &&
+			 (got > 0 || (got < 0 && errno == EINTR)));
+		taken = ane_xxh64_blocks(&state, buf, have);
+	} while (got > 0);
+	close(fd);
+	if (got < 0) {
+		fprintf(stderr, "ane-session: failed to read %s\n", path);
+		return -1;
+	}
+	*out = ane_xxh64_end(&state, buf + taken, have - taken);
 	return 0;
 }
 

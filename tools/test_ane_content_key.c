@@ -56,6 +56,21 @@ int main(void)
 	check(ane_xxh64(roll, sizeof(roll)) == 0xb6974a0639a6ab09ull,
 	      "lengths 0 to 256");
 
+	/* In pieces, as a file is read: any whole-block split gives the key of
+	 * the whole. */
+	for (n = 0; n <= sizeof(buf); n += 32) {
+		struct ane_xxh64 s;
+		size_t taken;
+
+		ane_xxh64_init(&s);
+		taken = ane_xxh64_blocks(&s, buf, n);
+		check(taken == n, "whole blocks are all taken");
+		taken += ane_xxh64_blocks(&s, buf + n, sizeof(buf) - n);
+		check(ane_xxh64_end(&s, buf + taken, sizeof(buf) - taken) ==
+			      ane_xxh64(buf, sizeof(buf)),
+		      "a split input has the key of the whole");
+	}
+
 	/* Every byte counts, wherever it sits. */
 	base = ane_xxh64(buf, sizeof(buf));
 	for (i = 0; i < sizeof(buf); i++) {
