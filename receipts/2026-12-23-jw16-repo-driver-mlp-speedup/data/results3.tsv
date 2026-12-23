@@ -1,0 +1,8 @@
+repo	1	D	2026-12-23T12:11:55Z	rc=0	715b3244779915ac	jobs=800	busyperjob_ms=0.048	wallmean=1.355
+repo	2	S	2026-12-23T12:11:55Z	rc=0	715b3244779915ac	jobs=800	busyperjob_ms=0.048	wallmean=1.366
+repo	3	S	2026-12-23T12:11:55Z	rc=0	715b3244779915ac	jobs=800	busyperjob_ms=0.049	wallmean=1.443
+repo	4	D	2026-12-23T12:11:56Z	rc=0	715b3244779915ac	jobs=800	busyperjob_ms=0.050	wallmean=1.473
+repo	5	D	2026-12-23T12:11:56Z	rc=0	715b3244779915ac	jobs=800	busyperjob_ms=0.048	wallmean=1.372
+repo	6	S	2026-12-23T12:11:56Z	rc=0	715b3244779915ac	jobs=800	busyperjob_ms=0.047	wallmean=1.317
+repo	7	S	2026-12-23T12:11:56Z	rc=0	715b3244779915ac	jobs=800	busyperjob_ms=0.047	wallmean=1.401
+repo	8	D	2026-12-23T12:11:56Z	rc=0	715b3244779915ac	jobs=800	busyperjob_ms=0.050	wallmean=1.444
