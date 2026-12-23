@@ -2,17 +2,16 @@
 """Compile the real ane_tm_enqueue with its TQ base-address shadow over a fake queue file; no device proof.
 
 tq_bar_cache 0 writes all 32 TQ_BAR1 words for every job, 1 skips the channels that were unused and stay unused,
-2 skips every word equal to the driver's copy, 3 writes all and reads back the ones 2 would skip. The checks:
+2 writes all and reads back the words equal to the driver's copy. The checks:
 
-- at 0 and 3 the engine sees the same 36 writes per job as before the parameter existed;
+- at 0 and 2 the engine sees the same 36 writes per job as before the parameter existed;
 - at 1 every non-zero word is written for every job and only zero-on-zero words are skipped;
-- at 2 the write count is the number of changed words;
-- at 1 and 2 the first job after a forget, or on another queue, writes all 32;
+- at 1 the first job after a forget, or on another queue, writes all 32;
 - with a queue file that keeps its values, the registers equal the request after every enqueue, in every mode, for
   a long random sequence of requests, forgets, queue changes and mode switches;
-- at 3 a register changed behind the driver is counted as a mismatch and still ends right;
-- at 2 the same change is NOT seen (that is what 3 is for); at 1 a used channel is rewritten anyway;
-- the parameter refuses anything but 0, 1, 2, 3;
+- at 2 a register changed behind the driver is counted as a mismatch and still ends right;
+- at 1 a used channel changed behind the driver is rewritten anyway, and an unused one is left alone;
+- the parameter refuses anything but 0, 1, 2;
 - every function that arms, cycles or quiesces the task manager, and both failure exits of ane_tm_execute, drop
   the copy.
 """
@@ -78,7 +77,7 @@ typedef uint64_t u64;
 #define WRITE_ONCE(x, v) ((x) = (v))
 %(defines)s
 struct kernel_param { void *arg; };
-struct ane_tq_bar { u32 val[ANE_TILE_COUNT]; int qid; bool valid; u64 written, skipped, skipped_nonzero, verified, verified_nonzero, mismatch; };
+struct ane_tq_bar { u32 val[ANE_TILE_COUNT]; int qid; bool valid; u64 written, skipped, verified, verified_nonzero, mismatch; };
 struct ane_device { struct ane_tq_bar tq_bar; void *dev; };
 struct ane_request { int qid; u32 nid, td_size, td_count, btsp_iova; u32 bar[ANE_TILE_COUNT]; };
 
@@ -157,44 +156,22 @@ int main(void)
 	CHECK(bar_writes == 5 && file_matches(&b), "mode 1, b again: %%u BAR writes", bar_writes);
 	reset_counts(); ane_tm_enqueue(&ane, &a);
 	CHECK(bar_writes == 6 && file_matches(&a), "mode 1, b to a (the channel comes back): %%u BAR writes", bar_writes);
-	CHECK(ane.tq_bar.skipped_nonzero == 0, "mode 1 never skips a non-zero word");
 	/* a used channel changed behind the driver is rewritten anyway */
 	file[TQ_BAR1(4, 2) / 4] = 0;
 	ane_tm_enqueue(&ane, &a);
 	CHECK(file_matches(&a), "mode 1 rewrites a used channel whatever the register held");
 
-	/* 2: the first job after a forget writes all 32, a repeat writes none, a job with 3 changed words writes 3. */
-	tq_bar_cache = ANE_TQ_BAR_UNCHANGED;
-	ane_tq_bar_forget(&ane);
+	/* an unused channel changed behind the driver is left alone: no job reads it */
+	file[TQ_BAR1(4, 20) / 4] = 0xdead0000;
 	reset_counts(); ane_tm_enqueue(&ane, &a);
-	CHECK(bar_writes == ANE_TILE_COUNT && writes == ANE_TILE_COUNT + 4, "mode 2 after forget: %%u BAR writes", bar_writes);
-	{
-		u64 nz0 = ane.tq_bar.skipped_nonzero;
-
-		reset_counts(); ane_tm_enqueue(&ane, &a);
-		CHECK(bar_writes == 0 && writes == 4 && reads == 0, "mode 2 repeat: %%u BAR writes, %%u writes, %%u reads", bar_writes, writes, reads);
-		CHECK(ane.tq_bar.skipped_nonzero == nz0 + 6, "mode 2 repeat counts 6 non-zero skips");
-	}
-	reset_counts(); ane_tm_enqueue(&ane, &b);
-	CHECK(bar_writes == 3 && file_matches(&b), "mode 2, 3 changed words: %%u BAR writes", bar_writes);
-	reset_counts(); ane_tm_enqueue(&ane, &a);
-	CHECK(bar_writes == 3 && file_matches(&a), "mode 2, back: %%u BAR writes", bar_writes);
-	ane_tq_bar_forget(&ane);
-	reset_counts(); ane_tm_enqueue(&ane, &a);
-	CHECK(bar_writes == ANE_TILE_COUNT, "mode 2 after a second forget: %%u BAR writes", bar_writes);
+	CHECK(bar_writes == 6 && file[TQ_BAR1(4, 20) / 4] == 0xdead0000, "mode 1 does not touch an unused channel");
 	/* another queue is another set of registers: nothing of the copy applies */
-	b.qid = 5;
-	reset_counts(); ane_tm_enqueue(&ane, &b);
-	CHECK(bar_writes == ANE_TILE_COUNT && file_matches(&b), "mode 2 on another queue: %%u BAR writes", bar_writes);
-	tq_bar_cache = ANE_TQ_BAR_UNUSED;
-	b.qid = 4;
-	ane_tm_enqueue(&ane, &b);
 	b.qid = 5;
 	reset_counts(); ane_tm_enqueue(&ane, &b);
 	CHECK(bar_writes == ANE_TILE_COUNT && file_matches(&b), "mode 1 on another queue: %%u BAR writes", bar_writes);
 	b.qid = 4;
 
-	/* 3: writes all 32 like 0, reads back the words 2 would skip, and sees a register changed behind it. */
+	/* 2: writes all 32 like 0, reads back the unchanged words, and sees a register changed behind it. */
 	tq_bar_cache = ANE_TQ_BAR_AUDIT;
 	ane_tq_bar_forget(&ane);
 	ane_tm_enqueue(&ane, &a);
@@ -203,23 +180,15 @@ int main(void)
 		u64 v0 = ane.tq_bar.verified, m0 = ane.tq_bar.mismatch, n0 = ane.tq_bar.verified_nonzero;
 
 		reset_counts(); ane_tm_enqueue(&ane, &a);
-		CHECK(bar_writes == ANE_TILE_COUNT && reads == ANE_TILE_COUNT, "mode 3: %%u BAR writes, %%u reads", bar_writes, reads);
+		CHECK(bar_writes == ANE_TILE_COUNT && reads == ANE_TILE_COUNT, "mode 2: %%u BAR writes, %%u reads", bar_writes, reads);
 		CHECK(ane.tq_bar.mismatch == m0 + 1 && ane.tq_bar.verified == v0 + ANE_TILE_COUNT - 1 && warns == 1,
-		      "mode 3 counts one mismatch (%%llu) and 31 verified (%%llu)", (unsigned long long)(ane.tq_bar.mismatch - m0),
+		      "mode 2 counts one mismatch (%%llu) and 31 verified (%%llu)", (unsigned long long)(ane.tq_bar.mismatch - m0),
 		      (unsigned long long)(ane.tq_bar.verified - v0));
-		CHECK(ane.tq_bar.verified_nonzero == n0 + 5, "mode 3 counts the 5 non-zero words that agreed");
-		CHECK(file_matches(&a), "mode 3 leaves the registers right");
+		CHECK(ane.tq_bar.verified_nonzero == n0 + 5, "mode 2 counts the 5 non-zero words that agreed");
+		CHECK(file_matches(&a), "mode 2 leaves the registers right");
 		reset_counts(); ane_tm_enqueue(&ane, &b);
-		CHECK(bar_writes == ANE_TILE_COUNT && reads == ANE_TILE_COUNT - 3, "mode 3 reads only the unchanged words: %%u", reads);
+		CHECK(bar_writes == ANE_TILE_COUNT && reads == ANE_TILE_COUNT - 3, "mode 2 reads only the unchanged words: %%u", reads);
 	}
-
-	/* 2 cannot see the same change: this is the hazard 3 exists to rule out on a chip. */
-	tq_bar_cache = ANE_TQ_BAR_UNCHANGED;
-	ane_tq_bar_forget(&ane);
-	ane_tm_enqueue(&ane, &a);
-	file[TQ_BAR1(4, 2) / 4] = 0;
-	ane_tm_enqueue(&ane, &a);
-	CHECK(!file_matches(&a), "mode 2 does not notice a register changed behind the driver");
 
 	/* With a queue file that keeps its values, the registers equal the request after every enqueue. */
 	memset(file, 0xff, sizeof(file));
@@ -231,7 +200,7 @@ int main(void)
 		for (int step = 0; step < 200000; step++) {
 			u32 x = rnd();
 
-			tq_bar_cache = x %% 16 == 0 ? rnd() %% 4 : tq_bar_cache;
+			tq_bar_cache = x %% 16 == 0 ? rnd() %% 3 : tq_bar_cache;
 			if (x %% 97 == 0)
 				ane_tq_bar_forget(&ane);
 			if (x %% 211 == 0)
@@ -251,9 +220,8 @@ int main(void)
 	tq_bar_cache = ANE_TQ_BAR_ALL;
 	CHECK(ane_tq_bar_cache_set("1", &kp) == 0 && tq_bar_cache == 1, "set 1");
 	CHECK(ane_tq_bar_cache_set("2\n", &kp) == 0 && tq_bar_cache == 2, "set 2");
-	CHECK(ane_tq_bar_cache_set("3", &kp) == 0 && tq_bar_cache == 3, "set 3");
-	CHECK(ane_tq_bar_cache_set("4", &kp) == -EINVAL && tq_bar_cache == 3, "4 is refused and nothing changes");
-	CHECK(ane_tq_bar_cache_set("on", &kp) == -EINVAL && tq_bar_cache == 3, "a word is refused");
+	CHECK(ane_tq_bar_cache_set("3", &kp) == -EINVAL && tq_bar_cache == 2, "3 is refused and nothing changes");
+	CHECK(ane_tq_bar_cache_set("on", &kp) == -EINVAL && tq_bar_cache == 2, "a word is refused");
 	CHECK(ane_tq_bar_cache_set("0", &kp) == 0 && tq_bar_cache == 0, "set 0");
 
 	printf("RESULT: %%d failures\n", failures);

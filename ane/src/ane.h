@@ -189,9 +189,9 @@ struct ane_device {
 	} dvfs;
 
 	/*
-	 * The TQ base-address words this driver last wrote (ane_tm.c, tq_bar_cache): with the cache on, a word is
-	 * written again only when the next job needs another value. valid is cleared wherever the queue file may
-	 * have changed behind the driver. Written under engine_lock; the tq_bar file reads the counts without it.
+	 * The TQ base-address words this driver last wrote (ane_tm.c, tq_bar_cache): at 1 a word that was 0 and
+	 * stays 0 is not written again. valid is cleared wherever the queue file may have changed behind the
+	 * driver. Written under engine_lock; the tq_bar file reads the counts without it.
 	 */
 	struct ane_tq_bar {
 		u32 val[ANE_TILE_COUNT];
@@ -199,7 +199,6 @@ struct ane_device {
 		bool valid;
 		u64 written;
 		u64 skipped;
-		u64 skipped_nonzero;
 		u64 verified;
 		u64 verified_nonzero;
 		u64 mismatch;

@@ -93,22 +93,21 @@ static const int TQ_PRTY_TABLE[ANE_TQ_COUNT] = { 0x1, 0x2, 0x3,	 0x4,
 #define tq_write32(ane, off, val) (writel(val, ane->engine + ANE_TQ_BASE + off))
 
 /*
- * The base-address words of a queue entry: write only the ones that changed.
+ * The base-address words of a queue entry: leave the unused channels alone.
  *
  * ane_tm_enqueue() writes 36 registers for every job through a non-posted mapping, and ANE_TILE_COUNT (32) of them
- * are the TQ_BAR1 words. On the 16-inch M1 Max the 36 writes take 12.5 to 12.7 us (2026-12-23,
- * receipts/2026-12-23-m1max-tq-bar-shadow), about a fifth of a lean one-task job.
+ * are the TQ_BAR1 words, one per channel. A channel the job has no buffer on gets 0. On the 16-inch M1 Max the 36
+ * writes take 12.3 to 12.7 us, about a fifth of a lean one-task job, and a member of the 20-program MLP chain has
+ * 4.5 channels in use on average (2026-12-23, receipts/2026-12-23-m1max-tq-bar-shadow).
  *
  *   0  write every word for every job
  *   1  skip a word that is 0 in this job and was 0 when this driver last wrote it: a channel the last job had no
  *      buffer on and this job has none on either. The 0 is not an address; a program that read through such a
  *      channel would fault with every word written, too. Words of channels in use are written for every job.
- *   2  skip every word that equals the value this driver last wrote, the non-zero ones too (the same buffer on
- *      the same channel in two jobs running). This needs the queue to take a job's addresses from the registers
- *      as they stand, not from the writes: run 3 on the chip first.
- *   3  audit: write every word as 0 does, and first read back each word 2 would have skipped; a register that
- *      agrees with the driver's copy is counted as verified, one that disagrees as a mismatch, and reported.
- *      The engine sees exactly what it sees at 0.
+ *   2  audit: write every word as 0 does, and first read back each word that equals the value this driver last
+ *      wrote; a register that agrees is counted as verified, one that disagrees as a mismatch, and reported.
+ *      The engine sees exactly what it sees at 0. It shows on a chip whether the queue file keeps its values
+ *      across a job.
  *
  * The driver's copy is dropped wherever the queue file may have changed behind it: when the task manager is armed
  * (every runtime resume and every recovery), before a partition cycle or a quiesce, and after a job that did not
@@ -116,8 +115,7 @@ static const int TQ_PRTY_TABLE[ANE_TQ_COUNT] = { 0x1, 0x2, 0x3,	 0x4,
  */
 #define ANE_TQ_BAR_ALL		0
 #define ANE_TQ_BAR_UNUSED	1
-#define ANE_TQ_BAR_UNCHANGED	2
-#define ANE_TQ_BAR_AUDIT	3
+#define ANE_TQ_BAR_AUDIT	2
 static unsigned int tq_bar_cache = ANE_TQ_BAR_ALL;
 
 static int ane_tq_bar_cache_set(const char *val, const struct kernel_param *kp)
@@ -141,7 +139,7 @@ static const struct kernel_param_ops ane_tq_bar_cache_ops = {
 
 module_param_cb(tq_bar_cache, &ane_tq_bar_cache_ops, &tq_bar_cache, 0644);
 MODULE_PARM_DESC(tq_bar_cache,
-		 "queue base-address words per job: 0 write all 32 (default), 1 skip the channels that stay unused, 2 skip every unchanged word, 3 write all and read back the ones 2 would skip");
+		 "queue base-address words per job: 0 write all 32 (default), 1 skip the channels that stay unused, 2 write all and read back the unchanged ones");
 
 unsigned int ane_tm_bar_cache_mode(void)
 {
@@ -300,10 +298,8 @@ int ane_tm_enqueue(struct ane_device *ane, struct ane_request *req)
 		if (known && sh->val[bdx] == want) {
 			u32 have;
 
-			if (mode == ANE_TQ_BAR_UNCHANGED ||
-			    (mode == ANE_TQ_BAR_UNUSED && !want)) {
+			if (mode == ANE_TQ_BAR_UNUSED && !want) {
 				sh->skipped++;
-				sh->skipped_nonzero += want != 0;
 				continue;
 			}
 			if (mode == ANE_TQ_BAR_AUDIT) {
