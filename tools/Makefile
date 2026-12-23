@@ -256,7 +256,7 @@ test_ane_session_link: test_ane_session_link.c ane-session.c ane_content_key.h a
 	$(LIBANE_SRC) ../libane/ane.h ../libane/ane_m2.h ../libane/ane_bind.h \
 	../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) -I../libane -I../ane/src/uapi/drm $(LIBDRM_CFLAGS) \
-		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
+		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap,--wrap=ane_exec_list \
 		-o $@ test_ane_session_link.c ane_chain_plan.c $(LIBANE_SRC) -lm
 
 # ane-session PLAN over the fake DRM node: an emitted ANCP image wires

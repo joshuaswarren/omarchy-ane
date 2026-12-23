@@ -2092,9 +2092,11 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 	char *save = NULL, *w, *names_copy = NULL;
 	uint8_t *inbuf = NULL, *outbuf;
 	uint64_t in_total = 0, out_total = 0, us = 0;
-	uint32_t n = 0, i;
-	uint64_t off;
-	int direct_in = 1, wire_in_done = 0;
+	/* done: members the list path has run. wire_done: members whose
+	 * zero-copy wire inputs are already in the BO maps. */
+	uint32_t n = 0, i, done = 0, wire_done = 0;
+	uint64_t off = 0, out_off = 0;
+	int direct_in = 1;
 
 	if (s->failed) {
 		replyf("ERR CHAIN session-failed\n");
@@ -2182,14 +2184,15 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 		free(names_copy);
 		return -1;
 	}
-	/* Exec-list fast path: n in 2..16, every member on one shared
-	 * fd (t6021 EXEC_LIST, or SUBMIT_BATCH for M1-family index
-	 * programs), one ioctl posts the whole chain back-to-back. A
-	 * driver or backend without a list path falls back to the serial
-	 * loop below; ANE_SESSION_CHAIN_SERIAL pins serial for A/B
-	 * measurement. */
-	if (n > 1 && n <= ANE_SESSION_LIST_MAX && !s->no_list_exec) {
-		uint32_t i, j;
+	/* Exec-list fast path: every member on one shared fd (t6021
+	 * EXEC_LIST, or SUBMIT_BATCH for M1-family index programs), the
+	 * chain posted back-to-back as consecutive lists of at most
+	 * ANE_SESSION_LIST_MAX members, one ioctl each (a 20-member chain
+	 * used to fall to 20 serial submits). A driver or backend without
+	 * a list path falls back to the serial loop below;
+	 * ANE_SESSION_CHAIN_SERIAL pins serial for A/B measurement. */
+	if (n > 1 && !s->no_list_exec) {
+		uint32_t j;
 		int can_list = !getenv("ANE_SESSION_CHAIN_SERIAL");
 
 		for (i = 0; can_list && i < n; i++) {
@@ -2205,68 +2208,68 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 				}
 			}
 		}
-		if (can_list) {
-			int rc = chain_exec_list(s, progs, n, inbuf, outbuf,
-						 reuse, &us);
-
-			if (!rc) {
-				goto chained;
-			}
-			if (rc == -2) {
-				/* Old driver: nothing posted. Any direct_in
-				 * wire bytes are already in the BOs, so the
-				 * serial loop must not re-read the stream. */
-				s->no_list_exec = 1;
-				wire_in_done = 1;
-			} else {
-				free(names_copy);
-				return -1;
-			}
-		}
-	}
-	off = 0;
-	/* Output offsets as a prefix sum: one pass, not O(n^2) wire_bytes
-	 * calls (a 250-program chain re-walked the name list per program). */
-	{
-		uint64_t opref[ANE_SESSION_MAX_PROGS];
-		uint32_t j;
-
-		opref[0] = 0;
-		for (j = 1; j < n; j++) {
-			opref[j] = opref[j - 1] + wire_bytes(progs[j - 1], 1);
-		}
-		for (i = 0; i < n; i++) {
+		while (can_list && done < n) {
+			uint32_t m = n - done < ANE_SESSION_LIST_MAX ?
+				n - done : ANE_SESSION_LIST_MAX;
 			uint64_t eu = 0;
-			uint64_t ooff = opref[i];
-			uint8_t *in;
+			int rc = chain_exec_list(s, progs + done, m,
+						 direct_in ? NULL : inbuf + off,
+						 outbuf + out_off, reuse, &eu);
 
-			if (direct_in) {
-				/* CHAINR feeds the BO bytes the arming CHAIN
-				 * left behind, and a failed list attempt
-				 * already consumed them; re-reading the wire
-				 * would block on a payload that never comes. */
-				if (!reuse && !wire_in_done &&
-				    wire_bytes(progs[i], 0) &&
-				    wire_in_read(progs[i])) {
-					replyf("ERR CHAIN short-input\n");
-					s->failed = 1;
-					free(names_copy);
-					return -1;
-				}
-				in = NULL;
-			} else {
-				in = inbuf + off;
+			if (rc == -2) {
+				/* No list path (old driver, backend mix):
+				 * nothing of this list was posted. Its
+				 * direct_in wire bytes are already in the
+				 * BOs, so the serial loop takes over at
+				 * `done` and must not re-read them. */
+				s->no_list_exec = 1;
+				wire_done = done + m;
+				break;
 			}
-			if (call_one(s, progs[i], in, outbuf + ooff, &eu)) {
-				/* reply already written by call_one */
+			if (rc) {
 				free(names_copy);
 				return -1;
 			}
 			us += eu;
-			off += wire_bytes(progs[i], 0);
+			for (i = done; i < done + m; i++) {
+				off += wire_bytes(progs[i], 0);
+				out_off += wire_bytes(progs[i], 1);
+			}
+			done += m;
 		}
 	}
-chained:
+	/* Serial loop: whatever the list path did not run. The wire
+	 * offsets are running sums, one wire_bytes call per member. */
+	for (i = done; i < n; i++) {
+		uint64_t eu = 0;
+		uint8_t *in;
+
+		if (direct_in) {
+			/* CHAINR feeds the BO bytes the arming CHAIN left
+			 * behind, and a refused list already consumed its
+			 * members'; re-reading the wire would block on a
+			 * payload that never comes. */
+			if (!reuse && i >= wire_done &&
+			    wire_bytes(progs[i], 0) &&
+			    wire_in_read(progs[i])) {
+				replyf("ERR CHAIN short-input\n");
+				s->failed = 1;
+				free(names_copy);
+				return -1;
+			}
+			in = NULL;
+		} else {
+			in = inbuf + off;
+		}
+		if (call_one(s, progs[i], in, outbuf + out_off, &eu)) {
+			/* reply already written by call_one */
+			free(names_copy);
+			return -1;
+		}
+		us += eu;
+		off += wire_bytes(progs[i], 0);
+		out_off += wire_bytes(progs[i], 1);
+	}
 	/* Same single-flush reply as CALL: header and payload in one
 	 * write() when they fit the stdio buffer. */
 	if (direct_in) {
