@@ -10,6 +10,7 @@
  * backend. */
 
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -26,7 +27,7 @@ static uint64_t fake_handle = 0x1122334455667788ULL;
 static uint64_t fake_latency = 424242, fake_digest = 0xdeadbeefcafeULL;
 static uint8_t fake_out_byte = 0x5a;
 static int retain_seen, retain_mem_seen, call_multi_seen, call_one_seen,
-	   free_seen;
+	   free_seen, unexpected_ioctl_seen;
 static char retained_name[64];
 static size_t retained_blob_size;
 static int retained_embedded; /* dir==0 && dsize records in the blob seen */
@@ -125,6 +126,8 @@ static int fake_ioctl(int fd, unsigned long req, ...)
 		freed_handle = r->handle;
 		return 0;
 	}
+	unexpected_ioctl_seen++;
+	errno = ENOTTY;
 	return -1;
 }
 
@@ -139,7 +142,7 @@ static int fake_ioctl(int fd, unsigned long req, ...)
 static void reset_counts(void)
 {
 	retain_seen = retain_mem_seen = call_multi_seen = call_one_seen = 0;
-	free_seen = 0;
+	free_seen = unexpected_ioctl_seen = 0;
 	multi_in_count = multi_out_count = 0;
 	freed_handle = 0;
 	memset(retained_name, 0, sizeof(retained_name));
@@ -184,7 +187,6 @@ int main(void)
 
 	__ane_free(nn);
 	assert(free_seen == 1 && freed_handle == fake_handle);
-	assert(nn->h18 == NULL);
 
 	/* --- embedded pack: RETAIN_MEM with un-embedded io table */
 	reset_counts();
@@ -255,6 +257,115 @@ int main(void)
 		anep_unembed_inputs(opaque, sizeof(evil)); /* must return */
 		free(opaque);
 		unlink(tmp);
+	}
+
+	/* --- h18 resident programs must never fall through to ABI-1 ioctls */
+	reset_counts();
+	{
+		struct ane_nn *nn2;
+		struct ane_nn *pair[2];
+		uint32_t h = 0;
+		void *ptr = NULL;
+		uint64_t bytes = 0;
+
+		nn = __ane_init_on(FIXTURE, 3);
+		nn2 = __ane_init_on(FIXTURE, 3);
+		assert(nn != NULL && nn2 != NULL);
+		pair[0] = nn;
+		pair[1] = nn2;
+
+		/* batch == 1 runs CALL_MULTI_IO; batch > 1 refuses -ENOSYS */
+		assert(ane_exec_batch(nn, 1) == 0);
+		assert(call_multi_seen == 1 && unexpected_ioctl_seen == 0);
+		assert(ane_exec_batch(nn, 2) == -ENOSYS);
+		assert(unexpected_ioctl_seen == 0);
+
+		/* ABI-1 / ABI-2 paths must refuse without touching ioctl */
+		assert(ane_exec_list(pair, NULL, NULL, 2) == -EOPNOTSUPP);
+		assert(ane_io_handle(nn, 0, 0, &h) == -EOPNOTSUPP);
+		assert(ane_exec_map(nn, NULL, 0) == -EOPNOTSUPP);
+		assert(ane_bo_create(nn, 4096, &h) == -EOPNOTSUPP);
+		ane_bo_destroy(nn, 1);
+		assert(ane_exec_loop(nn, 1, 0, 0) == -EOPNOTSUPP);
+		assert(ane_exec_sync(nn, 0, -1, NULL) == -ENOTSUP);
+		assert(ane_resident_link(nn, nn2) == -EOPNOTSUPP);
+		assert(ane_resident_group(pair, 2) == -EOPNOTSUPP);
+		assert(ane_chan_map(nn, 0, 0, &ptr, &bytes) == -EOPNOTSUPP);
+		assert(ane_chan_export_fd(nn, 0) == -1);
+		assert(__ane_tile_send(nn, in, 0) == -EOPNOTSUPP);
+		assert(__ane_tile_read(nn, out, 0) == -EOPNOTSUPP);
+		assert(ane_kernel_capacity(nn) == 0);
+		assert(ane_bind_kernel(nn, in, 16) == -EINVAL);
+		assert(unexpected_ioctl_seen == 0);
+
+		__ane_free(nn2);
+		__ane_free(nn);
+	}
+
+	/* --- derive_layout must not truncate 64-bit sec_size[3] to u32 or
+	 * wrap io_ladder; anep_parse must reject zero/overflowing IO sizes
+	 * and unknown IO directions */
+	{
+		struct ane_h18res_dev d;
+		struct res_layout layout;
+		uint64_t secs[ANE_H18RES_MAX_SEC];
+		uint8_t bad[0x80];
+		uint64_t ladder = 0;
+
+		memset(&d, 0, sizeof(d));
+		memset(secs, 0, sizeof(secs));
+		secs[3] = 0x100000080ULL; /* u32 cast wraps to 0x80 */
+		assert(derive_layout(&d, 0x8000, secs, &layout) == -EFBIG);
+		secs[3] = 0x100000000ULL; /* u32 cast wraps to 0 */
+		assert(derive_layout(&d, 0x8000, secs, &layout) == -EFBIG);
+		secs[3] = UINT64_MAX - 0x10ULL; /* align_up wraps to 0 */
+		assert(derive_layout(&d, 0x8000, secs, &layout) == -EFBIG);
+		secs[3] = 0x140ULL;
+		assert(derive_layout(&d, UINT64_MAX - 0x10000000ULL, secs,
+				     &layout) == -EFBIG);
+
+		/* helper header: 1 section + 2 IO records = 0x80 bytes */
+		memset(bad, 0, sizeof(bad));
+		memcpy(bad, "ANEP", 4);
+		memcpy(bad + 8, &(uint32_t){1U}, 4);
+		memcpy(bad + 12, &(uint32_t){2U}, 4);
+		memcpy(bad + 16, &(uint64_t){sizeof(bad)}, 8);
+		/* IO 0: size wraps align_up(size, 0x4000) to 0 */
+		memcpy(bad + 0x40, &(uint32_t){5U}, 4);
+		memcpy(bad + 0x44, &(uint32_t){0U}, 4);
+		memcpy(bad + 0x48, &(uint64_t){UINT64_MAX - 0x100ULL}, 8);
+		/* IO 1: valid output */
+		memcpy(bad + 0x60, &(uint32_t){4U}, 4);
+		memcpy(bad + 0x64, &(uint32_t){1U}, 4);
+		memcpy(bad + 0x68, &(uint64_t){0x4000ULL}, 8);
+		memset(&d, 0, sizeof(d));
+		memset(secs, 0, sizeof(secs));
+		assert(anep_parse(bad, sizeof(bad), &d, &ladder, secs)
+		       == -EINVAL);
+
+		/* IO 0 + IO 1 aligned sizes overflow uint64_t ladder */
+		memcpy(bad + 0x48, &(uint64_t){0x8000000000000000ULL}, 8);
+		memcpy(bad + 0x68, &(uint64_t){0x8000000000000000ULL}, 8);
+		memset(&d, 0, sizeof(d));
+		memset(secs, 0, sizeof(secs));
+		assert(anep_parse(bad, sizeof(bad), &d, &ladder, secs)
+		       == -EINVAL);
+
+		/* zero-byte IO surface */
+		memcpy(bad + 0x48, &(uint64_t){0ULL}, 8);
+		memcpy(bad + 0x68, &(uint64_t){0x4000ULL}, 8);
+		memset(&d, 0, sizeof(d));
+		memset(secs, 0, sizeof(secs));
+		assert(anep_parse(bad, sizeof(bad), &d, &ladder, secs)
+		       == -EINVAL);
+
+		/* invalid IO direction */
+		memcpy(bad + 0x44, &(uint32_t){2U}, 4);
+		memcpy(bad + 0x48, &(uint64_t){0x4000ULL}, 8);
+		memset(&d, 0, sizeof(d));
+		memset(secs, 0, sizeof(secs));
+		assert(anep_parse(bad, sizeof(bad), &d, &ladder, secs)
+		       == -EINVAL);
 	}
 
 	printf("test_ane_h18res: ok\n");

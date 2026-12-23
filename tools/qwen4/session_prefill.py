@@ -23,7 +23,9 @@ batch of more than 12 rows gets one resident session per 12-row span
 (spans are independent -- no boundary tiles cross the pipe).
 
 Envelope fast path (default on): any --rows is partitioned into the
-multi-TD envelope family {144,...,512,1024,2048} by the wall-aware
+envelope family {64,128,144,...,512,1024,2048} (64/128 come from the
+r2rb small-subset, mil-hwx-compiler #115; the rest are multi-TD) by
+the wall-aware
 envelope_partition -- total device time plus the exposed host tail
 of the trailing block -- over the sizes found on disk via
 envelope_plan (a missing size degrades to smaller blocks, not to
@@ -74,9 +76,9 @@ import session_mlp
 import session_mlp_plan
 
 try:
-    from ane_direct import Prog          # needs libane.so on this host
+    from ane_direct import Prog, link_resident  # needs libane.so on this host
 except OSError:                          # no libane -> chain path only
-    Prog = None
+    Prog = link_resident = None
 
 STRIDE = 32
 TILE_BYTES = 32768
@@ -86,24 +88,35 @@ block_image = session_mlp_plan.block_image
 ROWS_PER_SESSION = 12                     # 240 names <= 250-name table
 # Row counts whose envelope packs are emitted by mil-hwx-compiler's
 # multi-TD subsetter and verified PARITY-OK on m1max-host via block_direct.py.
-ENVELOPE_ROWS = frozenset((144, 160, 176, 192, 224, 256, 512, 1024,
-                            2048))
+ENVELOPE_ROWS = frozenset((32, 64, 96, 128, 144, 160, 176, 192, 224, 256, 512,
+                            1024, 2048))
 # Pack search roots after --pack-base and $ANE_ENVELOPE_PACKS; tests
 # patch this to () so ambient packs cannot leak into assertions.
 PACK_FALLBACK_ROOTS = ("/tmp",)
 
 
-# gu+dn device time per envelope block family, measured on the m1max
-# host as exec_only medians; a family absent from this table scales
-# linearly from the 512-row cost.
-_DEV_MS = {144: 0.85, 160: 0.85, 176: 0.86, 192: 0.86, 224: 0.87,
-           256: 0.89, 512: 1.93, 1024: 3.62, 2048: 7.43}
-# Host bridge + renorm cost per real row of the trailing block, in
-# ms. A single-block partition takes the sequential path where that
-# work is fully exposed; with two or more blocks it pipelines under
-# the next block's device time and only a thin slice leaks through.
-_TAIL_SOLO_MS_PER_ROW = 0.0007
-_TAIL_PIPE_MS_PER_ROW = 0.0001
+# gu+dn device time per envelope block family, in ms, measured as
+# the marginal cost of one block inside a partition (median device
+# time of an [f,f] two-block pass, halved) on the 2026-12-21
+# m1max-host sweep with all weights restored. The earlier table's
+# 512..2048 entries were captured while the megatile packs ran
+# degraded (missing weights.bin skipped them into per-row chains)
+# and overstated their cost ~2x, so the planner preferred 256-chains
+# that measure 15-68% slower; the lean entries are also re-based to
+# marginal cost (they previously carried solo device incl. the host
+# tail, which the tail terms below then double-counted).
+_DEV_MS = {32: 0.57, 64: 0.57, 96: 0.585, 128: 0.615, 144: 0.715,
+           160: 0.72, 176: 0.735, 192: 0.695, 224: 0.745, 256: 0.645,
+           512: 1.07, 1024: 1.64, 2048: 1.9}
+# Host bridge + renorm cost per row, in ms. For a lone block it is
+# exposed on the FULL block including padding (a padded exec still
+# drains through the host path); for a trailing block it is exposed
+# on the real rows it serves. The 2026-12-21 re-sweep measured the
+# pipelined tail at ~0.0007-0.0008/row -- barely below the solo
+# tail, so the discount over _TAIL_SOLO is small: prefix blocks do
+# NOT hide most of a large trailer's host work.
+_TAIL_SOLO_MS_PER_ROW = 0.0008
+_TAIL_PIPE_MS_PER_ROW = 0.0006
 
 
 def _dev_ms(fam):
@@ -146,7 +159,7 @@ def envelope_partition(rows, fams):
     for last in fams:
         d = _dev_ms(last)
         if last >= rows:                       # lone padded block
-            cand = d + _TAIL_SOLO_MS_PER_ROW * rows
+            cand = d + _TAIL_SOLO_MS_PER_ROW * last
             if cand < best_cost:
                 best_cost, best = cand, [last]
         # Multi-block: prefix blocks sum s < rows (all real), the
@@ -321,13 +334,18 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
     rmsn = _load_rmsnorm_bridge()
     # One Prog pair per block (not shared per family): a Prog owns its
     # surfaces, so only private handles let the host stage block i+1's
-    # input while block i is still on the device.
+    # input while block i is still on the device. All of them ride the
+    # first one's fd and name each other's buffers (link_resident): the
+    # ABI-1 driver otherwise remaps the DART on every gu/dn switch.
+    # QWEN4_ANE_RESIDENT=0 is the unlinked arm.
     progs, blocks = [], []
     row0 = 0
     for fam in (sizes if sizes is not None
                 else envelope_partition(rows, sorted(packs))):
-        gu, dn = Prog(packs[fam][0]), Prog(packs[fam][1])
-        progs += [gu, dn]
+        gu = Prog(packs[fam][0], share=progs[0] if progs else None)
+        progs.append(gu)
+        dn = Prog(packs[fam][1], share=progs[0])
+        progs.append(dn)
         real = min(fam, rows - row0)
         # The programs' tile channels are driver mmaps, so when
         # src_view/dst_view resolve the host writes inputs and reads
@@ -352,6 +370,7 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
                        "gu": gu, "dn": dn, "direct": direct,
                        "xin": xin, "gu_out": gu_out, "xp": xp, "y": y})
         row0 += real
+    link_resident(progs)
 
     def bridge(b, s0, n):
         g = b["gu_out"][s0:s0 + n, :512].astype(np.float32)
@@ -598,7 +617,7 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
     finally:
         if dagx is not None:
             dagx.close()
-        for p in progs:
+        for p in reversed(progs):        # the shared fd's owner last
             p.free()
         fcntl.flock(lock, fcntl.LOCK_UN)
     return products, stamps, layer1

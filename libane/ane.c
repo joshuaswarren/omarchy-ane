@@ -1065,7 +1065,7 @@ int ane_resident_link(struct ane_nn *nn, const struct ane_nn *peer)
 	if (nn == peer || nn->fd != peer->fd) {
 		return -EINVAL;
 	}
-	if (nn->m2 || nn->v3 || peer->m2 || peer->v3) {
+	if (nn->m2 || nn->v3 || nn->h18 || peer->m2 || peer->v3 || peer->h18) {
 		return -EOPNOTSUPP;
 	}
 	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
@@ -1204,7 +1204,7 @@ int ane_exec_sync(struct ane_nn *nn, uint32_t flags, int in_fence_fd,
 		errno = EINVAL;
 		return -EINVAL;
 	}
-	if (nn->m2 || nn->v3)
+	if (nn->m2 || nn->v3 || nn->h18)
 		return -ENOTSUP; /* ABI 1 nodes only: this is the v1 surface */
 	if ((flags & ANE_SUBMIT_SYNC_OUT_FENCE) && !out_fence_fd) {
 		errno = EINVAL;
@@ -1236,6 +1236,10 @@ int ane_chan_export_fd(struct ane_nn *nn, int bdx)
 
 	if (!nn || bdx < 0 || bdx >= TILE_COUNT)
 		return -1;
+	if (nn->h18) {
+		errno = EOPNOTSUPP;
+		return -1;
+	}
 	memset(&ph, 0, sizeof(ph));
 	ph.handle = nn->chans[bdx].handle;
 	ph.fd = -1;
@@ -1252,6 +1256,10 @@ int ane_chan_import_fd(struct ane_nn *nn, int bdx, int dmabuf_fd)
 
 	if (!nn || bdx < 0 || bdx >= TILE_COUNT || dmabuf_fd < 0)
 		return -1;
+	if (nn->h18) {
+		errno = EOPNOTSUPP;
+		return -1;
+	}
 	/* Gemini/Kilo review on the dmabuf PR: the imported buffer must be
 	 * at least as large as the surface this channel feeds, or the ANE
 	 * DMAs past the end. dmabuf fds answer lseek(SEEK_END). */
@@ -1305,7 +1313,7 @@ int ane_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
 	if (nn->m2) {
 		return ane_m2_io_handle(nn, dir, pos, handle);
 	}
-	if (nn->v3) {
+	if (nn->v3 || nn->h18) {
 		return -EOPNOTSUPP;
 	}
 	if (dir == 0 && pos < ane_src_count(nn)) {
@@ -1347,7 +1355,7 @@ int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 	if (nn->m2) {
 		return ane_m2_exec_map(nn, borrows, nborrows);
 	}
-	if (nn->v3) {
+	if (nn->v3 || nn->h18) {
 		return -EOPNOTSUPP;
 	}
 	anec = to_anec(nn);
@@ -1395,7 +1403,7 @@ int ane_bo_create(struct ane_nn *nn, uint64_t size, uint32_t *handle)
 	if (!nn || !handle) {
 		return -EINVAL;
 	}
-	if (nn->v3) {
+	if (nn->v3 || nn->h18) {
 		return -EOPNOTSUPP;
 	}
 	if (nn->m2) {
@@ -1417,7 +1425,7 @@ void ane_bo_destroy(struct ane_nn *nn, uint32_t handle)
 {
 	struct drm_ane_bo_free args = { .handle = handle };
 
-	if (handle && !nn->v3) {
+	if (handle && !nn->v3 && !nn->h18) {
 		ioctl(nn->fd, DRM_IOCTL_ANE_BO_FREE, &args);
 	}
 }
@@ -1436,7 +1444,7 @@ static int ane_v1_exec_batch(struct ane_nn *nn, uint32_t batch)
 	struct drm_ane_submit_batch args;
 	struct drm_ane_submit *subs;
 	uint32_t b;
-	int bdx, ret;
+	int bdx, ret, saved_errno = 0;
 
 	if (batch < 1 || batch > DRM_ANE_SUBMIT_BATCH_MAX)
 		return -EINVAL;
@@ -1457,13 +1465,19 @@ static int ane_v1_exec_batch(struct ane_nn *nn, uint32_t batch)
 	args.submits_ptr = (uint64_t)(uintptr_t)subs;
 	args.count = batch;
 	ret = ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT_BATCH, &args);
+	if (ret)
+		saved_errno = errno;
 	free(subs);
-	if (ret && (errno == EINVAL || errno == ENOTTY || errno == ENOSYS)) {
+	if (ret &&
+	    (saved_errno == EINVAL || saved_errno == ENOTTY ||
+	     saved_errno == ENOSYS)) {
 		for (b = 0; b < batch; b++) {
 			ret = ane_exec_with_state_swap(nn, 0, 0, 0);
 			if (ret)
 				break;
 		}
+	} else if (ret) {
+		errno = saved_errno;
 	}
 	return ret;
 }
@@ -1483,7 +1497,7 @@ static int ane_v1_exec_list(struct ane_nn **nns,
 	struct drm_ane_submit_batch args;
 	struct drm_ane_submit *subs;
 	uint32_t k;
-	int ret;
+	int ret, saved_errno = 0;
 
 	if (!n || n > DRM_ANE_SUBMIT_BATCH_MAX)
 		return -EINVAL;
@@ -1497,7 +1511,8 @@ static int ane_v1_exec_list(struct ane_nn **nns,
 		uint32_t b;
 		int bdx;
 
-		if (!nn || nn->m2 || nn->v3 || nn->fd != nns[0]->fd ||
+		if (!nn || nn->m2 || nn->v3 || nn->h18 ||
+		    nn->fd != nns[0]->fd ||
 		    (nb && !(borrows && borrows[k]))) {
 			free(subs);
 			return -EOPNOTSUPP;
@@ -1540,8 +1555,12 @@ static int ane_v1_exec_list(struct ane_nn **nns,
 	args.submits_ptr = (uint64_t)(uintptr_t)subs;
 	args.count = n;
 	ret = ioctl(nns[0]->fd, DRM_IOCTL_ANE_SUBMIT_BATCH, &args);
+	if (ret)
+		saved_errno = errno;
 	free(subs);
-	if (ret && (errno == EINVAL || errno == ENOTTY || errno == ENOSYS)) {
+	if (ret &&
+	    (saved_errno == EINVAL || saved_errno == ENOTTY ||
+	     saved_errno == ENOSYS)) {
 		for (k = 0; k < n; k++) {
 			ret = ane_exec_map(nns[k],
 					   borrows ? borrows[k] : NULL,
@@ -1549,6 +1568,8 @@ static int ane_v1_exec_list(struct ane_nn **nns,
 			if (ret)
 				break;
 		}
+	} else if (ret) {
+		errno = saved_errno;
 	}
 	return ret;
 }
@@ -1563,12 +1584,14 @@ int ane_exec_batch(struct ane_nn *nn, uint32_t batch)
 
 	if (nn->m2)
 		ret = ane_m2_exec_batch(nn, batch);
-	else if (batch > 1 && !nn->v3)
+	else if (batch > 1 && !nn->v3 && !nn->h18)
 		ret = ane_v1_exec_batch(nn, batch);
 	else if (batch > 1)
 		ret = -ENOSYS;
 	else if (nn->v3)
 		ret = ane_v3_exec(nn);
+	else if (nn->h18)
+		ret = ane_h18res_exec(nn);
 	else
 		ret = ane_exec_with_state_swap(nn, 0, 0, 0);
 	timing_end("exec", t, 0);
@@ -1607,7 +1630,7 @@ int ane_exec_list(struct ane_nn **nns,
 int ane_exec_loop(struct ane_nn *nn, uint32_t iterations,
 		  uint32_t state_src_idx, uint32_t state_dst_idx)
 {
-	if (nn->m2 || nn->v3)
+	if (nn->m2 || nn->v3 || nn->h18)
 		return -EOPNOTSUPP;
 	if (!iterations || state_src_idx >= ane_src_count(nn) ||
 	    state_dst_idx >= ane_dst_count(nn)) {
@@ -1633,7 +1656,7 @@ uint64_t ane_kernel_capacity(struct ane_nn *nn)
 	const struct anec *anec;
 	uint64_t offset;
 
-	if (!nn || nn->m2 || nn->v3 || !nn->chans[0].map) {
+	if (!nn || nn->m2 || nn->v3 || nn->h18 || !nn->chans[0].map) {
 		return 0;
 	}
 	anec = to_anec(nn);
@@ -1647,7 +1670,7 @@ int ane_bind_kernel(struct ane_nn *nn, const void *from, uint64_t size)
 	uint64_t offset;
 	uint64_t capacity;
 
-	if (!nn || nn->m2 || nn->v3 || !nn->chans[0].map || !from)
+	if (!nn || nn->m2 || nn->v3 || nn->h18 || !nn->chans[0].map || !from)
 		return -EINVAL;
 	anec = to_anec(nn);
 	offset = (anec->tsk_size + 15) & ~15ULL;
@@ -1786,6 +1809,8 @@ int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
 		return ane_m2_chan_map(nn, dir, idx, out_ptr, out_bytes);
 	if (nn->v3)
 		return ane_v3_chan_map(nn, dir, idx, out_ptr, out_bytes);
+	if (nn->h18)
+		return -EOPNOTSUPP;
 	if (dir != 0 && dir != 1)
 		return -EINVAL;
 	if (dir == 0) {
@@ -1937,7 +1962,7 @@ int __ane_tile_send(struct ane_nn *nn, void *from, const uint32_t idx)
 
 	if (!nn || !from)
 		return -EINVAL;
-	if (nn->m2 || nn->v3)
+	if (nn->m2 || nn->v3 || nn->h18)
 		return -EOPNOTSUPP;
 	anec = to_anec(nn);
 	INDEX_CHECK(ane_src_count(nn), idx, -EINVAL);
@@ -1957,7 +1982,7 @@ int __ane_tile_read(struct ane_nn *nn, void *to, const uint32_t idx)
 
 	if (!nn || !to)
 		return -EINVAL;
-	if (nn->m2 || nn->v3)
+	if (nn->m2 || nn->v3 || nn->h18)
 		return -EOPNOTSUPP;
 	anec = to_anec(nn);
 	INDEX_CHECK(ane_dst_count(nn), idx, -EINVAL);

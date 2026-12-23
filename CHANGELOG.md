@@ -2,150 +2,33 @@
 
 ## Unreleased
 
-- `tools/ane_stream_fill.h`: default-on 8x-unrolled stream fill shared by
-  `ane-stream` and `ane-chain` (bit-identical to the scalar LCG;
-  `ANE_STREAM_FILL_SCALAR=1` for A/B). Both tools now call
-  `ane_cpu_affinity_pin()` at startup. Receipt
-  `receipts/2026-12-19-m1-stream-fill-fast/` (~1.8% faster fill on 6.9 MiB
-  surfaces on the 13-inch M1 lab host; pipe3 parity unchanged). AArch64
-  `-DANE_STNP_FILL` (non-temporal fill + `dsb st`) is preserved for
-  `ane-stream-stnp` / explicit builds; `test_ane_stream_fill_stnp_asm.sh`
-  gates `stnp` emission.
-- `tools/ane_hostshare.py` and `tools/ane_batch_ab.py`: the host share of a
-  repeated one-program ANE loop (the bound on a list submit), and `ane-run`
-  serial against `--batch K` exec, run-paired with output parity. The batch
-  analysis reads the driver's jobs delta as calls/K (took the batch ioctl) or
-  calls (libane fell back to single submits after the ioctl was refused; it
-  returns 0 either way) and refuses anything else. Receipt
-  `receipts/2026-12-18-m1-dispatch-ceiling`: the host cost is flat per call
-  (8.0 us base M1, 13.6 us M1 Max), so tiny programs are 35% host and the
-  bound at n=8 is 30%, but a same-program batch saves -0.6 to +0.9% on the
-  base M1 (the stock driver refuses the batch ioctl) and 2.4 to 4.7% on the
-  M1 Max (the ioctl is real there; the driver loaded was the repo's own, see
-  the receipt's correction; the cost moves into the driver path). The lever is
-  closed for same-program batching on the drivers measured. The receipt scores
-  each filed prediction, misses included.
-- `tools/klog_delta.py`: `delta` and `bad` printed one blank line when there
-  was nothing to report, so a script counting lines (`wc -l`) read 1 and a
-  clean run was marked failed. They print nothing now; the exit code is
-  unchanged.
-- `tools/klog_delta.py`: the kernel-log lines added during a run, by journal
-  cursor (or last dmesg timestamp plus a tie count), so it still works when the
-  ring is full. The old `dmesg | wc -l` diff is empty on a full ring: on the M6
-  boot of this receipt 2207 lines held steady while the oldest timestamp moved
-  160 s. The failure filter also flags the ane_h18 call-timeout and
-  failed-recovery lines that the old pattern missed; over that boot's 11671
-  journal lines it flags exactly six, the two engines' failures. Receipt
-  `receipts/2026-12-18-m6-ane-engines-broken-and-klog-ring`: both M6 ANE
-  engines refuse every open since a resident call timed out and recovery
-  failed on each, about two hours before the guarded profile row that found it.
-- `tools/ane_level_trace.py`: records every pass of one engine's plain-call
-  stream and, from a separate process, every slow sensor once a second (all
-  macsmc_hwmon temperatures, the fan, both cpufreq policies, the ANE runtime
-  power-management state, ane_stats); the analysis splits the per-second call
-  time into levels, says how much of the gap is device time, and tests each
-  sensor against the level with circular shifts. Read-only. On the M6 after its
-  reboot the stream sat at 470 us per call in every run (347 to 353 us on the
-  earlier boot, 33 to 35 percent more) with no persistent second level; the
-  sensors that moved most changed by 5.7 to 10.2 C inside the runs and the
-  level did not follow. No driver or runtime change.
-- `tools/qwen4/ane_direct.py` `colocate_fast_cpu`, called by
-  `tools/qwen4/session_wide_block.py` before it starts its submit workers:
-  the block narrows its own mask to one CPU of the fast cluster (the lowest
-  numbered), the workers inherit it, and the per-thread pin leaves a narrowed
-  mask alone. The S=128 block is 8.64 percent faster on a base M1 (294.9 us
-  to 268.2 us per block, 6 of 6 pairs) and 1.26 percent faster on an M1 Max
-  (864.8 us to 853.6 us, 6 of 6), all of it host gap, every output digest
-  identical. Default on; `ANE_BLOCK_COLOCATE=0` (or `ANE_PIN_FAST=0`) turns
-  it off. Only the block narrows: the process-wide default stays the whole
-  fast cluster, because a one-CPU pin made `session_prefill` 13 percent
-  slower on the M1 Max. No-op where there is one CPU class or no cpufreq
-  tree, or where the caller's mask is already narrower.
-- `tools/ane_wavefront.py` `parallel_free`: the teardown half of a dual-ANE
-  load. Each engine frees its own handles, newest first, on its own thread;
-  every handle is attempted whatever fails and the first error is raised
-  after all engines finished. Freeing 16 programs on each of the two M6
-  engines takes 49.6 percent less wall with both at once (783.6 ms against
-  395.6 ms, 12 interleaved cycles, 6 of 6 pairs, every output digest
-  identical). `tools/ane_retain_ab.py` times the free wall apart from the
-  retain wall. `ANE_PARALLEL_RETAIN=0` (the loader's switch) frees one engine
-  after the other as before. No loader calls it yet.
-- `tools/ane_wavefront.py` `parallel_retain` and `tools/ane_shexp_layer.py`
-  `load_layers`: on a dual-ANE host the shared-expert loader retains each
-  engine's programs on its own thread, in the same per-engine order, so
-  every engine hands out the same handles as before. A failure on either
-  engine frees everything retained so far. Retaining 16 programs on each of
-  the two M6 engines takes 36 to 37 percent less wall with both at once
-  (12 interleaved cycles, twice, every output digest identical).
-  `ANE_PARALLEL_RETAIN=0` retains one engine after the other as before.
-- `tools/qwen4/ane_direct.py`: each submitting thread pins itself, once, to
-  the fast cluster, the CPUs of the cpufreq policies that share the highest
-  `cpuinfo_max_freq` (it was one CPU of that cluster, which made
-  `session_prefill.py` 13 percent slower on a 16-inch M1 Max: its main
-  thread pins at warm-up and the pool threads it starts afterwards inherit
-  the one-CPU mask). Default on; `ANE_PIN_FAST=0` turns it off. It does
-  nothing when every policy has the same maximum, when there is no cpufreq
-  tree, or when the thread's affinity is already narrower than every CPU the
-  policies list (`taskset`, a cpuset, a caller's own pin). A thread started
-  afterwards inherits the mask. On a 13-inch M1 an unpinned submitter wakes
-  on an efficiency core after an idle gap: with the cluster mask the S=128
-  Qwen4 block is 11.8 percent faster per block (the one-CPU pin gave 19 to
-  21), the first 500 passes of a burst after a 0.5 s or 3 s gap finish 6.3 to
-  10.2 percent sooner, and `session_prefill.py` is unchanged (-0.9 percent,
-  inside the noise); on a 16-inch M1 Max the same three runs are within 0.6
-  percent of the unpinned ones. Output digests identical in every run.
-  Tools that want an unpinned arm (`ane_gap_response.py` direct backend,
-  `ane_cpu_pin_ab.py`) need `ANE_PIN_FAST=0`. `tools/ane_direct_digest.py`
-  hashes each program's output on a fixed finite fp16 input for before/after
-  checks.
-- `libane`: `ane_resident_link` / `ane_resident_group` (ABI 1, in-tree M1
-  driver). The driver keeps in the DART only the buffers a job names, so
-  a loop that alternates between programs remaps both buffer sets on every
-  call: 55 us for a small program, 85 us for a 200 us one on a 13-inch M1,
-  against 8 us when the same program repeats. A linked program also names
-  its peers' buffers, in tile slots its descriptors do not use, so the DART
-  set stays put. `session_wide_block` links its gu/down programs by default
-  (`QWEN4_ANE_RESIDENT=0` is the old arm): S=128 block 0.514 -> 0.337 ms mean
-  on a 13-inch M1 (12 interleaved runs, output digest identical in all).
-  `ane-session` links index-mode programs only when `ANE_SESSION_RESIDENT=1`.
-- `tools`: `ane_pool_bench.py` accepts repeated
-  `--in-id/--in-len/--out-id/--out-len` pairs so a program that
-  declares several io surfaces (mask+feat in, hid+mask out on the
-  parakeet-whole encoder) submits every surface instead of only one.
-- `tools`: `ane_pool_bench.py` opens `--engine` paths through
-  `ane_chain.open_resident`, so a `/dev/accel/accelN` node gets the
-  binary-ioctl session instead of the debugfs ASCII one it cannot
-  speak.
-- `tools`: `ane_chain.py` accepts `"engine": "pool"` on a step, wiring
-  the pull queue into chain specs: pooled steps run on whichever spec
-  engine comes free (each retaining its own copy of the program
-  through the per-engine LRU tables) instead of on a statically
-  assigned engine. A pool step may consume produced surfaces: the feed
-  hands out indices in order and every producer sits earlier in the
-  spec, so the pulling engine holds a not-yet-ready consumer back and
-  pulls on (the wait happens only once the feed drains, and never
-  under the engine's step lock, or a static producer on that engine
-  would deadlock against it).
-- `tools`: `ane_engine_pool.py`, a work-conserving pull dispatcher for
-  independent resident calls across engines (accel0+accel1 on dual-ANE
-  boards), plus `ane_pool_bench.py` for the static-split vs pull-queue
-  wall-clock A/B. A static per-engine split cannot absorb per-call cost
-  variance or the per-call rate gap between the two t8152 engines
-  (measured 0.5% to ~5% depending on boot and load); the pull queue
-  leaves the slower engine idle for at most one job. Sessions are `ane_chain.Resident`-shaped, so the debugfs and
-  accel ioctl transports both plug in; `tests/test_ane_engine_pool.py`
-  covers the scheduler, the retain-once-per-engine contract, the stop
-  semantics on job failure, and the bench's static baseline.
-- T8112 (M2) ANE on by default. (community row 8daf7f3eae06 by rjianwei: intree, linux-aurora 7.3.0, check ready, 20/20 bit-exact)
-- T6040/T6041: `omarchy-ane-smoke` no longer maps them to the H15 add fixture. On a T6040 with linux-aurora 7.3.0.aurora5, the in-tree `ane_t6021` refused that fixture at load (`ENOEXEC`, `jobs 0`), so the smoke reported 0/20 (exit 1). It now reports unavailable (exit 2), because no H16 program is packaged. `omarchy-ane-check` now names `ane_t6021` in the `driver_source` line on T6040/T6041; the check as a whole still fails there (no omarchy-ane driver). The T6040 README row and `ane/h16/README-bringup.md` separate the Fedora Aurora vane run (aurora-silicon/vane#27) from the aurora5 binding and rejection observations. They also scope the `ane_h16` run-time overlay to kernels where no in-tree driver has claimed the node.
-- `docs`: `docs/m6-g18g-compute-constraints.md` records the G18G
-  `wg <= 128` fault-free compute constraint, the no-timestamp-wheel /
-  `EINVAL`-as-`DEVICE_LOST` admission behavior and the EBUSY-on-clean-boot
-  data point, plus the `vulkan_tdt_loop.py` OOB defects they exposed
-  (#488).
-- `ane_t6021` (T8112): add `stop_after_pwgate` (default 0; requires `pwgate_open=1` on a PWGATE-checked SoC) for a standalone gate-only probe. Previously `pwgate_open=1 fw_start=0` hit the early `legacy_only=1` `-EINVAL` guard before touching PWGATE, and overriding `legacy_only=0 legacy_query=0` still deferred with `-EPROBE_DEFER` when stopped or fell through to RTKit attach if `RUNNING` was set. With `pwgate_open=1 stop_after_pwgate=1`, the probe maps the PWGATE window explicitly non-posted (`ioremap_np`), opens the gate if it reads `0x30000000`, reads and logs `CPU_STATUS` and `RVBAR` at info level, powers down genpd, and returns `-ENODEV` without firmware staging, ASC release, RTKit attach, or deferred re-probe. Tested offline (host unit tests, source-order guard, out-of-tree build against Aurora 7.3.0 headers); not yet run on T8112 silicon.
-- README: the default-on measured-result rows name the driver release of record (T6000 0.4.3, T6002 die-0 community run 0.5.13 and die-1 on the 0.5.13 module with the 0.5.14 overlay fixes, T6020 0.5.9, T6022 0.5.6); the dt Overlay-state notes carry the same text so promote_chip round-trips regenerate the rows.
-- `ane`: a completed task that used more than 75% of `tm_timeout_ms` logs a ratelimited `tm completion slow` warning, so a valid-but-slow program shows up in the log before it becomes a timeout.
+- (nothing yet)
+
+## 0.5.15 (2026-12-20)
+
+This release promotes the T8112 (plain M2) ANE to default-on, lands the hetero EXEC_LIST and SUBMIT_BATCH batched execution surfaces, drives both M6 ANEs from one resident-call backend, makes `omarchy-ane-smoke` and `omarchy-ane-check` honest when a node has no packaged program or the firmware is preloaded (#869), and turns on the measured CPU-pin, stream-fill and free-batching defaults on M1 and M6. Four hundred eighteen commits (#468 to #895), twenty-eight days after 0.5.14.
+
+User-visible changes, grouped:
+
+- `promotion`: T8112 (plain M2) ANE is on by default (community row 8daf7f3eae06 by rjianwei: in-tree, linux-aurora 7.3.0, check ready, 20/20 bit-exact) (#688, 89b47ca).
+- `packaging`: `omarchy-ane-smoke` classifies libane program-load rejections as unavailable (exit 2) and prints the loader's stderr tail, so a node with no packaged program reports honestly instead of 0/20 — the T8112 ABI-3 case in #869 (#882, 8095da2; #884, 9bca5a4).
+- `packaging`: `omarchy-ane-check` firmware FAIL becomes a note when the device tree carries `reserved-memory/ane-firmware-*` nodes (iBoot preloaded the firmware) and the accel0 mode FAIL becomes a note when the restrictive mode carries an extended ACL (#882, 8095da2).
+- T6040/T6041: `omarchy-ane-smoke` no longer maps them to the H15 add fixture; it reports unavailable (exit 2) because no H16 program is packaged, and `omarchy-ane-check` names `ane_t6021` in the `driver_source` line (#633, d110300).
+- `packaging`: the PMP starts at boot on T6001 so the ANE clock level engages (2.20x) (#877, 6a48b3e).
+- `packaging`: `--installed` flags `ane.ko` resolving in-tree on T6001/T6002 (#885, fd70241); `omarchy-ane-modules-aurora-egpu-6.2` packages the 7.3.0-6-2-egpu-ARCH module (#886, 26cba2f).
+- `ane`: t6021 hetero EXEC_LIST ioctl — batched multi-program CHAIN, -24% exec time at n=8 (#866, 5bd21c1); SUBMIT_BATCH and hetero exec lists on the M1 (ABI-1) surface (#870, bfc8bf8).
+- `ane`: `parallel_free` default on; freeing 16 programs on each M6 engine takes 49.6% less wall (#856, 6a279f6).
+- `ane_t6021` (T8112): `stop_after_pwgate` (default 0; requires `pwgate_open=1`) runs a standalone gate-only probe that maps the PWGATE window non-posted and powers down without firmware staging (#585, 3206bcb).
+- `ane`: a completed task that used more than 75% of `tm_timeout_ms` logs a ratelimited `tm completion slow` warning before it can become a timeout.
+- `libane`: the resident-call backend drives both M6 ANEs through ane-run/ane-session (#865, 227a932); enumerate `ane_*` nodes that report DRM ABI 0, the M6 `ane_h18` resident module (#863, 54ed085); guard h18 resident programs across ABI-1/2 paths and ANEP layout math (#891, 9bd3a9c).
+- `tools`: idle-engine prewarm removes the dual-ANE first-call stall (-16.6% dual wall on M6) (#883, ddcf12f); default-on fast-cluster CPU pin for dual-ANE wavefront (+11.9% M6 H18 throughput) with cached probes and pooled workers (#876, 01b1876; #878, 72cecac); default-on fast-cluster CPU pin for ane-run/ane-session (#868, 98408ce); default-on fast stream fill and fast-cluster pin in ane-stream/ane-chain (#880, 2c76ceb).
+- `tools`: session_prefill persistent DAG workers (-15% layer-0 wall on M1 Max) (#888, 7dba66a); session_wide_block narrows its own mask to one fast CPU (+8.64% base M1) (#858, 674a362); qwen4 exact-S lean envpacks at rungs 128/64/32 (#890, dde471b); klog_delta survives a full kernel-log ring (#867, 6b6ba97).
+- `docs`: `docs/m6-g18g-compute-constraints.md` records the G18G `wg <= 128` fault-free compute constraint and the admission behaviors (#488). README rows name the driver release of record per measured row.
+
+Internal / test-only:
+
+- Receipts this cycle: J514S (T6030) H15 sweep (#864), M1 ANE dispatch profile + closed-lever probes (#862), M1/M1 Max list-submit bound (#871, #872, #874), M6 dual-ANE and call_spin rows (#845, #847, #875), Parakeet packaged row (#873), J616C (T6041) H16 ladder (#887), prefill A/B (#892), m1 r2rb reproducibility (#893, #894), J704 (T8142, M5) H17 ladder (#895).
+- CI and test plumbing stays out of the user-visible list.
 
 ## 0.5.14 (2026-11-22)
 

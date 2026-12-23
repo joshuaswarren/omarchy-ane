@@ -194,18 +194,20 @@ def test_envelope_partition_wall_aware():
     on every real row, so multi-block covers beat one large block of
     comparable device time; coverage invariants hold for any rows."""
     part = session_prefill.envelope_partition
-    # Two pipelined 1024s beat one 2048 (its full tail shows) and
-    # four 512s (higher device total) -- the measured m1max winner.
-    assert part(2048, [512, 1024, 2048]) == [1024, 1024]
+    # One 2048 block beats two pipelined 1024s and four 512s --
+    # measured m1max device 2.90ms vs 3.28 for [1024,1024]
+    # (2026-12-21 re-sweep; the megatile table no longer carries
+    # the degraded-pack costs).
+    assert part(2048, [512, 1024, 2048]) == [2048]
     # Two pipelined 512s hide the tail a lone 1024 pays in full.
     assert part(1024, [512, 1024]) == [512, 512]
     assert part(1024, [512]) == [512, 512]     # single available fam
     assert part(300, [512]) == [512]           # padded, not chained
     assert part(600, []) == []
-    # A fam that can cover rows alone may still lose to a cheap
-    # prefix + itself as the trailing block: [144]+[2048] pipelines
-    # the 2048-block's host tail, beating the lone [2048] on wall.
-    assert part(2048, [144, 2048]) == [144, 2048]
+    # A lone 2048 wins: the 2026-12-21 re-sweep showed a prefix
+    # block hides little of a big trailer's host tail, so [144,2048]
+    # just pays for an extra block.
+    assert part(2048, [144, 2048]) == [2048]
     fams = sorted(session_prefill.ENVELOPE_ROWS)
     for n in (1, 8, 100, 143, 300, 513, 530, 600, 700, 1500, 2048):
         blocks = part(n, fams)
@@ -239,15 +241,14 @@ def test_envelope_plan_falls_back_to_available_sizes(tmp_path):
 
 
 def test_envelope_plan_sparse_big_last(tmp_path):
-    """A dir whose only big pack covers rows whole still prefers a
-    cheap prefix block + the big block as trailer -- [144, 2048]
-    pipelines the 2048 host tail under the 144 exec and beats the
-    lone [2048] on estimated wall."""
+    """A dir whose only big pack covers rows whole runs it solo --
+    the re-swept tail model no longer buys a cheap prefix block to
+    hide a big trailer's host tail, so [2048] beats [144, 2048]."""
     _pair(tmp_path, 144)
     _pair(tmp_path, 2048)
     env, blocks = session_prefill.envelope_plan(
         2048, str(tmp_path), "none")
-    assert blocks == [144, 2048] and set(env) == {144, 2048}
+    assert blocks == [2048] and set(env) == {2048}
 
 
 def test_envelope_plan_empty_dir_chains(tmp_path):
@@ -356,9 +357,10 @@ def test_rmsnorm_bridge_numeric_parity():
     _assert_within_fp16_ulp(out, ref, diff)
 
 
-def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2):
+def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2, link=None):
     """Run envelope_run against fake Progs. Returns
-    (products, stamps, layer1, made) or raises the watchdog error."""
+    (products, stamps, layer1, made) or raises the watchdog error.
+    link replaces link_resident, which needs real libane handles."""
     import threading
 
     import numpy as np
@@ -386,17 +388,18 @@ def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2):
     result = {}
 
     def call():
-        old = (session_prefill.Prog,
+        old = (session_prefill.Prog, session_prefill.link_resident,
                session_prefill._load_swiglu_bridge,
                session_prefill._load_rmsnorm_bridge)
         try:
             session_prefill.Prog = cls
+            session_prefill.link_resident = link or (lambda progs: 0)
             session_prefill._load_swiglu_bridge = lambda: None
             session_prefill._load_rmsnorm_bridge = lambda: None
             result["r"] = session_prefill.envelope_run(
                 packs, xs, rows, rounds, layers)
         finally:
-            (session_prefill.Prog,
+            (session_prefill.Prog, session_prefill.link_resident,
              session_prefill._load_swiglu_bridge,
              session_prefill._load_rmsnorm_bridge) = old
 
@@ -416,7 +419,7 @@ def _staged_prog_cls(fold, tile, fake_span, made):
     import numpy as np
 
     class FakeProg:
-        def __init__(self, path):
+        def __init__(self, path, share=None):
             self.kind = "gu" if "guN" in path else "dn"
             self._in = []
             self.execs = 0
@@ -454,7 +457,7 @@ def _direct_prog_cls(fold, tile, fake_span, made):
     import numpy as np
 
     class FakeProg:
-        def __init__(self, path):
+        def __init__(self, path, share=None):
             self.kind = "gu" if "guN" in path else "dn"
             self._src = None
             self._dst = None
@@ -592,6 +595,37 @@ def test_pipelined_direct_staged_parity():
     assert np.array_equal(a_l, b_l)
 
 
+def test_envelope_programs_share_one_fd_and_link():
+    """Every program rides the first one's fd, all are linked once before
+    any exec, and the fd's owner is freed last: a peer freed while the
+    owner's fd is gone, or a link after the first exec, breaks libane's
+    ane_resident_link contract."""
+    shares, linked, freed = [], [], []
+
+    def prog_cls(fold, tile, fake_span, made):
+        base = _direct_prog_cls(fold, tile, fake_span, made)
+
+        class SharedProg(base):
+            def __init__(self, path, share=None):
+                super().__init__(path)
+                shares.append(share)
+
+            def free(self):
+                freed.append(self)
+
+        return SharedProg
+
+    def link(progs):
+        linked.append((list(progs), [p.execs for p in progs]))
+        return 0
+
+    *_, made, _xs, fams = _run_pipelined(prog_cls, link=link)
+    assert len(made) == 2 * len(fams)
+    assert shares == [None] + [made[0]] * (len(made) - 1)
+    assert linked == [(made, [0] * len(made))]
+    assert freed == made[::-1]
+
+
 if __name__ == "__main__":
     import tempfile
     with tempfile.TemporaryDirectory() as td:
@@ -617,7 +651,8 @@ if __name__ == "__main__":
                test_rmsnorm_bridge_numeric_parity,
                test_pipelined_scheduler_products,
                test_pipelined_scheduler_direct_products,
-               test_pipelined_direct_staged_parity):
+               test_pipelined_direct_staged_parity,
+               test_envelope_programs_share_one_fd_and_link):
         fn()
         print(f"{fn.__name__}: ok")
     print("session-prefill host checks: all ok")

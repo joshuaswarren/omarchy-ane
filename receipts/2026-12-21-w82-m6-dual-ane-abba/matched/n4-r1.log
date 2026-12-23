@@ -1,0 +1,11 @@
+eng0: retained 4 handles
+kernel has no callm verb: serial mode (plain calls in both arms)
+eng1: retained 4 handles (same set as eng0)
+dual pair0: dual=1440us single=2735us
+dual pair1: dual=1295us single=2637us
+dual pair2: dual=1298us single=2657us
+dual pair3: dual=1180us single=2552us
+dual pair4: dual=1274us single=2788us
+dual pair5: dual=1273us single=2681us
+dual med: 1284us vs single 2669us ratio=2.078
+done

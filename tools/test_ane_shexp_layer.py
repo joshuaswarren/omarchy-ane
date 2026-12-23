@@ -269,6 +269,38 @@ class TestFusedTopology(unittest.TestCase):
         np.testing.assert_allclose(got, d, rtol=0, atol=0.5)
         self.assertEqual(len(dev.calls), 4)
 
+    def test_gu_legs_each_call_only_their_engines_tiles(self):
+        # The two gu K-tiles of one n-block row sit on different engines;
+        # each leg must submit only its own engine's tile. A row-level
+        # engine check on the k0 tile used to strand both calls on the
+        # engine-0 leg (m6: ~940 us gu phase instead of ~470 us).
+        s = 8
+        dev, layer = make_layer(s, tiles=FUSED_TILES)
+        x8 = np.zeros((s, 2048), np.float16)
+
+        def leg_tiles(eng):
+            before = len(dev.calls)
+            layer.matvec("gu", x8, eng,
+                         np.zeros((s, 1024), np.float32))
+            return [re.search(r"gu-n\d+-k\d+",
+                              dev.names[h]).group(0)
+                    for h in dev.calls[before:]]
+
+        self.assertEqual(leg_tiles(0), ["gu-n0-k0"])
+        self.assertEqual(leg_tiles(1), ["gu-n0-k1"])
+
+    def test_chained_fp32_input_reaches_the_tiles_as_fp16(self):
+        # Layer.run returns fp32 and a chained pass feeds that straight
+        # into the next layer. The tiles read fp16, so raw fp32 bytes are
+        # garbage values at twice the length.
+        s = 8
+        rng = np.random.default_rng(7)
+        x32 = (rng.standard_normal((s, 2048)) * 0.25).astype(np.float32)
+        _dev, layer = make_layer(s, tiles=FUSED_TILES)
+        want = layer.run(x32.astype(np.float16))
+        got = layer.run(x32)
+        np.testing.assert_array_equal(got, want)
+
     def test_fused_tile_weights_concat(self):
         with tempfile.TemporaryDirectory() as td:
             wg = np.full((512, 2048), 2.0, np.float32)

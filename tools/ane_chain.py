@@ -23,6 +23,17 @@ when the table is full (always free, then retain - a freed slot must not
 coexist with the incoming program's IOVA). "resident_slots" in the spec
 overrides the cap for targets with a different bound.
 
+The spec key "eviction" picks the overflow policy: "lru" (default) is
+the pure oldest-first victim choice above; "opt" reads the spec's own
+step order as a residency plan - at an overflow it frees the resident
+whose next planned use is farthest out (a never-used-again resident
+first), and on an engine naming more distinct programs than the slot
+cap it submits each program's FREE on a worker right after its last
+use, so the ~25 ms free ioctl overlaps the engine's later calls and
+producer waits instead of sitting on a retain's path. On a strictly
+serial chain the freed time is conserved either way; "opt" helps plans
+with slack.
+
 A step's "engine" field pins it; a step without one runs on its
 program's shard slot: crc32(program_name) % len(engines), nudged to the
 next free engine when another program of the same slot class already
@@ -70,13 +81,16 @@ holds bytes behind the 0x4000 const window.
 """
 
 import argparse
+import concurrent.futures
 import fcntl
 import json
+import math
 import os
 import queue
 import struct
 import sys
 import threading
+import time
 import zlib
 from pathlib import Path
 
@@ -91,6 +105,121 @@ ANE_H18_RES_SLOTS = 16
 # ane_h18_main.c ANE_H18_RES_CALLM_MAX: the most distinct programs one
 # callm verb submits in one batch.
 ANE_H18_RES_CALLM_MAX = 16
+
+
+class _SessionKeepAlive:
+    """Idle ping for one resident session: while armed, a daemon thread
+    re-issues the armed handle's call() whenever the session has had no
+    call for `period` seconds. An engine left idle past its wake
+    threshold (about 3 ms on the M6 build measured in
+    receipts/2026-12-18-m6-dual-ane-first-call-stall-fresh-boot) answers
+    its next call roughly 0.6 to 1.5 ms late in wall time; a burst that
+    follows an idle gap pays the stall on its first call. Keeping the
+    engine warm moves that wake cost off the critical path.
+
+    The ping is a plain call of a caller-chosen handle: it runs the
+    program's embedded inputs, writes the program's own output BOs, and
+    is idempotent against chain surfaces (call() returns no surface
+    bytes). Any error auto-disarms: a dead engine or a freed handle
+    must not spin a daemon. Opt-in only - arming burns device cycles
+    while the engine would otherwise idle."""
+
+    def __init__(self, session):
+        self._s = session
+        self._cv = threading.Condition()
+        self._handle = None
+        self._period = None
+        self._thread = None
+        self._stop = False
+        self.pings = 0
+        self.error = None
+
+    @staticmethod
+    def _validate_period(period):
+        try:
+            valid = math.isfinite(period) and period > 0
+        except TypeError:
+            valid = False
+        if not valid:
+            raise ValueError(
+                "keep-alive period must be a finite number > 0 s (got %r)"
+                % (period,))
+
+    def arm(self, handle, period):
+        self._validate_period(period)
+        with self._cv:
+            self._handle = handle
+            self._period = period
+            self.error = None
+            if self._thread is None or not self._thread.is_alive():
+                self._stop = False
+                self._thread = threading.Thread(target=self._loop,
+                                                daemon=True)
+                self._thread.start()
+            self._cv.notify_all()
+
+    def disarm(self):
+        with self._cv:
+            self._handle = None
+            self._cv.notify_all()
+
+    def _join_thread(self, thread):
+        if thread is not None and thread is not threading.current_thread():
+            thread.join()
+        with self._cv:
+            if self._thread is thread:
+                self._thread = None
+
+    def close(self):
+        """Stop and join the daemon thread. Idempotent; callers that
+        close a device fd or free the armed handle must call this first
+        so no ping can touch the closed fd or freed handle."""
+        with self._cv:
+            self._handle = None
+            self._stop = True
+            self._cv.notify_all()
+            thread = self._thread
+        self._join_thread(thread)
+
+    stop = close
+
+    def stop_if_handle(self, handle):
+        """Stop and join when `handle` is the armed handle. Returns True
+        if this call stopped the thread."""
+        with self._cv:
+            if self._handle != handle:
+                return False
+            self._handle = None
+            self._stop = True
+            self._cv.notify_all()
+            thread = self._thread
+        self._join_thread(thread)
+        return True
+
+    def _loop(self):
+        while True:
+            with self._cv:
+                if self._stop:
+                    return
+                handle, period = self._handle, self._period
+                if handle is None:
+                    self._cv.wait()
+                    continue
+                idle_s = (time.monotonic_ns()
+                          - self._s._last_call_ns) / 1e9
+                wait_s = period - idle_s
+                if wait_s > 0:
+                    self._cv.wait(timeout=wait_s)
+                    continue
+            try:
+                self._s._keepalive_ping(handle)
+            except Exception as exc:
+                with self._cv:
+                    self.error = exc
+                    if self._handle == handle:
+                        self._handle = None
+            else:
+                self.pings += 1
 
 # DRM driver-private ioctls on /dev/accel/accelN (ioctl base 'd',
 # DRM_COMMAND_BASE + n): the same retain/call/free/call_io protocol the
@@ -188,22 +317,48 @@ class Resident:
         self.path = path
         self.dev = dev or OsDev()
         self.fd = None
+        # _cmd is a write+read pair: the keep-alive daemon and a caller
+        # must never interleave on the serial protocol or replies
+        # misattribute. The accel session needs no lock - every verb
+        # there is one ioctl.
+        self._call_lock = threading.Lock()
+        self._last_call_ns = 0
+        self._keepalive = _SessionKeepAlive(self)
 
     def open(self):
         self.fd = self.dev.open(self.path, os.O_RDWR)
         return self
 
     def close(self):
-        if self.fd is not None:
-            self.dev.close(self.fd)
-            self.fd = None
+        self._keepalive.close()
+        with self._call_lock:
+            if self.fd is not None:
+                self.dev.close(self.fd)
+                self.fd = None
 
     def _cmd(self, text):
-        self.dev.write(self.fd, text.encode() + b"\n")
-        reply = self.dev.read(self.fd, 256)
-        if not reply or not reply.endswith(b"\n"):
-            raise ChainError("malformed resident reply %r" % reply)
-        return reply[:-1].decode()
+        with self._call_lock:
+            self.dev.write(self.fd, text.encode() + b"\n")
+            reply = self.dev.read(self.fd, 256)
+            if not reply or not reply.endswith(b"\n"):
+                raise ChainError("malformed resident reply %r" % reply)
+            return reply[:-1].decode()
+
+    def arm_keepalive(self, handle, period_s):
+        """Re-issue call(handle) whenever the session idles past
+        period_s, so the engine never reaches its post-idle slow first
+        call. Opt-in: the pings are real device work."""
+        self._keepalive.arm(handle, period_s)
+
+    def disarm_keepalive(self):
+        self._keepalive.disarm()
+
+    @property
+    def keepalive(self):
+        return self._keepalive
+
+    def _keepalive_ping(self, handle):
+        self.call(handle)
 
     def retain(self, name, bufs, text, text_const, kern, kern_slot):
         reply = self._cmd("retain %s %x %x %x %x %u"
@@ -215,6 +370,7 @@ class Resident:
     def call(self, handle):
         reply = self._cmd("call %016x" % handle)
         fields = dict(kv.split("=") for kv in reply.split())
+        self._last_call_ns = time.monotonic_ns()
         return int(fields["ns"]), int(fields["digest"], 16)
 
     def callm(self, handles):
@@ -231,17 +387,21 @@ class Resident:
         reply = self._cmd("callm " + " ".join("%016x" % h
                                               for h in handles))
         fields = dict(kv.split("=") for kv in reply.split())
+        self._last_call_ns = time.monotonic_ns()
         return (int(fields["ns"]), int(fields["digest"], 16),
                 int(fields["n"]))
 
     def free(self, handle):
+        self._keepalive.stop_if_handle(handle)
         reply = self._cmd("free %016x" % handle)
         if reply != "ok":
             raise ChainError("free: %r" % reply)
 
     def call_multi(self, handle, inputs, outputs):
-        return _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
-                              handle, inputs, outputs)
+        out = _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
+                             handle, inputs, outputs)
+        self._last_call_ns = time.monotonic_ns()
+        return out
 
 
 class AccelResident:
@@ -255,20 +415,42 @@ class AccelResident:
         self.path = path
         self.dev = dev or OsDev()
         self.fd = None
+        self._call_lock = threading.Lock()
+        self._last_call_ns = 0
+        self._keepalive = _SessionKeepAlive(self)
 
     def open(self):
         self.fd = self.dev.open(self.path, os.O_RDWR)
         return self
 
     def close(self):
-        if self.fd is not None:
-            self.dev.close(self.fd)
-            self.fd = None
+        self._keepalive.close()
+        with self._call_lock:
+            if self.fd is not None:
+                self.dev.close(self.fd)
+                self.fd = None
+
+    def arm_keepalive(self, handle, period_s):
+        """Re-issue call(handle) whenever the session idles past
+        period_s, so the engine never reaches its post-idle slow first
+        call. Opt-in: the pings are real device work."""
+        self._keepalive.arm(handle, period_s)
+
+    def disarm_keepalive(self):
+        self._keepalive.disarm()
+
+    @property
+    def keepalive(self):
+        return self._keepalive
+
+    def _keepalive_ping(self, handle):
+        self.call(handle)
 
     def _one(self, nr, handle):
         req = bytearray(struct.pack(ONE_REQ, ANE_H18_RES_ABI_VERSION, 0,
                                     handle, 0, 0, 0))
-        self.dev.ioctl(self.fd, nr, req)
+        with self._call_lock:
+            self.dev.ioctl(self.fd, nr, req)
         return req
 
     def retain(self, name, bufs, text, text_const, kern, kern_slot):
@@ -279,7 +461,8 @@ class AccelResident:
         req = bytearray(struct.pack(RETAIN_REQ, ANE_H18_RES_ABI_VERSION, 0,
                                     bufs, text, kern, 0, text_const,
                                     kern_slot, name.encode(), 0, 0))
-        self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_RETAIN, req)
+        with self._call_lock:
+            self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_RETAIN, req)
         handle = struct.unpack_from("<Q", req, 32)[0]
         if not handle:
             raise ChainError("retain %s: zero handle" % name)
@@ -305,7 +488,8 @@ class AccelResident:
                                     bufs, text, kern, 0, text_const,
                                     kern_slot, self.dev.pin(blob),
                                     len(blob), 0, 0))
-        self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_RETAIN_MEM, req)
+        with self._call_lock:
+            self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_RETAIN_MEM, req)
         handle = struct.unpack_from("<Q", req, 32)[0]
         if not handle:
             raise ChainError("retain_mem: zero handle")
@@ -314,6 +498,7 @@ class AccelResident:
     def call(self, handle):
         req = self._one(DRM_IOCTL_ACCEL_CALL_ONE, handle)
         _v, _f, _h, latency, digest, _r = struct.unpack(ONE_REQ, req)
+        self._last_call_ns = time.monotonic_ns()
         return latency, digest
 
     def callm(self, handles):
@@ -331,17 +516,24 @@ class AccelResident:
         fields += [0] * (ANE_H18_RES_CALLM_MAX - len(handles))
         fields += [0, 0, 0, 0]
         req = bytearray(struct.pack(CALLM_REQ, *fields))
-        self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_CALLM, req)
-        latency, digest, done, _r1 = struct.unpack_from("<QQII", req, 144)
+        with self._call_lock:
+            self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_CALLM, req)
+            latency, digest, done, _r1 = struct.unpack_from("<QQII", req,
+                                                            144)
+        self._last_call_ns = time.monotonic_ns()
         return latency, digest, done
 
     def free(self, handle):
+        self._keepalive.stop_if_handle(handle)
         self._one(DRM_IOCTL_ACCEL_FREE, handle)
 
     def call_multi(self, handle, inputs, outputs):
-        return _call_multi_io(self.dev, self.fd,
-                              DRM_IOCTL_ACCEL_CALL_MULTI_IO,
-                              handle, inputs, outputs)
+        with self._call_lock:
+            out = _call_multi_io(self.dev, self.fd,
+                                 DRM_IOCTL_ACCEL_CALL_MULTI_IO,
+                                 handle, inputs, outputs)
+        self._last_call_ns = time.monotonic_ns()
+        return out
 
 
 def _call_multi_io(dev, fd, nr, handle, inputs, outputs):
@@ -527,10 +719,29 @@ class ChainRunner:
         self.slot_cap = int(spec.get("resident_slots", ANE_H18_RES_SLOTS))
         if self.slot_cap < 1:
             raise ChainError("resident_slots must be >= 1")
+        self._ka_s = float(spec.get("keepalive_ms", 0)) / 1e3
         self._classes = {}
         self._homes = {}
         self._class_engines = {}
         self._dead = set()
+        # eviction: "lru" (default) frees the oldest resident at a cap
+        # overflow. "opt" plans residency from the spec's step order -
+        # a cap overflow frees the resident whose next use is farthest
+        # out (a never-used-again program goes first), and on an engine
+        # whose plan names more distinct programs than the slot cap, a
+        # program's FREE is submitted on a worker as soon as its last
+        # use runs. FREE costs ~25 ms of kernel time on the M6 resident
+        # ABI and serializes per engine, but overlaps concurrent calls
+        # on it, so "opt" only helps plans whose steps leave the engine
+        # idle slack (producer waits, hits); on a strictly serial chain
+        # the freed time is conserved and "lru" is the same wall.
+        self._evict = spec.get("eviction", "lru")
+        if self._evict not in ("opt", "lru"):
+            raise ChainError("eviction must be 'opt' or 'lru'")
+        self._uses = {}
+        self._last_step = {}
+        self._pressure = set()
+        self._freepool = None
         # A mixed spec runs two threads per engine (the static worker
         # plus its pool feeder): retain-through-call must be serialized
         # per engine or the slot table is mutated mid-call and the
@@ -542,7 +753,8 @@ class ChainRunner:
         with self.lock:
             while len(self.engines) <= index:
                 self.engines.append(None)
-            if self.engines[index] is None:
+            if (self.engines[index] is None
+                    or self.engines[index].fd is None):
                 self.engines[index] = self.opener(
                     self.spec["engines"][index]).open()
             return self.engines[index]
@@ -551,7 +763,31 @@ class ChainRunner:
         with self.lock:
             self.stats.setdefault(engine_idx,
                                   {"retained": 0, "evicted": 0,
-                                   "calls": 0})[key] += 1
+                                   "prefreed": 0, "calls": 0})[key] += 1
+
+    def _next_use(self, engine_idx, name, after):
+        """The first planned step index > after that runs name on this
+        engine; None when the plan holds no further use."""
+        for i in self._uses.get(engine_idx, {}).get(name, ()):
+            if i > after:
+                return i
+        return None
+
+    def _wait_free(self, engine_idx, slots, name):
+        """Wait one ahead-of-time FREE and reclaim its slot: the future
+        usually resolved during earlier calls, so the wait here is
+        short. A failed FREE halts the engine the same way an on-path
+        eviction failure does - the kernel-side slot state can no
+        longer be trusted."""
+        fut = slots[name].pop("freeing")
+        try:
+            fut.result()
+        except Exception as exc:
+            self._dead.add(engine_idx)
+            raise ChainError(
+                "%s: freeing resident %s failed on engine %d (%s); "
+                "session halted" % (name, name, engine_idx, exc))
+        del slots[name]
 
     def _layout_class(self, name):
         """The IOVA class: programs that request the same (bufs, text,
@@ -591,10 +827,10 @@ class ChainRunner:
             self._homes[name] = home
         return home
 
-    def _retain(self, engine_idx, name):
+    def _retain(self, engine_idx, name, index=None):
         slots = self.slots.setdefault(engine_idx, {})
         entry = slots.get(name)
-        if entry is not None:
+        if entry is not None and "freeing" not in entry:
             slots[name] = slots.pop(name)  # LRU: now most-recent
             return entry
         prog = self.programs[name]
@@ -613,15 +849,45 @@ class ChainRunner:
         layout = _resolve_layout(name, prog["spec"], secs, ios)
         cls = (layout["bufs"], layout["text"], layout["kern"])
         self._classes[name] = cls
+        if self._evict == "opt":
+            # Reclaim slots whose FREE was submitted ahead of time -
+            # lazily: a tombstone's FREE may still be in flight, and
+            # frees serialize on the engine (~25 ms each on the M6
+            # resident ABI), so wait only what this retain needs: any
+            # tombstone holding this program's own window (same class,
+            # or the name itself coming back), then just enough frees,
+            # oldest first, for the incoming to fit under the cap.
+            pending = [n2 for n2, e in slots.items() if "freeing" in e]
+            if pending:
+                wait = [n2 for n2 in pending
+                        if n2 == name or slots[n2]["cls"] == cls]
+                for n2 in pending:
+                    if len(slots) <= self.slot_cap - 1:
+                        break
+                    if n2 not in wait:
+                        wait.append(n2)
+                for n2 in wait:
+                    self._wait_free(engine_idx, slots, n2)
         # Same-class programs overlap on IOVA - evict the resident
         # sibling before its colliding twin is retained. The class of a
         # resident entry is the one its own retain used: a pack swapped
         # and re-retained on another engine rewrites _classes[name] but
         # not the IOVA window this copy still occupies.
         victim = next((n2 for n2 in slots
-                       if slots[n2]["cls"] == cls), None)
+                       if "freeing" not in slots[n2]
+                       and slots[n2]["cls"] == cls), None)
         if victim is None and len(slots) >= self.slot_cap:
-            victim = next(iter(slots))
+            if self._evict == "opt" and index is not None:
+                # Free the resident whose next use on this engine is
+                # farthest out - a program the plan never runs again is
+                # the best victim. Dict order is LRU order, so the
+                # oldest entry wins a distance tie.
+                def dist(n):
+                    nu = self._next_use(engine_idx, n, index)
+                    return nu if nu is not None else float("inf")
+                victim = max(slots, key=dist)
+            else:
+                victim = next(iter(slots))
         if victim is not None:
             # The slot leaves the table only after FREE succeeds: a
             # failed free means the kernel-side residency state can no
@@ -649,6 +915,12 @@ class ChainRunner:
             handle = engine.retain(prog["fw_name"], **layout)
         slots[name] = {"handle": handle, "ios": ios, "cls": cls}
         self._stat(engine_idx, "retained")
+        # keepalive_ms: ping the newest handle on an idle engine so a
+        # later step does not pay the post-idle wake stall. Re-arming on
+        # every retain keeps the armed handle at the MRU end, where the
+        # LRU is least likely to evict (and auto-disarm) it.
+        if self._ka_s > 0:
+            engine.arm_keepalive(handle, self._ka_s)
         return slots[name]
 
     def load_programs(self):
@@ -679,7 +951,8 @@ class ChainRunner:
             else:
                 self.surfaces[name] = bytes.fromhex(src["hex"])
 
-    def _wait_step_inputs(self, step, engine_idx, events, producers):
+    def _wait_step_inputs(self, step, engine_idx, events, producers,
+                          index=None):
         """Wait for the events of every producer this step reads. While
         parked, keep this engine warm: an engine idle for ~5 ms or more
         pays ~1 ms of wake on its next call (the t8152 first-call
@@ -711,7 +984,7 @@ class ChainRunner:
                 with self._step_locks[engine_idx]:
                     if engine is None:
                         engine = self._engine(engine_idx)
-                    entry = self._retain(engine_idx, step["program"])
+                    entry = self._retain(engine_idx, step["program"], index)
                     engine.call(entry["handle"])
             except Exception:
                 # Any warm-path failure (engine open included) must
@@ -734,7 +1007,7 @@ class ChainRunner:
             raise ChainError(
                 "step %d: engine %d resident session is halted"
                 % (index, engine_idx))
-        entry = self._retain(engine_idx, step["program"])
+        entry = self._retain(engine_idx, step["program"], index)
         engine = self._engine(engine_idx)
         handle, ios = entry["handle"], entry["ios"]
         ins = [(int(sid), self.surfaces[src])
@@ -771,9 +1044,52 @@ class ChainRunner:
                  "digest": "%016x" % digest}
         with self.lock:
             self.report.append(entry)
+        self._post_step(engine_idx, index)
         return entry
 
-    def run(self):
+    def _post_step(self, engine_idx, index):
+        """Submit FREE for every resident whose last planned use on
+        this engine just ran. FREE costs ~25 ms of kernel time (M6
+        resident ABI) but overlaps concurrent calls on the same engine,
+        so issuing it now - off the next retain's path - reclaims the
+        slot by the time a later program needs it. Runs only on an
+        engine whose plan names more distinct programs than the slot
+        cap: at or under the cap nothing ever overflows, and the run's
+        own close() is the cheaper teardown."""
+        if (self._evict != "opt" or self._freepool is None
+                or engine_idx not in self._pressure
+                or index >= self._last_step.get(engine_idx, -1)):
+            return
+        slots = self.slots.get(engine_idx)
+        if not slots:
+            return
+        for name, ent in list(slots.items()):
+            fut = ent.get("freeing")
+            if fut is not None:
+                # A finished FREE's tombstone leaves the table on the
+                # spot; a failed one halts the engine without waiting
+                # for the next retain to drain it.
+                if fut.done():
+                    self._wait_free(engine_idx, slots, name)
+                continue
+            if self._next_use(engine_idx, name, index) is not None:
+                continue
+            ent["freeing"] = self._freepool.submit(
+                self._engine(engine_idx).free, ent["handle"])
+            self._stat(engine_idx, "prefreed")
+
+    def run(self, keep_open=False):
+        """Run every spec step once. With keep_open the engine sessions
+        stay open and every retained pack stays resident, so a later
+        run() of the same spec reuses the residency instead of paying
+        retain+teardown again - call close() when done."""
+        for idx, e in enumerate(self.engines):
+            if e is not None and e.fd is None:
+                # A slot entry on a closed session names a dead handle
+                # and a halted mark belongs to the dead session - drop
+                # both so the reopened engine starts cold.
+                self.slots.pop(idx, None)
+                self._dead.discard(idx)
         self.load_programs()
         self.load_data()
         steps = self.spec["steps"]
@@ -818,7 +1134,7 @@ class ChainRunner:
                 try:
                     self._wait_step_inputs(steps[i],
                                            self._step_engine(steps[i]),
-                                           events, producers)
+                                           events, producers, index=i)
                     self._step(i, steps[i])
                 except Exception as exc:
                     with self.lock:
@@ -865,7 +1181,7 @@ class ChainRunner:
                     i = deferred.pop(0)
                     try:
                         self._wait_step_inputs(steps[i], engine_idx,
-                                               events, producers)
+                                               events, producers, index=i)
                     except Exception as exc:
                         with self.lock:
                             errors.append((i, exc))
@@ -896,6 +1212,25 @@ class ChainRunner:
             if i in pool_set:
                 continue
             by_engine.setdefault(self._step_engine(step), []).append(i)
+        # Residency plan ("opt" only): the step indices each program
+        # runs on each engine, in spec order. A pool step names no
+        # engine - its program counts as used on every engine at its
+        # index, so a resident is never freed ahead of a pull that
+        # could land here.
+        if self._evict == "opt":
+            self._uses = {e: {} for e in range(len(self.spec["engines"]))}
+            for i, step in enumerate(steps):
+                targets = (range(len(self.spec["engines"]))
+                           if i in pool_set else (self._step_engine(step),))
+                for e in targets:
+                    self._uses[e].setdefault(
+                        step["program"], []).append(i)
+            self._last_step = {e: idxs[-1]
+                               for e, idxs in by_engine.items() if idxs}
+            self._pressure = {e for e, uses in self._uses.items()
+                              if len(uses) > self.slot_cap}
+            self._freepool = concurrent.futures.ThreadPoolExecutor(
+                max_workers=max(1, len(self.spec["engines"])))
         threads = [threading.Thread(target=work, args=(idxs,))
                    for idxs in by_engine.values()]
         if pool_set:
@@ -907,15 +1242,65 @@ class ChainRunner:
             t.start()
         for t in threads:
             t.join()
-        for e in self.engines:
-            if e is not None:
-                e.close()
+        if self._freepool is not None:
+            self._freepool.shutdown(wait=True)
+            self._freepool = None
+        free_error = None
+        for e_idx, slots in self.slots.items():
+            for name, ent in list(slots.items()):
+                fut = ent.pop("freeing", None)
+                if fut is None:
+                    continue
+                try:
+                    fut.result()
+                except Exception as exc:
+                    if free_error is None:
+                        free_error = (name, e_idx, exc)
+                del slots[name]
+        if not keep_open:
+            self.close()
         if errors:
             index, exc = errors[0]
             raise ChainError("step %d failed: %s" % (index, exc)) from exc
+        if free_error is not None:
+            name, e_idx, exc = free_error
+            raise ChainError(
+                "%s: freeing resident %s failed on engine %d (%s); "
+                "session halted" % (name, name, e_idx, exc)) from exc
         for name, file in self.spec.get("emit", {}).items():
             Path(file).write_bytes(self.surfaces[name])
         return self.report
+
+    def close(self):
+        """Close every live engine session. A session close frees its
+        retained programs serially inside the kernel (~26 ms per
+        program on t8152), so the engines close in parallel and the
+        per-engine drains overlap. The closed sessions stay in
+        self.engines and the residency table stays populated for
+        post-run inspection; the next run() sees the dead sessions and
+        resets it before retaining."""
+        live = [e for e in self.engines
+                if e is not None and e.fd is not None]
+        close_errors = []
+
+        def _close(e):
+            try:
+                e.close()
+            except Exception as exc:
+                close_errors.append(exc)
+
+        if len(live) > 1:
+            cts = [threading.Thread(target=_close, args=(e,))
+                   for e in live]
+            for t in cts:
+                t.start()
+            for t in cts:
+                t.join()
+        else:
+            for e in live:
+                _close(e)
+        if close_errors:
+            raise close_errors[0]
 
 
 def main():
@@ -923,6 +1308,10 @@ def main():
     ap.add_argument("spec", help="the chain spec JSON")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the resolved plan; open nothing")
+    ap.add_argument("--runs", type=int, default=1,
+                    help="run the spec this many times; sessions stay "
+                         "open between runs so resident packs are "
+                         "reused instead of re-retained")
     args = ap.parse_args()
     spec = json.loads(Path(args.spec).read_text())
     runner = ChainRunner(spec, open_resident)
@@ -942,12 +1331,27 @@ def main():
             else:
                 print("   embedded call -> outputs %s" % step["outputs"])
         return 0
-    report = runner.run()
-    for entry in sorted(report, key=lambda e: e["step"]):
-        print("step %(step)d engine %(engine)d %(program)s "
-              "%(latency_ns)d ns digest %(digest)s" % entry)
-    print(json.dumps({"steps": sorted(report, key=lambda e: e["step"]),
-                      "residency": runner.stats}))
+    if args.runs < 1:
+        ap.error("--runs must be >= 1")
+    if args.runs == 1:
+        report = runner.run()
+        for entry in sorted(report, key=lambda e: e["step"]):
+            print("step %(step)d engine %(engine)d %(program)s "
+                  "%(latency_ns)d ns digest %(digest)s" % entry)
+        print(json.dumps({"steps": sorted(report,
+                                          key=lambda e: e["step"]),
+                          "residency": runner.stats}))
+        return 0
+    prev = 0
+    try:
+        for i in range(args.runs):
+            report = runner.run(keep_open=i + 1 < args.runs)
+            run_report = sorted(report[prev:], key=lambda e: e["step"])
+            prev = len(report)
+            print(json.dumps({"run": i, "steps": run_report,
+                              "residency": runner.stats}))
+    finally:
+        runner.close()
     return 0
 
 

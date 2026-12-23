@@ -1,0 +1,11 @@
+arm	rep	n	dual_us	single_us	ratio	gpu_before	gpu_after	rc	bad_lines	fw_warn
+disjoint	1	16	4941	10763	2.178	77	99	0	0	0
+identical	1	16	4896	10172	2.078	98	52	0	0	0
+identical	2	16	4575	8839	1.932	0	48	0	0	0
+disjoint	2	16	5092	10683	2.098	98	99	0	0	0
+disjoint	3	16	5067	10644	2.100	98	99	0	0	0
+identical	3	16	4963	10742	2.164	100	99	0	0	0
+identical	4	16	5002	10633	2.126	98	66	0	0	0
+disjoint	4	16	5010	10989	2.193	0	35	0	0	0
+disjoint	5	16	5002	10570	2.113	98	99	0	0	0
+identical	5	16	5046	10490	2.079	99	99	0	0	0

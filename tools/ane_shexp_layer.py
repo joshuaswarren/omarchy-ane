@@ -131,27 +131,31 @@ class Layer:
         nblocks, kblocks, n_t, k_t = self.topo[m]
         y_len = self.s * n_t * 2
         for nb in range(nblocks):
-            if self.h["%s-n%d-k0" % (m, nb)][0] != eng:
-                continue
             for kb in range(kblocks):
                 e, handle = self.h["%s-n%d-k%d" % (m, nb, kb)]
+                # Filter per tile, not per n-block row: the fused gu
+                # topology splits K-tiles across engines inside one row,
+                # so a row-level check on the k0 tile strands the partner
+                # engine's tiles on the wrong leg.
+                if e != eng:
+                    continue
                 x = np.ascontiguousarray(x8[:, kb * k_t:(kb + 1) * k_t])
                 yb = self.nodes[e].call(handle, x, y_len)
                 acc[:, nb * n_t:(nb + 1) * n_t] += np.frombuffer(
                     yb, np.float16).reshape(self.s, n_t)
 
     def run(self, x8):
+        # A chained layer is handed the previous layer's fp32 output; the
+        # tiles read their input surface as fp16.
+        x8 = x8.astype(np.float16, copy=False)
         d_in = self.topo["down"][1] * self.topo["down"][3]
         d_out = self.topo["down"][0] * self.topo["down"][2]
         d = np.zeros((self.s, d_out), np.float32)
-        err = []
 
-        def guard(fn, *a):
-            try:
-                fn(*a)
-            except Exception as e:  # a dead worker must not pass silently
-                err.append(e)
-
+        # Each phase is a pair of engine legs: engine-1's rides a pooled
+        # worker (ane_wavefront.run_paired) while engine-0's runs inline.
+        # Fresh spawns cost ~1 ms per layer on the m6 box (four spawns at
+        # ~250 us each); the pool makes the off-leg near-free.
         if "gu" in self.topo:
             # fused gate+up: the [2G, K] tile's output splits into
             # gate = gu[:, :G], up = gu[:, G:]; both K-tiles run in
@@ -160,37 +164,25 @@ class Layer:
             gu_out = self.topo["gu"][0] * self.topo["gu"][2]
             parts = [np.zeros((self.s, gu_out), np.float32)
                      for _ in (0, 1)]
-            ts = [threading.Thread(
-                      target=guard,
-                      args=(self.matvec, "gu", x8, e, parts[e]))
-                  for e in (0, 1)]
-            [t.start() for t in ts]
-            [t.join() for t in ts]
-            if err:
-                raise err[0]
+            ane_wavefront.run_paired(
+                [(self.matvec, ("gu", x8, 1, parts[1])),
+                 (self.matvec, ("gu", x8, 0, parts[0]))])
             gu = parts[0] + parts[1]
             g, u = gu[:, :gu_out // 2], gu[:, gu_out // 2:]
         else:
             gu_out = self.topo["gate"][0] * self.topo["gate"][2]
             g = np.zeros((self.s, gu_out), np.float32)
             u = np.zeros((self.s, gu_out), np.float32)
-            ts = [threading.Thread(
-                      target=guard, args=(self.matvec, m, x8, eng, acc))
-                  for m, eng, acc in (("gate", 0, g), ("up", 1, u))]
-            [t.start() for t in ts]
-            [t.join() for t in ts]
-            if err:
-                raise err[0]
-        hid = (silu(g) * u).astype(np.float16)
+            ane_wavefront.run_paired(
+                [(self.matvec, ("up", x8, 1, u)),
+                 (self.matvec, ("gate", x8, 0, g))])
+        hid = np.empty(g.shape, np.float32)
+        np.multiply(silu(g), u, out=hid)
+        hid = hid.astype(np.float16)
         assert hid.shape[1] == d_in
-        ts = [threading.Thread(
-                  target=guard,
-                  args=(self.matvec, "down", hid, e, d))
-              for e in (0, 1)]
-        [t.start() for t in ts]
-        [t.join() for t in ts]
-        if err:
-            raise err[0]
+        ane_wavefront.run_paired(
+            [(self.matvec, ("down", hid, 1, d)),
+             (self.matvec, ("down", hid, 0, d))])
         return d
 
 

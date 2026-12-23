@@ -89,6 +89,47 @@ def _release_worker(worker):
             _POOL_IDLE.append(worker)
 
 
+def run_paired(legs, parallel=None):
+    """Two legs [(fn, args), (fn, args)] at once: the first on a pooled
+    worker, the second inline on the calling thread. Exceptions from
+    either leg collect and the first re-raises after both legs settle.
+    parallel=False (or ANE_WAVEFRONT_POOL=0) runs both on fresh
+    threads.
+
+    The guard catches BaseException, not just Exception: a SystemExit
+    or KeyboardInterrupt escaping the worker's fn kills its daemon
+    thread, _done still sets in the worker's finally, and releasing
+    that corpse deadlocks the next acquire on wait()."""
+    if parallel is None:
+        parallel = _pool_enabled()
+    errors = []
+
+    def guard(fn, args):
+        try:
+            fn(*args)
+        except BaseException as exc:
+            errors.append(exc)
+
+    if parallel:
+        worker = _acquire_worker()
+        try:
+            worker.submit(guard, *legs[0])
+            guard(*legs[1])
+            worker.wait()
+        finally:
+            if worker._done.is_set():
+                _release_worker(worker)
+    else:
+        threads = [threading.Thread(target=guard, args=leg)
+                   for leg in legs]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    if errors:
+        raise errors[0]
+
+
 def parallel_retain_enabled(env=None):
     """On unless ANE_PARALLEL_RETAIN is exactly "0"."""
     return (os.environ if env is None else env).get("ANE_PARALLEL_RETAIN") != "0"
@@ -280,8 +321,8 @@ def parallel_wavefront(sessions, handles_per_engine,
         try:
             out[i] = wavefront_calls(sessions[i],
                                      handles_per_engine[i], max_batch)
-        except Exception as exc:
-            errors.append((i, exc))
+        except BaseException as exc:   # a corpse released to the pool
+            errors.append((i, exc))    # deadlocks the next acquire
 
     if len(sessions) == 1:
         work(0)

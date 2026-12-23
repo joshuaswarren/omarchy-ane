@@ -49,6 +49,9 @@ ALLOWED = {"packaging/omarchy-ane-firmware-fetch"}
 CAPTURED = {
     # Kept receipts/ evidence: the run's own source copy (read-method text is frozen).
     "receipts/2026-09-24-t6021-pwgate/ane_t6021_fwload.c",
+    # Coreglass sampler capture from the w82 dual-ANE pass: its 13 matches are SMC
+    # temperature readings that happen to equal 27.0, not macOS 27.0 provenance.
+    "receipts/2026-12-21-w82-m6-dual-ane-abba/data/sampler-capture.jsonl",
 }
 # Grandfathered 2026-11-08 (PR: public-text ratchet cleanup): captured H17 evidence
 # that landed with PR #364 before this check could run on it. The receipts/ part of

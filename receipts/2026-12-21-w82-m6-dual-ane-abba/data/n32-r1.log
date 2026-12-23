@@ -1,0 +1,20 @@
+Traceback (most recent call last):
+  File "/home/joshuawarren/w82-dual-cg/tools/ane_wavefront_bench.py", line 352, in <module>
+    main()
+    ~~~~^^
+  File "/home/joshuawarren/w82-dual-cg/tools/ane_wavefront_bench.py", line 243, in main
+    h0 = retain_all(res0, progs[:args.n])
+  File "/home/joshuawarren/w82-dual-cg/tools/ane_wavefront_bench.py", line 68, in retain_all
+    hs.append(res.retain(Path(p["file"]).name, _iv(rp["bufs"]),
+              ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                         _iv(rp["text"]), _iv(rp["text_const"]),
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                         _iv(rp["kern"]), _iv(rp["kern_slot"])))
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/joshuawarren/w82-dual-cg/tools/ane_chain.py", line 453, in retain
+    self.dev.ioctl(self.fd, DRM_IOCTL_ACCEL_RETAIN, req)
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/joshuawarren/w82-dual-cg/tools/ane_chain.py", line 625, in ioctl
+    fcntl.ioctl(fd, req, buf, True)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+OSError: [Errno 16] Device or resource busy
