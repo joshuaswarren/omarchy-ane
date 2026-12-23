@@ -262,9 +262,29 @@ class ChainError(Exception):
     pass
 
 
+# The limits the driver's ane_h18_prog_parse enforces (ane/h18/ane_h18.h); the
+# reader refuses here what the kernel would refuse at retain, so a bad pack
+# fails once with a named reason instead of as an -EINVAL from the ioctl.
+ANEP_MAX_SECS = 9
+ANEP_MAX_IO = 16
+ANEP_MAX_BUF = 0xa000000
+ANEP_MAX_BYTES = 0x28000000
+
+
+def _overlap(a_off, a_size, b_off, b_size):
+    return a_off < b_off + b_size and b_off < a_off + a_size
+
+
 def parse_anep(data):
     """(sections, ios): sections [(id, size, off)], ios [(id, dir, size,
-    data_off, data_size)]."""
+    data_off, data_size)].
+
+    Checks the same structure the driver checks before it allocates anything
+    (ane_h18_prog_parse): the tables fit, every section and every buffer's
+    initial data lies inside the file, no two sections, no buffer's data and
+    no two buffers' data share a byte, a zero filled buffer carries a zero
+    data offset, ids are unique and in range, and the sizes are within the
+    driver's limits. Raises ChainError naming the first rule broken."""
     if len(data) < 0x20:
         raise ChainError("pack shorter than its header")
     magic, _version, nsec, nio = struct.unpack_from("<IIII", data, 0)
@@ -273,17 +293,44 @@ def parse_anep(data):
         raise ChainError("not an ANEP file")
     if fsize != len(data):
         raise ChainError("header size %d != file size %d" % (fsize, len(data)))
+    if not 1 <= nsec <= ANEP_MAX_SECS or not 1 <= nio <= ANEP_MAX_IO:
+        raise ChainError("section or buffer count out of range: %d, %d" % (nsec, nio))
+    pos = 0x20 + (nsec + nio) * 0x20
+    if pos > len(data):
+        raise ChainError("the record tables do not fit in the file")
     secs, ios = [], []
+    total = 0
     for i in range(nsec):
         r = 0x20 + i * 0x20
         sid, = struct.unpack_from("<I", data, r)
         size, off = struct.unpack_from("<QQ", data, r + 8)
+        if not 1 <= sid <= ANEP_MAX_SECS or not size or size > ANEP_MAX_BUF \
+                or off % 16 or off < pos or off + size > len(data):
+            raise ChainError("a section record is out of range")
+        if any(s[0] == sid for s in secs):
+            raise ChainError("two sections with the same id")
+        if any(_overlap(off, size, s[2], s[1]) for s in secs):
+            raise ChainError("two sections overlap")
         secs.append((sid, size, off))
+        total += size
     for i in range(nio):
         r = 0x20 + (nsec + i) * 0x20
         bid, dirn = struct.unpack_from("<II", data, r)
         size, doff, dsize = struct.unpack_from("<QQQ", data, r + 8)
+        if dirn > 2 or not size or size > ANEP_MAX_BUF or dsize > size \
+                or (dsize and (doff < pos or doff + dsize > len(data))) \
+                or (not dsize and doff):
+            raise ChainError("a buffer record is out of range")
+        if any(b[0] == bid for b in ios):
+            raise ChainError("two buffers with the same id")
+        if dsize and any(_overlap(doff, dsize, s[2], s[1]) for s in secs):
+            raise ChainError("a buffer's initial data overlaps a section")
+        if dsize and any(b[4] and _overlap(doff, dsize, b[3], b[4]) for b in ios):
+            raise ChainError("two buffers' initial data overlap")
         ios.append((bid, dirn, size, doff, dsize))
+        total += size
+    if total > ANEP_MAX_BYTES:
+        raise ChainError("the buffers together are over the limit")
     return secs, ios
 
 

@@ -1535,6 +1535,156 @@ static void pos_prog_parse(void)
 		chk(ane_h18_prog_parse(b5, fsz, &pd, &why) == -EINVAL, "PG15 four buffers of 160 MiB with sections are over the 640 MiB limit and refused");
 	}
 }
+/* Build a minimal, fully valid ANEP in b and return its length. Layout:
+ *   0x000..0x0a0  header + 2 section records + 2 buffer records (0x20 each)
+ *   0x0a0..0x0c0  section 1 (id 1), 0x20 bytes
+ *   0x0c0..0x0f0  section 2 (id 2), 0x30 bytes
+ *   0x0f0..0x110  initial data of buffer 5 (input), 0x20 bytes
+ *   file size 0x110; buffer 4 (output) is zero filled (doff = dsize = 0)
+ * Every PG16 case mutates exactly one field of this image, so a refusal pins the rule that
+ * rejected it and nothing else. */
+#define MIN_SEC0_OFF	0xa0
+#define MIN_SEC1_OFF	0xc0
+#define MIN_DATA_OFF	0xf0
+#define MIN_FSIZE	0x110
+#define SEC_REC(i)	(0x20 + (i) * 0x20)
+#define IO_REC(nsec, i)	(0x20 + ((nsec) + (i)) * 0x20)
+
+static size_t make_min_anep(u8 *b)
+{
+	const u32 magic = ANE_H18_PROG_MAGIC, version = 1, nsec = 2, nio = 2;
+	const u64 bsz = 0x4000, dsz = 0x20;
+	u32 v;
+	u64 q;
+
+	memset(b, 0, MIN_FSIZE);
+	memcpy(b, &magic, 4);
+	memcpy(b + 4, &version, 4);
+	memcpy(b + 8, &nsec, 4);
+	memcpy(b + 12, &nio, 4);
+	/* section 1: id 1, 0x20 bytes at 0xa0 */
+	v = 1; memcpy(b + SEC_REC(0), &v, 4);
+	q = 0x20; memcpy(b + SEC_REC(0) + 8, &q, 8);
+	q = MIN_SEC0_OFF; memcpy(b + SEC_REC(0) + 16, &q, 8);
+	memset(b + MIN_SEC0_OFF, 0x11, 0x20);
+	/* section 2: id 2, 0x30 bytes at 0xc0 (touching section 1, not overlapping) */
+	v = 2; memcpy(b + SEC_REC(1), &v, 4);
+	q = 0x30; memcpy(b + SEC_REC(1) + 8, &q, 8);
+	q = MIN_SEC1_OFF; memcpy(b + SEC_REC(1) + 16, &q, 8);
+	memset(b + MIN_SEC1_OFF, 0x22, 0x30);
+	/* buffer 5: input, with 0x20 bytes of initial data at 0xf0 */
+	v = 5; memcpy(b + IO_REC(2, 0), &v, 4);
+	v = 0; memcpy(b + IO_REC(2, 0) + 4, &v, 4);
+	q = bsz; memcpy(b + IO_REC(2, 0) + 8, &q, 8);
+	q = MIN_DATA_OFF; memcpy(b + IO_REC(2, 0) + 16, &q, 8);
+	q = dsz; memcpy(b + IO_REC(2, 0) + 24, &q, 8);
+	memset(b + MIN_DATA_OFF, 0xaa, dsz);
+	/* buffer 4: output, zero filled */
+	v = 4; memcpy(b + IO_REC(2, 1), &v, 4);
+	v = 1; memcpy(b + IO_REC(2, 1) + 4, &v, 4);
+	q = bsz; memcpy(b + IO_REC(2, 1) + 8, &q, 8);
+	q = MIN_FSIZE; memcpy(b + 16, &q, 8);
+	return MIN_FSIZE;
+}
+
+/* PG16: structural and bounds validation of the program file on the real parser. */
+static void pos_prog_bounds(void)
+{
+	static u8 b[0x400];
+	struct ane_h18_pdesc pd;
+	const char *why = "unset";
+	size_t n;
+	/* (what is mutated, byte offset of the field, replacement value, the parser's reason) */
+	static const struct { const char *what; size_t off; u64 val; const char *why; } bad[] = {
+		/* section against section */
+		{ "a section that starts at the previous section's first byte", SEC_REC(1) + 16, MIN_SEC0_OFF, "two sections overlap" },
+		{ "a section that starts inside the previous section", SEC_REC(1) + 16, MIN_SEC0_OFF + 0x10, "two sections overlap" },
+		{ "a section that starts one byte before the previous section ends", SEC_REC(1) + 16, MIN_SEC0_OFF + 0x20 - 1, "a section record is out of range" },
+		{ "a section that encloses the previous section", SEC_REC(1) + 16, 0x10, "a section record is out of range" },
+		/* section against the file */
+		{ "a section that runs one byte past the file end", SEC_REC(1) + 8, MIN_FSIZE - MIN_SEC1_OFF + 1, "a section record is out of range" },
+		{ "a section whose size is 2^64 - 1", SEC_REC(1) + 8, ~0ULL, "a section record is out of range" },
+		{ "a section whose offset is 2^64 - 1", SEC_REC(1) + 16, ~0ULL, "a section record is out of range" },
+		{ "a section whose offset is 8 but not 16 byte aligned", SEC_REC(1) + 16, MIN_SEC1_OFF + 8, "a section record is out of range" },
+		{ "a section whose size is zero", SEC_REC(1) + 8, 0, "a section record is out of range" },
+		/* section ids */
+		{ "a second section with the first section's id", SEC_REC(1), 1, "two sections with the same id" },
+		{ "a section id of 10", SEC_REC(1), 10, "a section record is out of range" },
+		/* buffer initial data against the sections and the tables */
+		{ "a buffer whose initial data starts inside section 1", IO_REC(2, 0) + 16, MIN_SEC0_OFF + 8, "a buffer's initial data overlaps a section" },
+		{ "a buffer whose initial data ends inside section 2", IO_REC(2, 0) + 16, MIN_SEC1_OFF + 0x20, "a buffer's initial data overlaps a section" },
+		{ "a buffer whose initial data starts exactly at a section's first byte", IO_REC(2, 0) + 16, MIN_SEC1_OFF, "a buffer's initial data overlaps a section" },
+		{ "a buffer whose initial data starts inside the record tables", IO_REC(2, 0) + 16, 0x40, "a buffer record is out of range" },
+		{ "a buffer whose initial data starts one byte before the tables end", IO_REC(2, 0) + 16, MIN_SEC0_OFF - 1, "a buffer record is out of range" },
+		/* buffer initial data against the file */
+		{ "a buffer whose initial data runs one byte past the file end", IO_REC(2, 0) + 24, 0x21, "a buffer record is out of range" },
+		{ "a buffer whose initial data size is 2^64 - 1", IO_REC(2, 0) + 24, ~0ULL, "a buffer record is out of range" },
+		{ "a buffer whose initial data offset is 2^64 - 1", IO_REC(2, 0) + 16, ~0ULL, "a buffer record is out of range" },
+		{ "a buffer whose initial data is larger than the buffer", IO_REC(2, 0) + 8, 0x10, "a buffer record is out of range" },
+		/* zero sized data must carry a zero offset: nothing is copied, so any offset is garbage */
+		{ "a zero filled buffer with a nonzero data offset", IO_REC(2, 1) + 16, MIN_DATA_OFF, "a buffer record is out of range" },
+		{ "a zero filled buffer with the data offset 2^64 - 1", IO_REC(2, 1) + 16, ~0ULL, "a buffer record is out of range" },
+		/* buffer ids, direction, size */
+		{ "a second buffer with the first buffer's id", IO_REC(2, 1), 5, "two buffers with the same id" },
+		{ "a buffer direction of 3", IO_REC(2, 1) + 4, 3, "a buffer record is out of range" },
+		{ "a buffer of zero bytes", IO_REC(2, 1) + 8, 0, "a buffer record is out of range" },
+	};
+	unsigned int k;
+
+	n = make_min_anep(b);
+	chk(ane_h18_prog_parse(b, n, &pd, &why) == 0 && !strcmp(why, "unset") && pd.nsec == 2 && pd.nio == 2 &&
+	    pd.sec[0].id == 1 && pd.sec[0].size == 0x20 && pd.sec[0].off == MIN_SEC0_OFF &&
+	    pd.sec[1].id == 2 && pd.sec[1].size == 0x30 && pd.sec[1].off == MIN_SEC1_OFF &&
+	    pd.io[0].id == 5 && pd.io[0].dir == 0 && pd.io[0].size == 0x4000 && pd.io[0].dsize == 0x20 && pd.io[0].doff == MIN_DATA_OFF &&
+	    pd.io[1].id == 4 && pd.io[1].dir == 1 && pd.io[1].size == 0x4000 && pd.io[1].dsize == 0 && pd.io[1].doff == 0,
+	    "PG16a the minimal valid program file is accepted with every field round tripped");
+	chk(pd.sec[0].off + pd.sec[0].size == pd.sec[1].off,
+	    "PG16b two sections that touch exactly (one ends where the next starts) are accepted: touching is not overlapping");
+	for (k = 0; k < ARRAY_SIZE(bad); k++) {
+		char name[160];
+
+		n = make_min_anep(b);
+		memcpy(b + bad[k].off, &bad[k].val, bad[k].val > 0xffffffffULL || bad[k].off % 8 == 0 ? 8 : 4);
+		why = "unset";
+		snprintf(name, sizeof(name), "PG16c refused, \"%s\": %s", bad[k].why, bad[k].what);
+		chk(ane_h18_prog_parse(b, n, &pd, &why) == -EINVAL && !strcmp(why, bad[k].why), name);
+	}
+	/* a buffer's initial data against another buffer's: disjoint is accepted, one shared byte is refused */
+	n = make_min_anep(b);
+	{
+		u64 q = MIN_DATA_OFF + 0x20, r = 0x10, f = MIN_FSIZE + 0x10;
+
+		/* the output buffer 4 takes 0x10 bytes of its own at 0x110, the file grows to 0x120 */
+		memcpy(b + IO_REC(2, 1) + 16, &q, 8);
+		memcpy(b + IO_REC(2, 1) + 24, &r, 8);
+		memcpy(b + 16, &f, 8);
+		chk(ane_h18_prog_parse(b, 0x120, &pd, &why) == 0 && pd.io[1].doff == 0x110 && pd.io[1].dsize == 0x10,
+		    "PG16d an output buffer with its own initial data right behind the input's data is accepted");
+		/* start one byte earlier: the last byte of the input's data is shared */
+		q = MIN_DATA_OFF + 0x20 - 1;
+		memcpy(b + IO_REC(2, 1) + 16, &q, 8);
+		chk(ane_h18_prog_parse(b, 0x120, &pd, &why) == -EINVAL && !strcmp(why, "two buffers' initial data overlap"),
+		    "PG16e refused, \"two buffers' initial data overlap\": a second buffer whose data shares one byte with the first");
+		/* the same two offsets on a zero filled first buffer are fine: no data, nothing to share */
+		n = make_min_anep(b);
+		memcpy(b + IO_REC(2, 0) + 24, &(u64){ 0 }, 8);
+		memcpy(b + IO_REC(2, 0) + 16, &(u64){ 0 }, 8);
+		memcpy(b + IO_REC(2, 1) + 16, &q, 8);
+		memcpy(b + IO_REC(2, 1) + 24, &r, 8);
+		memcpy(b + 16, &f, 8);
+		chk(ane_h18_prog_parse(b, 0x120, &pd, &why) == 0,
+		    "PG16f a zero filled input no longer clashes with the output's initial data");
+	}
+	/* a file truncated by one byte: the header size no longer matches and the data runs past the end */
+	n = make_min_anep(b);
+	chk(ane_h18_prog_parse(b, n - 1, &pd, &why) == -EINVAL && !strcmp(why, "the size in the header is not the file size"),
+	    "PG16g refused, \"the size in the header is not the file size\": a file truncated by one byte");
+	/* bad magic and version are still refused before anything else */
+	n = make_min_anep(b);
+	memcpy(b, "ANEQ", 4);
+	chk(ane_h18_prog_parse(b, n, &pd, &why) == -EINVAL && !strcmp(why, "not an ANEP version 1 file"),
+	    "PG16h refused, \"not an ANEP version 1 file\": a wrong magic");
+}
 
 static void pos_boot(void)
 {
@@ -4818,6 +4968,7 @@ int main(int argc, char **argv)
 		pos_power();
 		pos_boot();
 		pos_prog_parse();
+		pos_prog_bounds();
 		pos_residency();
 		pos_pmc();
 		pos_engine_sel();
@@ -4840,8 +4991,13 @@ int main(int argc, char **argv)
 		fails = pos_reads();
 	} else if (!strcmp(mode, "neg-reads")) {
 		fails = neg_reads();
+	} else if (!strcmp(mode, "pos-progparse")) {
+		/* the program file validator alone: its own gate, independent of the residency checks */
+		printf("sim-h18 program file parser controls:\n");
+		pos_prog_parse();
+		pos_prog_bounds();
 	} else {
-		fprintf(stderr, "usage: sim_h18 [pos|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads]\n");
+		fprintf(stderr, "usage: sim_h18 [pos|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads|pos-progparse]\n");
 		return 2;
 	}
 	return fails ? 1 : 0;
