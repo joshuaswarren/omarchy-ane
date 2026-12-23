@@ -1,0 +1,10 @@
+[10167.560550] ane 285c04000.ane: performance request failed: -16
+[10167.649141] ane 285c04000.ane: performance request failed: -16
+[10167.820153] ane 285c04000.ane: performance request failed: -16
+[10169.660426] ane 285c04000.ane: DART containment armed: 0
+[10169.660963] [drm] Initialized ane 1.1.0 for 285c04000.ane on minor 0
+[10169.661365] ane 285c04000.ane: loaded ane
+[10203.534272] ane 285c04000.ane: DART containment armed: 0
+[10203.534829] [drm] Initialized ane 1.0.0 for 285c04000.ane on minor 0
+[10203.535232] ane 285c04000.ane: loaded ane
+[10203.600130] ane 285c04000.ane: performance request failed: -16

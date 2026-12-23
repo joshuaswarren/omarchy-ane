@@ -1,0 +1,240 @@
+From 8e3a476c55a86837eab4e5c72af379fddb44eddc Mon Sep 17 00:00:00 2001
+From: Joshua Warren <816217+joshuaswarren@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 08:24:19 -0600
+Subject: [PATCH] ane: the M1 completion wait polls without sleeping for the
+ first 256 us (poll_spin_us)
+
+A lean job is over before the sleeping completion poll's first timer wake, so every such job was reported a wake late.
+ane_tm_execute now polls at the nominal 1 us interval without sleeping for the first poll_spin_us after the doorbell, then falls back to the sleeping poll.
+Each poll is the same latch-first step. poll_spin_us=0 keeps the sleeping poll alone; values above 2000 are capped.
+The task-manager model test gains the spin cases: a lean job seen in the spin, a long job handed to the sleeping poll, the cap, spin off, the deadline after the spin, and a DART fault latched during the spin.
+Author-Model: anthropic/claude-fable-5-2
+---
+ ane/src/ane_tm.c                    | 73 ++++++++++++++++++++++-------
+ ane/test/tm_transient_fault_test.py | 69 +++++++++++++++++++++++++--
+ 2 files changed, 121 insertions(+), 21 deletions(-)
+
+diff --git a/ane/src/ane_tm.c b/ane/src/ane_tm.c
+index 7a405434..248c8aa5 100644
+--- a/ane/src/ane_tm.c
++++ b/ane/src/ane_tm.c
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only OR MIT
+ /* Copyright 2022 Eileen Yoon <eyn@gmx.com> */
+ 
++#include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/iopoll.h>
+ #include <linux/pm_runtime.h>
+@@ -33,6 +34,18 @@ static const struct kernel_param_ops ane_tm_timeout_ops = {
+ module_param_cb(tm_timeout_ms, &ane_tm_timeout_ops, &tm_timeout_ms, 0644);
+ MODULE_PARM_DESC(tm_timeout_ms, "M1 task completion timeout in ms (100-10000, default 1000)");
+ 
++/*
++ * A lean job (tens of microseconds of engine time) is over before the
++ * sleeping completion poll's first timer wake, so the sleep reports every
++ * such job a wake late. For the first poll_spin_us after the doorbell the
++ * poll therefore runs at its nominal 1 us interval without sleeping; a job
++ * still running after that is long enough for the sleeping poll.
++ */
++#define ANE_TM_POLL_SPIN_MAX_US 2000U
++static unsigned int poll_spin_us = 256;
++module_param(poll_spin_us, uint, 0644);
++MODULE_PARM_DESC(poll_spin_us, "M1 task completion wait: poll every microsecond without sleeping for this many microseconds after the doorbell, then sleep between polls (0 = sleep from the first poll, capped at 2000, default 256)");
++
+ /* A completion that used most of its timeout budget is the interesting
+  * tm_timeout_ms data point: the program succeeded but the next slower
+  * one becomes a -ETIMEDOUT. Ratelimited so a chatty workload cannot
+@@ -290,6 +303,30 @@ static int ane_tm_poll_step(struct ane_device *ane, struct ane_request *req,
+ 	return ane_tm_collect_events(ane, req, finished);
+ }
+ 
++/*
++ * The non-sleeping head of the completion wait. Every poll is the
++ * latch-first step, so no engine register is read after a DART fault
++ * was seen; the 1 us spacing keeps the share of time spent between the
++ * latch read and the engine reads small. Returns the step's status, or
++ * 0 when the job is still running at the end of poll_spin_us.
++ */
++static int ane_tm_poll_spin(struct ane_device *ane, struct ane_request *req,
++			    u32 *finished)
++{
++	ktime_t end = ktime_add_us(ktime_get(),
++				   min(READ_ONCE(poll_spin_us),
++				       ANE_TM_POLL_SPIN_MAX_US));
++	int status;
++
++	while (ktime_before(ktime_get(), end)) {
++		status = ane_tm_poll_step(ane, req, finished);
++		if (status)
++			return status;
++		udelay(1);
++	}
++	return 0;
++}
++
+ int ane_tm_execute(struct ane_device *ane, struct ane_request *req,
+ 			   u64 *push_ns)
+ {
+@@ -325,25 +362,28 @@ int ane_tm_execute(struct ane_device *ane, struct ane_request *req,
+ 	if (push_ns)
+ 		*push_ns = ktime_get();
+ 
++	/* Latch-first completion poll. Engine register reads hang the M1
++	 * test host once a DART fault has landed (lockups 1 and 3: the
++	 * journal ends inside the 1-microsecond completion poll, before
++	 * any fault handling ran), so the poll op consults the DART error
++	 * latch first and stops the poll before the engine is touched.
++	 * Residual hazard: a fault landing between one iteration's latch
++	 * read and engine read. */
++	status = ane_tm_poll_spin(ane, req, &finished);
+ 	for (;;) {
+-		s64 remaining_us = ktime_us_delta(deadline, ktime_get());
++		err = 0;
++		if (!status) {
++			s64 remaining_us = ktime_us_delta(deadline,
++							  ktime_get());
+ 
+-		if (remaining_us <= 0) {
+-			err = -ETIMEDOUT;
+-			break;
++			if (remaining_us <= 0) {
++				err = -ETIMEDOUT;
++				break;
++			}
++			err = read_poll_timeout(ane_tm_poll_step, status,
++						status != 0, 1, remaining_us,
++						false, ane, req, &finished);
+ 		}
+-
+-		/* Latch-first completion poll. Engine register reads hang
+-		 * the M1 test host once a DART fault has landed (lockups 1
+-		 * and 3: the journal ends inside the 1-microsecond
+-		 * completion poll, before any fault handling ran), so the
+-		 * poll op consults the DART error latch first and stops
+-		 * the poll before the engine is touched. Residual hazard:
+-		 * a fault landing between one iteration's latch read and
+-		 * engine read. */
+-		err = read_poll_timeout(ane_tm_poll_step, status,
+-					status != 0, 1, remaining_us, false,
+-					ane, req, &finished);
+ 		if (!err && status < 0) {
+ 			err = status;
+ 			why = "poll fault or event overflow";
+@@ -359,6 +399,7 @@ int ane_tm_execute(struct ane_device *ane, struct ane_request *req,
+ 			if (err)
+ 				break;
+ 			/* The retried transaction now completes; poll on. */
++			status = 0;
+ 			continue;
+ 		}
+ 		break;
+diff --git a/ane/test/tm_transient_fault_test.py b/ane/test/tm_transient_fault_test.py
+index 56a66df5..6c3c769a 100755
+--- a/ane/test/tm_transient_fault_test.py
++++ b/ane/test/tm_transient_fault_test.py
+@@ -34,12 +34,20 @@ static int warns;
+ #define __module_get(x) ((void)0)
+ #define atomic_xchg(ptr, value) (*(ptr) = (value), 0)
+ #define READ_ONCE(x) (x)
++#define min(a, b) ((a) < (b) ? (a) : (b))
++#define ANE_TM_POLL_SPIN_MAX_US 2000U
+ static unsigned int tm_timeout_ms = 1000;
+-static ktime_t now_us, submit_us, drain_us;
+-static int polls;
++static unsigned int poll_spin_us;
++static ktime_t now_us, submit_us, drain_us, pushed_us;
++/* job_us < 0: the job is complete at the first engine read. Otherwise it completes job_us after the doorbell. */
++static s64 job_us = -1, fault_us = -1;
++static int polls, engine_reads, latch_engine_reads = -1, engine_read_after_latch;
+ static ktime_t ktime_get(void) { return now_us; }
+ static ktime_t ktime_add_ms(ktime_t start, unsigned int ms) { return start + 1000 * (s64)ms; }
++static ktime_t ktime_add_us(ktime_t start, u64 us) { return start + (s64)us; }
++static bool ktime_before(ktime_t a, ktime_t b) { return a < b; }
+ static s64 ktime_us_delta(ktime_t end, ktime_t start) { return end - start; }
++static void udelay(unsigned long us) { now_us += us; }
+ 
+ static bool poll_ready(s64 timeout)
+ {
+@@ -60,16 +68,24 @@ static bool ane_dart_faulted(struct ane_device *ane, u64 *iova, u32 *status) {
+     if (scenario == 2 || scenario == 3) { int n = reads++; return n < (scenario == 2 ? 3 : 2); }
+     if (scenario == 4) { int n = reads++; return n == 0 || n == 1 || n == 3; }
+     if (scenario == 5) return reads++ < 10;
++    if (scenario == 6 && !drains && now_us - pushed_us >= fault_us) {
++        if (latch_engine_reads < 0) latch_engine_reads = engine_reads;
++        return true;
++    }
+     return false;
+ }
+ static int ane_tm_collect_events(struct ane_device *ane, struct ane_request *req, u32 *finished) {
+-    (void)ane; if (!req) return 0; *finished = 3; return 1;
++    (void)ane; if (!req) return 0;
++    engine_reads++;
++    if (job_us >= 0 && now_us - pushed_us < job_us) return 0;
++    *finished = 3; return 1;
+ }
+ static void ane_dart_mask(struct ane_device *a) { (void)a; }
+ static void ane_dart_unmask(struct ane_device *a) { (void)a; }
+-static void ane_tm_push_tq(struct ane_device *a, struct ane_request *r) { (void)a; (void)r; }
++static void ane_tm_push_tq(struct ane_device *a, struct ane_request *r) { (void)a; (void)r; pushed_us = now_us; }
+ static int ane_dart_drain_fault(struct ane_device *a, u64 i, struct ane_dart_scratch *s, int *p) {
+     (void)a; (void)i; (void)s;
++    if (scenario == 6 && engine_reads != latch_engine_reads) engine_read_after_latch = 1;
+     drains++;
+     if (scenario == 4 && drains == 2) return -ENOMEM;
+     now_us += drain_us;
+@@ -157,7 +173,50 @@ int main(void) {
+                 result, polls, pages_released, dev.scratch_retained);
+         return 1;
+     }
+-    puts("completion, deadline, transient fault and scratch lifetime: PASS");
++    /* The spin head. Above, poll_spin_us is 0: the sleeping poll alone, as before the parameter. */
++    dev = (struct ane_device){0}; tm_timeout_ms = 1000; scenario = 0; drain_us = 0;
++    recovery = warns = pages_released = 0;
++    poll_spin_us = 256; job_us = 40; polls = engine_reads = 0; submit_us = 0;
++    result = ane_tm_execute(&dev, &req, NULL);
++    if (result || polls || now_us - pushed_us != 40 || engine_reads != 41) {
++        fprintf(stderr, "lean job in the spin: rc=%d sleeping polls=%d seen after %lld us, %d engine reads\n",
++                result, polls, (long long)(now_us - pushed_us), engine_reads);
++        return 1;
++    }
++    job_us = 5000; polls = engine_reads = 0; submit_us = 6000;
++    result = ane_tm_execute(&dev, &req, NULL);
++    if (result || polls != 1 || engine_reads != 257) {
++        fprintf(stderr, "long job after the spin: rc=%d sleeping polls=%d engine reads=%d\n", result, polls, engine_reads);
++        return 1;
++    }
++    poll_spin_us = 1000000; job_us = 5000; polls = engine_reads = 0; submit_us = 6000;
++    result = ane_tm_execute(&dev, &req, NULL);
++    if (result || polls != 1 || engine_reads != (int)ANE_TM_POLL_SPIN_MAX_US + 1) {
++        fprintf(stderr, "spin cap: rc=%d sleeping polls=%d engine reads=%d\n", result, polls, engine_reads);
++        return 1;
++    }
++    poll_spin_us = 0; job_us = 40; polls = engine_reads = 0; submit_us = 60;
++    result = ane_tm_execute(&dev, &req, NULL);
++    if (result || polls != 1 || engine_reads != 1) {
++        fprintf(stderr, "spin off: rc=%d sleeping polls=%d engine reads=%d\n", result, polls, engine_reads);
++        return 1;
++    }
++    poll_spin_us = 256; job_us = 5000; submit_us = 2000000; polls = engine_reads = recovery = 0;
++    result = ane_tm_execute(&dev, &req, NULL);
++    if (result != -ETIMEDOUT || recovery != 1) {
++        fprintf(stderr, "deadline after the spin: rc=%d recovery=%d\n", result, recovery);
++        return 1;
++    }
++    dev = (struct ane_device){0}; scenario = 6; fault_us = 20; job_us = 40; submit_us = 50;
++    polls = engine_reads = drains = recovery = pages_released = 0;
++    result = ane_tm_execute(&dev, &req, NULL);
++    if (result != -EIO || engine_read_after_latch || latch_engine_reads != 20 || drains != 1 ||
++        pages_released != 1 || recovery || polls != 1) {
++        fprintf(stderr, "fault in the spin: rc=%d engine read after latch=%d reads at latch=%d drains=%d released=%d recovery=%d polls=%d\n",
++                result, engine_read_after_latch, latch_engine_reads, drains, pages_released, recovery, polls);
++        return 1;
++    }
++    puts("completion, deadline, transient fault, scratch lifetime and spin head: PASS");
+     return 0;
+ }
+ '''
+-- 
+2.39.5
+
