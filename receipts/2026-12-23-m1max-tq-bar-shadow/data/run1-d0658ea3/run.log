@@ -1,0 +1,43 @@
+2026-12-23T20:06:03Z start boot=2a3d20c7 kernel=7.3.0-6-2-egpu-ARCH host=jw16-linux
+2026-12-23T20:06:09Z built: ane.ko build id d980648dfc5fc1043f6079ad4289115d6b2d13a4 version g3bar.d0658ea3, ane-session 8078b5ff91b55c0c, ane-run 86023f770d8ec65a
+2026-12-23T20:06:09Z phase A: the installed module (build id f6797638b173faee1b73c9af1f1210ec76251faf)
+2026-12-23T20:06:10Z mlp A orig leg 1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194302244 load: 2.22 1.91 1.90
+2026-12-23T20:06:10Z mlp A orig leg 2 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=169018196 load: 2.22 1.91 1.90
+2026-12-23T20:06:10Z pair A orig rc=0 serial, ring us: member 1 start-to-end 24.47, member 2 52.56; submit-to-start 2.54 and 2.5; end of member 1 to submit of member 2 25.72; span 110.0 list, ring us: submit-to-start 14.92, start-to-end 92.87, span 109.69 
+2026-12-23T20:06:15Z enc A orig run 1 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=198.981
+2026-12-23T20:06:17Z swap: rmmod ane; insmod /home/joshuawarren/scratch/g3-bar/kbuild/ane/ane.ko
+2026-12-23T20:06:17Z swap: OK, version g3bar.d0658ea3 tq_bar_cache=0 dvfs_level=5 tq_bar: mode,0,written,0,skipped,0,skipped_nonzero,0,verified,0,verified_nonzero,0,mismatch,0
+2026-12-23T20:06:17Z mlp B mode0 leg 1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=190278706 load: 2.41 1.96 1.92
+2026-12-23T20:06:18Z mlp B audit leg 1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=190577322 load: 2.41 1.96 1.92
+2026-12-23T20:06:18Z mlp B audit leg 2 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=197648829 load: 2.41 1.96 1.92
+2026-12-23T20:06:18Z pair B audit rc=0 serial, ring us: member 1 start-to-end 24.27, member 2 51.81; submit-to-start 2.54 and 2.5; end of member 1 to submit of member 2 28.41; span 111.05 list, ring us: submit-to-start 17.04, start-to-end 94.62, span 113.47 
+2026-12-23T20:06:22Z enc B audit run 1 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=198.961
+2026-12-23T20:06:25Z mlp B audit leg 3 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=192440157 load: 2.54 2.00 1.93
+2026-12-23T20:06:25Z audit: verified=363773 verified_nonzero=6733 mismatch=0 written=544128
+2026-12-23T20:06:25Z mlp B mode0 leg 2 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=195832948 load: 2.54 2.00 1.93
+2026-12-23T20:06:25Z mlp B mode1 leg 3 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=191229720 load: 2.54 2.00 1.93
+2026-12-23T20:06:26Z mlp B mode1 leg 4 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=193331917 load: 2.57 2.02 1.94
+2026-12-23T20:06:26Z mlp B mode0 leg 5 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=195849677 load: 2.57 2.02 1.94
+2026-12-23T20:06:27Z mlp B mode0 leg 6 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=190117105 load: 2.57 2.02 1.94
+2026-12-23T20:06:27Z mlp B mode1 leg 7 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=192922651 load: 2.57 2.02 1.94
+2026-12-23T20:06:27Z mlp B mode1 leg 8 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194029986 load: 2.57 2.02 1.94
+2026-12-23T20:06:28Z mlp B mode0 leg 9 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=192147749 load: 2.57 2.02 1.94
+2026-12-23T20:06:28Z mlp B mode0 leg 10 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194542466 load: 2.57 2.02 1.94
+2026-12-23T20:06:29Z mlp B mode1 leg 11 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=196341693 load: 2.57 2.02 1.94
+2026-12-23T20:06:29Z mlp B mode1 leg 12 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=195708753 load: 2.57 2.02 1.94
+2026-12-23T20:06:29Z mlp B mode0 leg 13 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=191446038 load: 2.57 2.02 1.94
+2026-12-23T20:06:30Z mlp B mode0 leg 14 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=192714806 load: 2.57 2.02 1.94
+2026-12-23T20:06:30Z mlp B mode1 leg 15 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=195209475 load: 2.57 2.02 1.94
+2026-12-23T20:06:31Z mlp B mode1 leg 16 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=190791259 load: 2.57 2.02 1.94
+2026-12-23T20:06:31Z mlp B mode0 leg 17 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=192689303 load: 2.77 2.06 1.95
+2026-12-23T20:06:31Z pair B mode0 rc=0 serial, ring us: member 1 start-to-end 24.72, member 2 52.16; submit-to-start 2.54 and 2.5; end of member 1 to submit of member 2 25.98; span 108.31 list, ring us: submit-to-start 14.94, start-to-end 91.88, span 108.1 
+2026-12-23T20:06:32Z pair B mode1 rc=0 serial, ring us: member 1 start-to-end 24.45, member 2 52.12; submit-to-start 2.54 and 2.54; end of member 1 to submit of member 2 16.4; span 98.81 list, ring us: submit-to-start 5.46, start-to-end 82.06, span 87.81 
+2026-12-23T20:06:36Z enc B mode0 run 1 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=198.967
+2026-12-23T20:06:40Z enc B mode1 run 2 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=198.951
+2026-12-23T20:06:44Z enc B mode1 run 3 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=198.963
+2026-12-23T20:06:48Z enc B mode0 run 4 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=198.983
+2026-12-23T20:06:48Z restore: rmmod ane; insmod /lib/modules/7.3.0-6-2-egpu-ARCH/updates/ane.ko
+2026-12-23T20:06:50Z restore: OK, loaded build id f6797638b173faee1b73c9af1f1210ec76251faf, version 0.5.15.be0e5dc, refcount 0, parameters unchanged
+2026-12-23T20:06:51Z mlp C orig-after leg 1 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=192999088 load: 3.43 2.24 2.01
+2026-12-23T20:06:51Z done
+2026-12-23T20:06:51Z finish: swapped=1 restored=1 dmesg_delta_lines=120 bad_lines=0
