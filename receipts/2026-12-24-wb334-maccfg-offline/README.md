@@ -4,6 +4,12 @@ Receipt only, with one new host tool. No run on any Mac, no driver change, no de
 computed on a Linux container from files in this repo and in `joshuaswarren/mil-hwx-compiler` (main `d46f6bc`:
 `research/oracles` and `research/h13_td.py`). Source under test: omarchy-ane origin/main `0054109`. 2026-12-24.
 
+**Later the same day: the bits are a binary point.** A compiler sweep of `ANEBinaryPoint` (mil-hwx-compiler,
+`research/bitfield_sweeps`) puts the field at bits 8 to 12 on H13 to H15 and 8 to 13 on H16 to H18, holding B - 20 in
+two's complement. So 7 in bits 10 to 13 is part of B = 16, the compiler's default, and finding 5 below is settled. The
+sweep also shows that H14 to H18 programs leave MacCfg out exactly when it would be `0x00100000`, so "last written" is
+likely not what such a task descriptor runs with. The text below is as it was written before that.
+
 ## Why
 
 Main's order for Workbook #334 ("ANEBinaryPoint and the M1 Max rate gap"): audit the MacCfg bits the workbook item

@@ -378,28 +378,65 @@ def table(*written):
 def test_the_summary_counts_words_and_tasks_that_write_none():
     rows = table({}, {"KernelCfg": 0x10080, "MacCfg": 0x0012000C}, {}, {"MacCfg": 0x00101C00},
                  {"KernelCfg": 0x10082, "MacCfg": 0x00101C00})
-    assert ne.summary(rows, 10, 4) == [
+    assert ne.summary(rows, "h14") == [
         "task descriptors: 5; writing MacCfg: 3; writing any NE word: 3",
-        "MacCfg written | task descriptors | bits 10 to 13 | first | KernelCfg written beside it",
+        "MacCfg written | task descriptors | binary point | first | KernelCfg written beside it",
         "- | 2 | - | 0 | - x2",
-        "0x00101c00 | 2 | 7 | 3 | - x1, 0x00010082 x1",
-        "0x0012000c | 1 | 0 | 1 | 0x00010080 x1",
+        "0x00101c00 | 2 | 16 | 3 | - x1, 0x00010082 x1",
+        "0x0012000c | 1 | 20 | 1 | 0x00010080 x1",
         "not writing MacCfg: 1 after an earlier descriptor wrote it, 1 before any did",
+        "  (the reference compiler leaves the word out when it would be 0x00100000)",
+        "KernelCfg bit 1 clear beside MacCfg: 1; the binary point reads 20 there, and the sweep shows no program "
+        "where the setting changes such a word",
     ]
-    assert ne.summary(rows, 16, 2)[3:5] == ["0x00101c00 | 2 | 0 | 3 | - x1, 0x00010082 x1",
-                                            "0x0012000c | 1 | 2 | 1 | 0x00010080 x1"]
+    bits = ne.summary(rows, "h14", (16, 2))
+    assert bits[1].split(" | ")[2] == "bits 16 to 17"
+    assert bits[3:5] == ["0x00101c00 | 2 | 0 | 3 | - x1, 0x00010082 x1", "0x0012000c | 1 | 2 | 1 | 0x00010080 x1"]
+    assert not any("binary point" in line for line in bits)
+    # H13 writes every word, so a missing one there is not the compiler's 0x00100000
+    assert not any("leaves the word out" in line for line in ne.summary(rows, "h13"))
     rows[2]["unknown"] = [0x7000, 0x7004]
     rows[4]["unknown"] = [0x7000]
-    assert ne.summary(rows, 10, 4)[-1].startswith("register addresses no block table lists: 2, first 0x07000, 0x07004 (")
+    assert ne.summary(rows, "h14")[-1].startswith("register addresses no block table lists: 2, first 0x07000, 0x07004 (")
+
+
+def test_the_binary_point_is_20_plus_a_signed_field_from_bit_8():
+    """Words the reference compiler wrote for ANEBinaryPoint = B (mil-hwx-compiler, research/bitfield_sweeps)."""
+    for targets, words in ((("h13", "h14", "h15"), {4: 0x00101000, 16: 0x00101C00, 19: 0x00101F00}),
+                           (("h16", "h17", "h18"), {4: 0x00103000, 16: 0x00103C00, 19: 0x00103F00})):
+        for target in targets:
+            for b, word in {**words, 20: 0x00100000, 21: 0x00100100, 31: 0x00100B00}.items():
+                assert ne.binary_point(word, target) == b, (target, b)
+                assert ne.binary_point(word | 0x0803C01F, target) == b  # the other bits do not count
+
+
+def test_settings_that_differ_by_less_than_four_are_told_apart():
+    """Bits 10 to 13, what this printed before, read 7 for all four."""
+    rows = table(*[{"MacCfg": 0x00101C00 + (step << 8)} for step in range(4)])
+    assert [line.split(" | ")[2] for line in ne.summary(rows, "h13")[2:6]] == ["16", "17", "18", "19"]
+    assert [line.split(" | ")[2] for line in ne.summary(rows, "h13", (10, 4))[2:6]] == ["7"] * 4
+
+
+def test_a_reading_the_compiler_never_writes_is_marked():
+    assert ne.binary_point_text(0x00101C00, "h16") == "48 (no such setting)"  # an H13 word read as H16
+    assert ne.binary_point_text(0x00100C00, "h14") == "32 (no such setting)"
+    assert ne.binary_point_text(None, "h14") == "-"
+
+
+def test_a_task_that_leaves_the_word_out_gets_no_binary_point_from_an_earlier_one():
+    rows = table({"MacCfg": 0x00101C00}, {})
+    cells = [line.split("\t") for line in ne.tsv(rows, "h14")[1:]]
+    assert [(line[6], line[7], line[8]) for line in cells] == [("0x00101c00", "0", "16"), ("0x00101c00", "0", "-")]
 
 
 def test_the_tsv_has_one_line_per_task():
     rows = table({}, {"KernelCfg": 0x10080, "MacCfg": 0x0012000C, "PostScale": 0x3C00}, {})
-    assert ne.tsv(rows) == [
-        "task\tKernelCfg\tMacCfg\tMatrixVectorBias\tAccBias\tPostScale\tMacCfg_last_written\tMacCfg_last_written_by",
-        "0\t-\t-\t-\t-\t-\t-\t-",
-        "1\t0x00010080\t0x0012000c\t-\t-\t0x00003c00\t0x0012000c\t1",
-        "2\t-\t-\t-\t-\t-\t0x0012000c\t1",
+    assert ne.tsv(rows, "h14") == [
+        "task\tKernelCfg\tMacCfg\tMatrixVectorBias\tAccBias\tPostScale\tMacCfg_last_written\tMacCfg_last_written_by"
+        "\tbinary_point",
+        "0\t-\t-\t-\t-\t-\t-\t-\t-",
+        "1\t0x00010080\t0x0012000c\t-\t-\t0x00003c00\t0x0012000c\t1\t20",
+        "2\t-\t-\t-\t-\t-\t0x0012000c\t1\t-",
     ]
 
 
@@ -435,9 +472,11 @@ def test_the_command_line(tmp_path, capsys):
     add = str(FIXTURES / "h13-anec/add/program-0.anec")
     matvec = str(FIXTURES / "h13-anec/matvec/program-0.anec")
     assert ne.main(["--target", "h13", add]) == 0
-    assert "0x00100000 | 1 | 0 | 0 | 0x00000080 x1" in capsys.readouterr().out
+    assert "0x00100000 | 1 | 20 | 0 | 0x00000080 x1" in capsys.readouterr().out
+    assert ne.main(["--target", "h13", "--bits", "20:1", add]) == 0
+    assert "0x00100000 | 1 | 1 | 0 | 0x00000080 x1" in capsys.readouterr().out
     assert ne.main(["--target", "h13", "--tsv", matvec]) == 0
-    assert capsys.readouterr().out.splitlines()[1] == "0\t0x00000082\t0x00101c00\t0x00000000\t0x00000000\t0x00003c00\t0x00101c00\t0"
+    assert capsys.readouterr().out.splitlines()[1] == "0\t0x00000082\t0x00101c00\t0x00000000\t0x00000000\t0x00003c00\t0x00101c00\t0\t16"
     assert ne.main(["--target", "h13", add, "--diff", add]) == 0
     assert "every task descriptor writes the same NE words in both" in capsys.readouterr().out
     assert ne.main(["--target", "h13", add, "--diff", matvec]) == 1

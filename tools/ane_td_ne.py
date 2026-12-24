@@ -13,12 +13,15 @@ KernelCfg, MacCfg, MatrixVectorBias, AccBias and PostScale. For each descriptor 
 the descriptor writes. H14 to H18 descriptors write only some registers, so it also keeps, per word,
 the value of the last descriptor that wrote it ("last written"). Whether the engine keeps a register
 between two descriptors of a program is not shown by anything here; "last written" is what the
-stream says, not what the engine holds.
+stream says, not what the engine holds. For MacCfg it is likely not what the descriptor runs with:
+the reference compiler leaves the word out exactly when it would be 0x00100000, whatever an earlier
+descriptor wrote.
 
-No bit of these words has a name here. `--bits` prints one bit range of MacCfg as a number, 10:4 by
-default: those are the bits Workbook #334 asks about, and mil-hwx-compiler's
-research/audits/mac-cfg-bits.md lists what the reference compiler wrote there. Their meaning is not
-pinned.
+One field has a name here: MacCfg's binary point, the fractional bits B of the accumulator that adds
+the products. It holds B - 20 in two's complement from bit 8, 5 bits wide on H13 to H15 and 6 on H16
+to H18. The compiler accepts 4 to 31 and writes 16 unless the program asks for another. The evidence
+is the ANEBinaryPoint sweep in mil-hwx-compiler's research/bitfield_sweeps. `--bits` prints another
+bit range of MacCfg in its place.
 
 The stream formats and the register block tables are the ones mil-hwx-compiler's research/h13_td.py
 decodes (same owner, MIT); its block bases and counts for H16 to H18 come from
@@ -57,6 +60,23 @@ BLOCKS = {
 }
 TARGETS = tuple(BLOCKS)
 NE_WORDS = ("KernelCfg", "MacCfg", "MatrixVectorBias", "AccBias", "PostScale")
+
+
+OMITTED_MACCFG = 0x00100000  # H14 to H18 programs leave MacCfg out when it would be this
+
+
+def binary_point(word, target):
+    """The accumulator's fractional bits in a MacCfg word. The compiler writes 4 to 31 only."""
+    width = 5 if target in ("h13", "h14", "h15") else 6
+    raw = word >> 8 & (1 << width) - 1
+    return 20 + raw - (raw >> width - 1 << width)
+
+
+def binary_point_text(word, target):
+    if word is None:
+        return "-"
+    value = binary_point(word, target)
+    return str(value) if 4 <= value <= 31 else f"{value} (no such setting)"
 
 
 def ne_base(target):
@@ -234,25 +254,39 @@ def bit_range(text):
     return lsb, width
 
 
-def summary(rows, lsb, width):
-    """Lines: how many task descriptors write each MacCfg word, with the watched bits and the
-    KernelCfg words written beside it."""
-    mask = (1 << width) - 1
+def summary(rows, target, bits=None):
+    """Lines: how many task descriptors write each MacCfg word, with its binary point (or the `bits`
+    range asked for) and the KernelCfg words written beside it."""
+    if bits:
+        label = f"bits {bits[0]} to {sum(bits) - 1}"
+    else:
+        label = "binary point"
+
+    def reading(word):
+        if word is None or not bits:
+            return binary_point_text(word, target)
+        return word >> bits[0] & (1 << bits[1]) - 1
     lines = [(f"task descriptors: {len(rows)}; writing MacCfg: {sum('MacCfg' in row['written'] for row in rows)}; "
               f"writing any NE word: {sum(bool(row['written']) for row in rows)}")]
     groups = collections.defaultdict(list)
     for row in rows:
         groups[row["written"].get("MacCfg")].append(row)
-    lines.append(f"MacCfg written | task descriptors | bits {lsb} to {lsb + width - 1} | first | KernelCfg written beside it")
+    lines.append(f"MacCfg written | task descriptors | {label} | first | KernelCfg written beside it")
     for word, members in sorted(groups.items(), key=lambda item: (-len(item[1]), -1 if item[0] is None else item[0])):
         beside = collections.Counter(row["written"].get("KernelCfg") for row in members)
-        lines.append(f"{hexword(word)} | {len(members)} | {'-' if word is None else word >> lsb & mask} | "
+        lines.append(f"{hexword(word)} | {len(members)} | {reading(word)} | "
                      f"{members[0]['index']} | "
                      + ", ".join(f"{hexword(kernel)} x{count}" for kernel, count in
                                  sorted(beside.items(), key=lambda item: (-item[1], -1 if item[0] is None else item[0]))))
     carried = sum("MacCfg" not in row["written"] and "MacCfg" in row["last"] for row in rows)
     never = sum("MacCfg" not in row["last"] for row in rows)
     lines.append(f"not writing MacCfg: {carried} after an earlier descriptor wrote it, {never} before any did")
+    if carried + never and target != "h13":
+        lines.append(f"  (the reference compiler leaves the word out when it would be {hexword(OMITTED_MACCFG)})")
+    idle = sum("MacCfg" in row["written"] and not row["written"].get("KernelCfg", 2) & 2 for row in rows)
+    if idle and not bits:
+        lines.append(f"KernelCfg bit 1 clear beside MacCfg: {idle}; the binary point reads 20 there, and the sweep "
+                     "shows no program where the setting changes such a word")
     unknown = sorted({address for row in rows for address in row["unknown"]})
     if unknown:
         lines.append(f"register addresses no block table lists: {len(unknown)}, first "
@@ -261,12 +295,13 @@ def summary(rows, lsb, width):
     return lines
 
 
-def tsv(rows):
-    lines = ["task\t" + "\t".join(NE_WORDS) + "\tMacCfg_last_written\tMacCfg_last_written_by"]
+def tsv(rows, target):
+    lines = ["task\t" + "\t".join(NE_WORDS) + "\tMacCfg_last_written\tMacCfg_last_written_by\tbinary_point"]
     for row in rows:
         value, by = row["last"].get("MacCfg", (None, None))
         lines.append("\t".join([str(row["index"])] + [hexword(row["written"].get(name)) for name in NE_WORDS]
-                               + [hexword(value), "-" if by is None else str(by)]))
+                               + [hexword(value), "-" if by is None else str(by),
+                                  binary_point_text(row["written"].get("MacCfg"), target)]))
     return lines
 
 
@@ -307,8 +342,8 @@ def main(argv=None):
     parser.add_argument("--target", required=True, choices=TARGETS)
     parser.add_argument("--diff", metavar="OTHER", help="a second program of the same target to compare with")
     parser.add_argument("--tsv", action="store_true", help="one line per task descriptor instead of the summary")
-    parser.add_argument("--bits", type=bit_range, default=(10, 4), metavar="LSB:WIDTH",
-                        help="the MacCfg bits the summary prints as a number (default 10:4)")
+    parser.add_argument("--bits", type=bit_range, metavar="LSB:WIDTH",
+                        help="print these MacCfg bits as a number in the summary instead of the binary point")
     args = parser.parse_args(argv)
     try:
         rows = load(args.program, args.target)
@@ -323,7 +358,7 @@ def main(argv=None):
         if unknown:
             print("ane_td_ne: a program writes register addresses no block table lists", file=sys.stderr)
         return 2 if unknown else int(differs)
-    print("\n".join(tsv(rows) if args.tsv else summary(rows, *args.bits)))
+    print("\n".join(tsv(rows, args.target) if args.tsv else summary(rows, args.target, args.bits)))
     return 2 if unknown else 0
 
 
