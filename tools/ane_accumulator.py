@@ -98,7 +98,8 @@ def kept_products(left, right, b):
     products = []
     for x, y in zip(left, right, strict=True):
         if exponent(x) + exponent(y) >= -b and x and y:
-            products.append(x * y)  # exact in fp64: two significands of 11 bits
+            # Widen before multiplying: an fp16 array scalar would round or overflow here.
+            products.append(float(x) * float(y))  # exact: two significands of 11 bits
     return products
 
 
