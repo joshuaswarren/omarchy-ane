@@ -59,17 +59,26 @@ read here as 158 of the 256 outputs (`replay_m1_sweep.py`):
 This is one number, and 6 percent of random orders also give it. It speaks against groups and lanes. It does not prove
 index order.
 
-**Rounding: open.** No rule tried gives all the errors of that row:
+**Rounding: answered later the same day.** This receipt first said that the rounding was open and that the M2 Max differs
+from the M1. Both were wrong. #945 found the rule. `replay_m1_sweep.py` now has it too, and it gives all the errors of the
+random row. That row is part of the data the rule was found from, so this checks the arithmetic and is not new evidence.
+The evidence is in #945: outputs of new M1 programs, predicted before the run, and saved outputs of an M2 Max.
+
+1. A product counts as 0 when the exponents of its two factors add up to less than -B. A subnormal factor counts as -14.
+2. Any other product is rounded to the nearest step of 2^-B, ties away from zero.
+3. The sum is rounded to fp16, ties away from zero.
 
 | Relative error at B = | 4 | 8 | 12 | 16 | 20 |
 |---|---|---|---|---|---|
 | M1 | 0.529 | 2.87e-2 | 1.18e-3 | 2.22e-4 | 2.12e-4 |
-| nearest step, as in the model | 0.250 | 1.82e-2 | 1.12e-3 | 2.20e-4 | 2.12e-4 |
-| truncated toward zero | 0.450 | 3.58e-2 | 2.19e-3 | 2.52e-4 | 2.12e-4 |
-| lost when the exponents of the two operands add up to less than -B, else nearest | 0.529 | 2.87e-2 | 1.15e-3 | 2.21e-4 | 2.12e-4 |
+| **the rule** | 0.529 | 2.87e-2 | 1.18e-3 | 2.22e-4 | 2.12e-4 |
+| the rule, but the sum rounded with ties to even | 0.529 | 2.87e-2 | 1.15e-3 | 2.21e-4 | 2.12e-4 |
+| without step 1, as in `accumulate` | 0.250 | 1.82e-2 | 1.12e-3 | 2.21e-4 | 2.12e-4 |
 
-The last rule was found after seeing the numbers, and 55 variants of its rounding did not give all five. The M2 Max
-differs from it: there a single product between half a step and one step comes out as one step.
+- The third row is where this receipt had stopped. Step 1 was right, and the last rounding was wrong.
+- The M2 Max follows the same rule. The products between half a step and one step in `receipts/2026-09-30-t6021-accumulator`
+  had a subnormal factor, so step 1 kept them.
+- `accumulate` in `tools/ane_accumulator.py` does not have step 1. Its results about order and overflow do not depend on it.
 
 **What this means for a program**
 

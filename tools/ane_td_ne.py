@@ -215,10 +215,10 @@ def split_tasks(stream, target, first_words=None, count=None):
 def register_writes(task, target):
     """[(address, value)] in stream order: the registers one task descriptor writes."""
     index = HEADER_WORDS[target]
+    if len(task) >= index and task[index - 1] & 3 == 3:
+        index += 1
     if len(task) < index:
         raise ValueError(f"a task of {len(task)} words is shorter than the {index}-word header")
-    if task[index - 1] & 3 == 3:
-        index += 1
     writes = []
     while index < len(task):
         header = task[index]
