@@ -4,6 +4,8 @@ check_sweep.py): the move test that decides whether a MacCfg slot carries the AN
 the two readings it compares. Tiny in-memory cases; the compiler sweep fixture itself lives in
 joshuaswarren/mil-hwx-compiler #124 and is not needed here."""
 
+import contextlib
+import io
 import sys
 from pathlib import Path
 
@@ -69,3 +71,43 @@ def test_sweep_settings_survive_the_family_widths(target, word, b):
     written = {"KernelCfg": 0x82, "MacCfg": word}
     assert ne.descriptor_binary_point(written, target) == b
     assert cs.from_word_only(written, target) == b
+
+
+# --- the oracle-corpus reader -------------------------------------------------
+
+def oracle_json(words_by_task, kernel=0x82):
+    """One .json the corpus() reader walks: task descriptors with an NE block of hex words."""
+    descriptors = []
+    for mac in words_by_task:
+        words = {f"{ne.ne_base('h16') + 4 * 0:#x}": f"{kernel:#x}"}
+        if mac is not None:
+            words[f"{ne.ne_base('h16') + 4 * 1:#x}"] = f"{mac:#x}"
+        descriptors.append({"blocks": {"ne": {"name": "ne", "words": words}}})
+    return {"task_descriptors": descriptors}
+
+
+def test_corpus_counts_the_kinds_across_the_tree(tmp_path, capsys):
+    import json
+    target = tmp_path / "h16"
+    target.mkdir()
+    (target / "one.json").write_text(json.dumps(oracle_json([0x00103C00, 0x00103C00])))   # fp16 at B = 16 twice
+    (target / "two.json").write_text(json.dumps(oracle_json([0x00101000], kernel=0x80)))  # int8 kernel, same word
+    (target / "three.json").write_text(json.dumps(oracle_json([0x00100B00, None])))       # fp16 at 31, one omitted
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        cs.corpus(tmp_path)
+    lines = dict(line.split(" ", 1) for line in out.getvalue().strip().splitlines())
+    assert set(lines) == set(ne.TARGETS)           # one line per target, in order
+    assert lines["h13"] == "{}" and lines["h17"] == "{}"  # nothing written under the others
+    # the int8 descriptor shows no setting whatever its word, and the fp16 one
+    # without MacCfg reads 20 -- the default the omitted word stands for
+    assert eval(lines["h16"]) == {"kernel fp16: 16": 2, "kernel other: -": 1,
+                                  "kernel fp16: 31": 1, "kernel fp16: 20": 1}
+
+
+def test_corpus_of_an_empty_tree_prints_one_empty_line_per_target(tmp_path, capsys):
+    (tmp_path / "h13").mkdir()
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        cs.corpus(tmp_path)
+    lines = out.getvalue().strip().splitlines()
+    assert len(lines) == len(ne.TARGETS)
+    assert all(line.split()[1:] == ["{}"] for line in lines)
