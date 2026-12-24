@@ -14,17 +14,17 @@ an infinity before it is added.
 
 ## The measured rule
 
-1. **One big product is enough.** A single product with `|count| ≥ 2^(31 − B)` saturates
-   the accumulator, whatever the other factors are.
-2. **The running sum overflows below, not above.** Orders where the partial sum dips
-   strictly below `−2^31` give an infinity; the open lower bound matches every measured
-   row, and the closed upper bound never fires first. Worst case is all-negative counts
-   in any order, so the rule is order-independent in its verdict, order-dependent in the
-   value it would have produced.
+1. **One big product is enough.** A single product whose rounded magnitude reaches
+   `2^31` steps (value `2^(31 − B)`) saturates the accumulator, whatever the other factors are.
+2. **The running sum has asymmetric bounds.** In accumulator steps it may reach `−2^31`,
+   but not `+2^31`. A partial sum below the lower bound or at or above the upper bound
+   becomes an infinity of that sign. To check whether *any* ordering can overflow,
+   add each sign separately and check for a single product that overflows. The output
+   still depends on the actual order.
 3. **Infinities of both signs cancel to 0.** `+inf + −inf = 0`, not NaN.
-4. **Rounding is ties-away-from-zero, on both signs**, including the subnormal-adjacent
-   cases where IEEE's even-tie rule would keep the value toward zero. This is the M2
-   Max's behavior; on the M1 the same rows read as not open.
+4. **The model rounds ties away from zero**, including the subnormal-adjacent cases
+   where IEEE ties-to-even would keep the value toward zero. The measured M2 Max
+   product grid was positive; its negative ties were not independently measured.
 
 ## Where it is pinned
 

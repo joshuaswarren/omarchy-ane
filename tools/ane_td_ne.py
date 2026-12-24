@@ -73,6 +73,8 @@ FP16_KERNEL = 2  # KernelCfg bits 0 and 1
 
 def binary_point(word, target):
     """The accumulator's fractional bits in a MacCfg word. The compiler writes 4 to 31 only."""
+    if target not in TARGETS:
+        raise ValueError(f"unknown ANE target {target!r}")
     width = 5 if target in ("h13", "h14", "h15") else 6
     raw = word >> 8 & (1 << width) - 1
     return 20 + raw - (raw >> width - 1 << width)

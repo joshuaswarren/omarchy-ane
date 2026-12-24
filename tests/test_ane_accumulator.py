@@ -410,9 +410,10 @@ def test_the_output_refuses_what_is_not_fp16_and_a_binary_point_the_compiler_doe
             acc.output([1.0, bad], [1.0, 1.0])
         with pytest.raises(ValueError, match="fp16"):
             acc.output([0.0], [bad])  # also beside a factor of 0
-    for b in (3, 32):
+    for b in (3, 32, 16.0, 30.5, "16", None, math.nan, math.inf):
         with pytest.raises(ValueError, match="4 to 31"):
-            acc.output([1.0], [1.0], b)
+            acc.output([4.0], [4.0], b)
+    assert acc.output([1.0], [1.0], np.int64(16)) == 1.0
     with pytest.raises(ValueError):
         acc.output([1.0, 2.0], [1.0])
     assert acc.output([], []) == 0 and acc.output([0.5], [1.0], 4) == acc.output([0.5], [1.0], 31) == 0.5

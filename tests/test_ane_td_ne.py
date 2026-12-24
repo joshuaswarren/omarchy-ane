@@ -446,6 +446,13 @@ def test_the_summary_counts_words_and_tasks_that_write_none():
     assert ne.summary(rows, "h14")[-1].startswith("register addresses no block table lists: 2, first 0x07000, 0x07004 (")
 
 
+def test_unknown_targets_cannot_use_a_guessed_binary_point_width():
+    with pytest.raises(ValueError, match="unknown ANE target"):
+        ne.binary_point(0x3100, "h19")
+    with pytest.raises(ValueError, match="unknown ANE target"):
+        ne.descriptor_binary_point({"KernelCfg": 2}, "h19")
+
+
 def test_the_binary_point_is_20_plus_a_signed_field_from_bit_8():
     """Words the reference compiler wrote for ANEBinaryPoint = B (mil-hwx-compiler, research/bitfield_sweeps)."""
     for targets, words in ((("h13", "h14", "h15"), {4: 0x00101000, 16: 0x00101C00, 19: 0x00101F00}),
