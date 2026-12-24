@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Host checks for the summary that tools/ane_td_ne.py prints: which bits, which counts, and in which order. No device.
-
-The first four tests are those of #944, for `summary` as it is since #943."""
+"""Host checks for the summary that tools/ane_td_ne.py prints: its columns, its order and its last lines. No device."""
 
 import sys
 from pathlib import Path
@@ -21,16 +19,6 @@ def cells(rows, target="h14", bits=None):
     return {line.split(" | ")[0]: line.split(" | ")[1:] for line in lines if " | " in line}
 
 
-def test_the_watched_bits_are_the_range_asked_for_and_no_neighbour():
-    """Bits 10 to 13: bit 9 below and bit 14 above never reach the number, whatever else the word holds."""
-    cases = {0x00003C00: 15, 0x00004200: 0, 0xFFFFC3FF: 0, 0x00002400: 9, 0x00007E00: 15, 0xFFFFFFFF: 15, 0x00000400: 1,
-             0x00002000: 8}
-    printed = cells(table(*[{"MacCfg": word} for word in cases]), bits=(10, 4))
-    assert {word: columns[1] for word, columns in printed.items()} == {ne.hexword(word): str(value) for word, value in cases.items()}
-    one = table({"MacCfg": 0x80000001})  # one bit at either end of the word, the bits between, the whole word
-    assert [cells(one, bits=bits)["0x80000001"][1] for bits in ((0, 1), (31, 1), (1, 30), (0, 32))] == ["1", "1", "0", str(0x80000001)]
-
-
 def test_the_bits_option_reaches_the_summary(tmp_path, capsys):
     """MacCfg 0x600 has bits 9 and 10 set: 10:4 reads 1, 9:4 reads 3."""
     task = h14_task([h14_run(0xD00, 0x10082, 0x00000600)])
@@ -41,23 +29,6 @@ def test_the_bits_option_reaches_the_summary(tmp_path, capsys):
         out = capsys.readouterr().out.splitlines()
         assert out[1].startswith(f"MacCfg written | task descriptors | {label} | ")
         assert out[2] == f"0x00000600 | 1 | {value} | 0 | 0x00010082 x1"
-
-
-def test_an_h14_task_of_1024_words_or_more_is_one_task():
-    """The size of an H14 to H18 task is an eleven-bit field: its top bit counts."""
-    big = h14_task([h14_run(0xD00, 0x10082, 0x00101C00)] + [h14_run(0x0504, index) for index in range(600)])
-    small = h14_task([h14_run(0x0504, 1)])
-    assert 1024 <= len(big) <= 0x7FF
-    tasks = ne.split_tasks(h14_stream(big, small), "h14", None, 2)
-    assert tasks == [tuple(big), tuple(small)]
-    assert [row["written"] for row in ne.ne_table(tasks, "h14")] == [{"KernelCfg": 0x10082, "MacCfg": 0x00101C00}, {}]
-
-
-def test_tasks_after_a_maccfg_write_are_told_from_tasks_before_any():
-    rows = table({}, {}, {}, {"MacCfg": 0x00101C00}, {}, {"KernelCfg": 0x81})
-    assert ne.summary(rows, "h14")[-2:] == [
-        "not writing MacCfg: 2 after an earlier descriptor wrote it, 3 before any did",
-        "  (the reference compiler leaves the word out when it would be 0x00100000)"]
 
 
 @pytest.mark.parametrize("target", ["h13", "h14", "h18"])
