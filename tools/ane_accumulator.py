@@ -43,6 +43,7 @@ What is not:
   another part is lost there, and B does not change that.
 """
 import math
+import operator
 import struct
 from fractions import Fraction
 
@@ -119,6 +120,10 @@ def fp16(value):
 def output(left, right, b=16):
     """What the engine gives for the sum of left[k] * right[k], both fp16, with b fractional bits: an
     fp16 number or an infinity. The compiler takes 4 to 31 for b."""
+    try:
+        b = operator.index(b)
+    except TypeError:
+        raise ValueError(f"{b!r} is not a binary point the compiler takes (whole numbers from 4 to 31)") from None
     if not 4 <= b <= 31:
         raise ValueError(f"{b} is not a binary point the compiler takes (4 to 31)")
     return fp16(float(accumulate(kept_products(left, right, b), b)))
