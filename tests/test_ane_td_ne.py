@@ -481,6 +481,71 @@ def test_the_first_and_last_setting_are_not_marked_and_their_neighbours_are(targ
     assert field == 0x1F or text(32) == "32 (no such setting)"
 
 
+def word_for(target, b):
+    """The MacCfg word of the research/bitfield_sweeps H16 table at binary point b, on either width."""
+    field = 0x1F if target in ("h13", "h14", "h15") else 0x3F
+    return 0x00100000 | (b - 20 & field) << 8
+
+
+@pytest.mark.parametrize("target", ne.TARGETS)
+def test_every_raw_field_value_decodes_to_its_two_complement_setting(target):
+    """The 5- and 6-bit fields are B - 20 in two's complement at bit 8: every raw value, every edge."""
+    width = 5 if target in ("h13", "h14", "h15") else 6
+    for raw in range(1 << width):
+        word = 0x00100000 | raw << 8
+        expected = 20 + raw - (raw >> width - 1 << width)  # raw >= 2**(width-1) wraps negative
+        assert ne.binary_point(word, target) == expected, (target, raw)
+    # the four encodings an exhaustive sweep pins at its edges
+    assert ne.binary_point(0x00100000, target) == 20                       # raw 0
+    assert ne.binary_point(0x00100B00, target) == 31                       # raw 11: last compiler setting
+    assert ne.binary_point(0x00100C00, target) == 32                       # raw 12: first the compiler never writes
+    edge = 0x00101F00 if width == 5 else 0x00103F00                        # raw 31 (5-bit) / 63 (6-bit)
+    assert ne.binary_point(edge, target) == 19                             # the deepest negative wrap
+
+
+def test_the_same_field_word_reads_differently_on_the_two_family_widths():
+    """A raw value that only the 6-bit field reaches: its bit 5 is foreign noise to the 5-bit family."""
+    assert ne.binary_point(0x00101F00, "h15") == 19  # 5-bit: raw 31 wraps to -1
+    assert ne.binary_point(0x00101F00, "h16") == 51  # 6-bit: raw 31 is a positive 11 over 40
+    assert ne.binary_point(0x00103F00, "h16") == 19  # 6-bit: raw 63 wraps to -1
+    assert ne.binary_point(0x00103F00, "h15") == 19  # 5-bit: bit 5 sits outside the field and does not count
+
+
+@pytest.mark.parametrize("target", ne.TARGETS)
+def test_no_bit_outside_the_field_changes_the_reading(target):
+    """Flipping each foreign bit of a MacCfg word, one at a time, leaves the binary point alone."""
+    width = 5 if target in ("h13", "h14", "h15") else 6
+    field_bits = set(range(8, 8 + width))
+    base = word_for(target, 4)  # raw 16 (5-bit) / 48 (6-bit): the compiler's lowest setting, B = 4
+    for bit in range(32):
+        if bit in field_bits:
+            continue
+        assert ne.binary_point(base | 1 << bit, target) == 4, (target, bit)
+
+
+@pytest.mark.parametrize("target", ne.TARGETS)
+def test_the_text_marks_exactly_the_settings_the_compiler_never_writes(target):
+    """4..31 are plain on both widths; the positive wrap past 31 is marked up to the field's top."""
+    width = 5 if target in ("h13", "h14", "h15") else 6
+    marked_top = 35 if width == 5 else 51  # 5-bit: raw 15 -> 35; 6-bit: raw 31 -> 51
+    for b in range(4, 32):
+        assert ne.binary_point_text({"KernelCfg": 0x82, "MacCfg": word_for(target, b)}, target) == str(b)
+    for b in range(32, marked_top + 1):
+        assert ne.binary_point_text({"KernelCfg": 0x82, "MacCfg": word_for(target, b)}, target) == f"{b} (no such setting)"
+
+
+@pytest.mark.parametrize("target", ne.TARGETS)
+def test_a_descriptor_at_the_first_and_last_compiler_setting_is_binary_point_or_none_by_kernel(target):
+    """B = 4 and B = 31 read through a descriptor only when its kernel is fp16."""
+    for b in (4, 31):
+        word = word_for(target, b)
+        assert ne.descriptor_binary_point({"KernelCfg": 0x82, "MacCfg": word}, target) == b
+        for kernel in (0, 1, 3):
+            written = {"KernelCfg": (0x82 & ~3) | kernel, "MacCfg": word}
+            assert ne.descriptor_binary_point(written, target) is None
+        assert ne.binary_point_text({"KernelCfg": 0x82, "MacCfg": word}, target) == str(b)
+
+
 @pytest.mark.parametrize("program,points", [
     ("add", ["-"]), ("mul", ["-"]), ("matvec", ["-", "16"]), ("relu", ["16"]), ("elu", ["16"]),
     ("clip-high", ["16"]), ("clip-low", ["16"])])
