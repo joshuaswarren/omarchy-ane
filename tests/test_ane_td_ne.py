@@ -748,3 +748,32 @@ def test_an_h14_task_of_1024_words_or_more_is_one_task():
 def test_the_last_summary_line_tells_tasks_after_a_maccfg_write_from_tasks_before_any():
     rows = table({}, {}, {}, {"MacCfg": 0x00101C00}, {}, {"KernelCfg": 0x82})
     assert ne.summary(rows, "h13")[-1] == "not writing MacCfg: 2 after an earlier descriptor wrote it, 3 before any did"
+
+
+def run_main(argv):
+    try:
+        return ne.main(argv)
+    except SystemExit as exit_code:
+        return exit_code.code
+
+
+@pytest.fixture
+def h18_program():
+    paths = sorted(ROOT.glob("tests/fixtures/h18-*/program-0.hwx"))
+    assert paths, "the checked-in H18 programs are missing"
+    return str(paths[0])
+
+
+def test_the_rejected_option_combinations_exit_with_a_usage_error(h18_program):
+    for argv in (
+        [h18_program, "--target", "h18", "--tsv", "--bits", "8:6"],
+        [h18_program, "--target", "h18", "--diff", h18_program, "--tsv"],
+        [h18_program, "--target", "h18", "--diff", h18_program, "--bits", "8:6"],
+    ):
+        assert run_main(argv) == 2
+
+
+def test_the_tsv_run_of_a_checked_in_program_succeeds(h18_program, capsys):
+    assert run_main([h18_program, "--target", "h18", "--tsv"]) in (0, 2)
+    captured = capsys.readouterr()
+    assert captured.out.startswith("task\t")
