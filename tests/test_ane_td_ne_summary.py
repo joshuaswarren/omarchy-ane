@@ -34,7 +34,8 @@ def test_the_bits_option_reaches_the_summary(tmp_path, capsys):
 @pytest.mark.parametrize("target", ["h13", "h14", "h18"])
 def test_a_program_that_writes_the_word_everywhere_says_nothing_about_leaving_it_out(target):
     lines = ne.summary(table({"MacCfg": 0x00100000}, {"MacCfg": 0x00100000}), target)
-    assert lines[-1] == "not writing MacCfg: 0 after an earlier descriptor wrote it, 0 before any did"
+    assert "not writing MacCfg: 0 after an earlier descriptor wrote it, 0 before any did" in lines
+    assert not any("leaves the word out" in line for line in lines)
 
 
 def test_a_missing_word_has_no_bits():
