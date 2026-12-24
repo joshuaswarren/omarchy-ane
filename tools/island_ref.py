@@ -293,6 +293,23 @@ def read_bool_surface(path, desc):
     return out
 
 
+def pad_lanes_are_zero(dev_flat, desc):
+    """True when every pad lane of a packed surface is zero: the lanes a row
+    carries between its last valid element and its row_bytes stride. The alloc
+    tail past the last row belongs to no row and is not checked. dev_flat is
+    the packed surface as written: fp16 elements for "fp16", bytes for "bool"."""
+    N, C, H, W = desc["N"], desc["C"], desc["H"], desc["W"]
+    width = desc["row_bytes"] // 2 if desc["dtype"] == "fp16" else desc["row_bytes"]
+    for n in range(N):
+        for c in range(C):
+            for h in range(H):
+                base = ((n * C + c) * H + h) * width
+                pads = dev_flat[base + W : base + width]
+                if pads.size and (pads != 0).any():
+                    return False
+    return True
+
+
 # --------------------------------------------------------------------------
 # Reference computations
 # --------------------------------------------------------------------------
