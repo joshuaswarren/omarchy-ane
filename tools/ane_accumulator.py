@@ -60,17 +60,20 @@ def steps(product, b):
 
 def accumulate(products, b):
     """The value after adding the products in this order: exact, or an infinity after an overflow, or
-    0 when infinities of both signs met. Every product is added: `kept_products` is not applied."""
+    0 when infinities of both signs met. All products must be finite; `kept_products` is not applied."""
     total = 0
     for product in products:
         count = steps(product, b)
         if abs(count) >= TOP:
             count = math.inf if count > 0 else -math.inf
         total += count
-        if math.isnan(total):
-            return Fraction(0)
-        if not -TOP <= total < TOP:
-            total = math.inf if total > 0 else -math.inf
+        # Opposite infinities leave a sticky NaN, but the remaining products still need validation.
+        if total >= TOP:
+            total = math.inf
+        elif total < -TOP:
+            total = -math.inf
+    if math.isnan(total):
+        return Fraction(0)
     return total if isinstance(total, float) else Fraction(total, 2 ** b)
 
 
