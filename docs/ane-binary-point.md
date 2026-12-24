@@ -51,6 +51,12 @@ Compared equal on the sweep fixture in `receipts/2026-12-24-wb334-binary-point-a
   a real `0x0` are distinct, a slot that follows B moves, one that does not stays put — and the
   two readings it compares.
 - `tests/test_ane_td_ne_summary.py`: the summary's `binary_point` column.
+- `tests/test_ane_td_ne.py`, later pins: the `--bits` reader rejects text that is not two
+  integers the same way it rejects out-of-word bounds (#958), and the CLI refuses `--tsv`
+  with `--bits`, and `--diff` with either, instead of ignoring them (#960).
+- `tests/test_binary_point_sweep_check.py`, later pins: the corpus reader walks a synthetic
+  oracle tree — kernel gate, per-descriptor reading, and the fp16 descriptor whose `MacCfg`
+  is left out reading 20 (#959).
 - `receipts/2026-12-24-wb334-binary-point-audit/check_sweep.py MIL_HWX_CHECKOUT`: the whole
   sweep against a compiler checkout carrying #124; `replay_m1_sweep.py` replays the accumulator
   overflow, order and rounding rows with numpy alone.
@@ -60,4 +66,5 @@ Compared equal on the sweep fixture in `receipts/2026-12-24-wb334-binary-point-a
 B scales the fixed-point accumulator: a product at or beyond `2^(31 − B)`, or a running sum
 outside the range, becomes an infinity, and infinities of both signs give 0. The M1 and M2 Max
 rounding rule, the order dependence and the measured overflow rows are modeled by
-`tools/ane_accumulator.py` and pinned by `tests/test_ane_accumulator.py`.
+`tools/ane_accumulator.py`, pinned by `tests/test_ane_accumulator.py`, and stated in full in
+[ane-accumulator-overflow.md](ane-accumulator-overflow.md).
