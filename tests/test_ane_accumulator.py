@@ -168,6 +168,19 @@ def test_the_output_drops_a_product_by_the_exponents_of_its_factors():
     assert acc.output([2.0 ** -10] * 256, [2.0 ** -10] * 256, 20) == 2.0 ** -12
 
 
+def test_fp16_array_factors_are_widened_before_multiplying():
+    a = 1.0 + 2.0 ** -10
+    left = np.array([a, -(1.0 + 2.0 ** -9)], dtype=np.float16)
+    right = np.array([a, 1.0], dtype=np.float16)
+    # The products cancel except for the low term from squaring a.
+    assert acc.output(left, right, 20) == 2.0 ** -20
+
+    with np.errstate(over="raise"):
+        # The product is finite in fp64 but overflows the accumulator at B = 20.
+        assert acc.output(np.array([1024], dtype=np.float16),
+                          np.array([64], dtype=np.float16), 20) == math.inf
+
+
 def test_fp16_rounds_ties_away_from_zero():
     assert [acc.fp16(v) for v in (2049.0, -2049.0, 2048.9, 65515.0, 1.0, 0.0)] == [2050.0, -2050.0, 2048.0, 65504.0, 1.0, 0.0]
     with pytest.raises(OverflowError):

@@ -61,6 +61,8 @@ def bound(pairs, descriptors, sets, chip, reference):
     linux, macos, _ = pairs[chip]
     ref_linux, ref_macos, _ = pairs[reference]
     gap_ms = linux - macos
+    if gap_ms <= 0:
+        raise ValueError(f"{chip}: dispatch share requires a positive Linux-to-macOS gap")
     longest = max(us for _, programs in sets for us in programs)
     shortest = min(us for _, programs in sets for us in programs)
     beyond_ms = linux - macos * ref_linux / ref_macos
