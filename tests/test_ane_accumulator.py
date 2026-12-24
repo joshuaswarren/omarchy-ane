@@ -266,6 +266,14 @@ def test_no_products_is_zero_and_a_non_finite_one_is_refused():
             acc.can_overflow([1.0, bad], 16)
 
 
+@pytest.mark.parametrize("first", [2048, -2048])
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_opposite_overflows_do_not_hide_a_non_finite_tail(first, bad):
+    assert acc.accumulate(iter([first, -first, 1]), 20) == 0
+    with pytest.raises(ValueError, match="finite"):
+        acc.accumulate(iter([first, -first, bad]), 20)
+
+
 # ---- one overflow rule for `accumulate` and `output`, and the order of factor pairs
 
 M1_SETTINGS = (4, 8, 12, 15, 16, 17, 18, 19, 20, 21, 22, 24, 26, 28, 31)  # the B of the programs of that M1 receipt
