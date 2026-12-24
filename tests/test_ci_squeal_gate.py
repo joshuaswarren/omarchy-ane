@@ -111,3 +111,11 @@ def test_a_failure_still_fails_the_job_when_a_changed_path_selects_no_test_file(
     failed = [{"path": "tests/test_a.py", "verdict": "failed"}]
     assert run_gate({"selected": failed, "code": 1,
                      "unmatched": ["ane/h18/ane_h18_main.c"]}) == 1
+
+
+def test_unmatched_paths_fall_back_when_the_report_has_no_selected_block():
+    # whole-group and early-exit reports carry no "selected": a clean code 0
+    # still does not vouch for a changed path that selected no test file
+    assert run_gate({"code": 0, "unmatched": ["ane/h18/ane_h18_main.c"]}) == 3
+    assert run_gate({"code": 0}) == 0  # a clean run with nothing unmatched
+    assert run_gate({"code": 3, "unmatched": ["tools/ane-run.c"]}) == 3

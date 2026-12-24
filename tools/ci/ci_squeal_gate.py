@@ -35,6 +35,27 @@ def main() -> int:
         print("squeal gate: run report is not a JSON object", file=sys.stderr)
         return 3
     selected = report.get("selected")
+    if isinstance(selected, list):
+        # a selected failure still fails the job, whatever else the report says
+        failed = [entry.get("path", "?") for entry in selected
+                  if isinstance(entry, dict) and entry.get("verdict") == "failed"]
+        if failed:
+            for path in failed:
+                print(f"squeal gate: FAIL {path}", file=sys.stderr)
+            return 1
+    unmatched = report.get("unmatched")
+    if unmatched:
+        # a changed path selected no test file (a driver source, a C tool,
+        # a workflow): squeal reports code 3 for the run, and the files that
+        # did run say nothing about that path
+        named = (", ".join(str(path) for path in unmatched[:5])
+                 if isinstance(unmatched, list) else repr(unmatched))
+        print(
+            "squeal gate: changed paths that select no test file: "
+            f"{named}; falling back to the full lane loop",
+            file=sys.stderr,
+        )
+        return 3
     if selected is None:
         # No --wait verdict block (whole-group or early exit): only a clean
         # code 0 proves anything; anything else falls back.
@@ -56,11 +77,6 @@ def main() -> int:
         if not isinstance(entry, dict):
             return 3
         verdicts.append((entry.get("path", "?"), entry.get("verdict")))
-    failed = [path for path, verdict in verdicts if verdict == "failed"]
-    if failed:
-        for path in failed:
-            print(f"squeal gate: FAIL {path}", file=sys.stderr)
-        return 1
     unproven = [
         f"{path} ({verdict})"
         for path, verdict in verdicts
@@ -78,19 +94,6 @@ def main() -> int:
         print(
             "squeal gate: every selected test file skipped; "
             "falling back to the full lane loop",
-            file=sys.stderr,
-        )
-        return 3
-    unmatched = report.get("unmatched")
-    if unmatched:
-        # a changed path selected no test file (a driver source, a C tool,
-        # a workflow): squeal reports code 3 for the run, and the files that
-        # did run say nothing about that path
-        named = (", ".join(str(path) for path in unmatched[:5])
-                 if isinstance(unmatched, list) else repr(unmatched))
-        print(
-            "squeal gate: changed paths that select no test file: "
-            f"{named}; falling back to the full lane loop",
             file=sys.stderr,
         )
         return 3
