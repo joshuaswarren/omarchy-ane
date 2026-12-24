@@ -685,7 +685,8 @@ def test_the_command_line(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("text,bits", [("0:32", (0, 32)), ("0:1", (0, 1)), ("31:1", (31, 1)), ("-1:4", None),
-                                       ("0:0", None), ("1:32", None), ("32:1", None)])
+                                       ("0:0", None), ("1:32", None), ("32:1", None), ("x:4", None),
+                                       ("4", None), ("1:2:3", None), (":8", None), ("8:", None)])
 def test_the_bits_option_takes_ranges_inside_the_word_only(text, bits):
     if bits:
         assert ne.bit_range(text) == bits
