@@ -424,6 +424,26 @@ def test_a_reading_the_compiler_never_writes_is_marked():
     assert ne.binary_point_text({}, "h14") == "-"
 
 
+@pytest.mark.parametrize("target", ne.TARGETS)
+def test_the_first_and_last_setting_are_not_marked_and_their_neighbours_are(target):
+    field = 0x1F if target in ("h13", "h14", "h15") else 0x3F
+
+    def text(b):
+        return ne.binary_point_text({"KernelCfg": 0x82, "MacCfg": 0x00100000 | (b - 20 & field) << 8}, target)
+    assert [text(4), text(31)] == ["4", "31"]
+    # the 5-bit field ends at 31, so 32 is one that only the 6-bit field can hold beside 4
+    assert text(3) == ("35 (no such setting)" if field == 0x1F else "3 (no such setting)")
+    assert field == 0x1F or text(32) == "32 (no such setting)"
+
+
+@pytest.mark.parametrize("program,points", [
+    ("add", ["-"]), ("mul", ["-"]), ("matvec", ["-", "16"]), ("relu", ["16"]), ("elu", ["16"]),
+    ("clip-high", ["16"]), ("clip-low", ["16"])])
+def test_the_checked_in_h18_programs_show_a_binary_point_on_their_fp16_descriptors_only(program, points):
+    rows = ne.load(str(ROOT / f"tests/fixtures/h18-{program}/program-0.hwx"), "h18")
+    assert [ne.binary_point_text(row["written"], "h18") for row in rows] == points
+
+
 @pytest.mark.parametrize("target,kernel,words_at", [
     ("h13", 0x10082, {4: 0x00101000, 16: 0x00101C00, 20: 0x00100000, 31: 0x00100B00}),
     ("h13", 0x4082, {4: 0x00101000, 16: 0x00101C00, 20: 0x00100000, 31: 0x00100B00}),
