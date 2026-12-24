@@ -383,12 +383,13 @@ def test_the_summary_counts_words_and_tasks_that_write_none():
         "MacCfg written | task descriptors | binary point | first | KernelCfg written beside it",
         "- | 2 | - | 0 | - x2",
         "0x00101c00 | 2 | 16 | 3 | - x1, 0x00010082 x1",
-        "0x0012000c | 1 | 20 | 1 | 0x00010080 x1",
+        "0x0012000c | 1 | - | 1 | 0x00010080 x1",
         "not writing MacCfg: 1 after an earlier descriptor wrote it, 1 before any did",
         "  (the reference compiler leaves the word out when it would be 0x00100000)",
-        "KernelCfg bit 1 clear beside MacCfg: 1; the binary point reads 20 there, and the sweep shows no program "
-        "where the setting changes such a word",
     ]
+    # one MacCfg word beside an fp16 kernel and beside another one
+    mixed = table(*[{"KernelCfg": kernel, "MacCfg": 0x00100000} for kernel in (0x82, 0x80, 0x82)])
+    assert ne.summary(mixed, "h13")[2] == "0x00100000 | 3 | 20 x2, - x1 | 0 | 0x00000082 x2, 0x00000080 x1"
     bits = ne.summary(rows, "h14", (16, 2))
     assert bits[1].split(" | ")[2] == "bits 16 to 17"
     assert bits[3:5] == ["0x00101c00 | 2 | 0 | 3 | - x1, 0x00010082 x1", "0x0012000c | 1 | 2 | 1 | 0x00010080 x1"]
@@ -418,9 +419,39 @@ def test_settings_that_differ_by_less_than_four_are_told_apart():
 
 
 def test_a_reading_the_compiler_never_writes_is_marked():
-    assert ne.binary_point_text(0x00101C00, "h16") == "48 (no such setting)"  # an H13 word read as H16
-    assert ne.binary_point_text(0x00100C00, "h14") == "32 (no such setting)"
-    assert ne.binary_point_text(None, "h14") == "-"
+    assert ne.binary_point_text({"MacCfg": 0x00101C00}, "h16") == "48 (no such setting)"  # an H13 word read as H16
+    assert ne.binary_point_text({"MacCfg": 0x00100C00}, "h14") == "32 (no such setting)"
+    assert ne.binary_point_text({}, "h14") == "-"
+
+
+@pytest.mark.parametrize("target,kernel,words_at", [
+    ("h13", 0x10082, {4: 0x00101000, 16: 0x00101C00, 20: 0x00100000, 31: 0x00100B00}),
+    ("h13", 0x4082, {4: 0x00101000, 16: 0x00101C00, 20: 0x00100000, 31: 0x00100B00}),
+    ("h14", 0x10082, {4: 0x00101000, 16: 0x00101C00, 20: None, 31: 0x00100B00}),
+    ("h14", None, {4: 0x0010100C, 16: 0x00101C0C, 31: 0x00100B0C}),
+    ("h17", 0x10010082, {4: 0x00103000, 16: 0x00103C00, 20: None, 31: 0x00100B00}),
+    ("h17", 0x10082, {4: 0x0012300C, 16: 0x00123C0C, 20: 0x0012000C, 31: 0x00120B0C})])
+def test_an_fp16_descriptor_shows_the_setting_it_was_compiled_with(target, kernel, words_at):
+    """KernelCfg and MacCfg as the reference compiler wrote them for ANEBinaryPoint = B; None: left out."""
+    for b, word in words_at.items():
+        written = {name: value for name, value in (("KernelCfg", kernel), ("MacCfg", word)) if value is not None}
+        assert ne.descriptor_binary_point(written, target) == b
+
+
+@pytest.mark.parametrize("target,written", [
+    # descriptors whose words stay the same at every setting: the kernel is int8 (1) or KernelCfg holds 0
+    ("h13", {"KernelCfg": 0x80, "MacCfg": 0x00100000}), ("h13", {"KernelCfg": 0x1080, "MacCfg": 0x00100000}),
+    ("h13", {"KernelCfg": 0x81, "MacCfg": 0x00100000}), ("h14", {"KernelCfg": 0x81}),
+    ("h17", {"KernelCfg": 0x10000081}), ("h14", {}),
+    # both low bits of KernelCfg set: in no program read so far, and not the fp16 value
+    ("h14", {"KernelCfg": 0x83, "MacCfg": 0x00101C00}),
+    # fp16 at B = 20 in the sweep, but nothing in the two words shows it
+    ("h14", {"MacCfg": 0x0010000C}),
+    # H13 writes every word: one that is missing there is not the compiler's 0x00100000
+    ("h13", {"KernelCfg": 0x82})])
+def test_a_descriptor_that_shows_no_binary_point_gets_none(target, written):
+    assert ne.descriptor_binary_point(written, target) is None
+    assert ne.binary_point_text(written, target) == "-"
 
 
 def test_a_task_that_leaves_the_word_out_gets_no_binary_point_from_an_earlier_one():
@@ -435,7 +466,7 @@ def test_the_tsv_has_one_line_per_task():
         "task\tKernelCfg\tMacCfg\tMatrixVectorBias\tAccBias\tPostScale\tMacCfg_last_written\tMacCfg_last_written_by"
         "\tbinary_point",
         "0\t-\t-\t-\t-\t-\t-\t-\t-",
-        "1\t0x00010080\t0x0012000c\t-\t-\t0x00003c00\t0x0012000c\t1\t20",
+        "1\t0x00010080\t0x0012000c\t-\t-\t0x00003c00\t0x0012000c\t1\t-",
         "2\t-\t-\t-\t-\t-\t0x0012000c\t1\t-",
     ]
 
@@ -472,7 +503,7 @@ def test_the_command_line(tmp_path, capsys):
     add = str(FIXTURES / "h13-anec/add/program-0.anec")
     matvec = str(FIXTURES / "h13-anec/matvec/program-0.anec")
     assert ne.main(["--target", "h13", add]) == 0
-    assert "0x00100000 | 1 | 20 | 0 | 0x00000080 x1" in capsys.readouterr().out
+    assert "0x00100000 | 1 | - | 0 | 0x00000080 x1" in capsys.readouterr().out
     assert ne.main(["--target", "h13", "--bits", "20:1", add]) == 0
     assert "0x00100000 | 1 | 1 | 0 | 0x00000080 x1" in capsys.readouterr().out
     assert ne.main(["--target", "h13", "--tsv", matvec]) == 0
