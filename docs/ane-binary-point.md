@@ -45,8 +45,8 @@ Compared equal on the sweep fixture in `receipts/2026-12-24-wb334-binary-point-a
 ## Where it is pinned (all CPU-only)
 
 - `tests/test_ane_td_ne.py`: the reader bounds, the compiler-written settings on both widths,
-  and the marked-text readings; the exhaustive raw-value sweep of both field widths, every
-  foreign bit and the fp16 gate at the ends lands with #951.
+  the marked-text readings, and — merged as #951 — the exhaustive raw-value sweep of both field
+  widths, every foreign bit flipped, and the fp16 gate at B = 4 and 31.
 - `tests/test_binary_point_sweep_check.py`: the sweep checker's move test — an omitted word and
   a real `0x0` are distinct, a slot that follows B moves, one that does not stays put — and the
   two readings it compares.
