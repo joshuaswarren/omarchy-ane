@@ -3,6 +3,7 @@
 both stream formats, the register-record decoder, the per-task NE table and the two-program
 comparison. Streams are either built here or the programs under fixtures/; no device is involved."""
 
+import argparse
 import struct
 import sys
 from pathlib import Path
@@ -329,6 +330,29 @@ def test_an_hwx_gives_its_text_section_and_its_program_descriptor():
         ne.read_stream(bytes(bad))
 
 
+def test_the_load_commands_of_an_hwx_are_read_to_the_last_byte_and_no_further():
+    text = words(1, 2, 3, 4)
+    note = struct.pack("<2I", 0x99, 8)  # the smallest command there can be
+
+    def program(*tail, declared=2, longer=0):
+        """One segment with two sections, the second of them the text, then the commands of `tail`."""
+        size = 72 + 2 * 80
+        segment = struct.pack("<2I16s4Q4I", 0x19, size + longer, b"__TEXT", 0, 0, 0, 0, 0, 0, declared, 0)
+        for name, offset in ((b"__const", 0), (b"__text", 32 + size + len(b"".join(tail)))):
+            segment += struct.pack("<16s16s2Q8I", name, b"__TEXT", 0, len(text), offset, *[0] * 7)
+        table = segment + b"".join(tail)
+        return struct.pack("<8I", ne.HWX_MAGIC, 0, 4, 0, 1 + len(tail), len(table), 0, 0) + table + text
+
+    assert ne.read_stream(program()) == (text, None, None)
+    assert ne.read_stream(program(note)) == (text, None, None)
+    with pytest.raises(ValueError, match="out of range"):
+        ne.read_stream(program(longer=8))  # the command ends after the table
+    with pytest.raises(ValueError, match="declares sections outside the command"):
+        ne.read_stream(program(note, declared=3))
+    with pytest.raises(ValueError, match="out of range"):
+        ne.read_stream(struct.pack("<8I", ne.HWX_MAGIC, 0, 4, 0, 1, 0, 0, 0))  # one command, and no table
+
+
 def test_the_hwx_reader_agrees_with_hwx2anep_on_the_h15_fixtures():
     import hwx2anep
 
@@ -563,3 +587,48 @@ def test_the_command_line(tmp_path, capsys):
         ne.main(["--target", "h13", add, "--bits", "30:4"])
     with pytest.raises(SystemExit):
         ne.main([add])  # no --target: it is never guessed
+
+
+@pytest.mark.parametrize("text,bits", [("0:32", (0, 32)), ("0:1", (0, 1)), ("31:1", (31, 1)), ("-1:4", None),
+                                       ("0:0", None), ("1:32", None), ("32:1", None)])
+def test_the_bits_option_takes_ranges_inside_the_word_only(text, bits):
+    if bits:
+        assert ne.bit_range(text) == bits
+    else:
+        with pytest.raises(argparse.ArgumentTypeError):
+            ne.bit_range(text)
+
+
+# ---- three cases of #944, on the summary() that #943 changed
+
+
+def bits_printed(rows, lsb, width):
+    """{MacCfg word as printed: its watched bits as printed} from the summary's lines, one per word."""
+    return {line.split(" | ")[0]: line.split(" | ")[2] for line in ne.summary(rows, "h13", (lsb, width))[2:-1]}
+
+
+def test_the_watched_bits_are_the_range_asked_for_and_no_neighbour():
+    """Bits 10 to 13: bit 9 below and bit 14 above never reach the number, whatever else the word holds."""
+    cases = {0x00003C00: 15, 0x00004200: 0, 0xFFFFC3FF: 0, 0x00002400: 9, 0x00007E00: 15, 0xFFFFFFFF: 15,
+             0x00000400: 1, 0x00002000: 8}
+    rows = table(*[{"MacCfg": word} for word in cases])
+    assert bits_printed(rows, 10, 4) == {ne.hexword(word): str(value) for word, value in cases.items()}
+    # any other range the same way: one bit at either end of the word, the bits between, the whole word
+    one = table({"MacCfg": 0x80000001})
+    assert [bits_printed(one, lsb, width)["0x80000001"] for lsb, width in ((0, 1), (31, 1), (1, 30), (0, 32))] == [
+        "1", "1", "0", str(0x80000001)]
+
+
+def test_an_h14_task_of_1024_words_or_more_is_one_task():
+    """The size of an H14 to H18 task is an eleven-bit field: its top bit counts."""
+    big = h14_task([h14_run(0xD00, 0x10082, 0x00101C00)] + [h14_run(0x0504, index) for index in range(600)])
+    small = h14_task([h14_run(0x0504, 1)])
+    assert 1024 <= len(big) <= 0x7FF
+    tasks = ne.split_tasks(h14_stream(big, small), "h14", None, 2)
+    assert tasks == [tuple(big), tuple(small)]
+    assert [row["written"] for row in ne.ne_table(tasks, "h14")] == [{"KernelCfg": 0x10082, "MacCfg": 0x00101C00}, {}]
+
+
+def test_the_last_summary_line_tells_tasks_after_a_maccfg_write_from_tasks_before_any():
+    rows = table({}, {}, {}, {"MacCfg": 0x00101C00}, {}, {"KernelCfg": 0x82})
+    assert ne.summary(rows, "h13")[-1] == "not writing MacCfg: 2 after an earlier descriptor wrote it, 3 before any did"
