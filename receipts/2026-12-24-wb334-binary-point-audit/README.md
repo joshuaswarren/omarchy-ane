@@ -79,12 +79,85 @@ The evidence is in #945: outputs of new M1 programs, predicted before the run, a
 - The M2 Max follows the same rule. The products between half a step and one step in `receipts/2026-09-30-t6021-accumulator`
   had a subnormal factor, so step 1 kept them.
 - `accumulate` in `tools/ane_accumulator.py` does not have step 1. Its results about order and overflow do not depend on it.
+  `output` has it (#945), and section 4 checks it.
 
 **What this means for a program**
 
 - While nothing can overflow, the order of the K products does not change the sum, whatever the rounding of one product.
 - At the default B = 16 the limit is 32,768. Raising B lowers it: 2,048 at B = 20.
 - Large products that cancel are the risk of a larger B. When they overflow in both directions, the output is a plain 0.
+
+## 4. Second audit: #945 at `e45a11d`, with main `d767091` merged in, and mil-hwx-compiler `5c852be`
+
+After #946 to #949 here and #123 to #125 of the compiler were merged. Offline again.
+
+**Encoding: no difference, also on descriptors the compiler never wrote.** The earlier comparisons used words and programs
+of the reference compiler. `check_streams.py` makes 24,000 random task streams of the six targets: KernelCfg or MacCfg
+left out, either order, every form of register record, an extra header word.
+
+| | |
+|---|---|
+| Task descriptors | 69,894 |
+| KernelCfg left out | 15,161 |
+| MacCfg left out | 10,017 |
+| A reading outside 4 to 31 | 8,116 |
+| The C++ `taskBinaryPoints` and `descriptor_binary_point` differ | 0 |
+
+- `check_sweep.py` on the merged compiler gives the counts of section 2: 1,186 right, 38 show none, 0 wrong.
+- One difference is outside the streams above: an H13 descriptor with an fp16 kernel and no MacCfg. The C++ reads 20 and
+  `ane_td_ne.py` shows `-`. No H13 program has such a descriptor: H13 writes every word.
+
+**Overflow: `output` and `accumulate` had two rules in one file.** #945 brought `output` with its own lines for an
+overflow. Its merge of main kept `accumulate` and `can_overflow` of #946 beside them. They agree on every measured row
+and differ in one case:
+
+| Products at B = 20, in this order | `accumulate` | `output` of #945 |
+|---|---|---|
+| 1024, 1024, -2048: the sum overflows, then one product the other way | 0 | +inf |
+| -1024, -1024, -1024, 2048 | 0 | -inf |
+| 2048, -1024, -1024, -1024: the product first | +inf | +inf |
+
+- No row of either receipt has the case, so neither answer is measured. `accumulate` adds infinities as IEEE does. #945
+  gave 0 only when single products overflow on both sides.
+- `output` is now `kept_products` (step 1), then `accumulate`, then `fp16`. So the file has one rule, and `can_overflow`
+  speaks about `output` too. The first row on an engine would tell which rule is right.
+- `output` took any number. A factor that fp16 cannot hold was multiplied as it was, and infinity times 0 counted as a
+  product of 0. Both are refused now, and so is a binary point outside 4 to 31.
+- `accumulate` alone, rounded to fp16, gives 163 of the 218 outputs of `rows.json`. That was all main had.
+
+**Which lines of the rule the checked-in outputs hold** (`rule_parts.py`, one line changed at a time):
+
+| Rule | M1, of 96 | M2 Max, of 122 |
+|---|---|---|
+| the rule | 96 | 122 |
+| no product is lost (step 1 left out) | 61 | 102 |
+| a subnormal factor counts as -15 | 92 | 122 |
+| a subnormal factor counts as its own exponent | 91 | 120 |
+| a product tie goes to the even step | 95 | 122 |
+| a product is cut toward zero | 62 | 111 |
+| a tie of the sum goes to the even fp16 number | 94 | 122 |
+
+So one output here holds "ties away from zero" for a product, and two hold it for the sum. The receipt of the rule has the
+full counts: 1,536 on the M1 and 2,304,000 on the M2 Max. Those outputs are not in the repository, and I did not check them.
+
+**K order and cancellation under the whole rule**
+
+- Step 1 drops none of the 65,536 products of the random row at B = 31. So index order still gives 158 overflows and the
+  reversed order 159.
+- The order of the factor pairs changes no output that cannot overflow. The tests try every order of 2 to 5 pairs and
+  shuffles of 500, with subnormal factors and lost products among them.
+- A small product beside large ones that cancel survives only when its factors keep it. With factors of exponents -8 and
+  -8 it does. One of exponents -8 and -9 is lost in every order, although it is over one step.
+- Step 1 costs more than the rounding. A lost product can be just under two steps, and a kept one is off by half a step
+  at most. 256 products just under two steps, all of one sign, give 0 where the exact sum is almost 2^-7 at B = 16.
+- Parts that are added as fp16 numbers lose what one sum keeps: 512 + 2^-16 is 512 in fp16. This is how mil-hwx-compiler
+  adds more than 512 products on H13. No engine ran this case.
+
+**Found on the way, not changed**
+
+- `t6021_grid` in `tools/qwen_precision.py` rounds a matmul output under 2^-6 to the nearest multiple of 2^-16. Applied to
+  the exact sum it gives 102 of the 122 probe-3 outputs, the same 102 as leaving step 1 out.
+- `ane-run --check matvec` keeps its limits in ulp, as #943 and #945 say.
 
 ## Limits
 
@@ -98,4 +171,6 @@ The evidence is in #945: outputs of new M1 programs, predicted before the run, a
 ```sh
 python3 receipts/2026-12-24-wb334-binary-point-audit/check_sweep.py MIL_HWX_CHECKOUT   # needs #124
 python3 receipts/2026-12-24-wb334-binary-point-audit/replay_m1_sweep.py                # needs numpy
+python3 receipts/2026-12-24-wb334-binary-point-audit/check_streams.py MIL_HWX_CHECKOUT # needs g++
+python3 receipts/2026-12-24-wb334-binary-point-audit/rule_parts.py
 ```
