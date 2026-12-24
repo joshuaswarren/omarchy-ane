@@ -79,3 +79,72 @@ def test_take_times_interpolates():
     assert times2[0] == pytest.approx(1.0)
     assert times2[1] == pytest.approx(1.5)
     assert times2[2] == pytest.approx(2.0)
+
+
+# --- census(): the ANEC task-descriptor reader --------------------------------
+
+def pack_stream(*tasks):
+    """Concatenate 16-byte-aligned task descriptors of word lists."""
+    out = b""
+    for words in tasks:
+        out = out + struct.pack(f"<{len(words)}I", *words)
+        out = out + b"\0" * ((-len(out)) % 16)
+    return out
+
+
+def one_ne_task(idx=0):
+    """Eight header words, then five single-word register writes: sizes and the NE marker.
+    tw[0] carries the task index in its low half and the word count in its high half."""
+    header = [idx, 0, 0, 0, 0, 0, 0, 0]          # tw[7] & 3 != 3: eight header words
+    def record(address, value):                   # count-of-one write: (address/4) | 0 << 15
+        return [address // 4, value]
+    words = header
+    for address, value in ((0x00, (4 << 16) | 8), (0x0C, 8), (0x10, 2), (0x14, (4 << 16) | 4),
+                           (0x3C, 0x100000)):
+        words = words + record(address, value)
+    words[0] |= len(words) << 16
+    return words
+
+
+def write_anec(path, stream, td_size=None):
+    head = bytearray(0x1000)
+    struct.pack_into("<Q", head, 0x10, len(stream) if td_size is None else td_size)
+    path.write_bytes(bytes(head) + stream)
+
+
+def test_census_reads_sizes_and_the_ne_marker(tmp_path):
+    path = tmp_path / "prog.anec"
+    write_anec(path, pack_stream(one_ne_task(idx=3)))
+    rows = td.census(path)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["idx"] == 3 and row["ne"] is True
+    assert row["inC"] == 8 and row["outC"] == 2 and row["outW"] == 4 and row["outH"] == 4
+    assert row["macs"] == 8 * 2 * 4 * 4
+    assert row["sbytes"] == 0 and row["dbytes"] == 0  # no DMA enable bits were set
+
+
+def test_census_refuses_a_descriptor_cut_off_in_its_stream(tmp_path):
+    path = tmp_path / "cut.anec"
+    words = one_ne_task()
+    stream = struct.pack(f"<{len(words) - 1}I", *words[:-1])  # ends inside the declared words
+    write_anec(path, stream)
+    with pytest.raises(ValueError, match="cut off"):
+        td.census(path)
+
+
+def test_census_refuses_a_descriptor_whose_words_run_past_the_stream(tmp_path):
+    path = tmp_path / "short.anec"
+    words = one_ne_task()
+    stream = pack_stream(words[:6])               # header declares more words than follow
+    write_anec(path, stream)
+    with pytest.raises(ValueError, match="cut off"):
+        td.census(path)
+
+
+def test_census_skips_an_empty_slot(tmp_path):
+    path = tmp_path / "gap.anec"
+    stream = pack_stream([0] * 4, one_ne_task(idx=1))  # one zeroed 16-byte slot: an empty task
+    write_anec(path, stream)
+    rows = td.census(path)
+    assert [row["idx"] for row in rows] == [1]
