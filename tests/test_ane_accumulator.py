@@ -407,3 +407,32 @@ def test_the_output_refuses_what_is_not_fp16_and_a_binary_point_the_compiler_doe
     with pytest.raises(OverflowError, match="not measured"):
         acc.output([256.0, 256.0], [256.0, 256.0], 12)
     assert acc.output([256.0, 256.0], [256.0, 256.0], 16) == math.inf
+def test_steps_rounds_ties_away_from_zero_on_both_sides():
+    step = 2.0 ** -16
+    # +0.5 and +1.5 steps go up, -0.5 and -1.5 steps go down: never toward zero
+    assert acc.steps(0.5 * step, 16) == 1 and acc.steps(1.5 * step, 16) == 2
+    assert acc.steps(-0.5 * step, 16) == -1 and acc.steps(-1.5 * step, 16) == -2
+    assert acc.steps(2.5 * step, 16) == 3 and acc.steps(-2.5 * step, 16) == -3
+    # exact grid values stay put, and -0.0 is not a negative product
+    assert acc.steps(2.0 * step, 16) == 2 and acc.steps(-2.0 * step, 16) == -2
+    assert acc.steps(-0.0, 16) == 0
+
+
+@pytest.mark.parametrize("b", [4, 16, 31])
+def test_can_overflow_is_open_below_and_closed_above(b):
+    """A running sum may reach -2^(31-B) (open below) but not +2^(31-B) (closed above);
+    a single product at either bound overflows (closed on both sides)."""
+    limit = 2.0 ** (31 - b)
+    step = 2.0 ** -b
+    assert not acc.can_overflow([-limit / 2, -limit / 2, step], b)   # the dip reaches -limit and holds
+    assert acc.can_overflow([-limit / 2, -limit / 2, -step], b)
+    assert acc.can_overflow([limit / 2, limit / 2, step], b)         # the positive bound is closed
+    assert acc.can_overflow([limit / 2, limit / 2], b) and acc.can_overflow([-limit], b)
+    assert acc.can_overflow([limit], b) and not acc.can_overflow([-limit / 2, -limit / 2], b)
+
+
+def test_whole_number_products_are_accepted_like_any_other():
+    # 2 and 3 at B = 4: 32 and 48 steps of 2^-4, exact, and the sum is the value 5
+    assert acc.steps(2, 4) == 32 and acc.steps(3, 4) == 48
+    assert acc.accumulate([2, 3], 4) == Fraction(5)
+    assert acc.accumulate([Fraction(1, 2 ** 16)], 16) == Fraction(1, 2 ** 16)
