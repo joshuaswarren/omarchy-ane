@@ -300,5 +300,19 @@ def report(path, anec=None):
           f"{np.nanmedian(macs[top] / (ex[top] * 1e-3)) / 1e9:.0f}")
 
 
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) not in (1, 2):
+        usage = next(line for line in __doc__.splitlines() if line.startswith("usage:"))
+        print(usage, file=sys.stderr)
+        return 2
+    try:
+        report(argv[0], argv[1] if len(argv) > 1 else None)
+    except (OSError, ValueError, struct.error) as error:
+        print(f"ane_trace_td: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
 if __name__ == "__main__":
-    report(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)
+    raise SystemExit(main())

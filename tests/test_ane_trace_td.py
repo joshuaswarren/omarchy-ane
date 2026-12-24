@@ -148,3 +148,19 @@ def test_census_skips_an_empty_slot(tmp_path):
     write_anec(path, stream)
     rows = td.census(path)
     assert [row["idx"] for row in rows] == [1]
+
+
+def test_main_rejects_the_wrong_number_of_arguments(capsys):
+    assert td.main([]) == 2
+    assert td.main(["a", "b", "c"]) == 2
+    captured = capsys.readouterr()
+    assert "usage" in captured.err
+
+
+def test_main_names_a_missing_or_bad_file_without_a_traceback(tmp_path, capsys):
+    assert td.main([str(tmp_path / "absent.bin")]) == 2
+    assert "ane_trace_td:" in capsys.readouterr().err
+    bad = tmp_path / "bad.bin"
+    bad.write_bytes(b"nope")
+    assert td.main([str(bad)]) == 2
+    assert "ane_trace_td:" in capsys.readouterr().err
