@@ -44,10 +44,14 @@ def census(path):
         stream = f.read(struct.unpack_from("<Q", head, 0x10)[0])
     state, rows, off = {}, [], 0
     while off < len(stream):
+        if off + 4 > len(stream):
+            raise ValueError("ANEC: a task descriptor's header is cut off in the stream")
         words = struct.unpack_from("<H", stream, off + 2)[0] & 0x7FF
         if not words:
             off += 16
             continue
+        if off + words * 4 > len(stream):
+            raise ValueError(f"ANEC: a task descriptor of {words} words is cut off in the stream")
         tw = struct.unpack_from(f"<{words}I", stream, off)
         regs, i = {}, 9 if tw[7] & 3 == 3 else 8
         while i < words:
@@ -58,6 +62,8 @@ def census(path):
                 written = [r] + [r + 4 * (b + 1) for b in range(16) if m >> b & 1]
             else:
                 written = [r + 4 * k for k in range(((h >> 15) & 0x3F) + 1)]
+            if i + 1 + len(written) > words:
+                raise ValueError(f"ANEC: a register record at word {i} is cut off in the stream")
             regs.update(zip(written, tw[i + 1:i + 1 + len(written)]))
             i += 1 + len(written)
         state.update(regs)
