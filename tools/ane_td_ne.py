@@ -267,7 +267,10 @@ def hexword(value):
 
 def bit_range(text):
     lsb, _, width = text.partition(":")
-    lsb, width = int(lsb), int(width)
+    try:
+        lsb, width = int(lsb), int(width)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a bit range of two integers, LSB:WIDTH") from None
     if lsb < 0 or width < 1 or lsb + width > 32:
         raise argparse.ArgumentTypeError("LSB:WIDTH must name bits inside a 32-bit word")
     return lsb, width
