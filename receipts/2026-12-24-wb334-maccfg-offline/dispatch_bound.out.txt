@@ -1,0 +1,11 @@
+Parakeet encoder: one submit of 13,701 task descriptors per call
+
+chip	Linux ms	macOS ms	gap ms	Linux us per task descriptor	gap us per task descriptor
+13-inch M1	138.65	111.56	27.09	10.12	1.98
+16-inch M1 Max	289.60	137.39	152.21	21.14	11.11
+16-inch M1 Max, clock level 5 (the default since 0.5.7)	199.04	137.39	61.65	14.53	4.50
+
+M1 Max at level 5, gap to macOS: 61.65 ms.
+Per submit: a whole lean job on the M1 Max takes 17.3 to 54.2 us from doorbell to completion (4 sets, 20 programs each). The longest is 0.088 percent of the gap. The encoder pays it once.
+Per task descriptor: a cost of 4.50 us on each of the 13,701 would fill the gap; the encoder's mean time per task descriptor is 14.53 us.
+Beyond the M1's ratio: at the 13-inch M1's Linux-to-macOS ratio the M1 Max would take 170.75 ms. It takes 28.29 ms more, 2.06 us per task descriptor.
