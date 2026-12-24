@@ -119,6 +119,26 @@ def test_an_extra_header_word_is_skipped_only_when_both_low_bits_are_set():
     assert ne.register_writes(tuple(task), "h14") == [(0xD04, 0x00101C00)]
 
 
+@pytest.mark.parametrize("target", ne.TARGETS)
+def test_a_task_may_end_with_its_header_but_not_before_the_extra_word_it_announces(target):
+    header = [0] * ne.HEADER_WORDS[target]
+    assert ne.register_writes(tuple(header), target) == []
+    header[-1] = 3
+    assert ne.register_writes((*header, 0), target) == []
+    with pytest.raises(ValueError, match="shorter than the"):
+        ne.register_writes(tuple(header), target)
+
+
+def test_tasks_of_header_words_alone_may_touch():
+    """The smallest task of each format, with no padding before the next."""
+    first, last = h13_task([], following=40, next_words=10), h13_task([])
+    assert ne.split_tasks(words(*first, *last), "h13", 10, 2) == [tuple(first), tuple(last)]
+    small = h14_task([])
+    assert ne.split_tasks(words(*small, *small), "h14") == [tuple(small)] * 2
+    nine = h14_task([], header_words=9)
+    assert ne.split_tasks(h14_stream(nine, nine), "h16") == [tuple(nine)] * 2
+
+
 def test_h14_records_are_runs_or_a_first_word_with_a_mask():
     task = h14_task([h14_run(0xD00, 0x10082, 0x00101C00),
                      h14_masked(0x1100, [(0, 0x11), (1, 0x22), (16, 0x33)])])
