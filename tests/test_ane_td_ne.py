@@ -777,3 +777,16 @@ def test_the_tsv_run_of_a_checked_in_program_succeeds(h18_program, capsys):
     assert run_main([h18_program, "--target", "h18", "--tsv"]) in (0, 2)
     captured = capsys.readouterr()
     assert captured.out.startswith("task\t")
+
+def test_the_diff_of_a_program_with_itself_agrees(h18_program, capsys):
+    assert run_main([h18_program, "--target", "h18", "--diff", h18_program]) == 0
+    out = capsys.readouterr().out
+    assert "the two write each MacCfg word the same number of times" in out
+
+
+def test_the_diff_of_two_different_programs_reports_the_differences(h18_program, capsys):
+    other = str(max(ROOT.glob("tests/fixtures/h18-*/program-0.hwx")))
+    code = run_main([h18_program, "--target", "h18", "--diff", other])
+    out = capsys.readouterr().out
+    assert code in (0, 1)
+    assert ("the two write each MacCfg word the same number of times" in out) == (code == 0)
