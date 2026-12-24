@@ -1,5 +1,9 @@
 # 2026-09-30 — T6021 C pv accumulator: tested, no bit-exact reproduction
 
+**2026-12-24: answered.** The accumulator is fixed point, and one rule gives all 384,000 outputs of layer 0 and of each probe
+bit for bit: `receipts/2026-12-24-ane-accumulator-rule`. So "clearly fp32-class" and "chunked rounding noise" below are wrong.
+The text below is as it was.
+
 ## Purpose
 
 Identify the C pv accumulator model that bit-exactly reproduces the saved

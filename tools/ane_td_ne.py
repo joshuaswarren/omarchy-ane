@@ -20,8 +20,8 @@ descriptor wrote.
 One field has a name here: MacCfg's binary point, the fractional bits B of the accumulator that adds
 the products. It holds B - 20 in two's complement from bit 8, 5 bits wide on H13 to H15 and 6 on H16
 to H18. The compiler accepts 4 to 31 and writes 16 unless the program asks for another. The evidence
-is the ANEBinaryPoint sweep in mil-hwx-compiler's research/bitfield_sweeps. `--bits` prints another
-bit range of MacCfg in its place.
+is the ANEBinaryPoint sweep in mil-hwx-compiler's research/bitfield_sweeps. Only a task with an fp16
+kernel has one; the others show "-". `--bits` prints another bit range of MacCfg in its place.
 
 The stream formats and the register block tables are the ones mil-hwx-compiler's research/h13_td.py
 decodes (same owner, MIT); its block bases and counts for H16 to H18 come from
@@ -70,6 +70,17 @@ def binary_point(word, target):
     width = 5 if target in ("h13", "h14", "h15") else 6
     raw = word >> 8 & (1 << width) - 1
     return 20 + raw - (raw >> width - 1 << width)
+
+
+def has_binary_point(written, target):
+    """Whether a descriptor's MacCfg holds a binary point. In the sweep the setting moved the word in
+    every task with an fp16 kernel (KernelCfg bits 1:0 are 2) and in no other. H14 and later may leave
+    KernelCfg out of an fp16 task: then a field other than 0 shows it, and a field of 0 shows nothing."""
+    if "MacCfg" not in written:
+        return False
+    if "KernelCfg" in written:
+        return written["KernelCfg"] & 3 == 2
+    return binary_point(written["MacCfg"], target) != 20
 
 
 def binary_point_text(word, target):
@@ -262,9 +273,10 @@ def summary(rows, target, bits=None):
     else:
         label = "binary point"
 
-    def reading(word):
+    def reading(word, members):
         if word is None or not bits:
-            return binary_point_text(word, target)
+            shown = any(has_binary_point(row["written"], target) for row in members)
+            return binary_point_text(word if shown else None, target)
         return word >> bits[0] & (1 << bits[1]) - 1
     lines = [(f"task descriptors: {len(rows)}; writing MacCfg: {sum('MacCfg' in row['written'] for row in rows)}; "
               f"writing any NE word: {sum(bool(row['written']) for row in rows)}")]
@@ -274,7 +286,7 @@ def summary(rows, target, bits=None):
     lines.append(f"MacCfg written | task descriptors | {label} | first | KernelCfg written beside it")
     for word, members in sorted(groups.items(), key=lambda item: (-len(item[1]), -1 if item[0] is None else item[0])):
         beside = collections.Counter(row["written"].get("KernelCfg") for row in members)
-        lines.append(f"{hexword(word)} | {len(members)} | {reading(word)} | "
+        lines.append(f"{hexword(word)} | {len(members)} | {reading(word, members)} | "
                      f"{members[0]['index']} | "
                      + ", ".join(f"{hexword(kernel)} x{count}" for kernel, count in
                                  sorted(beside.items(), key=lambda item: (-item[1], -1 if item[0] is None else item[0]))))
@@ -283,10 +295,9 @@ def summary(rows, target, bits=None):
     lines.append(f"not writing MacCfg: {carried} after an earlier descriptor wrote it, {never} before any did")
     if carried + never and target != "h13":
         lines.append(f"  (the reference compiler leaves the word out when it would be {hexword(OMITTED_MACCFG)})")
-    idle = sum("MacCfg" in row["written"] and not row["written"].get("KernelCfg", 2) & 2 for row in rows)
+    idle = sum("MacCfg" in row["written"] and not has_binary_point(row["written"], target) for row in rows)
     if idle and not bits:
-        lines.append(f"KernelCfg bit 1 clear beside MacCfg: {idle}; the binary point reads 20 there, and the sweep "
-                     "shows no program where the setting changes such a word")
+        lines.append(f"writing MacCfg without a binary point: {idle} (no fp16 kernel, or no KernelCfg and a field of 0)")
     unknown = sorted({address for row in rows for address in row["unknown"]})
     if unknown:
         lines.append(f"register addresses no block table lists: {len(unknown)}, first "
@@ -301,7 +312,8 @@ def tsv(rows, target):
         value, by = row["last"].get("MacCfg", (None, None))
         lines.append("\t".join([str(row["index"])] + [hexword(row["written"].get(name)) for name in NE_WORDS]
                                + [hexword(value), "-" if by is None else str(by),
-                                  binary_point_text(row["written"].get("MacCfg"), target)]))
+                                  binary_point_text(row["written"]["MacCfg"] if has_binary_point(row["written"], target)
+                                                    else None, target)]))
     return lines
 
 

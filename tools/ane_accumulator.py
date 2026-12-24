@@ -1,21 +1,27 @@
-"""What a fixed-point accumulator with B fractional bits gives for one matmul output. A model.
+"""What the Neural Engine gives for one fp16 matmul output, with B fractional bits in its accumulator.
 
-ane_td_ne.py reads B from a program. This works out what B does to a sum of K products:
+ane_td_ne.py reads B from a program. `output` gives the fp16 number that the engine gives for a sum of K
+products, bit for bit:
 
-- each product is rounded to a whole step of 2^-B, ties away from zero, and then added exactly;
-- a partial sum below -2^(31-B), or at or above 2^(31-B), overflows.
+- a product counts as 0 when the exponents of its two factors add up to less than -B. So products
+  under one step of 2^-B are lost, and some between one and two steps. A subnormal factor counts as -14;
+- any other product is rounded to the nearest step, ties away from zero, and then added exactly;
+- a partial sum below -2^(31-B), or at or above 2^(31-B), overflows. The output is then an infinity,
+  also when later products bring the sum back. One product of -2^(31-B) is an infinity too;
+- when single products overflow in both directions, the output is 0, and nothing marks it;
+- the sum is rounded to the nearest fp16 number, ties away from zero.
 
-So the order of the K products changes nothing unless a partial sum can overflow, even when large
-products cancel. That is the difference from a floating-point accumulator, where a small product is
-lost beside a large one and comes back in another order.
+Measured (receipts/2026-12-24-ane-accumulator-rule): an M1 at B = 4 to 31, where new inputs were predicted
+before the run, and an M2 Max at B = 16, on saved outputs that include three real Parakeet layers. The two
+overflow rules were seen on the M1 only. Other chips, convolutions and int8 kernels were not tested.
 
-What is measured: on the M2 Max a single product comes out as the nearest multiple of 2^-16, and
-programs carry B = 16 (receipts/2026-09-30-t6021-accumulator, probe 3; its products were positive, so
-ties of negative ones are an assumption). The overflow limit is what paoloanzn/ane-native documents for an M4.
-What is not: that sums of two or more products follow this. That receipt found no model that gives
-its multi-product outputs bit for bit, and it did not try this one.
+`accumulate` and `can_overflow` take exact products, without the first line. They say when the order of the
+K products can matter: only when a partial sum can overflow, even when large products cancel. That is the
+difference from a floating-point accumulator, where a small product is lost beside a large one and comes
+back in another order.
 """
 import math
+import struct
 from fractions import Fraction
 
 TOP = 1 << 31  # in steps: 2^(31-B) counted in units of 2^-B
@@ -31,7 +37,7 @@ def steps(product, b):
 
 def accumulate(products, b):
     """The exact value the accumulator holds after adding the products in this order, or None when a
-    partial sum overflows: whether the engine then wraps or saturates is not known."""
+    partial sum overflows. `output` says what the engine gives then."""
     total = 0
     for product in products:
         total += steps(product, b)
@@ -44,3 +50,30 @@ def can_overflow(products, b):
     """True when some order of these products overflows. When False, every order gives one value."""
     counts = [steps(product, b) for product in products]
     return sum(c for c in counts if c > 0) >= TOP or sum(c for c in counts if c < 0) < -TOP
+
+
+def fp16(value):
+    """The nearest fp16 number, ties away from zero, as the engine rounds its outputs. A value from 65520
+    on raises OverflowError: what the engine gives there was not measured."""
+    even = struct.unpack("<e", struct.pack("<e", value))[0]
+    other = 2 * value - even  # as far from the value, on its other side: an fp16 number only in a tie
+    if abs(even) < abs(other) <= 65504 and struct.unpack("<e", struct.pack("<e", other))[0] == other:
+        return other
+    return even
+
+
+def output(left, right, b=16):
+    """What the engine gives for the sum of left[k] * right[k], both fp16, with b fractional bits."""
+    def exponent(factor):
+        return max(math.frexp(factor)[1] - 1, -14)
+
+    terms = [steps(x * y, b) for x, y in zip(left, right, strict=True)
+             if x and y and exponent(x) + exponent(y) >= -b]
+    if any(term >= TOP for term in terms) and any(term <= -TOP for term in terms):
+        return 0.0
+    total = 0
+    for term in terms:
+        total += term
+        if abs(term) >= TOP or not -TOP <= total < TOP:
+            return math.copysign(math.inf, term)
+    return fp16(math.ldexp(total, -b))

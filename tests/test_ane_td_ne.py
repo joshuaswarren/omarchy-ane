@@ -383,11 +383,10 @@ def test_the_summary_counts_words_and_tasks_that_write_none():
         "MacCfg written | task descriptors | binary point | first | KernelCfg written beside it",
         "- | 2 | - | 0 | - x2",
         "0x00101c00 | 2 | 16 | 3 | - x1, 0x00010082 x1",
-        "0x0012000c | 1 | 20 | 1 | 0x00010080 x1",
+        "0x0012000c | 1 | - | 1 | 0x00010080 x1",
         "not writing MacCfg: 1 after an earlier descriptor wrote it, 1 before any did",
         "  (the reference compiler leaves the word out when it would be 0x00100000)",
-        "KernelCfg bit 1 clear beside MacCfg: 1; the binary point reads 20 there, and the sweep shows no program "
-        "where the setting changes such a word",
+        "writing MacCfg without a binary point: 1 (no fp16 kernel, or no KernelCfg and a field of 0)",
     ]
     bits = ne.summary(rows, "h14", (16, 2))
     assert bits[1].split(" | ")[2] == "bits 16 to 17"
@@ -429,13 +428,41 @@ def test_a_task_that_leaves_the_word_out_gets_no_binary_point_from_an_earlier_on
     assert [(line[6], line[7], line[8]) for line in cells] == [("0x00101c00", "0", "16"), ("0x00101c00", "0", "-")]
 
 
+def test_only_a_task_with_an_fp16_kernel_has_a_binary_point():
+    def cell(written, target="h14"):
+        return ne.tsv(table(written), target)[1].split("\t")[-1]
+
+    assert cell({"KernelCfg": 0x82, "MacCfg": 0x00100000}) == "20"
+    assert cell({"KernelCfg": 0x10082, "MacCfg": 0x00121C0C}) == "16"
+    assert cell({"KernelCfg": 0x81, "MacCfg": 0x00101C00}) == "-"  # an int8 kernel
+    assert cell({"KernelCfg": 0x80, "MacCfg": 0x00100000}, "h13") == "-"  # an elementwise add
+    assert cell({"KernelCfg": 0x82}) == "-"
+    # H14 leaves KernelCfg out of an fp16 matmul: only a field other than 0 tells it from another task
+    assert cell({"MacCfg": 0x00101C0C}) == "16"
+    assert cell({"MacCfg": 0x0010000C}) == "-"
+
+
+def test_a_word_that_two_kinds_of_task_write_shows_the_binary_point_and_counts_the_others():
+    rows = table({"KernelCfg": 0x82, "MacCfg": 0x00100000}, {"KernelCfg": 0x80, "MacCfg": 0x00100000})
+    lines = ne.summary(rows, "h13")
+    assert lines[2] == "0x00100000 | 2 | 20 | 0 | 0x00000080 x1, 0x00000082 x1"
+    assert lines[-1].startswith("writing MacCfg without a binary point: 1 (")
+    assert not any("without a binary point" in line for line in ne.summary(rows, "h13", (10, 4)))
+
+
+def test_the_fixture_matmuls_have_the_default_binary_point():
+    for target, points in (("h13", [16]), ("h14", [16, 16])):
+        rows = ne.load(str(FIXTURES / f"{target}-anec/matvec/program-0.anec"), target)
+        assert [line.split("\t")[-1] for line in ne.tsv(rows, target)[1:]] == [str(point) for point in points]
+
+
 def test_the_tsv_has_one_line_per_task():
     rows = table({}, {"KernelCfg": 0x10080, "MacCfg": 0x0012000C, "PostScale": 0x3C00}, {})
     assert ne.tsv(rows, "h14") == [
         "task\tKernelCfg\tMacCfg\tMatrixVectorBias\tAccBias\tPostScale\tMacCfg_last_written\tMacCfg_last_written_by"
         "\tbinary_point",
         "0\t-\t-\t-\t-\t-\t-\t-\t-",
-        "1\t0x00010080\t0x0012000c\t-\t-\t0x00003c00\t0x0012000c\t1\t20",
+        "1\t0x00010080\t0x0012000c\t-\t-\t0x00003c00\t0x0012000c\t1\t-",
         "2\t-\t-\t-\t-\t-\t0x0012000c\t1\t-",
     ]
 
@@ -472,7 +499,7 @@ def test_the_command_line(tmp_path, capsys):
     add = str(FIXTURES / "h13-anec/add/program-0.anec")
     matvec = str(FIXTURES / "h13-anec/matvec/program-0.anec")
     assert ne.main(["--target", "h13", add]) == 0
-    assert "0x00100000 | 1 | 20 | 0 | 0x00000080 x1" in capsys.readouterr().out
+    assert "0x00100000 | 1 | - | 0 | 0x00000080 x1" in capsys.readouterr().out
     assert ne.main(["--target", "h13", "--bits", "20:1", add]) == 0
     assert "0x00100000 | 1 | 1 | 0 | 0x00000080 x1" in capsys.readouterr().out
     assert ne.main(["--target", "h13", "--tsv", matvec]) == 0
