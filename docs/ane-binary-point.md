@@ -22,9 +22,10 @@ No bit outside the field moves the reading.
 ## Who writes what
 
 - The reference compiler (joshuaswarren/mil-hwx-compiler) writes **B = 4..31 only**. Raw 0..11
-  (B = 20..31) and, per family, the wrapped raws (5-bit: 16..31 → B = 4..19; 6-bit: 32..63 →
-  B = 4..19) are the settings it emits; raw 12..15 (5-bit) and 12..31 (6-bit) — B = 32 and up —
-  are encodings it never writes, and `ane_td_ne.py` marks them `"<B> (no such setting)"`.
+  (B = 20..31) and, per family, the wrapped raws (5-bit: 16..31 → B = 4..19; 6-bit: 48..63 →
+  B = 4..19) are the settings it emits; the rest are encodings it never writes — 5-bit raw
+  12..15 (B = 32..35), 6-bit raw 12..31 (B = 32..51) and raw 32..47 (B = −12..3) — and
+  `ane_td_ne.py` marks them `"<B> (no such setting)"`.
 - **Only an fp16 kernel has a binary point** (`KernelCfg` bits 0..1 == 2, `FP16_KERNEL`). A
   descriptor compiled for another kernel kind shows none, whatever its MacCfg says. The
   setting moves the field only in those descriptors.
