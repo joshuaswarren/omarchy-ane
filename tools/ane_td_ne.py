@@ -370,6 +370,10 @@ def main(argv=None):
     parser.add_argument("--bits", type=bit_range, metavar="LSB:WIDTH",
                         help="print these MacCfg bits as a number in the summary instead of the binary point")
     args = parser.parse_args(argv)
+    if args.tsv and args.bits:
+        parser.error("--bits is a summary option; --tsv prints the table of every word")
+    if args.diff and (args.tsv or args.bits):
+        parser.error("--diff compares the summaries; it takes neither --tsv nor --bits")
     try:
         rows = load(args.program, args.target)
         other = load(args.diff, args.target) if args.diff else None
