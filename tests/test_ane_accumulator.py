@@ -436,3 +436,18 @@ def test_whole_number_products_are_accepted_like_any_other():
     assert acc.steps(2, 4) == 32 and acc.steps(3, 4) == 48
     assert acc.accumulate([2, 3], 4) == Fraction(5)
     assert acc.accumulate([Fraction(1, 2 ** 16)], 16) == Fraction(1, 2 ** 16)
+
+
+def test_fp16_rounds_normal_range_ties_away_from_zero_on_both_sides():
+    """The ends-of-range test pins the subnormal ties; the same rule holds a full ULP grid up,
+    where the IEEE ties-to-even neighbor is the one toward zero and the engine's rule moves off it."""
+    tie, ulp = 4.5 * 2.0 ** -8, 2.0 ** -16  # an exact fp16 and the fp16 ULP at exponent -6
+    assert acc.fp16(tie + ulp / 2) == tie + ulp   # even says "toward", the engine says "away"
+    assert acc.fp16(tie - ulp / 2) == tie         # the same tie read from the other side
+    assert acc.fp16(-(tie + ulp / 2)) == -(tie + ulp)  # and away from zero, not toward it
+
+
+def test_exponent_counts_a_negative_subnormal_as_minus_fourteen():
+    assert acc.exponent(2.0 ** -20) == -14 and acc.exponent(-2.0 ** -20) == -14
+    assert acc.exponent(2.0 ** -14) == -14 and acc.exponent(2.0 ** -13) == -13
+    assert acc.exponent(-3.0 * 2.0 ** -12) == -11  # 1.5 * 2**-11: frexp's exponent, not the value's
