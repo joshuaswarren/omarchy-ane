@@ -714,6 +714,26 @@ def test_the_watched_bits_are_the_range_asked_for_and_no_neighbour():
         "1", "1", "0", str(0x80000001)]
 
 
+def test_with_no_bits_option_the_column_is_the_binary_point(tmp_path, capsys):
+    """No --bits prints the binary point column (#951's default; the word has no fp16
+    kernel, so it reads '-'). MacCfg 0x600 has bits 9 and 10 set: 10:4 reads 1, 9:4 reads 3."""
+    task = h14_task([h14_run(0xD00, 0x10080, 0x00000600)])
+    program = tmp_path / "bits.anec"
+    program.write_bytes(anec(h14_stream(task), len(task), 1))
+    assert ne.main(["--target", "h14", str(program)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1].startswith("MacCfg written | task descriptors | binary point | ")
+    assert out[2] == "0x00000600 | 1 | - | 0 | 0x00010080 x1"
+    assert ne.main(["--target", "h14", str(program), "--bits", "10:4"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1].startswith("MacCfg written | task descriptors | bits 10 to 13 | ")
+    assert out[2] == "0x00000600 | 1 | 1 | 0 | 0x00010080 x1"
+    assert ne.main(["--target", "h14", str(program), "--bits", "9:4"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1].startswith("MacCfg written | task descriptors | bits 9 to 12 | ")
+    assert out[2] == "0x00000600 | 1 | 3 | 0 | 0x00010080 x1"
+
+
 def test_an_h14_task_of_1024_words_or_more_is_one_task():
     """The size of an H14 to H18 task is an eleven-bit field: its top bit counts."""
     big = h14_task([h14_run(0xD00, 0x10082, 0x00101C00)] + [h14_run(0x0504, index) for index in range(600)])
