@@ -129,3 +129,90 @@ def test_the_receipt_script_reports_a_bad_checkout_instead_of_raising():
                               capture_output=True, text=True, check=False)
     assert too_many.returncode == 1
     assert "check_sweep.py MIL_HWX_CHECKOUT" in too_many.stderr
+
+
+# --- check_streams.py: the task-stream generator and the parser it feeds -------
+
+import random
+import struct
+
+import check_streams as cst
+
+
+def written_pairs(rows):
+    return [(row["written"].get("KernelCfg"), row["written"].get("MacCfg")) for row in rows]
+
+
+@pytest.mark.parametrize("target", ne.TARGETS)
+def test_the_parser_recovers_every_pair_the_stream_generator_wrote(target):
+    """The C++ oracle half of check_streams needs g++; this half needs neither: every (KernelCfg,
+    MacCfg) the generator declares must come back out of split_tasks + ne_table, in order."""
+    rng = random.Random(3341)
+    recovered = 0
+    for _ in range(120):
+        blob, written, first_words = (cst.h13_stream(rng) if target == "h13"
+                                      else cst.later_stream(target, rng))
+        rows = ne.ne_table(ne.split_tasks(blob, target, first_words or None, len(written)), target)
+        assert written_pairs(rows) == written
+        for row in rows:
+            point = ne.descriptor_binary_point(row["written"], target)
+            assert point is None or isinstance(point, int)
+        recovered += len(rows)
+    assert recovered >= 120  # at least one task a stream
+
+
+def task_words(target, records, extra_header=False):
+    """One task: the target's zero header words, then (header, *values) register records."""
+    words = [0] * ne.HEADER_WORDS[target]
+    if extra_header:
+        words[-1] = 3
+        words.append(0xCAFEBABE)
+    for record in records:
+        words += list(record)
+    words[0] = len(words) << 16
+    return struct.pack(f"<{len(words)}I", *words)
+
+
+def test_a_masked_record_can_write_maccfg_without_kernelcfg():
+    # mask bit 1 alone: only the second NE word is written
+    base = ne.ne_base("h16") // 4
+    blob = task_words("h16", [(0x80000000 | (base + 1), 0x00103C00)])
+    (task,) = ne.split_tasks(blob, "h16")
+    (row,) = ne.ne_table([task], "h16")
+    assert row["written"] == {"MacCfg": 0x00103C00}
+    # no KernelCfg in the descriptor: the reading falls back to the B != 20 heuristic
+    assert ne.descriptor_binary_point(row["written"], "h16") == 16
+
+
+def test_single_register_records_recover_both_write_orders():
+    base = ne.ne_base("h16") // 4
+    for order in ((("KernelCfg", 0x82), ("MacCfg", 0x00101C00)), (("MacCfg", 0x00101C00), ("KernelCfg", 0x82))):
+        slot = {"KernelCfg": 0, "MacCfg": 1}
+        blob = task_words("h16", [(base + slot[name], value) for name, value in order])
+        rows = ne.ne_table(ne.split_tasks(blob, "h16", None, 1), "h16")
+        assert rows[0]["written"] == dict(order)
+
+
+def test_a_task_with_a_fifth_header_word_and_trailing_records_is_read():
+    base = ne.ne_base("h16") // 4
+    blob = task_words("h16", [(base | 1 << 15, 0x82, 0x00103C00), ((base + 2) | 2 << 15, 1, 2, 3)],
+                      extra_header=True)
+    rows = ne.ne_table(ne.split_tasks(blob, "h16"), "h16")
+    assert written_pairs(rows) == [(0x82, 0x00103C00)]
+    assert ne.descriptor_binary_point(rows[0]["written"], "h16") == 16
+
+
+def test_an_empty_frame_in_a_stream_is_skipped():
+    base = ne.ne_base("h16") // 4
+    blob = task_words("h16", [(base | 1 << 15, 0x82, 0x00103C00)])
+    stream = blob + b"\0" * 16 + blob  # a 16-byte frame whose size field is 0 is not a task
+    rows = ne.ne_table(ne.split_tasks(stream, "h16"), "h16")
+    assert written_pairs(rows) == [(0x82, 0x00103C00), (0x82, 0x00103C00)]
+
+
+def test_an_h13_stream_still_needs_its_first_size_and_count():
+    blob, written, first_words = cst.h13_stream(random.Random(7))
+    with pytest.raises(ValueError, match="first task and its task count"):
+        ne.split_tasks(blob, "h13")
+    rows = ne.ne_table(ne.split_tasks(blob, "h13", first_words, len(written)), "h13")
+    assert written_pairs(rows) == written
