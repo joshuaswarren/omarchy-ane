@@ -3,6 +3,7 @@
 limit, the single-product grid measured on the M2 Max, and the overflow rows measured on an M1. No device."""
 
 import itertools
+import json
 import math
 import random
 import struct
@@ -98,6 +99,78 @@ def test_the_limit_is_closed_below_and_open_above(b):
     assert acc.accumulate([step - limit], b) == Fraction(step) - Fraction(limit)
     assert acc.can_overflow([-limit], b) and acc.can_overflow([limit], b)
     assert not acc.can_overflow([-limit / 2, -limit / 2], b) and not acc.can_overflow([step - limit], b)
+
+
+ROWS = ROOT / "receipts/2026-12-24-ane-accumulator-rule/rows.json"
+INF = math.inf
+
+
+def halves(text):
+    return np.frombuffer(bytes.fromhex(text), "<f2").astype(np.float64).tolist()
+
+
+M1_SUMS = (  # products in order, output of an M1 at B = 16 and at B = 20 (mil-hwx-compiler, receipts/2026-12-23-ane-binary-point)
+    ([1024, 1023], 2047, 2047),
+    ([1024, 1024, -1], 2047, INF),
+    ([-1024, -1024], -2048, -2048),
+    ([-1024, -1024, -1], -2050, -INF),  # -2049 lies between two fp16 numbers
+    ([1024, -1024] * 3, 0, 0),
+    ([1024] * 3 + [-1024] * 3, 0, INF),
+    ([-1024] * 3 + [1024] * 3, 0, -INF),
+    ([1024] * 3, 3072, INF),
+    ([-1024] * 3, -3072, -INF),
+    ([2048], 2048, INF),
+    ([2048, *[1, 1, 1, -1] * 63, -2048], 126, 0),  # products overflow on both sides: 0 and no infinity
+)
+
+
+@pytest.mark.parametrize("products,at_16,at_20", M1_SUMS)
+def test_whole_products_add_as_an_m1_was_measured_to(products, at_16, at_20):
+    assert acc.fp16(float(acc.accumulate(products, 16))) == at_16
+    got = acc.accumulate(products, 20)
+    assert math.isinf(got) if math.isinf(at_20) else got == at_20
+
+
+@pytest.mark.parametrize("products,at_16,at_20", M1_SUMS)
+def test_the_output_has_the_measured_overflow(products, at_16, at_20):
+    assert acc.output(products, [1.0] * len(products), 16) == at_16
+    assert acc.output(products, [1.0] * len(products), 20) == at_20
+
+
+def test_the_output_is_what_an_m1_gave_for_new_inputs():
+    """receipts/2026-12-24-ane-accumulator-rule: the prediction was written down before the run."""
+    rows = json.loads(ROWS.read_text())["m1"]
+    x, weights, nearest = halves(rows["x"]), [halves(row) for row in rows["w"]], 0
+    for b, measured in rows["out"].items():
+        measured = halves(measured)
+        assert [acc.output(x, row, int(b)) for row in weights] == measured
+        products = [[p * q for p, q in zip(x, row)] for row in weights]
+        nearest += sum(acc.fp16(float(acc.accumulate(row, int(b)))) == out for row, out in zip(products, measured))
+    assert nearest == 61  # of 96: the model that drops nothing does not give these rows
+
+
+def test_the_output_is_what_an_m2_max_gave():
+    """Probe 3 of receipts/2026-09-30-t6021-accumulator: one or two products per output."""
+    cases = [tuple(map(halves, case)) for case in json.loads(ROWS.read_text())["m2_max"]]
+    assert len(cases) == 122 and all([acc.output(p, v)] == out for p, v, out in cases)
+    nearest = [acc.fp16(float(acc.accumulate([a * b for a, b in zip(p, v)], 16))) == out[0] for p, v, out in cases]
+    assert nearest.count(False) == 20
+
+
+def test_the_output_drops_a_product_by_the_exponents_of_its_factors():
+    # both products are 1.125 steps of 2^-16
+    assert acc.output([1.125 * 2.0 ** -8], [2.0 ** -8], 16) == 2.0 ** -16  # exponents -8 and -8
+    assert acc.output([1.5 * 2.0 ** -8], [1.5 * 2.0 ** -9], 16) == 0  # exponents -8 and -9
+    # a subnormal factor counts as exponent -14, so this product of 0.75 steps is kept
+    assert acc.output([1.0], [1.5 * 2.0 ** -17], 16) == 2.0 ** -16
+    assert acc.output([2.0 ** -10] * 256, [2.0 ** -10] * 256, 19) == 0
+    assert acc.output([2.0 ** -10] * 256, [2.0 ** -10] * 256, 20) == 2.0 ** -12
+
+
+def test_fp16_rounds_ties_away_from_zero():
+    assert [acc.fp16(v) for v in (2049.0, -2049.0, 2048.9, 65515.0, 1.0, 0.0)] == [2050.0, -2050.0, 2048.0, 65504.0, 1.0, 0.0]
+    with pytest.raises(OverflowError):
+        acc.fp16(65520.0)
 
 
 def test_can_overflow_agrees_with_trying_every_order():

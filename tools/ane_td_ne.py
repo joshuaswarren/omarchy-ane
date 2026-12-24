@@ -305,6 +305,10 @@ def summary(rows, target, bits=None):
     lines.append(f"not writing MacCfg: {carried} after an earlier descriptor wrote it, {never} before any did")
     if carried + never and target != "h13":
         lines.append(f"  (the reference compiler leaves the word out when it would be {hexword(OMITTED_MACCFG)})")
+    idle = sum("MacCfg" in row["written"] and descriptor_binary_point(row["written"], target) is None
+               for row in rows)
+    if idle and not bits:
+        lines.append(f"writing MacCfg without a binary point: {idle} (no fp16 kernel, or no KernelCfg and a field of 0)")
     unknown = sorted({address for row in rows for address in row["unknown"]})
     if unknown:
         lines.append(f"register addresses no block table lists: {len(unknown)}, first "
