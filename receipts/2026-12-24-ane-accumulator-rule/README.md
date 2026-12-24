@@ -63,3 +63,5 @@ With B fractional bits in the accumulator (the binary point, 16 unless the progr
 - Convolutions, int8 kernels and reductions over 512 were not tested.
 - The overflow rules of `output` come from the first 55 programs on the M1. No output overflowed in the other data.
 - Whether a more exact layer makes a better transcript was not tested.
+- One overflow case is in no row: a sum that overflows, and then one product that overflows the other way. `output` gives 0
+  there, as `accumulate` does. It first gave the infinity of the sum (`receipts/2026-12-24-wb334-binary-point-audit`, section 4).
