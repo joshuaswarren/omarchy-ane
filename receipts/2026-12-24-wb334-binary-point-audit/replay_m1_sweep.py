@@ -23,11 +23,18 @@ x = np.array([fp16(rng.gauss(0, 1)) for _ in range(K)])
 w = np.array([[fp16(rng.gauss(0, 1) / math.sqrt(K)) for _ in range(K)] for _ in range(K)])
 products = x * w  # exact in fp64
 exact = np.array([math.fsum(row) for row in products])
-exponents = np.frexp(x)[1] + np.frexp(w)[1] - 2  # of the two operands, added
+exponents = np.maximum(np.frexp(x)[1] - 1, -14) + np.maximum(np.frexp(w)[1] - 1, -14)  # of the two operands, added
 
 
 def leaves(sums):
     return (sums >= 2.0 ** 31) | (sums < -2.0 ** 31)
+
+
+def to_fp16(sums, ties_away):
+    even = sums.astype(np.float16).astype(float)  # numpy gives a tie to the even neighbour
+    other = 2 * sums - even  # as far away on the other side: an fp16 number only in a tie
+    away = ties_away & (np.abs(other) > np.abs(even)) & (other.astype(np.float16) == other)
+    return np.where(away, other, even)
 
 
 def order():
@@ -57,10 +64,12 @@ def rounding():
                  lambda s, b: np.where(exponents + b < 0, 0, nearest(s))}
     print("relative error at B = " + ", ".join(map(str, MEASURED)))
     print("  M1: " + ", ".join(MEASURED.values()))
-    for name, rule in rules.items():
-        errors = [np.linalg.norm((rule(products * 2.0 ** b, b).sum(1) / 2.0 ** b).astype(np.float16) - exact) / np.linalg.norm(exact)
-                  for b in MEASURED]
-        print(f"  {name}: " + ", ".join(f"{error:.3g}" for error in errors))
+    for ties_away in (False, True):
+        print(f"  the sum rounded to fp16 with ties {'away from zero' if ties_away else 'to even'}:")
+        for name, rule in rules.items():
+            errors = [np.linalg.norm(to_fp16(rule(products * 2.0 ** b, b).sum(1) / 2.0 ** b, ties_away) - exact) / np.linalg.norm(exact)
+                      for b in MEASURED]
+            print(f"    {name}: " + ", ".join(f"{error:.3g}" for error in errors))
 
 
 if __name__ == "__main__":
