@@ -113,3 +113,8 @@ def test_the_checked_in_output_is_what_the_script_prints(tmp_path):
     out = SCRIPT.with_name("dispatch_bound.out.txt").read_text()
     assert out == "\n".join(db.report(ROOT)) + "\n"
     assert db.main(["dispatch_bound.py", str(tmp_path)]) == 1  # a tree without the cited files
+
+
+def test_the_report_run_exits_zero_on_the_real_tree():
+    """The failure exit is 1; the success exit is what a rerun of the receipt gives."""
+    assert db.main(["dispatch_bound.py", str(ROOT)]) == 0
