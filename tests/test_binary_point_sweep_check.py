@@ -111,3 +111,21 @@ def test_corpus_of_an_empty_tree_prints_one_empty_line_per_target(tmp_path, caps
     lines = out.getvalue().strip().splitlines()
     assert len(lines) == len(ne.TARGETS)
     assert all(line.split()[1:] == ["{}"] for line in lines)
+
+
+def test_the_receipt_script_reports_a_bad_checkout_instead_of_raising():
+    import subprocess
+    script = ROOT / "receipts/2026-12-24-wb334-binary-point-audit/check_sweep.py"
+    empty = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, check=False)
+    assert empty.returncode == 1
+    # the wrong argument count exits through sys.exit(__doc__), the docstring itself
+    assert "check_sweep.py MIL_HWX_CHECKOUT" in empty.stderr
+
+    missing = subprocess.run([sys.executable, str(script), str(ROOT / "no-such-checkout")],
+                             capture_output=True, text=True, check=False)
+    assert missing.returncode == 1
+    assert "check_sweep: " in missing.stderr and "Traceback" not in missing.stderr
+    too_many = subprocess.run([sys.executable, str(script), "a", "b", "c"],
+                              capture_output=True, text=True, check=False)
+    assert too_many.returncode == 1
+    assert "check_sweep.py MIL_HWX_CHECKOUT" in too_many.stderr

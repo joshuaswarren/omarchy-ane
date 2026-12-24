@@ -74,8 +74,17 @@ def corpus(root):
         print(target, dict(sorted(counts.items())))
 
 
-if __name__ == "__main__":
-    if len(sys.argv) != 2:
+def main(argv):
+    if len(argv) != 1:
         sys.exit(__doc__)
-    sweep(Path(sys.argv[1]) / "tests/fixtures/binary_point_sweep.json")
-    corpus(Path(sys.argv[1]) / "research/oracles")
+    try:
+        sweep(Path(argv[0]) / "tests/fixtures/binary_point_sweep.json")
+        corpus(Path(argv[0]) / "research/oracles")
+    except (OSError, ValueError) as error:
+        print(f"check_sweep: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
