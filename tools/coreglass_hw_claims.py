@@ -167,10 +167,11 @@ def dt_claims() -> list[dict[str, Any]]:
                     raise ExtractError(
                         f"{rel}: {chip} {field} is {addr} but {seen[key][1]} already "
                         f"claims {seen[key][0]}; the overlays disagree")
+                node_name = f"{chip_node}@{addr.removeprefix('0x')}"
                 seen[key] = (addr, rel)
                 claims.append({
                     "chip": chip, "field": field, "value": addr,
-                    "evidence": f"{rel}: ane@{addr.removeprefix('0x')}",
+                    "evidence": f"{rel}: {node_name}",
                 })
                 if reg_base is not None:
                     reg_field = _die1_reg_field(chip_node)
@@ -182,7 +183,7 @@ def dt_claims() -> list[dict[str, Any]]:
                     seen[reg_key] = (reg_base, rel)
                     claims.append({
                         "chip": chip, "field": reg_field, "value": reg_base,
-                        "evidence": f"{rel}: ane@{addr.removeprefix('0x')} reg base",
+                        "evidence": f"{rel}: {node_name} reg base",
                     })
         ane_reg = ANE_REG_RE.search(text)
         if ane_reg is not None:

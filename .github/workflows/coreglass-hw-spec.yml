@@ -44,7 +44,7 @@ jobs:
     timeout-minutes: 10
     env:
       # coreglass commit the spec pack is pinned to.
-      COREGLASS_PIN: b2cefe23aa69f895fb11e63b0bf014234b2ca4e8
+      COREGLASS_PIN: 28b6190fa1dad17e2a2ed64df69eb44666479b04
     steps:
       - uses: actions/checkout@v4
       - name: Fetch the pinned coreglass (spec pack + check-specs)
