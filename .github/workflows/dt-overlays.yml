@@ -128,6 +128,7 @@ jobs:
           python3 tools/test_ane_check_t6050.py
           ANE_DTBS="$RUNNER_TEMP/asahi/dtbs" python3 tools/test_ane_m2.py
           python3 tools/test_t8112_kit.py
+          python3 tools/t8112-kit/test_ingest.py
           ANE_DTBS="$RUNNER_TEMP/asahi/dtbs" python3 tools/test_ane_overlays.py
           python3 tools/test_promotion_check.py
           python3 tools/test_ane_intree.py

@@ -118,7 +118,7 @@ def test_paired_vq_refuses_each_broken_invariant_by_name():
         (_desc(entry_width=3), "2 weights"),
         (_desc(index_dtype="fp16"), "allowed index dtype"),
         (_desc(index_dtype="u4", entries=32), "cannot be addressed"),
-        (_desc(entries=0), "must be >= 0"),
+        (_desc(entries=0), "entries must be > 0"),
         (_desc(scales=()), "non-empty tuple"),
         (_desc(scales=(1.0, float("nan"))), "finite positive"),
         (_desc(scales=(1.0, -2.0)), "finite positive"),

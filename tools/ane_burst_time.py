@@ -20,6 +20,9 @@ class BurstError(Exception):
 
 def time_to_n_ms(burst, n_passes, calls_per_pass):
     k = n_passes * calls_per_pass
+    if k < 1:
+        raise BurstError("gap %s s: need at least one call to time (passes %d, calls per pass %d)"
+                         % (burst.get("gap_s"), n_passes, calls_per_pass))
     for name in ("offset_ns", "wall_ns"):
         samples = burst.get(name)
         # A missing or short list refused by name: indexing wall_ns first

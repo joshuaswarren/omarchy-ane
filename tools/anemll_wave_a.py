@@ -188,6 +188,8 @@ def verify_paired_vq(
         width = _positive_int(desc.entry_width, "entry_width")
     except WaveAError as e:
         raise PairedVQError(f"{desc.name}: {e}") from e
+    if entries == 0:
+        raise PairedVQError(f"{desc.name}: entries must be > 0, got 0 — an empty table pairs nothing")
     if width != BONSAI_PAIRED_VQ_ENTRY_WIDTH:
         raise PairedVQError(
             f"{desc.name}: a paired-VQ entry holds {BONSAI_PAIRED_VQ_ENTRY_WIDTH} weights, got {width}"
