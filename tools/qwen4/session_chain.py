@@ -114,24 +114,46 @@ class Session:
 
 
 def main():
+    if len(sys.argv) < 3:
+        raise SystemExit(
+            "usage: session_chain.py SESSION_BIN BASE [--rounds N] "
+            "[--save-out DIR] [--stamps FILE]")
     session_bin = sys.argv[1]
     base = sys.argv[2]
     rounds = 30
     save_out = None
     stamps_file = os.path.join(base, "ane_session_stamps.json")
     i = 3
+
+    def int_opt(name):
+        if i + 1 >= len(sys.argv):
+            raise SystemExit(f"{name} needs a value")
+        try:
+            return int(sys.argv[i + 1])
+        except ValueError:
+            raise SystemExit(
+                f"{name} needs an integer, got {sys.argv[i + 1]!r}"
+            ) from None
+
+    def str_opt(name):
+        if i + 1 >= len(sys.argv) or sys.argv[i + 1].startswith("--"):
+            raise SystemExit(f"{name} needs a value")
+        return sys.argv[i + 1]
+
     while i < len(sys.argv):
         if sys.argv[i] == "--rounds":
-            rounds = int(sys.argv[i + 1])
+            rounds = int_opt("--rounds")
             i += 2
         elif sys.argv[i] == "--save-out":
-            save_out = sys.argv[i + 1]
+            save_out = str_opt("--save-out")
             i += 2
         elif sys.argv[i] == "--stamps":
-            stamps_file = sys.argv[i + 1]
+            stamps_file = str_opt("--stamps")
             i += 2
         else:
             raise SystemExit(f"bad arg {sys.argv[i]}")
+    if rounds < 1:
+        raise SystemExit("--rounds must be >= 1: no passes means no stamps")
 
     x = np.load(base + "/x.npy").astype(np.float16)
 
