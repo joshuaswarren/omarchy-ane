@@ -10,6 +10,7 @@ the refusal paths. macos() gets a synthetic tarball. Host-run.
 import hashlib
 import io
 import json
+import os
 import plistlib
 import struct
 import sys
@@ -142,6 +143,8 @@ def main():
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        outside = root / "outside.bin"
+        outside.write_bytes(b"not in the result dir")
 
         # happy path: load + verify + check_driver
         rdir = result_dir(root / "good", archive, text, data)
@@ -186,6 +189,12 @@ def main():
             root / "segesc", archive, text, data,
             mutate=lambda r, d: r["segments"][0].update(file="../outside"))),
             "inside the result directory")
+        refuses("seg symlink", lambda: ingest.load(result_dir(
+            root / "segsym", archive, text, data,
+            post_mutate=lambda r, d: (
+                (d / "data.bin").unlink(),
+                os.symlink(outside, d / "data.bin")))),
+            "resolves outside")
         refuses("soc not hex", lambda: ingest.load(result_dir(
             root / "sochex", archive, text, data,
             mutate=lambda r, d: r.update(soc={"bad": 1}))), "not a hex integer")

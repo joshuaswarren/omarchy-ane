@@ -69,11 +69,15 @@ def _hex(value, what):
 def _inside(rdir, name):
     """A file name from the capture must resolve inside the result directory:
     an absolute path or one with '..' would read or vouch for a file outside
-    the directory the SHA256SUMS manifest claims to cover."""
+    the directory the SHA256SUMS manifest claims to cover, and a name that
+    passes those checks but is a symlink out of it must not either."""
     if (not isinstance(name, str) or not name or Path(name).is_absolute()
             or ".." in Path(name).parts):
         raise Bad(f"{name!r} is not a file name inside the result directory")
-    return rdir / name
+    resolved = (rdir / name).resolve()
+    if not resolved.is_relative_to(rdir.resolve()):
+        raise Bad(f"{name!r} resolves outside the result directory")
+    return resolved
 
 
 def sha(data):
