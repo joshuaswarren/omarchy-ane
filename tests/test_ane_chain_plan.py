@@ -18,6 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import ane_chain
 import ane_chain_plan
 from ane_chain_plan import (PlanError, build_plan, handle_table,
                             inputs_ready_request, output_enqueue_requests)
@@ -277,6 +278,68 @@ def test_input_bytes_exceed_surface_refused(tmp_path):
     ], data={"x": {"hex": "00" * (SURFACE + 1)}}, emit={"o": "o.bin"})
     with pytest.raises(PlanError, match="input bytes exceed"):
         build_plan(spec)
+
+
+def _resized(tmp_path, name, **sizes):
+    """The relu pack with other sizes declared for its surfaces: inp is
+    input 5, out is output 4."""
+    blob = bytearray(PACK.read_bytes())
+    nsec, nio = struct.unpack_from("<2I", blob, 8)
+    ids = {"inp": 5, "out": 4}
+    for side, size in sizes.items():
+        rec = next(r for r in (0x20 + (nsec + i) * 0x20 for i in range(nio))
+                   if struct.unpack_from("<I", blob, r)[0] == ids[side])
+        struct.pack_into("<Q", blob, rec + 8, size)
+    path = tmp_path / (name + ".anep")
+    path.write_bytes(blob)
+    return {"file": str(path)}
+
+
+def _chain_of_two(tmp_path, out, inp):
+    """x -> p0 -> mid -> p1, where p0 writes `out` bytes and p1 reads `inp`."""
+    return _spec(tmp_path, [
+        {"program": "p0", "inputs": {"5": "x"}, "outputs": {"4": "mid"}},
+        {"program": "p1", "inputs": {"5": "mid"}, "outputs": {"4": "o"}},
+    ], programs={"p0": _resized(tmp_path, "p0", out=out),
+                 "p1": _resized(tmp_path, "p1", inp=inp)},
+        data={"x": {"hex": "00" * 16}}, emit={"o": "o.bin"})
+
+
+@pytest.mark.parametrize("out, inp", [
+    (SURFACE, SURFACE // 2), (SURFACE // 2, SURFACE)])
+def test_a_value_between_steps_must_fill_the_surface(tmp_path, out, inp):
+    """Too long, the step read only the first part of the value. Too short,
+    it also read whatever an earlier value had left in the slot."""
+    with pytest.raises(PlanError, match=(
+            "step 1: input 'mid' has %d bytes from step 0, "
+            "surface 5 reads %d" % (out, inp))):
+        build_plan(_chain_of_two(tmp_path, out, inp))
+
+
+def test_the_plan_refuses_the_long_value_the_runner_refuses(tmp_path):
+    spec = _chain_of_two(tmp_path, SURFACE, SURFACE // 2)
+    _, ios = ane_chain.parse_anep(
+        Path(spec["programs"]["p1"]["file"]).read_bytes())
+    with pytest.raises(ane_chain.ChainError, match="exceed surface 5"):
+        ane_chain._check_surfaces("p1", ios, [(5, bytes(SURFACE))], [])
+    with pytest.raises(PlanError):
+        build_plan(spec)
+
+
+def test_equal_sizes_and_short_data_still_plan(tmp_path):
+    """The rule is about values between steps: a data input may be shorter
+    than its surface, and steps may read it through surfaces of two sizes."""
+    half = SURFACE // 2
+    spec = _spec(tmp_path, [
+        {"program": "p0", "inputs": {"5": "x"}, "outputs": {"4": "mid"}},
+        {"program": "p1", "inputs": {"5": "mid"}, "outputs": {"4": "a"}},
+        {"program": "p2", "inputs": {"5": "x"}, "outputs": {"4": "b"}},
+    ], programs={"p0": _resized(tmp_path, "p0", out=half),
+                 "p1": _resized(tmp_path, "p1", inp=half),
+                 "p2": _resized(tmp_path, "p2", inp=half)},
+        data={"x": {"hex": "00" * 16}}, emit={"a": "a.bin", "b": "b.bin"})
+    values = build_plan(spec)[0]["values"]
+    assert (values["x"]["size"], values["mid"]["size"]) == (SURFACE, half)
 
 
 def test_producer_graph_refusals(tmp_path):
