@@ -279,9 +279,17 @@ def test_cluster_view_refuses_malformed_pass_cpu_and_clusters():
     b = _burst(pass_cpu=[0, 1, 0, 1])
     assert gap.cluster_view(b, {"fast": [0], "slow": [1]})
     for cpus, clusters in (("0,1", {"fast": [0]}), ([0, "x"], {"fast": [0]}),
-                           ([0, 1, 0, 1], "fast"), ([0, 1, 0, 1], {"fast": "0"})):
+                           ([0, 1, 0, 1], "fast"), ([0, 1, 0, 1], {"fast": "0"}),
+                           ([0, 1, 0, 1], {"fast": [0]}), ([0, 1, 0, 1], {"big": [0], "little": [1]})):
         with pytest.raises(gap.GapError):
             gap.cluster_view(_burst(pass_cpu=cpus), clusters)
+
+
+def test_cluster_view_reports_no_ratio_when_a_fast_window_median_is_zero():
+    # A window whose fast passes all carry wall 0 has no over-fast ratio: it died in the
+    # percentage, now it reads None like a window with no fast pass at all.
+    v = gap.cluster_view(_burst(pass_cpu=[0, 1, 0, 1], wall_ns=[0] * 4), {"fast": [0], "slow": [1]})
+    assert all(w["slow_over_fast_pct"] is None for w in v)
 
 
 def test_summarize_cli_refuses_malformed_files_without_a_traceback(tmp_path, monkeypatch, capsys):

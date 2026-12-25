@@ -174,6 +174,8 @@ def cluster_view(burst, clusters, per_pass=None):
         raise GapError("burst pass_cpu is not a list of CPUs")
     if not isinstance(clusters, dict) or any(not isinstance(v, list) for v in clusters.values()):
         raise GapError("clusters is not a name -> cpu list map")
+    if "fast" not in clusters or "slow" not in clusters:
+        raise GapError("clusters has no fast and slow entries")
     n_pass = min(len(walls) // pp, len(cpus))
     if len(offs) < n_pass * pp:
         raise GapError("burst has %d offsets for the %d passes of %d calls its walls describe"
@@ -193,7 +195,7 @@ def cluster_view(burst, clusters, per_pass=None):
         med = {k: (st.median(w for n, w in sel if n == k) if any(n == k for n, _ in sel) else None) for k in names}
         f, s = med.get("fast"), med.get("slow")
         out.append({"lo_ms": lo, "hi_ms": hi, "n": len(sel), "share": share, "median_ns": med,
-                    "slow_over_fast_pct": None if f is None or s is None else 100 * (s / f - 1)})
+                    "slow_over_fast_pct": None if f is None or s is None or f <= 0 else 100 * (s / f - 1)})
     return out
 
 
