@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Host checks for tools/ane_gpu_crossover.py — the narrow-vs-wide ANE-vs-GPU
+layer crossover table and cost model. Pure model tests; no hardware."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import ane_gpu_crossover as x  # noqa: E402
+
+
+def layer(kind, name="l", weight=2.0, gflops=4.0, reg_heavy=False, chainable=True):
+    return x.Layer(kind, name, weight, gflops, reg_heavy=reg_heavy,
+                   chainable=chainable)
+
+
+class TestChipTable:
+    def test_regimes_follow_the_four_classes(self):
+        for soc in ("t8103", "t6000", "t6001", "t6002",
+                    "t8112", "t6020", "t6021", "t6022"):
+            assert x.chip(soc).regime is x.GpuRegime.STATIC, soc
+        for soc in ("t8122", "t6030", "t6031", "t8132", "t6040", "t6041"):
+            assert x.chip(soc).regime is x.GpuRegime.DYNAMIC_CACHE, soc
+        for soc in ("t8142", "t8152"):
+            assert x.chip(soc).regime is x.GpuRegime.NAX_NARROW, soc
+        for soc in ("t6050", "t6051"):
+            assert x.chip(soc).regime is x.GpuRegime.NAX_WIDE, soc
+
+    def test_narrow_and_wide_core_counts(self):
+        assert x.chip("t8142").gpu_cores == 10   # M5 10c
+        assert x.chip("t8152").gpu_cores == 12   # M6 12c
+        assert x.chip("t6050").gpu_cores == 40   # M5 Max 40c
+        assert x.chip("t6051").gpu_cores == 80   # M5 Ultra 80c
+
+    def test_dual_engines_only_where_measured(self):
+        assert x.chip("t8152").ane_engines == 2   # T8152 dual-ANE receipts
+        assert x.chip("t8142").ane_engines == 1
+        assert x.chip("t6050").ane_engines == 1
+
+    def test_lookup_by_name_and_soc(self):
+        assert x.chip("M5 Max") is x.chip("t6050")
+        assert x.chip("m6") is x.chip("t8152")
+        with pytest.raises(KeyError):
+            x.chip("t9999")
+
+    def test_wired_budgets_pin_the_m4_cliff(self):
+        # The M4 24 GB machine fell off at a 13.3 GiB working set; the table
+        # carries that exact budget, and >=36 GB-class parts clear it.
+        assert x.chip("t8132").wired_gib == 13.3
+        assert x.chip("t6050").wired_gib >= 36.0
+        assert x.chip("t6051").wired_gib >= 36.0
+
+
+class TestAneCost:
+    def test_dispatch_falls_by_generation(self):
+        l = layer(x.LayerKind.SHEXP)
+        assert x.ane_cost_us(l, x.chip("t8103"), x.Context()) \
+            > x.ane_cost_us(l, x.chip("t8132"), x.Context())
+
+    def test_second_engine_lowers_the_dispatch_floor(self):
+        l = layer(x.LayerKind.SHEXP, gflops=0.0)
+        single = x.ane_cost_us(l, x.chip("t8142"), x.Context())
+        dual = x.ane_cost_us(l, x.chip("t8152"), x.Context())
+        assert dual < single
+        # The floor drop is the wavefront-measured 2.13x on dispatch only.
+        assert dual == pytest.approx(x.ANE_DISPATCH_US[18] / x.DUAL_ANE_DISPATCH_SPEEDUP)
+
+    def test_routed_moe_and_kv_never_run_on_ane(self):
+        for kind in (x.LayerKind.ROUTED_MOE, x.LayerKind.KV):
+            with pytest.raises(x.Ineligible):
+                x.ane_cost_us(layer(kind), x.chip("t8152"), x.Context())
+
+    def test_wired_residency_cliff_blocks_ane(self):
+        l = layer(x.LayerKind.SHEXP, weight=14.0)
+        with pytest.raises(x.Ineligible, match="cliff"):
+            x.ane_cost_us(l, x.chip("t8132"), x.Context())   # 13.3 GiB budget
+        # A >=36 GB-budget part keeps the same layer resident.
+        assert x.ane_cost_us(l, x.chip("t6050"), x.Context()) > 0
+
+    def test_wired_cliff_routes_gpu_with_reason(self):
+        r = x.route(layer(x.LayerKind.SHEXP, weight=14.0), x.chip("t8132"))
+        assert r.backend == "gpu" and "cliff" in r.reason
+
+
+class TestGpuCost:
+    def test_narrow_beats_wide_per_core(self):
+        l = layer(x.LayerKind.ROUTED_MOE, gflops=8.0)
+        narrow = x.gpu_cost_us(l, x.chip("t8152"), x.Context())
+        wide = x.gpu_cost_us(l, x.chip("t6050"), x.Context())
+        # Wide is faster in absolute terms only because of core count; the
+        # per-core constants still favor narrow.
+        assert (x.GPU_US_PER_GFLOP_CORE[x.GpuRegime.NAX_NARROW]
+                < x.GPU_US_PER_GFLOP_CORE[x.GpuRegime.NAX_WIDE])
+        assert wide < narrow
+
+    def test_static_step_cliff_kicks_in(self):
+        small = layer(x.LayerKind.ROUTED_MOE, gflops=x.STATIC_STEP_GFLOP)
+        big = layer(x.LayerKind.ROUTED_MOE, gflops=x.STATIC_STEP_GFLOP + 4.0)
+        c = x.chip("t6021")
+        per = x.GPU_US_PER_GFLOP_CORE[x.GpuRegime.STATIC] / c.gpu_cores
+        over = x.gpu_cost_us(big, c, x.Context()) - x.gpu_cost_us(small, c, x.Context())
+        assert over == pytest.approx(4.0 * x.STATIC_STEP_PENALTY * per)
+
+    def test_reg_heavy_sign_flip_narrow_vs_wide(self):
+        base = layer(x.LayerKind.ROUTED_MOE, reg_heavy=False)
+        heavy = layer(x.LayerKind.ROUTED_MOE, reg_heavy=True)
+        for c in (x.chip("t8142"), x.chip("t8152")):
+            assert x.gpu_cost_us(heavy, c, x.Context()) \
+                < x.gpu_cost_us(base, c, x.Context())       # +2% on narrow
+        for c in (x.chip("t6050"), x.chip("t6051")):
+            assert x.gpu_cost_us(heavy, c, x.Context()) \
+                > x.gpu_cost_us(base, c, x.Context())       # -2.8% on wide
+
+    def test_dynamic_cache_reg_tax_on_kv(self):
+        c = x.chip("t8132")
+        moe = x.gpu_cost_us(layer(x.LayerKind.ROUTED_MOE), c, x.Context())
+        kv = x.gpu_cost_us(layer(x.LayerKind.KV), c, x.Context())
+        assert kv - moe == pytest.approx(2.0 * x.DYNAMIC_REG_TAX_US_PER_GIB)
+
+    def test_lpm_makes_wide_dispatch_bound(self):
+        l = layer(x.LayerKind.ROUTED_MOE, gflops=1.0)
+        c = x.chip("t6051")
+        normal = x.gpu_cost_us(l, c, x.Context())
+        pinned = x.gpu_cost_us(l, c, x.Context(lpm=True))
+        assert pinned - x.HANDOFF_US >= x.LP_DISPATCH_US
+        assert pinned > normal
+
+    def test_lpm_does_nothing_without_a_cap_row(self):
+        l = layer(x.LayerKind.ROUTED_MOE)
+        c = x.chip("t6050")          # M5 Max is wide but carries no lp_cap pin
+        assert x.gpu_cost_us(l, c, x.Context(lpm=True)) \
+            == x.gpu_cost_us(l, c, x.Context())
+
+    def test_gpu_chain_removes_the_handoff(self):
+        l = layer(x.LayerKind.ROUTED_MOE)
+        c = x.chip("t8142")
+        plain = x.gpu_cost_us(l, c, x.Context())
+        chained = x.gpu_cost_us(l, c, x.Context(gpu_chain=True))
+        # The ~290-314 us bubble plus the narrow share (+5.74-9.07% on M5 10c).
+        assert plain - chained == pytest.approx(x.HANDOFF_US + x.HANDOFF_NARROW_US)
+
+    def test_gpu_chain_leaves_unchainable_layers_alone(self):
+        l = layer(x.LayerKind.ROUTED_MOE, chainable=False)
+        c = x.chip("t8142")
+        assert x.gpu_cost_us(l, c, x.Context(gpu_chain=True)) \
+            == x.gpu_cost_us(l, c, x.Context())
+
+    def test_narrow_handoff_is_larger_than_wide(self):
+        l = layer(x.LayerKind.ROUTED_MOE, gflops=0.0)
+        narrow = x.gpu_cost_us(l, x.chip("t8142"), x.Context())
+        wide = x.gpu_cost_us(l, x.chip("t6050"), x.Context())
+        assert narrow - wide == pytest.approx(x.HANDOFF_NARROW_US)
+
+
+class TestRouteAndCrossover:
+    def test_same_layer_flips_between_static_chips(self):
+        # 10c M2's GPU is too narrow to beat the ANE; the 19c Pro's is not —
+        # same generation, pure core-count crossover.
+        l = layer(x.LayerKind.SHEXP)
+        r = x.crossover(l, x.chip("t8112"), x.chip("t6020"))
+        assert r["M2"] == "ane" and r["M2 Pro"] == "gpu" and r["flip"]
+
+    def test_mo2_shexp_overlaps_only_on_dual_engine(self):
+        l = layer(x.LayerKind.SHEXP)
+        assert x.route(l, x.chip("t8152")).overlapped is True
+        assert x.route(l, x.chip("t8142")).overlapped is False
+
+    def test_overlap_requires_the_flag(self):
+        l = layer(x.LayerKind.SHEXP)
+        r = x.route(l, x.chip("t8152"), x.Context(overlap_mode2=False))
+        assert r.overlapped is False
+
+    def test_non_shexp_never_overlaps(self):
+        r = x.route(layer(x.LayerKind.ATTENTION), x.chip("t8152"))
+        assert r.overlapped is False
+
+    def test_routed_moe_is_gpu_everywhere(self):
+        l = layer(x.LayerKind.ROUTED_MOE)
+        for c in x.CHIPS.values():
+            assert x.route(l, c).backend == "gpu", c.name
+
+    def test_crossover_reports_reasons(self):
+        r = x.crossover(layer(x.LayerKind.SHEXP), x.chip("t8112"), x.chip("t8152"))
+        assert set(r) == {"layer", "M2", "M6", "flip", "reasons"}
+        assert len(r["reasons"]) == 2
+
+    def test_chip_with_no_ane_routes_gpu(self):
+        no_ane = x.Chip("test", "t0000", 0, 0, 8, x.GpuRegime.STATIC, 0, 0.0)
+        r = x.route(layer(x.LayerKind.SHEXP), no_ane)
+        assert r.backend == "gpu"
+
+
+class TestPlan:
+    def moe_block(self):
+        return [layer(x.LayerKind.SHEXP, "shexp0"),
+                layer(x.LayerKind.ROUTED_MOE, "moe0", gflops=8.0)]
+
+    def test_mode2_overlap_folds_into_the_gpu_leg(self):
+        c = x.chip("t8152")
+        p = x.plan(self.moe_block(), c)
+        shexp, moe = p["rows"]
+        assert shexp["overlapped"] and moe["backend"] == "gpu"
+        assert p["critical_path_us"] == pytest.approx(
+            max(shexp["cost_us"], moe["cost_us"]))
+        # Without Mode-2 the same block pays both legs serially.
+        serial = x.plan(self.moe_block(), c, x.Context(overlap_mode2=False))
+        assert serial["critical_path_us"] == pytest.approx(
+            shexp["cost_us"] + moe["cost_us"])
+
+    def test_overlap_only_pays_when_it_wins(self):
+        c = x.chip("t8152")
+        with_ovl = x.plan(self.moe_block(), c)
+        without = x.plan(self.moe_block(), c, x.Context(overlap_mode2=False))
+        assert with_ovl["critical_path_us"] < without["critical_path_us"]
+
+    def test_overlapped_legs_serialize_with_each_other(self):
+        c = x.chip("t8152")
+        layers = [layer(x.LayerKind.SHEXP, "a"), layer(x.LayerKind.SHEXP, "b"),
+                  layer(x.LayerKind.ROUTED_MOE, "moe", gflops=0.5)]
+        p = x.plan(layers, c)
+        ane = sum(r["cost_us"] for r in p["rows"] if r["overlapped"])
+        moe = p["rows"][-1]["cost_us"]
+        assert p["critical_path_us"] == pytest.approx(max(ane, moe))
+
+    def test_gpu_leg_after_overlap_does_not_double_charge(self):
+        # An ANE-routed leg following overlapped ShExp legs pays its own cost
+        # serially on the same engines, not just max().
+        c = x.chip("t8152")
+        layers = [layer(x.LayerKind.SHEXP, "a"),
+                  layer(x.LayerKind.ATTENTION, "attn")]
+        p = x.plan(layers, c)
+        rows = p["rows"]
+        assert rows[0]["overlapped"]
+        total = rows[0]["cost_us"] + rows[1]["cost_us"]
+        assert p["critical_path_us"] == pytest.approx(total)
+
+
+class TestConstants:
+    def test_receipt_pins(self):
+        assert x.DUAL_ANE_DISPATCH_SPEEDUP == 2.13        # T8152 wavefront
+        assert x.REG_HEAVY_NARROW_GAIN == 0.98            # +2% on M6 12c
+        assert x.REG_HEAVY_WIDE_LOSS == 1.028             # -2.8% on M5 Max 40c
+        assert 290 <= x.HANDOFF_US <= 314                 # the chained bubble
