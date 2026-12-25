@@ -34,8 +34,14 @@ def parse(lines):
         m = RUN.match(ln)
         if m:
             f, hops, jobs, wall, busy, med, lo = m.groups()
-            runs.append({"fixture": f, "hops": int(hops), "jobs": int(jobs), "wall": float(wall),
-                         "busy": float(busy), "med": float(med), "min": float(lo)})
+            try:
+                runs.append({"fixture": f, "hops": int(hops), "jobs": int(jobs), "wall": float(wall),
+                             "busy": float(busy), "med": float(med), "min": float(lo)})
+            except ValueError:
+                # A line in the RUN shape with a field float() cannot
+                # take (the pattern admits 1.2.3) is a measurement, not
+                # noise: refuse it, do not drop it like an unknown line.
+                raise HostShareError(f"unparseable RUN line: {ln}")
             continue
         m = ABI.match(ln)
         if m:
@@ -49,6 +55,8 @@ def summarize(lines):
     for r in runs:
         if r["jobs"] != r["hops"]:
             raise HostShareError(f"{r['fixture']}: jobs {r['jobs']} != calls {r['hops']}; busy time is not attributable")
+        if r["wall"] <= 0:
+            raise HostShareError(f"{r['fixture']}: wall {r['wall']} us/job is not positive")
         if r["busy"] > r["wall"]:
             raise HostShareError(f"{r['fixture']}: busy {r['busy']} us/job above wall {r['wall']} us/job")
         out.setdefault(r["fixture"], []).append(r)

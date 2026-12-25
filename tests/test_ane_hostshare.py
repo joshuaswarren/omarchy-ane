@@ -77,6 +77,19 @@ def test_refuses_fewer_than_three_runs():
         hs.summarize(lines(n=2))
 
 
+def test_refuses_a_zero_wall():
+    # a 0 us/job wall passes busy <= wall but the share division needs it positive
+    with pytest.raises(hs.HostShareError, match="wall"):
+        hs.summarize(lines(wall=0.0, busy=0.0))
+
+
+def test_refuses_a_field_float_cannot_take():
+    # the pattern's [\d.]+ admits 1.2.3; a matched RUN line is a measurement, not noise to drop
+    with pytest.raises(hs.HostShareError, match="unparseable"):
+        hs.summarize(["RUN fixture=matvec hops=64 jobs=64 wall_us=1.2.3 busy_us=36.0 "
+                      "call_med_us=44.0 call_min_us=40.0"] + lines())
+
+
 def test_abi_lines_are_kept_with_errno_names():
     out = hs.parse(["ABI batch2 ret=-1 errno=38", "ABI sync_out_fence ret=-1 errno=22"] + lines())
     assert out["abi"]["batch2"] == (-1, "ENOSYS")
@@ -96,3 +109,7 @@ def test_cli_summarizes_files_and_refuses_bad_input(tmp_path):
     bad.write_text("\n".join(lines(n=1)) + "\n")
     r = subprocess.run([sys.executable, str(TOOL), "--summarize", str(bad)], capture_output=True, text=True, check=False)
     assert r.returncode == 2
+    ugly = tmp_path / "c.txt"
+    ugly.write_text("\n".join(lines(wall=0.0, busy=0.0)) + "\n")
+    r = subprocess.run([sys.executable, str(TOOL), "--summarize", str(ugly)], capture_output=True, text=True, check=False)
+    assert r.returncode == 2 and "refused:" in r.stderr and "Traceback" not in r.stderr
