@@ -69,8 +69,19 @@ def emit(case_dir: Path, w: np.ndarray) -> None:
 
 def pack_surface(values: np.ndarray, alloc: int) -> np.ndarray:
     """Strided fp16 input surface: one value per 64-byte channel."""
+    values = np.asarray(values, dtype="<f2")
+    if alloc % 2:
+        # an odd allocation drops its last byte in the // 2 below, silently
+        # shrinking the surface the program was told to expect
+        raise ValueError(f"allocation must be a whole number of fp16 words, got {alloc} bytes")
     out = np.zeros(alloc // 2, dtype="<f2")
-    out[: len(values) * STRIDE:STRIDE] = values.astype("<f2")
+    end = len(values) * STRIDE
+    if end > out.size:
+        # numpy would refuse the strided assignment with a shape-mismatch
+        # traceback; name the two sizes instead
+        raise ValueError(
+            f"{len(values)} values need {end} fp16 words but the surface allocates {out.size}")
+    out[:end:STRIDE] = values
     return out
 
 
@@ -126,6 +137,10 @@ def to_half_away(d: float) -> np.float16:
 def compare(got: np.ndarray, x: np.ndarray, w: np.ndarray):
     terms = w.astype(np.float64) * x.astype(np.float64)
     exact, sumabs = terms.sum(axis=1), np.abs(terms).sum(axis=1)
+    if len(exact) == 0:
+        # np.max below would raise zero-size-array on a surface with no lanes,
+        # and a vacuous pass over nothing is not a verification
+        raise ValueError("the output surface carries no lanes to compare")
     want = np.array([to_half_away(float(v)) for v in exact], dtype="<f2")
     _, exponent = np.frexp(np.abs(want.astype(np.float64)))
     ulp = np.maximum(np.ldexp(np.ones(len(want)), exponent - 11), 2.0 ** -24)
