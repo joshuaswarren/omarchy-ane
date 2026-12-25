@@ -110,6 +110,29 @@ def test_too_large_leaf():
     check_bad(d, "exceeds 4096")
 
 
+def test_a_glob_that_validates_nothing_is_refused():
+    # an unmatched glob before any data lands was skipped silently, and a
+    # run that validated no file at all still exited 0 - a fail-open gate
+    with tempfile.TemporaryDirectory() as td:
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools/validate_ane_soc.py"),
+             str(Path(td) / "none-*.json")],
+            capture_output=True, text=True)
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert "no files validated" in result.stderr
+
+
+def test_a_real_file_next_to_a_missing_glob_still_passes():
+    with tempfile.TemporaryDirectory() as td:
+        real = Path(td) / FIXTURE.name
+        real.write_text(FIXTURE.read_text())
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools/validate_ane_soc.py"),
+             str(real), str(Path(td) / "none-*.json")],
+            capture_output=True, text=True)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+
+
 def test_file_cli():
     ok = subprocess.run([sys.executable, str(ROOT / "tools/validate_ane_soc.py"), str(FIXTURE)],
                         capture_output=True, text=True)
@@ -125,6 +148,8 @@ TESTS = [test_fixture, test_valid_document, test_missing_src, test_unknown_src,
          test_bare_value, test_non_data_only_state, test_missing_required_top_key,
          test_bad_sha256, test_unknown_kind, test_reserved_payload_key,
          test_null_reason_leaf, test_null_without_reason, test_too_large_leaf,
+         test_a_glob_that_validates_nothing_is_refused,
+         test_a_real_file_next_to_a_missing_glob_still_passes,
          test_file_cli]
 
 if __name__ == "__main__":

@@ -131,7 +131,8 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     ok = failed = 0
     for path in args.paths:
-        # An unmatched shell glob (data/ane-soc/*.json before any data lands).
+        # An unmatched shell glob (data/ane-soc/*.json before any data lands)
+        # is skipped, but skipping every path must not read as success.
         if not path.exists() and any(c in str(path) for c in "*?["):
             continue
         try:
@@ -145,6 +146,13 @@ def main(argv=None) -> int:
         ok += 1
     if failed:
         print(f"validate_ane_soc: {failed} failed, {ok} ok", file=sys.stderr)
+        return 1
+    if ok == 0:
+        # A glob that matched nothing (empty data directory, a renamed
+        # fixture directory, a typo'd pattern) validated no evidence at
+        # all: exiting 0 here would let an empty run pass CI.
+        print("validate_ane_soc: no files validated; a glob matched nothing "
+              "or no path was given", file=sys.stderr)
         return 1
     return 0
 
