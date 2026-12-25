@@ -265,8 +265,13 @@ def propose(verdict):
         title = f"{c['verdict']}: {c['chip']} ({MARKETING.get(c['chip'], c['chip'])}) ANE -> {to}"
         body = ("Automatic promotion-flow PR from the promotion_check verdict.\n\n"
                 f"```\n{chip_text(c)}\n```\n\n{body_block(c)}")
+        # only this flow's own PRs are updated: labeled auto-promotion, head in
+        # this repository. A same-named PR without the label or from a fork is
+        # left alone (it stays), and a fresh PR is opened beside it.
+        ours = (lambda p: any(label["name"] == LABEL for label in p.get("labels", []))
+                and (p["head"].get("repo") or {}).get("full_name") == slug)
         found = [p for p in gh(f"repos/{slug}/pulls?state=open&per_page=100")
-                 if p["head"]["ref"] == branch]
+                 if p["head"]["ref"] == branch and ours(p)]
         if found:
             n = found[0]["number"]
             gh(f"repos/{slug}/pulls/{n}", "PATCH", {"title": title, "body": body})
