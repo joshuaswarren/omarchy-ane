@@ -93,6 +93,25 @@ def test_dead_value_slot_is_reused(tmp_path):
     assert plan["arena_size"] == 2 * 0x8000
 
 
+def test_partial_fill_data_slot_covers_surface(tmp_path):
+    """A data blob smaller than its bound input surface still needs a
+    slot at least the surface's declared size: the prime records wire
+    only the slot's iova, and the program's surface descriptor declares
+    the read size, so a blob-sized slot lets that read run into the
+    next slot's live bytes. Emit x to pin it in a slot of its own -
+    without emit its undersized slot hides inside out's 32 KiB one."""
+    spec = _spec(tmp_path, [
+        {"program": "p0", "inputs": {"5": "x"}, "outputs": {"4": "mid"}},
+        {"program": "p1", "inputs": {"5": "mid"}, "outputs": {"4": "out"}},
+    ], names=("p0", "p1"),
+        data={"x": {"hex": "00" * 16}},
+        emit={"x": "x.bin", "out": "out.bin"})
+    plan, _ = build_plan(spec)
+    slot = plan["slots"][plan["values"]["x"]["slot"]]
+    assert slot["size"] >= SURFACE
+    assert slot["size"] % 0x4000 == 0
+
+
 def test_no_alias_when_simultaneously_live(tmp_path):
     """Every value pair live in the same step lands in disjoint slots -
     the packing can never place a producer on top of a consumer."""

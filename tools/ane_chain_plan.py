@@ -235,6 +235,13 @@ def build_plan(spec, arena_base=0):
                 raise PlanError(
                     "step %d: %d input bytes exceed surface %d (%d)"
                     % (i, len(data[value]), sid, ins_by_prog[pname][sid]))
+            # A partially filled input still needs the surface's full
+            # size in the arena: the prime records wire only the slot's
+            # iova, and the program's surface descriptor declares the
+            # read size, so an undersized slot lets the read run into
+            # the next slot's live bytes.
+            ent = values[value]
+            ent["size"] = max(ent["size"] or 0, ins_by_prog[pname][sid])
             bindings.append({"step": i, "surface": sid, "dir": 0,
                              "value": value})
         for sid, value in sorted(io["outputs"].items()):
