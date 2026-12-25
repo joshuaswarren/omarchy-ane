@@ -124,7 +124,10 @@ def test_a_glob_that_validates_nothing_is_refused():
 
 def test_a_real_file_next_to_a_missing_glob_still_passes():
     with tempfile.TemporaryDirectory() as td:
-        real = Path(td) / FIXTURE.name
+        # The fixture is synthetic, and synthetic entries are only valid
+        # under tests/fixtures/ - the temp copy keeps that path shape.
+        real = Path(td) / "tests/fixtures/ane-soc" / FIXTURE.name
+        real.parent.mkdir(parents=True)
         real.write_text(FIXTURE.read_text())
         result = subprocess.run(
             [sys.executable, str(ROOT / "tools/validate_ane_soc.py"),
