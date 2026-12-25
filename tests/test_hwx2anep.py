@@ -905,10 +905,6 @@ def test_h18_subtype_pack_warns_about_live_trap_words(tmp_path):
         "the record-free mul stream must not warn"
 
 
-if __name__ == "__main__":
-    sys.exit(pytest.main([__file__, "-v"]))
-
-
 def test_parse_hwx_refuses_a_truncated_command_header():
     # The command loop read its 8-byte header before checking the cursor:
     # a table whose last command ended 4 bytes short of command_bytes left
@@ -919,6 +915,11 @@ def test_parse_hwx_refuses_a_truncated_command_header():
 
     cmd = struct.pack("<2I", 0x99, 8)              # one valid unknown command
     table = cmd + b"\x00\x00\x00\x00"             # 4 bytes into the next header
-    data = struct.pack("<8I", MAGIC, 0, 10, 0, 2, len(table), 0, 0) + table
+    data = struct.pack("<8I", hwx2anep.HWX_MAGIC, 0, 10, 0, 2,
+                       len(table), 0, 0) + table
     with pytest.raises(ValueError):
         hwx2anep.parse_hwx(data)
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-v"]))
