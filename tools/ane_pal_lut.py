@@ -75,7 +75,15 @@ def build_palette(weights, pal: int):
     table = []
     seen = {}
     for w in weights:
-        v = _fp16(w)
+        try:
+            v = _fp16(w)
+        except (OverflowError, TypeError, struct.error):
+            # A finite float beyond fp16's range (1e20) or a non-number
+            # cannot round-trip the storage pattern either - refuse it
+            # the same way instead of leaking the struct error.
+            raise ValueError(
+                f"weight {w!r} is not an fp16-representable number; "
+                "palettized lowering refuses non-representable values")
         if v != v or v in (float("inf"), float("-inf")):
             raise ValueError(f"weight {w!r} is not finite; palettized lowering refuses non-finite values")
         if v not in seen:
