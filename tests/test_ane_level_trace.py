@@ -162,7 +162,7 @@ def _raw_trace(passes):
 def test_pass_windows_refuses_a_corrupt_pass_sample(field, value):
     """json.loads admits NaN/Infinity, a zero wall sends the dev-share ratio to 0/0, and a negative
     sample measures nothing: each is refused by pass index and field instead of crashing analyze."""
-    t0, wall, dev = 0, K * 300_000, K * 270_000
+    wall, dev = K * 300_000, K * 270_000
     sample = {"wall": wall, "dev": dev}
     sample[field] = value
     with pytest.raises(lt.LevelError, match="%s=" % field):
