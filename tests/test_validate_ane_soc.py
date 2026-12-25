@@ -157,5 +157,9 @@ class TestMain:
         assert "ok    t9999" in out and "FAIL" in out
 
     def test_unmatched_glob_skipped(self, tmp_path, capsys):
-        assert vas.main([str(tmp_path / "*.json")]) == 0
-        assert capsys.readouterr().out == ""
+        # an unmatched glob validates nothing, and a run that validates
+        # nothing must fail closed rather than read as success
+        assert vas.main([str(tmp_path / "*.json")]) == 1
+        cap = capsys.readouterr()
+        assert cap.out == ""
+        assert "no files validated" in cap.err
