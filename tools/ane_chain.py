@@ -859,6 +859,11 @@ class ChainRunner:
             # silently aliased the last engine's slot table - exactly the IOVA
             # co-residency invariant the slot classes exist to keep.
             idx = step["engine"]
+            if idx == "pool":
+                # a documented engine: run() lifts pool steps out before this
+                # is called, so only callers that walk every step (the
+                # --dry-run listing) see it - hand the name back.
+                return idx
             if isinstance(idx, bool) or not isinstance(idx, int):
                 raise ChainError(f"step engine must be an integer index, got {idx!r}")
             n = len(self.spec["engines"])
