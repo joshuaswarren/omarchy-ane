@@ -64,16 +64,21 @@ def validate(path: Path) -> dict:
     raw = path.read_bytes()
     if len(raw) > MAX_FILE_BYTES:
         raise Violation(f"{path}: file exceeds {MAX_FILE_BYTES} bytes; store hashes, not payloads")
+    def _constant(token):
+        raise Violation(
+            f"{path}: non-strict JSON constant {token!r}; the data files must be strict JSON")
     try:
-        doc = json.loads(raw)
+        doc = json.loads(raw, parse_constant=_constant)
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         raise Violation(f"{path}: invalid JSON: {e}") from None
+    except RecursionError:
+        raise Violation(f"{path}: JSON nested too deeply for the parser") from None
     if not isinstance(doc, dict):
         raise Violation(f"{path}: top-level value must be an object")
     for key in ("soc", "generation", "boards", "sources", "state"):
         if key not in doc:
             raise Violation(f"{path}: required top-level key {key!r} is missing")
-    if not isinstance(doc["soc"], str) or not re.fullmatch(r"t[0-9a-z]+", doc["soc"]):
+    if not isinstance(doc["soc"], str) or not re.fullmatch(r"t[0-9]+", doc["soc"]):
         raise Violation(f"{path}: soc must be a lowercase T-number such as t8122")
     if path.stem != doc["soc"]:
         raise Violation(f"{path}: filename {path.name!r} does not match soc {doc['soc']!r}")
