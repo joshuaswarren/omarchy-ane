@@ -201,6 +201,10 @@ def main():
             max_progs, i = int(sys.argv[i + 1]), i + 2
         else:
             raise SystemExit(f"bad arg {a}")
+    if blocks < 1:
+        raise SystemExit(f"bad --blocks {blocks}")
+    if rounds < 1:
+        raise SystemExit(f"bad --rounds {rounds}")
     if stamps_file is None:
         stamps_file = os.path.join(
             base if os.path.isdir(base) else ".",
