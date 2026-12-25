@@ -33,16 +33,16 @@ def test_an_overflowing_golden_is_refused_by_name():
     w = [[600.0] * 8]
     x = [600.0] * 8
     with pytest.raises(ValueError, match="golden lane 0 is not finite"):
-        _case(w, x, [1.0] * 8)
+        _case(w, x, [1.0])
     # and equally for a correctly-infinite engine answer: still refused, named
     with pytest.raises(ValueError, match="does not fit fp16"):
-        _case(w, x, [float("inf")] * 8)
+        _case(w, x, [float("inf")])
 
 
 def test_a_nan_weight_row_is_refused_by_name():
     w = [[float("nan")] * 8]
-    with pytest.raises(ValueError, match="golden lane 0 is not finite"):
-        _case(w, [600.0] * 8, [0.0] * 8)
+    with pytest.raises(ValueError, match="a weight or input is NaN"):
+        _case(w, [600.0] * 8, [0.0])
 
 
 def test_a_partial_overflow_names_the_first_bad_lane():
@@ -51,7 +51,7 @@ def test_a_partial_overflow_names_the_first_bad_lane():
     w = [[1.0] * 8 for _ in range(7)] + [[600.0] * 8]
     x = [600.0] * 8
     with pytest.raises(ValueError, match=r"golden lane 7 is not finite"):
-        _case(w, x, [1.0] * 8)
+        _case(w, x, [1.0] * 8)  # one result per lane: 8 rows, 8 results
 
 
 def test_a_finite_golden_still_passes_and_reports_finite_error():
@@ -66,8 +66,9 @@ def test_a_finite_golden_still_passes_and_reports_finite_error():
 
 
 def test_a_wrong_engine_answer_still_fails_a_finite_golden():
+    # one four-term lane, so the engine answer is a single value: golden 10
     w = [[1.0, 2.0, 3.0, 4.0]]
     x = [1.0, 1.0, 1.0, 1.0]
-    r = _case(w, x, [3.0, 0.0, 0.0, 0.0])
+    r = _case(w, x, [3.0])
     assert r["pass"] is False
     assert r["lanes_in_band"] == 0

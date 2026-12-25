@@ -145,6 +145,9 @@ def compare(got: np.ndarray, x: np.ndarray, w: np.ndarray):
     # accumulator refuses >= 65520 for the same reason: refuse by name.
     if not np.isfinite(want.astype(np.float64)).all():
         lane = int(np.flatnonzero(~np.isfinite(want.astype(np.float64)))[0])
+        if np.isnan(exact[lane]):
+            raise ValueError(
+                f"golden lane {lane} is not finite: a weight or input is NaN")
         raise ValueError(
             f"golden lane {lane} is not finite: the fp64 exact product does not "
             "fit fp16, so there is no band to compare -- shrink the case")
