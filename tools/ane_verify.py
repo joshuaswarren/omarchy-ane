@@ -35,6 +35,12 @@ VERIFY_K_MAX = 8
 
 def argmax_fp16(row):
     """Greedy pick over one row of little-endian fp16 logits."""
+    if not row or len(row) % 2:
+        # An empty row crashes max() instead of refusing like every
+        # other malformed input here, and an odd length drops the last
+        # byte and reads a wrong logits row.
+        raise ChainError("verify row must be a non-empty even byte count, "
+                         "got %d" % len(row))
     vals = struct.unpack("<%de" % (len(row) // 2), row)
     return vals.index(max(vals))
 
