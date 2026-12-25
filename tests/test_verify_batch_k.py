@@ -54,3 +54,13 @@ def test_fat_fallback_stops_at_128_rows(tmp_path):
 def test_explicit_fat_only_s_still_loads_fat(tmp_path):
     _mint(tmp_path, "envpack_gu64", "envpack_down64")
     assert vbk.gu_pack_path(tmp_path, 64).parent.parent.name == "envpack_gu64"
+
+
+def test_k_below_one_is_refused_not_silently_verified(tmp_path):
+    # K=0 divides by itself in us_per_candidate; K=-1 slices y[:K] and
+    # orc[:K] into S-1 rows and can still pass parity on the wrong set.
+    import pytest
+    for k in (0, -1, -144):
+        with pytest.raises(SystemExit):
+            vbk.check_k_positive(k)
+    vbk.check_k_positive(1)
