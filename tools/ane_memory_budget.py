@@ -164,21 +164,42 @@ def mem_available_kb() -> int:
     return -1
 
 
-def bo_ladder(probe: str, sizes: str, driver: str | None) -> dict:
+def _lines(x) -> list[str]:
+    # TimeoutExpired hands back whatever was captured before the kill: str under
+    # text=True, bytes on older Pythons, None when nothing was captured
+    if isinstance(x, bytes):
+        x = x.decode("utf-8", "replace")
+    return (x or "").splitlines()
+
+
+def bo_ladder(probe: str, sizes: str, driver: str | None, timeout: int = 600) -> dict:
     cmd = [probe, "--sizes", sizes]
     env = dict(os.environ, ANE_BO_PROBE_SYSFS=f"/sys/module/{driver or 'none'}/parameters")
     before = mem_available_kb()
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env)
     recorded_cmd = [Path(probe).name, "--sizes", sizes]
-    return {"command": recorded_cmd, "sysfs": env["ANE_BO_PROBE_SYSFS"], "mem_available_kb_before": before,
-            "returncode": r.returncode, "stdout": r.stdout.splitlines(), "stderr": r.stderr.splitlines()}
+    entry = {"command": recorded_cmd, "sysfs": env["ANE_BO_PROBE_SYSFS"], "mem_available_kb_before": before}
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired as e:
+        # a hung probe is a probe result, not a reason to throw away the receipt:
+        # the device-tree and driver facts gathered before the ladder stay on the record
+        entry.update({"timeout": True, "timed_out_after_s": timeout,
+                      "stdout": _lines(e.stdout), "stderr": _lines(e.stderr)})
+        return entry
+    entry.update({"returncode": r.returncode, "stdout": r.stdout.splitlines(), "stderr": r.stderr.splitlines()})
+    return entry
 
 
-def selfcheck() -> dict:
+def selfcheck(timeout: int = 120) -> dict:
     here = Path(__file__).resolve().parent.parent
     for tool in (here / "tools/ane-selfcheck", here / "ane/tools/ane-selfcheck"):
         if tool.exists():
-            r = subprocess.run([str(tool)], capture_output=True, text=True, timeout=120)
+            try:
+                r = subprocess.run([str(tool)], capture_output=True, text=True, timeout=timeout)
+            except subprocess.TimeoutExpired as e:
+                return {"tool": str(tool.relative_to(here)), "timeout": True,
+                        "timed_out_after_s": timeout,
+                        "tail": "\n".join(_lines(e.stdout) + _lines(e.stderr))[-400:]}
             return {"tool": str(tool.relative_to(here)), "returncode": r.returncode,
                     "tail": (r.stdout + r.stderr)[-400:]}
     return {"ran": False, "reason": "ane-selfcheck not built on this host"}
@@ -192,6 +213,10 @@ def main() -> int:
     p.add_argument("--sizes", default="4096,4095,4000,3600,3500,2048,1024",
                    help="BO ladder sizes in MiB for --bo-probe")
     a = p.parse_args()
+    if a.bo_probe and not all(part.isdigit() for part in a.sizes.split(",")):
+        # sizes goes verbatim into the probe argv and the recorded command:
+        # "--sizes 4096" would hand the probe a second flag token as the value.
+        p.error("--sizes must be a comma list of MiB integers, e.g. 4096,3500")
     ane, info = find_ane_node()
     driver = driver_facts()
     budget = {
