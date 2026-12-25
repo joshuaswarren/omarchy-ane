@@ -273,6 +273,22 @@ def wavefront_calls(session, handles, max_batch=ANE_H18_RES_CALLM_MAX):
                     pass
                 try_callm = False
             else:
+                if not isinstance(n, int) or isinstance(n, bool) \
+                        or not 0 <= n <= len(batch):
+                    # n is the kernel's count of submissions actually queued.
+                    # A negative n would slice batch[n:] from the front and
+                    # re-run already-queued handles serially (a program
+                    # executing twice); an over-count n would fabricate
+                    # results for handles that never existed. Both are
+                    # fatal by name, never trusted.
+                    # ChainError, not a pre-boxed WavefrontError: this piece
+                    # does not know its engine index, and a hard-coded 0 made
+                    # a two-engine run blame engine 0 from engine 1's guard.
+                    # parallel_wavefront wraps it with the right index; a
+                    # direct call reports the refusal without an engine claim.
+                    raise ChainError(
+                        f"callm returned n={n!r} for a batch of "
+                        f"{len(batch)} handles")
                 results += [(ns, digest)] * n
                 # Partial batch: only the suffix past n never queued -
                 # run exactly it serially. A failure here is
