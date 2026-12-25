@@ -135,6 +135,10 @@ def to_half_away(d: float) -> np.float16:
 
 
 def _check_oracle_shapes(x: np.ndarray, w: np.ndarray):
+    if w.shape[:1] == (0,):
+        # a laneless weight surface verifies nothing: refuse by name ahead
+        # of the generic shape refusal (a (0, K) w would fail "nonempty")
+        raise ValueError("the output surface carries no lanes to compare")
     if w.ndim != 2 or 0 in w.shape:
         raise ValueError(f"oracle weight matrix must be nonempty and 2-D, got {w.shape}")
     if x.shape != (w.shape[1],):
