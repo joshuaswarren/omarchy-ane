@@ -73,6 +73,40 @@ def test_summarize_refuses_a_zero_unpinned_neighbour():
         raise AssertionError("a zero unpinned mean must be refused")
 
 
+def test_summarize_refuses_a_zero_pinned_measurement():
+    """The pinned arm had the mirror hole: an all-zeros P run measured nothing,
+    and pairing it printed "saving +100.00 % (pinned faster in 1 of 1 runs)"."""
+    zero = {"gap_s": 0.5, "wall_ns": [0] * 20, "offset_ns": [0] * 20}
+    runs = [("U", result([burst(0.5, 400, n_calls=20)])), ("P", result([zero]))]
+    try:
+        bt.summarize(runs, 5)
+    except bt.BurstError as e:
+        assert "pinned run measures" in str(e) and "nothing to pair" in str(e)
+    else:
+        raise AssertionError("a zero pinned measurement must be refused")
+
+
+def test_time_to_n_refuses_a_missing_or_short_sample_list():
+    """offset_ns missing named the wall count (KeyError on wall_ns first) and
+    a shorter offset_ns died in IndexError on burst[name][k - 1]."""
+    b = burst(0.5, 400, n_calls=10)
+    del b["offset_ns"]
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "offset_ns" in str(e) and "holds 0" in str(e)
+    else:
+        raise AssertionError("a missing offset_ns must be refused")
+    b = burst(0.5, 400, n_calls=10)
+    b["offset_ns"] = b["offset_ns"][:3]
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "offset_ns" in str(e) and "holds 3" in str(e)
+    else:
+        raise AssertionError("a short offset_ns must be refused")
+
+
 def runs_abba(speedup, drift=0.0, n_calls=2000):
     """U P P U U P P U; the pinned arm is faster by `speedup`, every run creeps up by `drift` per run."""
     out = []
