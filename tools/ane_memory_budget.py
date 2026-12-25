@@ -164,42 +164,21 @@ def mem_available_kb() -> int:
     return -1
 
 
-def _lines(x) -> list[str]:
-    # TimeoutExpired hands back whatever was captured before the kill: str under
-    # text=True, bytes on older Pythons, None when nothing was captured
-    if isinstance(x, bytes):
-        x = x.decode("utf-8", "replace")
-    return (x or "").splitlines()
-
-
-def bo_ladder(probe: str, sizes: str, driver: str | None, timeout: int = 600) -> dict:
+def bo_ladder(probe: str, sizes: str, driver: str | None) -> dict:
     cmd = [probe, "--sizes", sizes]
     env = dict(os.environ, ANE_BO_PROBE_SYSFS=f"/sys/module/{driver or 'none'}/parameters")
     before = mem_available_kb()
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env)
     recorded_cmd = [Path(probe).name, "--sizes", sizes]
-    entry = {"command": recorded_cmd, "sysfs": env["ANE_BO_PROBE_SYSFS"], "mem_available_kb_before": before}
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
-    except subprocess.TimeoutExpired as e:
-        # a hung probe is a probe result, not a reason to throw away the receipt:
-        # the device-tree and driver facts gathered before the ladder stay on the record
-        entry.update({"timeout": True, "timed_out_after_s": timeout,
-                      "stdout": _lines(e.stdout), "stderr": _lines(e.stderr)})
-        return entry
-    entry.update({"returncode": r.returncode, "stdout": r.stdout.splitlines(), "stderr": r.stderr.splitlines()})
-    return entry
+    return {"command": recorded_cmd, "sysfs": env["ANE_BO_PROBE_SYSFS"], "mem_available_kb_before": before,
+            "returncode": r.returncode, "stdout": r.stdout.splitlines(), "stderr": r.stderr.splitlines()}
 
 
-def selfcheck(timeout: int = 120) -> dict:
+def selfcheck() -> dict:
     here = Path(__file__).resolve().parent.parent
     for tool in (here / "tools/ane-selfcheck", here / "ane/tools/ane-selfcheck"):
         if tool.exists():
-            try:
-                r = subprocess.run([str(tool)], capture_output=True, text=True, timeout=timeout)
-            except subprocess.TimeoutExpired as e:
-                return {"tool": str(tool.relative_to(here)), "timeout": True,
-                        "timed_out_after_s": timeout,
-                        "tail": "".join(_lines(e.stdout) + _lines(e.stderr))[-400:]}
+            r = subprocess.run([str(tool)], capture_output=True, text=True, timeout=120)
             return {"tool": str(tool.relative_to(here)), "returncode": r.returncode,
                     "tail": (r.stdout + r.stderr)[-400:]}
     return {"ran": False, "reason": "ane-selfcheck not built on this host"}
