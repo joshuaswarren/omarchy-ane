@@ -1154,6 +1154,11 @@ class ChainRunner:
                 if producers.get(src, -1) >= i:
                     raise ChainError(
                         "step %d: input %r is produced later" % (i, src))
+        for name in self.spec.get("emit", {}):
+            if name not in self.surfaces and name not in producers:
+                # Checked before stepping: the emit loop would otherwise
+                # die on a bare KeyError after the whole run ran.
+                raise ChainError("emit %r is never produced" % name)
         # One worker per engine, each running that engine's steps in spec
         # order; a step waits for the steps that produced its inputs, so
         # independent steps on accel0 and accel1 overlap. Steps with
