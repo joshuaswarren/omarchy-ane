@@ -1635,3 +1635,17 @@ def test_dry_run_lists_a_pool_step(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(sys, "argv", ["ane_chain", str(path), "--dry-run"])
     assert ane_chain.main() == 0
     assert "engine pool" in capsys.readouterr().out
+def test_run_refuses_an_emit_naming_no_produced_surface(tmp_path):
+    """An emit alias no step produces (and no data entry fills) used to
+    die on a bare KeyError after the run; it refuses up front like the
+    'input is never produced' check beside it."""
+    spec = {"engines": [], "steps": [], "programs": {}, "data": {},
+            "emit": {"ghost": str(tmp_path / "g.bin")}}
+    with pytest.raises(ChainError):
+        ChainRunner(spec, lambda p: None).run()
+    # An emit of a data alias stays legal (the input is written back).
+    spec = {"engines": [], "steps": [], "programs": {},
+            "data": {"x": {"hex": "abcd"}},
+            "emit": {"x": str(tmp_path / "x.bin")}}
+    ChainRunner(spec, lambda p: None).run()
+    assert (tmp_path / "x.bin").read_bytes() == bytes.fromhex("abcd")

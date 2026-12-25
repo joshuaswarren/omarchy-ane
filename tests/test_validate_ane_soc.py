@@ -163,3 +163,28 @@ class TestMain:
         cap = capsys.readouterr()
         assert cap.out == ""
         assert "no files validated" in cap.err
+
+    def test_deep_nesting_refused_by_name(self, tmp_path):
+        # A 500-deep value is malformed input like any other: walk must raise
+        # the explicit nesting Violation, not die with a RecursionError.
+        deep = doc()
+        node = {"v": "h99", "src": "s1"}
+        for _ in range(500):
+            node = [node]
+        deep["generation"] = node
+        with pytest.raises(vas.Violation, match="nesting exceeds 64"):
+            vas.validate(write(tmp_path, deep))
+
+    def test_absurd_depth_refused_not_crashed(self, tmp_path, capsys):
+        # A ~1200-deep value under a key only walk() reads: on main it dies
+        # with a RecursionError traceback out of walk(); with the depth
+        # guard it must be a named refusal, not a traceback.
+        deep = "[" * 1200 + "]" * 1200
+        p = tmp_path / "t9999.json"
+        p.write_text('{"soc":"t9999","x":' + deep +
+                     ',"boards":[],"sources":[{"id":"s1","kind":"hw-adt",'
+                     '"ref":"r","sha256":"' + "a" * 64 + '"}],'
+                     '"state":"data-only"}')
+        rc = vas.main([str(p)])
+        out = capsys.readouterr().out
+        assert rc == 1 and "FAIL" in out

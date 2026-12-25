@@ -79,10 +79,24 @@ def _load_lut_bridge(symbol):
     except (OSError, AttributeError):
         return None
 
+def parse_rounds(raw):
+    """QWEN4_ROUNDS as a positive integer: 0 divides dev*1000/ROUNDS by
+    itself, and a non-positive count runs the loop zero times so
+    sorted(stamps)[len//2] indexes an empty list — a crash the receipt
+    never names."""
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        sys.exit(f"QWEN4_ROUNDS={raw!r} is not an integer")
+    if n < 1:
+        sys.exit(f"QWEN4_ROUNDS={n} is not a positive round count")
+    return n
+
+
 QA = Path.home() / "qwen4-ane"
 LOCK = "/var/tmp/ane-run.lock"
 S = 16
-ROUNDS = int(os.environ.get("QWEN4_ROUNDS", "24"))
+ROUNDS = parse_rounds(os.environ.get("QWEN4_ROUNDS", "24"))
 
 
 def silu(v):
@@ -133,11 +147,17 @@ def gu_pack_path(base, s):
 
 def main():
     global S
-    K = int(sys.argv[1]) if len(sys.argv) > 1 else 8
+    try:
+        K = int(sys.argv[1]) if len(sys.argv) > 1 else 8
+    except ValueError:
+        sys.exit(f"K must be an integer candidate count, got {sys.argv[1]!r}")
     base = Path(sys.argv[2]) if len(sys.argv) > 2 else QA
     wdir = Path(sys.argv[3]) if len(sys.argv) > 3 else QA
     if len(sys.argv) > 4 and sys.argv[4] != "auto":
-        S = int(sys.argv[4])
+        try:
+            S = int(sys.argv[4])
+        except ValueError:
+            sys.exit(f"S must be an integer envelope row count, got {sys.argv[4]!r}")
     else:
         S = pick_envelope_s(K, base)
         if S is None:
