@@ -21,6 +21,7 @@ Everything is read-only: sysfs reads and plain debugfs calls of the stream, no m
 
 import argparse
 import json
+import math
 import os
 import signal
 import sys
@@ -64,7 +65,15 @@ def median(v):
 
 def pass_windows(trace, win_s):
     """Per-window median call time (wall and device, us). The first window (warm-up) and the last (partial) are dropped."""
+    if not math.isfinite(win_s) or win_s <= 0:
+        raise LevelError("window must be positive finite seconds, got %r" % (win_s,))
     k, origin, win_ns = trace["calls_per_pass"], trace["origin_ns"], int(win_s * 1e9)
+    if k <= 0:
+        # record() with --seconds 0 writes a trace whose calls_per_pass is 0; dividing
+        # by it would zero-crash analyze instead of naming the empty trace
+        raise LevelError("trace has calls_per_pass %r: the stream recorded no calls" % (trace["calls_per_pass"],))
+    if win_ns <= 0:
+        raise LevelError("window must be positive seconds, got %r" % (win_s,))
     buckets = {}
     for t0, wall, dev in trace["passes"]:
         buckets.setdefault((t0 - origin) // win_ns, []).append((wall / k / 1000, dev / k / 1000))
@@ -90,7 +99,10 @@ def two_levels(vals, min_gap=0.10):
     if best is None:
         return {"split": None, "lo": None, "hi": None, "n_lo": 0, "n_hi": 0, "gap": 0.0}
     _, j, ml, mh = best
-    gap = (mh - ml) / median(vals)
+    med = median(vals)
+    # a zero median (all-zero walls, or values symmetric about 0) makes the relative
+    # gap undefined; with no measurable level there is nothing to split: one level
+    gap = (mh - ml) / med if med else 0.0
     return {"split": (ml + mh) / 2 if gap >= min_gap else None, "lo": ml, "hi": mh, "n_lo": j, "n_hi": len(s) - j, "gap": gap}
 
 
@@ -287,7 +299,11 @@ def main():
     if args.mode == "analyze":
         trace = json.loads(Path(args.trace).read_text())
         samples = [json.loads(x) for x in Path(args.samples).read_text().splitlines() if x] if args.samples else []
-        r = analyze(trace, samples, args.win)
+        try:
+            r = analyze(trace, samples, args.win)
+        except LevelError as exc:
+            print(f"ane_level_trace: {exc}", file=sys.stderr)
+            return 2
         try:
             r["labels"] = sensor_labels(find_hwmon())
         except (LevelError, OSError):
@@ -313,9 +329,14 @@ def main():
     trace["meta"] = {"n": args.n, "main_cpu": args.main_cpu, "seconds": args.seconds, "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     if args.out:
         Path(args.out).write_text(json.dumps(trace))
-    r = analyze(trace, [], args.win)
+    try:
+        r = analyze(trace, [], args.win)
+    except LevelError as exc:
+        print(f"ane_level_trace: {exc}", file=sys.stderr)
+        return 2
     print(summarize(r))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
