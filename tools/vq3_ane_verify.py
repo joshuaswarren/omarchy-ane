@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -83,7 +84,6 @@ def read_surface(raw, n: int) -> np.ndarray:
 
 
 def run_case(case: Path, x: np.ndarray, libane: Path | None):
-    import os
     if libane:
         os.environ["ANE_LIBANE"] = str(libane)
     sys.path.insert(0, str(Path(__file__).resolve().parent / "qwen4"))
@@ -123,7 +123,18 @@ def to_half_away(d: float) -> np.float16:
     return h
 
 
+def _check_oracle_shapes(x: np.ndarray, w: np.ndarray):
+    if w.ndim != 2 or 0 in w.shape:
+        raise ValueError(f"oracle weight matrix must be nonempty and 2-D, got {w.shape}")
+    if x.shape != (w.shape[1],):
+        raise ValueError(f"activation shape must be ({w.shape[1]},), got {x.shape}")
+
+
 def compare(got: np.ndarray, x: np.ndarray, w: np.ndarray):
+    """Compare exactly one output lane to each row of the oracle."""
+    _check_oracle_shapes(x, w)
+    if got.shape != (w.shape[0],):
+        raise ValueError(f"ANE output shape must be ({w.shape[0]},), got {got.shape}")
     terms = w.astype(np.float64) * x.astype(np.float64)
     exact, sumabs = terms.sum(axis=1), np.abs(terms).sum(axis=1)
     want = np.array([to_half_away(float(v)) for v in exact], dtype="<f2")
@@ -159,14 +170,18 @@ def main(argv):
             plen, poff = struct.unpack_from("<QQ", raw, 64 + 8)
             w = np.frombuffer(raw, dtype="<f2", count=int(plen // 2),
                               offset=int(poff)).astype(np.float64).reshape(512, 2048)
-        lock = os.open("/var/tmp/ane-run.lock", os.O_CREAT | os.O_RDWR)
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            got = run_case(case, x, Path(a.libane) if a.libane else None)
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            os.close(lock)
-        r = compare(got, x, w)
+            _check_oracle_shapes(x, w)
+            lock = os.open("/var/tmp/ane-run.lock", os.O_CREAT | os.O_RDWR)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                got = run_case(case, x, Path(a.libane) if a.libane else None)
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                os.close(lock)
+            r = compare(got, x, w)
+        except ValueError as error:
+            r = {"pass": False, "error": str(error)}
         r["verdict"] = "ANE-PASS" if r["pass"] else "ANE-FAIL"
         print(json.dumps(r))
         return 0 if r["pass"] else 1
@@ -174,5 +189,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    import os
     sys.exit(main(sys.argv[1:]))
