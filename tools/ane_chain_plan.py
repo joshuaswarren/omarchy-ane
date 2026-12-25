@@ -109,6 +109,11 @@ def _collect_steps(spec):
             raise PlanError("step %d is not an object" % i)
         if "program" not in step:
             raise PlanError("step %d has no 'program'" % i)
+        engine = step.get("engine", 0)
+        if not isinstance(engine, int) or isinstance(engine, bool) \
+                or not 0 <= engine <= 0xFFFFFFFF:
+            raise PlanError(
+                "step %d: engine %r does not fit the u32 field" % (i, engine))
         for side in ("inputs", "outputs"):
             if not isinstance(step.get(side, {}), dict):
                 raise PlanError("step %d: %r is not an object" % (i, side))
@@ -199,6 +204,11 @@ def build_plan(spec, arena_base=0):
     """Resolve the spec into (plan dict, image bytes). Pure - no io."""
     if not isinstance(spec, dict):
         raise PlanError("spec must be a JSON object")
+    # These land in fixed-width wire fields; a value struct.pack cannot
+    # take raises a bare struct.error, not a PlanError naming the field.
+    if not isinstance(arena_base, int) or isinstance(arena_base, bool) \
+            or not 0 <= arena_base < 1 << 64:
+        raise PlanError("arena_base must be an integer in 0..2**64-1")
     programs_spec = spec.get("programs", {})
     data_spec = spec.get("data", {})
     for key in ("programs", "data", "emit"):
