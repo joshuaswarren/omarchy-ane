@@ -1575,3 +1575,19 @@ def test_run_reopens_fresh_sessions_after_close(tmp_path):
     for _path, dev in opened:
         retains = [w for w in dev.writes if w.startswith(b"retain")]
         assert len(retains) == 1
+
+
+def test_run_refuses_an_emit_naming_no_produced_surface(tmp_path):
+    """An emit alias no step produces (and no data entry fills) used to
+    die on a bare KeyError after the run; it refuses up front like the
+    'input is never produced' check beside it."""
+    spec = {"engines": [], "steps": [], "programs": {}, "data": {},
+            "emit": {"ghost": str(tmp_path / "g.bin")}}
+    with pytest.raises(ChainError):
+        ChainRunner(spec, lambda p: None).run()
+    # An emit of a data alias stays legal (the input is written back).
+    spec = {"engines": [], "steps": [], "programs": {},
+            "data": {"x": {"hex": "abcd"}},
+            "emit": {"x": str(tmp_path / "x.bin")}}
+    ChainRunner(spec, lambda p: None).run()
+    assert (tmp_path / "x.bin").read_bytes() == bytes.fromhex("abcd")
