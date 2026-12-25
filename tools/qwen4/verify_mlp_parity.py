@@ -81,12 +81,18 @@ def main():
             else:
                 ref = w[512 * i:512 * i + 512, :] @ x[:512].astype(np.float64)
                 got = unpack(run(ane_run, anec, [pack(x[:512])], work))
+            tag = f"{pk}/program-{i}"
+            if got.shape != ref.shape:
+                # A truncated anec output is a parity failure, not a
+                # broadcast ValueError from `got - ref`.
+                print(f"{tag}: {got.size} lanes, want {ref.size}")
+                fails.append(f"{tag}-shape")
+                continue
             if not np.all(np.isfinite(got)):
                 print(f"{pk}/program-{i}: NON-FINITE output")
                 fails.append(f"{pk}/program-{i}-nan")
                 continue
             d = float(np.abs(got - ref).max())
-            tag = f"{pk}/program-{i}"
             print(f"{tag}: maxdiff {d:.5f}")
             if d > TOL_STAGE:
                 fails.append(tag)
@@ -106,15 +112,21 @@ def main():
             ref = wd @ (g / (1 + np.exp(-g)) * u)
             surf = np.fromfile(out_path, dtype="<f2")
             got = surf[::STRIDE][:2048].astype(np.float64)
-            if not np.all(np.isfinite(got)):
-                print("end-to-end chain: NON-FINITE output")
-                fails.append("chain-nan")
-                d = float("inf")
+            if got.shape != ref.shape:
+                # Same refusal as the stage loop: a short chain output is a
+                # failure, not a broadcast crash.
+                print(f"end-to-end chain: {got.size} lanes, want {ref.size}")
+                fails.append("chain-shape")
             else:
-                d = float(np.abs(got - ref).max())
-            print(f"end-to-end chain vs fp64 oracle: maxdiff {d:.5f}")
-            if d > TOL_E2E:
-                fails.append("chain-oracle")
+                if not np.all(np.isfinite(got)):
+                    print("end-to-end chain: NON-FINITE output")
+                    fails.append("chain-nan")
+                    d = float("inf")
+                else:
+                    d = float(np.abs(got - ref).max())
+                print(f"end-to-end chain vs fp64 oracle: maxdiff {d:.5f}")
+                if d > TOL_E2E:
+                    fails.append("chain-oracle")
     if fails:
         print("PARITY-FAIL:", ", ".join(fails))
         sys.exit(1)

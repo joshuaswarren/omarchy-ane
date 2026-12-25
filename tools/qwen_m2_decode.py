@@ -203,6 +203,26 @@ def top2(logits):
     return first, float(logits[first]), second, float(logits[second])
 
 
+def ref_row_record(logits, ref_row, v1, ref_top1):
+    """The per-step logit-error stats against one reference row.
+
+    A reference row with a zero or non-finite norm (a dead row, or a
+    fully masked one carrying -inf) has no meaningful relative error:
+    logit_rel_l2 is None instead of the NaN a bare 0/0 or inf/inf would
+    record, so the conformance receipt says "not computable" rather
+    than looking like a measured value."""
+    delta = logits - ref_row
+    ref_norm = float(np.linalg.norm(ref_row))
+    rel = None
+    if np.isfinite(ref_norm) and ref_norm > 0.0:
+        rel = float(np.linalg.norm(delta) / ref_norm)
+        if not np.isfinite(rel):
+            rel = None
+    return {"logit_max_abs": float(np.abs(delta).max()),
+            "logit_rel_l2": rel,
+            "gap_to_ref_top1": v1 - float(logits[ref_top1])}
+
+
 def first_divergence(gen, want):
     return next((i for i, (a, b) in enumerate(zip(gen, want)) if a != b),
                 None if len(gen) == len(want) else min(len(gen), len(want)))
@@ -562,12 +582,13 @@ def run(args):
                 rec.update({"gen_index": k, "token_out": top1, "top1": v1, "top2_id": top2_id,
                             "top2": v2, "margin": v1 - v2, "ref_token": want[k] if k < len(want) else None,
                             "host_head_s": round(time.monotonic() - host_start, 3)})
-                if rl is not None and gen == want[:k]:
+                # k is bounded by the reference's own row count: a shorter
+                # reference npz ends the comparison instead of IndexError-ing
+                # the run at row k.
+                if rl is not None and gen == want[:k] and k < len(rl):
                     r1, rv1, _, rv2 = top2(rl[k])
-                    delta = logits - rl[k]
-                    ref_rec[k] = {"ref_margin": rv1 - rv2, "logit_max_abs": float(np.abs(delta).max()),
-                                  "logit_rel_l2": float(np.linalg.norm(delta) / np.linalg.norm(rl[k])),
-                                  "gap_to_ref_top1": v1 - float(logits[r1])}
+                    ref_rec[k] = {"ref_margin": rv1 - rv2,
+                                  **ref_row_record(logits, rl[k], v1, r1)}
                     rec.update(ref_rec[k])
                 gen.append(top1)
                 margins.append(v1 - v2)
@@ -597,6 +618,9 @@ def run(args):
         if ref_rec:
             rec["max_logit_abs_err"] = max(r["logit_max_abs"] for r in ref_rec.values())
             rec["min_ref_margin"] = min(r["ref_margin"] for r in ref_rec.values())
+        if rl is not None:
+            rec["ref_rows_compared"] = len(ref_rec)
+            rec["ref_rows_total"] = len(rl)
         record(rec)
         print(f"{pid} {'MATCH' if div is None else 'MISMATCH'} first_divergence={div} "
               f"wall={rec['wall_s']}s min_margin={rec['min_margin']:.4f}", flush=True)
