@@ -105,11 +105,14 @@ def plan_m5_int8_projection_split(
     does not fit whole does not fit. No factor fits: SplitPlanError naming the total,
     the cap and the largest configured factor (never a silent 1x).
     """
-    _positive_int(n_elements, "n_elements")
-    if n_elements == 0:
-        raise SplitPlanError("n_elements must be > 0 for a projection split plan")
-    total = n_elements * _positive_int(dtype_bytes, "dtype_bytes")
-    cap = _positive_int(per_split_cap_bytes, "per_split_cap_bytes")
+    try:
+        _positive_int(n_elements, "n_elements")
+        if n_elements == 0:
+            raise SplitPlanError("n_elements must be > 0 for a projection split plan")
+        total = n_elements * _positive_int(dtype_bytes, "dtype_bytes")
+        cap = _positive_int(per_split_cap_bytes, "per_split_cap_bytes")
+    except WaveAError as e:
+        raise SplitPlanError(str(e)) from e
     if cap == 0:
         raise SplitPlanError("per_split_cap_bytes must be > 0 for any split to fit")
     ordered = _split_factors(factors)
@@ -167,10 +170,13 @@ def verify_paired_vq(
         raise PairedVQError(f"verify_paired_vq expects a PairedVQDescriptor, got {type(desc).__name__}")
     if not isinstance(desc.name, str) or not desc.name.strip():
         raise PairedVQError("descriptor name must be a non-empty string")
-    rows_a = _positive_int(desc.rows_a, "rows_a")
-    rows_b = _positive_int(desc.rows_b, "rows_b")
-    dim_a = _positive_int(desc.dim_a, "dim_a")
-    dim_b = _positive_int(desc.dim_b, "dim_b")
+    try:
+        rows_a = _positive_int(desc.rows_a, "rows_a")
+        rows_b = _positive_int(desc.rows_b, "rows_b")
+        dim_a = _positive_int(desc.dim_a, "dim_a")
+        dim_b = _positive_int(desc.dim_b, "dim_b")
+    except WaveAError as e:
+        raise PairedVQError(f"{desc.name}: {e}") from e
     if rows_a == 0 or rows_b == 0:
         raise PairedVQError(f"{desc.name}: a paired-VQ entry needs rows on both sides")
     if rows_a != rows_b:
@@ -183,4 +189,8 @@ def verify_paired_vq(
         dtype = getattr(desc, side)
         if dtype not in allowed_dtypes:
             raise PairedVQError(f"{desc.name}: {side}={dtype!r} is not an allowed VQ dtype")
+    if desc.dtype_a != desc.dtype_b:
+        raise PairedVQError(
+            f"{desc.name}: paired-VQ sides must have equal dtype (a={desc.dtype_a!r}, b={desc.dtype_b!r})"
+        )
     return {"name": desc.name, "rows": rows_a, "dim": dim_a, "dtype": desc.dtype_a}
