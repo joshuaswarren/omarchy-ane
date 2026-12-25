@@ -64,3 +64,21 @@ def test_k_below_one_is_refused_not_silently_verified(tmp_path):
         with pytest.raises(SystemExit):
             vbk.check_k_positive(k)
     vbk.check_k_positive(1)
+
+
+def test_rounds_env_var_must_be_a_positive_integer():
+    # QWEN4_ROUNDS=0 divides the device sum by itself; a negative count
+    # runs the loop zero times and the median indexes an empty list.
+    import pytest
+    for raw in ("0", "-4", "abc", "", None):
+        with pytest.raises(SystemExit):
+            vbk.parse_rounds(raw)
+    assert vbk.parse_rounds("24") == 24
+
+
+def test_non_integer_k_and_s_refuse_before_loading(monkeypatch):
+    import pytest
+    for argv in (["vbk", "abc"], ["vbk", "8", "/tmp", "/tmp", "abc"]):
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit):
+            vbk.main()
