@@ -25,10 +25,17 @@ def test_activation_must_match_the_weight_rows_without_broadcasting(x):
         verifier.compare(np.full(3, 3.0), x, np.ones((3, 2)))
 
 
-@pytest.mark.parametrize("w", [np.ones(2), np.zeros((0, 2)), np.zeros((3, 0))])
+@pytest.mark.parametrize("w", [np.ones(2), np.zeros((3, 0))])
 def test_oracle_needs_a_nonempty_weight_matrix(w):
     with pytest.raises(ValueError, match="weight matrix"):
         verifier.compare(np.zeros(3), np.zeros(w.shape[-1]), w)
+
+
+def test_a_zero_lane_surface_is_refused_by_name_not_generic_shape():
+    # (0, 2) is nonempty-and-2-D shaped but carries no lanes: the specific
+    # laneless refusal fires ahead of the generic weight-matrix message.
+    with pytest.raises(ValueError, match="no lanes"):
+        verifier.compare(np.zeros(0), np.zeros(0), np.zeros((0, 2)))
 
 
 def test_valid_shapes_still_measure_parity_and_mismatches():

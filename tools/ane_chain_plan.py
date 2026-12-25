@@ -14,7 +14,10 @@ program handle's input/output slot tables.
 The builder takes the same spec as ane_chain.py plus the packs' surface
 sizes, runs liveness on the produced/consumed graph, packs values into
 arena slots (two values may share a slot only when their live ranges do
-not overlap), and emits:
+not overlap), and emits the parts below. A value passed from one step to
+the next must fill the surface that reads it exactly: ane_chain.py
+refuses a longer one and has the driver zero the rest of a shorter one,
+and a plan has no host copy in which to do either.
 
   - a fixed-size ANCP plan image, capped at the decoded 0xa620-byte plan
     bound, holding the program, step, slot and binding tables plus the
@@ -277,18 +280,24 @@ def build_plan(spec, arena_base=0):
                 raise PlanError(
                     "step %d: surface %d is not a plain input surface"
                     % (i, sid))
-            if value in data and \
-                    len(data[value]) > ins_by_prog[pname][sid]:
+            ent, want = values[value], ins_by_prog[pname][sid]
+            if ent["producer"] >= 0:
+                if ent["size"] != want:
+                    raise PlanError(
+                        "step %d: input %r has %d bytes from step %d, "
+                        "surface %d reads %d; a plan passes a value whole"
+                        % (i, value, ent["size"], ent["producer"], sid,
+                           want))
+            elif len(data[value]) > want:
                 raise PlanError(
                     "step %d: %d input bytes exceed surface %d (%d)"
-                    % (i, len(data[value]), sid, ins_by_prog[pname][sid]))
-            # A partially filled input still needs the surface's full
-            # size in the arena: the prime records wire only the slot's
-            # iova, and the program's surface descriptor declares the
-            # read size, so an undersized slot lets the read run into
-            # the next slot's live bytes.
-            ent = values[value]
-            ent["size"] = max(ent["size"] or 0, ins_by_prog[pname][sid])
+                    % (i, len(data[value]), sid, want))
+            # A partially filled data input still needs the surface's
+            # full size in the arena: the prime records wire only the
+            # slot's iova, and the program's surface descriptor declares
+            # the read size, so an undersized slot lets the read run
+            # into the next slot's live bytes.
+            ent["size"] = max(ent["size"] or 0, want)
             bindings.append({"step": i, "surface": sid, "dir": 0,
                              "value": value})
         for sid, value in sorted(io["outputs"].items()):

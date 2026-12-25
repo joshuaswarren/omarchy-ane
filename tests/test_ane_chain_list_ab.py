@@ -44,8 +44,16 @@ while True:
             import time; time.sleep(30)
         if bad == "err":
             out.write(b"ERR CHAIN exec-failed\n"); out.flush(); continue
+        if bad == "badlen":
+            out.write(b"OK CHAIN 115 notanumber\n"); out.flush(); continue
+        if bad == "neglen":
+            out.write(b"OK CHAIN 115 -4\n"); out.flush(); continue
+        if bad == "short":
+            out.write(b"OK CHAIN 115 999\n"); out.flush()
+            out.write(b"abc"); out.flush(); break
         body = bytes((b + 1) & 255 for b in payload[:8]) + (b"X" if bad == "diverge" and not serial else b"Y")
-        out.write(f"OK CHAIN {250 if serial else 115} {len(body)}\n".encode()); out.flush()
+        ex = "nan-not" if bad == "badexec" else (250 if serial else 115)
+        out.write(f"OK CHAIN {ex} {len(body)}\n".encode()); out.flush()
         import time; time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))  # the payload trails the header
         out.write(body); out.flush()
     elif w[0] == "CHAINR":
@@ -180,6 +188,26 @@ def test_an_error_reply_aborts_instead_of_being_timed(fake, monkeypatch):
         ab.run_arm([str(p)], ab.Cfg(reuse=False, link=False), serial=False, repeats=1)
 
 
+@pytest.mark.parametrize("bad, match", [
+    ("badlen", "payload length is not an integer"),
+    ("neglen", "negative payload length"),
+    ("short", "of the 999 payload bytes"),
+])
+def test_a_malformed_chain_reply_is_refused_by_name(fake, monkeypatch, bad, match):
+    p, _ = fake
+    monkeypatch.setenv("FAKE_BAD", bad)
+    with pytest.raises(RuntimeError, match=match):
+        ab.run_arm([str(p)], ab.Cfg(reuse=False, link=False), serial=False, repeats=1)
+
+
+def test_a_chain_reply_whose_exec_field_is_not_a_number_is_refused_by_name(fake, monkeypatch):
+    p, _ = fake
+    monkeypatch.setenv("FAKE_BAD", "badexec")
+    with pytest.raises(RuntimeError, match="exec_us is not an integer"):
+        # the arming call's exec is never parsed: the refusal needs one timed repeat
+        ab.run_arm([str(p)], ab.Cfg(reuse=False, link=False), serial=False, repeats=2)
+
+
 def test_chainr_without_an_arming_chain_is_the_session_answering_not_armed():
     # the tool's own sequencing guard: a reuse arm must arm first; the order list is the contract
     assert ab.arm_order(ab.Cfg(reuse=True, link=False), repeats=2) == ["CHAIN", "CHAINR", "CHAINR"]
@@ -209,6 +237,16 @@ def test_analyze_refuses_when_serial_and_list_payloads_differ():
     s = _samples(300, 150)
     s["list"]["sha"] = ["b"] * 5
     with pytest.raises(ValueError, match="payload"):
+        ab.analyze({ab.Cfg(False, False): s})
+
+
+@pytest.mark.parametrize("field", ["wall_us", "exec_us"])
+@pytest.mark.parametrize("arm", ["serial", "list"])
+def test_analyze_refuses_a_nonpositive_median(field, arm):
+    # a session reporting exec_us=0 for a re-executed call is not a measurable ratio
+    s = _samples(300, 150)
+    s[arm][field] = [0] * 5
+    with pytest.raises(ValueError, match="is not positive"):
         ab.analyze({ab.Cfg(False, False): s})
 
 

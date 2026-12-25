@@ -13,6 +13,7 @@ That is an upper bound: it assumes the whole host cost is removable. The probe a
 usage: ane_hostshare.py --summarize FILE...
 """
 import errno
+import math
 import re
 import statistics
 import sys
@@ -31,17 +32,23 @@ def parse(lines):
     runs, abi = [], {}
     for ln in lines:
         ln = ln.strip()
-        m = RUN.match(ln)
-        if m:
+        if ln.split(maxsplit=1)[:1] == ["RUN"]:
+            # A RUN record is measurement evidence even if a field is
+            # malformed or the row was truncated. Do not summarize around it.
+            m = RUN.fullmatch(ln)
+            if not m:
+                raise HostShareError(f"unparseable RUN line: {ln}")
             f, hops, jobs, wall, busy, med, lo = m.groups()
             try:
-                runs.append({"fixture": f, "hops": int(hops), "jobs": int(jobs), "wall": float(wall),
-                             "busy": float(busy), "med": float(med), "min": float(lo)})
+                run = {"fixture": f, "hops": int(hops), "jobs": int(jobs), "wall": float(wall),
+                       "busy": float(busy), "med": float(med), "min": float(lo)}
             except ValueError:
-                # A line in the RUN shape with a field float() cannot
-                # take (the pattern admits 1.2.3) is a measurement, not
-                # noise: refuse it, do not drop it like an unknown line.
-                raise HostShareError(f"unparseable RUN line: {ln}")
+                raise HostShareError(f"unparseable RUN line: {ln}") from None
+            for key, field in (("wall", "wall_us"), ("busy", "busy_us"),
+                               ("med", "call_med_us"), ("min", "call_min_us")):
+                if not math.isfinite(run[key]):
+                    raise HostShareError(f"{f}: RUN {field} is not finite")
+            runs.append(run)
             continue
         m = ABI.match(ln)
         if m:

@@ -38,7 +38,39 @@ def test_time_to_n_refuses_a_burst_that_is_too_short():
     except bt.BurstError as e:
         assert "only" in str(e)
     else:
-        raise AssertionError("a burst with fewer passes than N must be refused")
+        raise AssertionError("a short burst must be refused")
+
+
+def test_time_to_n_refuses_non_finite_and_negative_samples():
+    """json.loads admits NaN/Infinity and a negative wall measures nothing; both used to reach the medians."""
+    b = burst(0.5, 400, n_calls=10)
+    b["wall_ns"][9] = float("nan")
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "wall_ns" in str(e) and "finite" in str(e)
+    else:
+        raise AssertionError("a NaN wall must be refused")
+    b["wall_ns"][9] = 400 * 1000  # restore a finite wall
+    b["offset_ns"][9] = -5
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "offset_ns" in str(e)
+    else:
+        raise AssertionError("a negative offset must be refused")
+
+
+def test_summarize_refuses_a_zero_unpinned_neighbour():
+    """A degenerate all-zero U burst pairs against a zero mean: the ratio used to raise ZeroDivisionError."""
+    zero = {"gap_s": 0.5, "wall_ns": [0] * 20, "offset_ns": [0] * 20}
+    runs = [("U", result([zero])), ("P", result([burst(0.5, 400, n_calls=20)]))]
+    try:
+        bt.summarize(runs, 5)
+    except bt.BurstError as e:
+        assert "nothing to pair" in str(e)
+    else:
+        raise AssertionError("a zero unpinned mean must be refused")
 
 
 def runs_abba(speedup, drift=0.0, n_calls=2000):

@@ -90,6 +90,30 @@ def test_refuses_a_field_float_cannot_take():
                       "call_med_us=44.0 call_min_us=40.0"] + lines())
 
 
+@pytest.mark.parametrize("invalid_run", [
+    "RUN",
+    "RUN fixture=matvec hops=64 jobs=64",
+    run_line(wall="nan"),
+    run_line(busy="inf"),
+    run_line(lo=-1.0),
+    run_line() + " unexpected=1",
+])
+def test_refuses_malformed_run_even_among_valid_rows(invalid_run):
+    with pytest.raises(hs.HostShareError, match="unparseable RUN line"):
+        hs.summarize(lines() + [invalid_run])
+
+
+@pytest.mark.parametrize(("arg", "field"), [
+    ("wall", "wall_us"),
+    ("busy", "busy_us"),
+    ("med", "call_med_us"),
+    ("lo", "call_min_us"),
+])
+def test_refuses_a_decimal_timing_that_overflows_to_infinity(arg, field):
+    with pytest.raises(hs.HostShareError, match=rf"matvec: RUN {field} is not finite"):
+        hs.summarize(lines() + [run_line(**{arg: "9" * 400})])
+
+
 def test_abi_lines_are_kept_with_errno_names():
     out = hs.parse(["ABI batch2 ret=-1 errno=38", "ABI sync_out_fence ret=-1 errno=22"] + lines())
     assert out["abi"]["batch2"] == (-1, "ENOSYS")
@@ -97,7 +121,18 @@ def test_abi_lines_are_kept_with_errno_names():
 
 
 def test_unknown_lines_are_ignored():
-    assert hs.summarize(["noise", ""] + lines())["matvec"]["runs"] == 5
+    assert hs.summarize(["noise", "RUNNER ready", "", "log: RUN ready"] + lines())["matvec"]["runs"] == 5
+
+
+def test_cli_refuses_a_partial_summary_when_one_run_is_bad(tmp_path):
+    source = tmp_path / "runs.txt"
+    source.write_text("\n".join(lines() + [run_line(wall="nan")]) + "\n")
+    result = subprocess.run([sys.executable, str(TOOL), "--summarize", str(source)],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "refused: unparseable RUN line" in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 def test_cli_summarizes_files_and_refuses_bad_input(tmp_path):
