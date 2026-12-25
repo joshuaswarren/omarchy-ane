@@ -368,6 +368,25 @@ def test_slot_bank_overflow_refused(tmp_path):
         build_plan(spec)
 
 
+def test_step_engine_must_fit_the_u32_field(tmp_path):
+    """engine packs into a u32 wire field; a value outside it used to
+    reach struct.pack and die as a traceback instead of a named refusal."""
+    for engine in (-1, 2**32, 1.5, "0", True):
+        spec = _two_step(tmp_path)
+        spec["steps"][0]["engine"] = engine
+        with pytest.raises(PlanError, match="engine"):
+            build_plan(spec)
+    spec = _two_step(tmp_path)
+    spec["steps"][0]["engine"] = 0xFFFFFFFF
+    build_plan(spec)  # the top of the field is still a real engine value
+
+
+def test_arena_base_must_fit_the_u64_field(tmp_path):
+    for base in (-1, 2**64, 1.5, "0x40000000"):
+        with pytest.raises(PlanError, match="arena_base"):
+            build_plan(_two_step(tmp_path), arena_base=base)
+
+
 def test_cli(tmp_path):
     spec_path = tmp_path / "spec.json"
     spec_path.write_text(json.dumps(_two_step(tmp_path)))
