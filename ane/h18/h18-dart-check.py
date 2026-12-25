@@ -51,23 +51,45 @@ def find(node, *path):
 
 def adt_view(path):
     with open(path, 'rb') as f:
-        root, _ = parse(f.read())
+        try:
+            root, _ = parse(f.read())
+        except (struct.error, IndexError, UnicodeDecodeError, RecursionError, MemoryError):
+            sys.exit('this file is not an ADT dump')
     dart = find(root, 'arm-io', 'dart-ane')
     ane = find(root, 'arm-io', 'ane')
     if dart is None or ane is None:
         sys.exit('no /arm-io/dart-ane or /arm-io/ane in the ADT')
+    if 'reg' not in dart['props'] or len(dart['props']['reg']) % 16:
+        sys.exit('dart-ane reg is absent or not 16-byte records')
     reg = [struct.unpack_from('<QQ', dart['props']['reg'], 16 * i) for i in range(len(dart['props']['reg']) // 16)]
     tun = []
     for i in range(4):
         b = dart['props'].get('dart-tunables-instance-%d' % i)
         if b is None:
             sys.exit('the ADT has no dart-tunables-instance-%d' % i)
+        if len(b) % 24:
+            sys.exit(f'dart-tunables-instance-{i} is not 24-byte records ({len(b)} bytes)')
         tun.append([struct.unpack_from('<IIQQ', b, o) for o in range(0, len(b), 24)])
-    phandle = {struct.unpack('<I', m['props']['AAPL,phandle'])[0]: struct.unpack('<I', m['props']['reg'])[0]
-               for m in dart['kids'] if 'reg' in m['props']}
-    ip = struct.unpack('<Q', ane['props']['iommu-parent'])[0]
+    phandle = {}
+    for m in dart['kids']:
+        if 'reg' not in m['props']:
+            continue
+        ph = m['props'].get('AAPL,phandle')
+        if ph is None or len(ph) != 4:
+            sys.exit('a dart-ane child with reg has no 4-byte AAPL,phandle')
+        phandle[struct.unpack('<I', ph)[0]] = struct.unpack_from('<I', m['props']['reg'])[0]
+    ipb = ane['props'].get('iommu-parent')
+    if ipb is None or len(ipb) != 8:
+        sys.exit('the ane node has no 8-byte iommu-parent')
+    ip = struct.unpack('<Q', ipb)[0]
+    for half in (ip & 0xffffffff, ip >> 32):
+        if half not in phandle:
+            sys.exit('iommu-parent phandle %#x is not a dart-ane child' % half)
     streams = {phandle[ip & 0xffffffff], phandle[ip >> 32]}
-    return reg, struct.unpack_from('<I', dart['props']['interrupts'])[0], tun, streams
+    irq = dart['props'].get('interrupts')
+    if irq is None or len(irq) < 4:
+        sys.exit('dart-ane interrupts is absent or shorter than one word')
+    return reg, struct.unpack_from('<I', irq)[0], tun, streams
 
 
 def dtb_nodes(path):
@@ -105,12 +127,20 @@ def main():
             continue
         r = cells(body, 'reg') or []
         say(r[:4] == [addr >> 32, addr & 0xffffffff, 0, reg[i][1]], 'instance %d: reg %#x size %#x' % (i, addr, reg[i][1]))
-        say(cells(body, 'interrupts')[1] == irq, 'instance %d: interrupt %d' % (i, irq))
+        irq_cells = cells(body, 'interrupts')
+        if irq_cells is None or len(irq_cells) < 2:
+            say(False, 'instance %d: the DTB node has no interrupts property' % i)
+        else:
+            say(irq_cells[1] == irq, 'instance %d: interrupt %d' % (i, irq))
         t = cells(body, 'apple,tunable')
         want = [x for rec in tun[i] for x in (rec[0], rec[2], rec[3])]
         say(t == want, 'instance %d: %s' % (i, 'no tunables in the node (the driver refuses such a node)' if t is None else
                                                           '%d tunable records equal the ADT' % len(tun[i])))
-        phand[cells(body, 'phandle')[0]] = i
+        ph = cells(body, 'phandle')
+        if ph is None or not ph:
+            say(False, 'instance %d: the DTB node has no phandle (iommus cannot reference it)' % i)
+        else:
+            phand[ph[0]] = i
     iom = cells(ane, 'iommus') or []
     pairs = list(zip(iom[0::2], iom[1::2]))
     for i in range(4):
