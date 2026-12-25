@@ -30,6 +30,10 @@ on:
       - .github/workflows/coreglass-hw-spec.yml
   workflow_dispatch:
 
+# review finding on PR #1011: the gate only ever reads; keep the token that narrow
+permissions:
+  contents: read
+
 concurrency:
   group: coreglass-hw-spec-${{ github.ref }}
   cancel-in-progress: true
@@ -40,7 +44,7 @@ jobs:
     timeout-minutes: 10
     env:
       # coreglass commit the spec pack is pinned to.
-      COREGLASS_PIN: cabecf416f57b1d699d159092fb9fe6c975dca36
+      COREGLASS_PIN: b2cefe23aa69f895fb11e63b0bf014234b2ca4e8
     steps:
       - uses: actions/checkout@v4
       - name: Fetch the pinned coreglass (spec pack + check-specs)

@@ -35,12 +35,14 @@ from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
 
-FIELDS = ("dt_unit_address", "dt_unit_address_die1", "adt_engine_base", "adt_ane_base",
-          "dataonly_engine_base")
+FIELDS = ("dt_unit_address", "dt_unit_address_die1", "dt_unit_reg_base", "dt_unit_reg_base_die1",
+          "adt_engine_base", "adt_ane_base", "dataonly_engine_base")
 # field -> (invariant prefix in specs/ane-hardware.json, metric name)
 SPEC_MAP = {
     "dt_unit_address": ("ANE-DT-ENGINE", "engine_base"),
     "dt_unit_address_die1": ("ANE-DT-ENGINE-DIE1", "engine_base"),
+    "dt_unit_reg_base": ("ANE-DT-REG", "reg_base"),
+    "dt_unit_reg_base_die1": ("ANE-DT-REG-DIE1", "reg_base"),
     "adt_engine_base": ("ANE-ADT-ENGINE", "engine_base"),
     "adt_ane_base": ("ANE-ADT-ANE", "ane_base"),
     "dataonly_engine_base": ("ANE-DATAONLY-ENGINE", "engine_base"),
@@ -57,6 +59,8 @@ TARGET_PATH = re.compile(r"^\s*target-path\s*=.*$", re.MULTILINE)
 # data-only overlays carry the engine window in an ane-reg property
 # (<hi lo size_hi size_lo>, 2 address cells) instead of an ane@ node.
 ANE_REG_RE = re.compile(r"ane-reg\s*=\s*<\s*(0x[0-9a-f]+)\s+(0x[0-9a-f]+)")
+# the first `reg = <hi lo ...>` tuple of an ane@ node (same 2-cell shape)
+REG_BASE_RE = re.compile(r"\breg\s*=\s*<\s*(0x[0-9a-f]+)\s+(0x[0-9a-f]+)")
 
 # packaging/dt stem -> chips whose overlay the file carries. Family dtsi
 # files expand explicitly; a new file must be added here (fail closed).
@@ -109,6 +113,10 @@ def _die1_field(chip_node: str) -> str:
     return "dt_unit_address_die1" if chip_node == "ane1" else "dt_unit_address"
 
 
+def _die1_reg_field(chip_node: str) -> str:
+    return "dt_unit_reg_base_die1" if chip_node == "ane1" else "dt_unit_reg_base"
+
+
 def dt_claims() -> list[dict[str, Any]]:
     dt_dir = REPO / "packaging" / "dt"
     files = sorted(p for p in dt_dir.iterdir() if p.suffix in (".dts", ".dtsi"))
@@ -121,12 +129,27 @@ def dt_claims() -> list[dict[str, Any]]:
                 f"{path.relative_to(REPO)}: stem is not in DT_CHIP_MAP; "
                 "add it (with the chips it overlays) before CI can trust the extraction")
         text = _strip_comments(path.read_text(encoding="utf-8"))
+        # also read each node's first reg tuple: the unit address names the
+        # node, but `reg` is what the kernel consumes; mutating only reg is
+        # drift too (review finding on PR #1011). The node name and the reg
+        # base are separate facts — they legitimately differ on the M1/M2
+        # overlays (t6001: node ane@284000000, first reg 0x285c04000).
+        node_matches = list(NODE_RE.finditer(text))
         nodes = []
-        for match in NODE_RE.finditer(text):
+        for i, match in enumerate(node_matches):
             label, hex_body, plain_body = match.groups()
             addr = "0x" + (hex_body or plain_body)
             chip_node = "ane1" if label == "ane1" else "ane"
-            nodes.append((chip_node, addr))
+            # the reg tuple sits inside this node's own body: stop the search
+            # at the node's closing brace so a following node's reg is never
+            # mistaken for this one's
+            brace = text.find("};", match.end())
+            cap = min(brace + 2, len(text)) if brace != -1 else len(text)
+            window_end = min(node_matches[i + 1].start() if i + 1 < len(node_matches) else cap, cap)
+            reg = REG_BASE_RE.search(text, match.end(), window_end)
+            reg_base = (f"0x{int(reg.group(1), 16):x}{int(reg.group(2), 16):08x}"
+                        if reg else None)
+            nodes.append((chip_node, addr, reg_base))
         if not nodes and not chips:
             continue
         if nodes and not chips:
@@ -136,7 +159,7 @@ def dt_claims() -> list[dict[str, Any]]:
         # node (and the claim) comes from the family dtsi, which is mapped
         # and extracted separately.
         for chip in chips:
-            for chip_node, addr in nodes:
+            for chip_node, addr, reg_base in nodes:
                 field = _die1_field(chip_node)
                 key = (chip, field)
                 rel = str(path.relative_to(REPO))
@@ -149,6 +172,18 @@ def dt_claims() -> list[dict[str, Any]]:
                     "chip": chip, "field": field, "value": addr,
                     "evidence": f"{rel}: ane@{addr.removeprefix('0x')}",
                 })
+                if reg_base is not None:
+                    reg_field = _die1_reg_field(chip_node)
+                    reg_key = (chip, reg_field)
+                    if reg_key in seen and seen[reg_key][0] != reg_base:
+                        raise ExtractError(
+                            f"{rel}: {chip} {reg_field} is {reg_base} but {seen[reg_key][1]} "
+                            f"already claims {seen[reg_key][0]}; the overlays disagree")
+                    seen[reg_key] = (reg_base, rel)
+                    claims.append({
+                        "chip": chip, "field": reg_field, "value": reg_base,
+                        "evidence": f"{rel}: ane@{addr.removeprefix('0x')} reg base",
+                    })
         ane_reg = ANE_REG_RE.search(text)
         if ane_reg is not None:
             if not chips:

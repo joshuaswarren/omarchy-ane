@@ -101,6 +101,21 @@ class ExtractionFailClosed(unittest.TestCase):
         with self.assertRaisesRegex(cc.ExtractError, "maps to no chips"):
             self._run_dt({"packaging/dt/t6001-pmp-enable.dts": "ane@26bc04000 {};\n"})
 
+    def test_conflicting_reg_bases_refused(self):
+        cc_map = dict(cc.DT_CHIP_MAP)
+        cc_map["t602x-ane"] = ("t6020", "t6021", "t6022")
+        cc_map["t6021-ane-new"] = ("t6021",)
+        saved_map = cc.DT_CHIP_MAP
+        cc.DT_CHIP_MAP = cc_map
+        try:
+            with self.assertRaisesRegex(cc.ExtractError, "the overlays disagree"):
+                self._run_dt({
+                    "packaging/dt/t602x-ane.dts": "ane@284000000 { reg = <0x2 0x85c04000 0x0 0x4000>; };\n",
+                    "packaging/dt/t6021-ane-new.dts": "ane@284000000 { reg = <0x2 0x85c04001 0x0 0x4000>; };\n",
+                })
+        finally:
+            cc.DT_CHIP_MAP = saved_map
+
     def test_conflicting_addresses_refused(self):
         files = {
             "packaging/dt/t8103-ane.dts": "ane@26bc04000 {};\n",
@@ -135,6 +150,37 @@ class ExtractionFailClosed(unittest.TestCase):
         })
         self.assertEqual([(c["chip"], c["field"], c["value"]) for c in claims],
                          [("t6030", "dataonly_engine_base", "0x308000000")])
+
+    def test_node_reg_base_is_extracted_with_the_node(self):
+        # review finding on PR #1011: `reg` is what the kernel consumes; the
+        # node name alone would let a reg-only mutation slip through
+        claims = self._run_dt({
+            "packaging/dt/t602x-ane.dts":
+                "ane: ane@284000000 {\n\treg-names = \"engine\";\n"
+                "\treg = <0x2 0x85c04000 0x0 0x4000>;\n};\n",
+        })
+        got = sorted((c["chip"], c["field"], c["value"]) for c in claims)
+        self.assertEqual(got, [
+            ("t6020", "dt_unit_address", "0x284000000"),
+            ("t6020", "dt_unit_reg_base", "0x285c04000"),
+            ("t6021", "dt_unit_address", "0x284000000"),
+            ("t6021", "dt_unit_reg_base", "0x285c04000"),
+            ("t6022", "dt_unit_address", "0x284000000"),
+            ("t6022", "dt_unit_reg_base", "0x285c04000"),
+        ])
+
+    def test_node_without_reg_emits_no_reg_claim(self):
+        claims = self._run_dt({"packaging/dt/t602x-ane.dts": "ane: ane@284000000 {};\n"})
+        self.assertEqual({c["field"] for c in claims}, {"dt_unit_address"})
+
+    def test_reg_base_search_stops_at_the_next_node(self):
+        claims = self._run_dt({
+            "packaging/dt/t602x-ane.dts":
+                "ane: ane@284000000 {};\nother@deadbeef { reg = <0xf 0xffffffff 0x0 0x1000>; };\n",
+        })
+        # three chips share the dtsi; none of them gets a reg claim because
+        # the neighbour node's reg is outside the node's own braces
+        self.assertEqual([c["field"] for c in claims], ["dt_unit_address"] * 3)
 
     def test_soc_filename_must_match(self):
         saved = cc.REPO
