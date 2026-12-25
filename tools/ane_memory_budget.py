@@ -213,6 +213,10 @@ def main() -> int:
     p.add_argument("--sizes", default="4096,4095,4000,3600,3500,2048,1024",
                    help="BO ladder sizes in MiB for --bo-probe")
     a = p.parse_args()
+    if a.bo_probe and not all(part.isdigit() for part in a.sizes.split(",")):
+        # sizes goes verbatim into the probe argv and the recorded command:
+        # "--sizes 4096" would hand the probe a second flag token as the value.
+        p.error("--sizes must be a comma list of MiB integers, e.g. 4096,3500")
     ane, info = find_ane_node()
     driver = driver_facts()
     budget = {
