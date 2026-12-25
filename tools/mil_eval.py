@@ -99,7 +99,10 @@ def literal(text, env, weights):
     return np.array(json.loads(inner), dtype=np.float64 if dtype.startswith("fp") else np.int64).reshape(shape)
 
 
-_DTYPE = {"fp16": np.float16, "fp32": np.float32, "int32": np.int32,
+# numpy computes each op in the type of its arrays, so a real fp16 array would
+# round every op after the cast. Float casts stay in float64, like every other
+# fp16 value here; a rounding model belongs in run_mil's post hook.
+_DTYPE = {"fp16": np.float64, "fp32": np.float64, "int32": np.int32,
           "uint16": np.uint16, "uint32": np.uint32, "int16": np.int16,
           "int8": np.int8, "uint8": np.uint8, "bool": np.bool_}
 
