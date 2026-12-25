@@ -51,6 +51,15 @@ def test_argmax_fp16():
     assert argmax_fp16(_fp16_row(4, 6)) == 4
 
 
+def test_argmax_fp16_refuses_bad_rows():
+    # An empty row must refuse like the module's other malformed inputs,
+    # not crash max(); an odd byte count must refuse, not silently drop
+    # the last byte and argmax a misread logits row.
+    for bad in (b"", b"\x00", b"\x00" * 3):
+        with pytest.raises(ChainError):
+            argmax_fp16(bad)
+
+
 class VerifySession:
     """call_multi that returns one fp16 logit row per candidate, each
     row's winner pinned by the test."""

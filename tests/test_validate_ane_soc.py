@@ -157,8 +157,12 @@ class TestMain:
         assert "ok    t9999" in out and "FAIL" in out
 
     def test_unmatched_glob_skipped(self, tmp_path, capsys):
-        assert vas.main([str(tmp_path / "*.json")]) == 0
-        assert capsys.readouterr().out == ""
+        # an unmatched glob validates nothing, and a run that validates
+        # nothing must fail closed rather than read as success
+        assert vas.main([str(tmp_path / "*.json")]) == 1
+        cap = capsys.readouterr()
+        assert cap.out == ""
+        assert "no files validated" in cap.err
 
     def test_deep_nesting_refused_by_name(self, tmp_path):
         # A 500-deep value is malformed input like any other: walk must raise
@@ -172,12 +176,12 @@ class TestMain:
             vas.validate(write(tmp_path, deep))
 
     def test_absurd_depth_refused_not_crashed(self, tmp_path, capsys):
-        # A ~1200-deep value under a valid key: on main it dies with a
-        # RecursionError traceback out of walk() or the parser; with the
-        # depth guard it must be a named refusal, not a traceback.
+        # A ~1200-deep value under a key only walk() reads: on main it dies
+        # with a RecursionError traceback out of walk(); with the depth
+        # guard it must be a named refusal, not a traceback.
         deep = "[" * 1200 + "]" * 1200
         p = tmp_path / "t9999.json"
-        p.write_text('{"soc":"t9999","generation":' + deep +
+        p.write_text('{"soc":"t9999","x":' + deep +
                      ',"boards":[],"sources":[{"id":"s1","kind":"hw-adt",'
                      '"ref":"r","sha256":"' + "a" * 64 + '"}],'
                      '"state":"data-only"}')

@@ -153,6 +153,8 @@ def run_arm(session_argv, cfg, serial, repeats, cwd=None, hang_s=60, edge="out 0
 def analyze(results):
     out = {}
     for cfg, arms in results.items():
+        if not arms["serial"]["wall_us"] or not arms["list"]["wall_us"]:
+            raise ValueError(f"{cfg.name}: an arm recorded no timed calls; a median of nothing is not a ratio")
         shas = set(arms["serial"]["sha"]) | set(arms["list"]["sha"])
         if len(shas) != 1:
             raise ValueError(f"{cfg.name}: serial and list payload digests differ ({sorted(shas)}); not timing a wrong result")
@@ -186,6 +188,10 @@ def main(argv=None):
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--out")
     a = ap.parse_args(argv)
+    if a.repeats < 1:
+        ap.error("--repeats must be at least 1: the arming call is discarded, so nothing would be timed")
+    if a.rounds < 1:
+        ap.error("--rounds must be at least 1: a zero-round ABBA has no samples to analyze")
     edge, probe = probe_edges([a.session])
     for e, r in probe.items():
         print(f"LINK probe {e}: {r}", flush=True)

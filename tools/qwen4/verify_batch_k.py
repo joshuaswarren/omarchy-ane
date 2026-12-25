@@ -89,6 +89,15 @@ def silu(v):
     return v / (1.0 + np.exp(-v))
 
 
+def check_k_positive(k):
+    """A candidate count of 0 divides by itself in us_per_candidate,
+    and a negative one slices y[:K] / orc[:K] into a different (and
+    still parity-passing) row set - a valid-looking receipt on the
+    wrong candidates."""
+    if k < 1:
+        sys.exit(f"K={k} is not a positive candidate count")
+
+
 def pick_envelope_s(k, base):
     """Smallest minted envelope rung that covers k rows, or None.
     The lean constant-folded guN/downK pairs are probed first: at
@@ -135,6 +144,7 @@ def main():
             sys.exit(f"no minted envelope pack pair covers K={K} under {base}")
     if K > S:
         sys.exit(f"K={K} exceeds envelope rows S={S}; pass a larger S or auto")
+    check_k_positive(K)
     mode = sys.argv[5] if len(sys.argv) > 5 else "batched"
     if mode not in ("batched", "pipelined"):
         sys.exit(f"arm must be 'batched' or 'pipelined', got {mode}")

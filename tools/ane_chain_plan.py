@@ -35,6 +35,7 @@ bound, not a byte-compatible Apple plan.
 
 Usage: ane_chain_plan.py SPEC.json [-o plan.bin] [--json summary.json]
        [--dry]  - print the resolved arena map and bindings.
+Program names must fit in 15 UTF-8 bytes without a NUL.
 """
 
 import argparse
@@ -52,6 +53,7 @@ ANCP_VERSION = 1
 ANCP_SIZE = 0xA620                 # the decoded plan-size bound
 
 MAX_PROGRAMS = 64
+MAX_PROGRAM_NAME_BYTES = 15        # char name[16], including the NUL
 MAX_STEPS = 256
 MAX_SLOTS = 64                     # handle-bank capacity
 MAX_BINDINGS = 512
@@ -364,7 +366,16 @@ def emit_image(plan):
                      plan["arena_base"], plan["arena_size"])
     for i, p in enumerate(plan["programs"]):
         r = PROG_OFF + i * PROG_STRIDE
-        name = p["name"].encode()[:15]
+        # PLAN resolves this field as a C string against the exact LOAD
+        # name. Never shorten it to make it fit in the fixed field.
+        program_name = p["name"]
+        if not program_name or "\0" in program_name:
+            raise PlanError(
+                f"program name {program_name!r} must not be empty or contain NUL")
+        name = program_name.encode("utf-8")
+        if len(name) > MAX_PROGRAM_NAME_BYTES:
+            raise PlanError(
+                f"program name {program_name!r} exceeds {MAX_PROGRAM_NAME_BYTES} UTF-8 bytes")
         struct.pack_into("<Q", img, r, 0)          # handle: run-time
         img[r + 8:r + 8 + len(name)] = name
         struct.pack_into("<2I4Q", img, r + 0x18,
