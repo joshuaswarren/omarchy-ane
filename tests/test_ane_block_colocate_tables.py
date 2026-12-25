@@ -38,7 +38,7 @@ def test_well_formed_data_parses(monkeypatch, tmp_path):
     monkeypatch.setattr(tb, "DATA", tmp_path)
     arms = tb.arms("base-m1")
     assert arms["K"][0] == pytest.approx([10000.0])       # 30 ms / 3 rounds -> us
-    assert arms["P"][1] == pytest.approx([2000.0])        # 6000 ns / 1000 / 3
+    assert arms["P"][1] == pytest.approx([2.0])           # 6000 ns -> us, over 3 rounds
 
 
 def test_a_missing_rounds_header_is_refused_by_name(monkeypatch, tmp_path):
