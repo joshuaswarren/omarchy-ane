@@ -127,6 +127,16 @@ def compare(got: np.ndarray, x: np.ndarray, w: np.ndarray):
     terms = w.astype(np.float64) * x.astype(np.float64)
     exact, sumabs = terms.sum(axis=1), np.abs(terms).sum(axis=1)
     want = np.array([to_half_away(float(v)) for v in exact], dtype="<f2")
+    # a golden that is not finite (the fp64 exact product overflows fp16, or
+    # a weight/input is nan) has no ulp band: np.frexp(inf) returns exponent
+    # 0, so the band silently degenerated to 2**-11 around an infinite value
+    # and the verdict was a meaningless ANE-FAIL/ANE-PASS with no name. The
+    # accumulator refuses >= 65520 for the same reason: refuse by name.
+    if not np.isfinite(want.astype(np.float64)).all():
+        lane = int(np.flatnonzero(~np.isfinite(want.astype(np.float64)))[0])
+        raise ValueError(
+            f"golden lane {lane} is not finite: the fp64 exact product does not "
+            "fit fp16, so there is no band to compare -- shrink the case")
     _, exponent = np.frexp(np.abs(want.astype(np.float64)))
     ulp = np.maximum(np.ldexp(np.ones(len(want)), exponent - 11), 2.0 ** -24)
     ulp[want == 0] = 2.0 ** -24
