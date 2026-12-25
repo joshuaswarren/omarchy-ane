@@ -201,6 +201,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--calls", type=int, default=400)
     args = ap.parse_args()
+    if args.calls < 1:
+        ap.error("--calls must be >= 1: each CALL wall needs a sample")
 
     tmp = Path(tempfile.mkdtemp(prefix="ane-reply-abba-"))
     (tmp / "base").mkdir(parents=True)
