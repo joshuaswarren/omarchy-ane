@@ -59,16 +59,16 @@ def adt_view(path):
     ane = find(root, 'arm-io', 'ane')
     if dart is None or ane is None:
         sys.exit('no /arm-io/dart-ane or /arm-io/ane in the ADT')
-    if 'reg' not in dart['props'] or len(dart['props']['reg']) % 16:
-        sys.exit('dart-ane reg is absent or not 16-byte records')
+    if not dart['props'].get('reg') or len(dart['props']['reg']) % 16:
+        sys.exit('dart-ane reg is absent, empty, or not 16-byte records')
     reg = [struct.unpack_from('<QQ', dart['props']['reg'], 16 * i) for i in range(len(dart['props']['reg']) // 16)]
     tun = []
     for i in range(4):
         b = dart['props'].get('dart-tunables-instance-%d' % i)
         if b is None:
             sys.exit('the ADT has no dart-tunables-instance-%d' % i)
-        if len(b) % 24:
-            sys.exit(f'dart-tunables-instance-{i} is not 24-byte records ({len(b)} bytes)')
+        if not b or len(b) % 24:
+            sys.exit(f'dart-tunables-instance-{i} is absent, empty, or not 24-byte records ({len(b)} bytes)')
         tun.append([struct.unpack_from('<IIQQ', b, o) for o in range(0, len(b), 24)])
     phandle = {}
     for m in dart['kids']:
@@ -77,6 +77,8 @@ def adt_view(path):
         ph = m['props'].get('AAPL,phandle')
         if ph is None or len(ph) != 4:
             sys.exit('a dart-ane child with reg has no 4-byte AAPL,phandle')
+        if len(m['props']['reg']) < 4:
+            sys.exit('a dart-ane child reg is shorter than one address cell')
         phandle[struct.unpack('<I', ph)[0]] = struct.unpack_from('<I', m['props']['reg'])[0]
     ipb = ane['props'].get('iommu-parent')
     if ipb is None or len(ipb) != 8:

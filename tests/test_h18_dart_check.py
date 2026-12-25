@@ -46,16 +46,19 @@ def tunables(records=1, truncate=False):
     return b[:-3] if truncate else b
 
 
-def adt(*, interrupts=True, tun_truncate=False, child_phandle=True, ip_halves=(PHANDLE_MAPPER0, PHANDLE_MAPPER11)):
-    reg = b"".join(struct.pack("<QQ", ADT_ADDR + i * ADT_SIZE, ADT_SIZE) for i in range(4))
+def adt(*, interrupts=True, tun_truncate=False, child_phandle=True, ip_halves=(PHANDLE_MAPPER0, PHANDLE_MAPPER11),
+        reg_empty=False, tun_empty=False, child_reg_short=False):
+    reg = b"" if reg_empty else \
+        b"".join(struct.pack("<QQ", ADT_ADDR + i * ADT_SIZE, ADT_SIZE) for i in range(4))
     dart_props = {"reg": reg}
     if interrupts:
         dart_props["interrupts"] = struct.pack("<I", IRQ)
     for i in range(4):
-        dart_props[f"dart-tunables-instance-{i}"] = tunables(truncate=tun_truncate and i == 2)
+        dart_props[f"dart-tunables-instance-{i}"] = (
+            b"" if tun_empty and i == 1 else tunables(truncate=tun_truncate and i == 2))
     kids = []
     if child_phandle:
-        kids.append(node("mapper-ane", {"reg": struct.pack("<I", PHANDLE_MAPPER0),
+        kids.append(node("mapper-ane", {"reg": b"\x01\x02" if child_reg_short else struct.pack("<I", PHANDLE_MAPPER0),
                                         "AAPL,phandle": struct.pack("<I", PHANDLE_MAPPER0)}))
     else:
         kids.append(node("mapper-ane", {"reg": struct.pack("<I", PHANDLE_MAPPER0)}))
@@ -141,6 +144,26 @@ def test_a_dtb_node_without_phandle_fails_the_line_not_the_run():
 def test_a_dtb_node_without_interrupts_fails_the_line_not_the_run():
     r = run(adt(), dts(drop_interrupts_on=2))
     assert r.returncode == 1 and "no interrupts property" in r.stdout and "Traceback" not in r.stdout
+
+
+def test_an_empty_dart_reg_refuses_by_name():
+    # 0 % 16 == 0 passed the records check: reg = [] and main() died IndexError
+    r = run(adt(reg_empty=True), dts())
+    assert r.returncode != 0 and "16-byte records" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_an_empty_tunables_blob_refuses_by_name():
+    # 0 % 24 == 0 passed the records check and an empty tunable list could
+    # compare ok against an empty apple,tunable
+    r = run(adt(tun_empty=True), dts())
+    assert r.returncode != 0 and "24-byte records" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_a_child_reg_shorter_than_a_cell_refuses_by_name():
+    # a 2-byte reg plus a valid phandle passed the phandle guard, then
+    # struct.unpack_from raised struct.error — the class this PR removes
+    r = run(adt(child_reg_short=True), dts())
+    assert r.returncode != 0 and "shorter than one address cell" in r.stderr and "Traceback" not in r.stderr
 
 
 def test_a_wellformed_pair_passes():
