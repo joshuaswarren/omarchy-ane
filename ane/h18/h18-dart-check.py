@@ -59,8 +59,8 @@ def adt_view(path):
     ane = find(root, 'arm-io', 'ane')
     if dart is None or ane is None:
         sys.exit('no /arm-io/dart-ane or /arm-io/ane in the ADT')
-    if not dart['props'].get('reg') or len(dart['props']['reg']) % 16:
-        sys.exit('dart-ane reg is absent, empty, or not 16-byte records')
+    if not dart['props'].get('reg') or len(dart['props']['reg']) % 16 or len(dart['props']['reg']) < 64:
+        sys.exit('dart-ane reg is absent, empty, not 16-byte records, or shorter than the 4 instances')
     reg = [struct.unpack_from('<QQ', dart['props']['reg'], 16 * i) for i in range(len(dart['props']['reg']) // 16)]
     tun = []
     for i in range(4):

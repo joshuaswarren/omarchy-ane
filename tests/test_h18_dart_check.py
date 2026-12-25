@@ -47,9 +47,9 @@ def tunables(records=1, truncate=False):
 
 
 def adt(*, interrupts=True, tun_truncate=False, child_phandle=True, ip_halves=(PHANDLE_MAPPER0, PHANDLE_MAPPER11),
-        reg_empty=False, tun_empty=False, child_reg_short=False):
+        reg_empty=False, tun_empty=False, child_reg_short=False, reg_records=4):
     reg = b"" if reg_empty else \
-        b"".join(struct.pack("<QQ", ADT_ADDR + i * ADT_SIZE, ADT_SIZE) for i in range(4))
+        b"".join(struct.pack("<QQ", ADT_ADDR + i * ADT_SIZE, ADT_SIZE) for i in range(reg_records))
     dart_props = {"reg": reg}
     if interrupts:
         dart_props["interrupts"] = struct.pack("<I", IRQ)
@@ -150,6 +150,13 @@ def test_an_empty_dart_reg_refuses_by_name():
     # 0 % 16 == 0 passed the records check: reg = [] and main() died IndexError
     r = run(adt(reg_empty=True), dts())
     assert r.returncode != 0 and "16-byte records" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_a_short_dart_reg_refuses_by_name():
+    # Two records (32 bytes) is a nonzero multiple of 16 but instances 2-3
+    # index past it -> the run needs all four dart-ane reg windows.
+    r = run(adt(reg_records=2), dts())
+    assert r.returncode != 0 and "reg" in (r.stderr + r.stdout)
 
 
 def test_an_empty_tunables_blob_refuses_by_name():
