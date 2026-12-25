@@ -94,6 +94,7 @@ jobs:
           python3 tools/test_parakeet_encoder_islands.py
           python3 tools/test_qwen_fold_set_ab.py
           python3 tools/test_qwen_m2_decode.py
+          python3 tools/test_qwen_m2_ref_row.py
           python3 tools/test_hwx_ports_units.py
           python3 tools/test_mil_eval.py
           python3 tools/test_qwen_resident_ab.py

@@ -22,9 +22,16 @@ def time_to_n_ms(burst, n_passes, calls_per_pass):
     k = n_passes * calls_per_pass
     if k < 1:
         raise BurstError("gap %s s: need at least one call to time (passes %d, calls per pass %d)"
-                         % (burst["gap_s"], n_passes, calls_per_pass))
-    if len(burst["wall_ns"]) < k:
-        raise BurstError("gap %s s: only %d calls, need %d for %d passes" % (burst["gap_s"], len(burst["wall_ns"]), k, n_passes))
+                         % (burst.get("gap_s"), n_passes, calls_per_pass))
+    for name in ("offset_ns", "wall_ns"):
+        samples = burst.get(name)
+        # A missing or short list refused by name: indexing wall_ns first
+        # raised KeyError on a missing key and IndexError when offset_ns
+        # was shorter than wall_ns.
+        if not isinstance(samples, list) or len(samples) < k:
+            have = len(samples) if isinstance(samples, list) else 0
+            raise BurstError("gap %s s: %s has only %d calls/samples, need %d for %d passes (%s holds %d)"
+                             % (burst.get("gap_s"), name, have, k, n_passes, name, have))
     for name in ("offset_ns", "wall_ns"):
         v = burst[name][k - 1]
         # `v < 0` is False on NaN and json.loads admits Infinity: a non-finite
@@ -68,6 +75,11 @@ def summarize(runs, n_passes):
                     if per_run[j][0] == "U" and gap in per_run[j][1]:
                         refs.append(per_run[j][1][gap])
                         break
+            if pg[gap] <= 0:
+                # The mirror hole: an all-zeros pinned run measured nothing,
+                # and pairing it printed "saving +100.00 % (pinned faster)".
+                raise BurstError("gap %s s: pinned run measures %r ms, nothing to pair against"
+                                 % (gap, pg[gap]))
             if refs:
                 mean = st.mean(refs)
                 if mean <= 0:
