@@ -147,3 +147,36 @@ class TestDescriptor:
         wire[4] = 1  # claim Pal=1 against a Pal=2 body
         with pytest.raises(ValueError, match="does not match pal"):
             pal.parse_descriptor(bytes(wire))
+
+    def test_table_count_and_bytes_must_agree(self):
+        desc = pal.pal_descriptor([0.0, 1.0] * 8, pal.PAL_2, kdim=4, ndim=4)
+        wire = bytearray(pal.descriptor_bytes(desc))
+        wire[8] = 1  # claim one table entry against a table_bytes of 4
+        with pytest.raises(ValueError, match="table_bytes"):
+            pal.parse_descriptor(bytes(wire))
+
+    def test_an_index_past_the_table_refuses_not_crashes(self):
+        table = struct.pack("<e", 1.0)
+        packed = pal.pack_indices([1] + [0] * 15, pal.PAL_1)  # first weight names entry 1
+        header = struct.pack(pal.DESC_HEADER, pal._DESCRIPTOR_MAGIC | (1 << 28),
+                             pal.PAL_1, 1, 4, 2, len(packed), 4, 4)
+        with pytest.raises(ValueError, match="outside the 1-entry table"):
+            pal.parse_descriptor(header + table + packed)
+
+    def test_parse_refuses_bad_geometry(self):
+        desc = pal.pal_descriptor([0.0, 1.0] * 8, pal.PAL_2, kdim=4, ndim=4)
+        wire = bytearray(pal.descriptor_bytes(desc))
+        wire[24] = 0  # kdim 0 can never be emitted by pal_descriptor
+        with pytest.raises(ValueError, match="geometry"):
+            pal.parse_descriptor(bytes(wire))
+
+    def test_a_table_overrunning_the_buffer_refuses(self):
+        table = struct.pack("<e", 1.0)
+        header = struct.pack(pal.DESC_HEADER, pal._DESCRIPTOR_MAGIC | (1 << 28),
+                             pal.PAL_1, 1, 4, 2, 0, 4, 4)
+        with pytest.raises(ValueError, match="overruns"):
+            pal.parse_descriptor(header + table[:1])  # one half where two are declared
+
+    def test_decode_refuses_an_index_past_the_table(self):
+        with pytest.raises(ValueError, match="outside the 2-entry table"):
+            pal.decode([0.0, 1.0], [2], pal.PAL_1)

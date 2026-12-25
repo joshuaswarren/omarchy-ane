@@ -124,6 +124,9 @@ def decode(table, codes, pal: int):
     entries = table_entries(pal)
     if len(table) > entries:
         raise ValueError(f"table holds {len(table)} entries, Pal={pal} allows {entries}")
+    for c in codes:
+        if not isinstance(c, int) or isinstance(c, bool) or not 0 <= c < len(table):
+            raise ValueError(f"palette index {c!r} is outside the {len(table)}-entry table")
     return [table[c] for c in codes]
 
 
@@ -189,9 +192,21 @@ def parse_descriptor(data: bytes) -> PalDescriptor:
         raise ValueError(f"descriptor pal {pal!r} is not a known palette kind")
     if index_bits != _TABLE_BITS[pal]:
         raise ValueError(f"descriptor index_bits {index_bits} disagrees with Pal={pal}")
-    table = list(struct.unpack_from(f"<{count}e", data, struct.calcsize(DESC_HEADER)))
-    packed = data[struct.calcsize(DESC_HEADER) + table_bytes:
-                  struct.calcsize(DESC_HEADER) + table_bytes + packed_bytes]
+    entries = _TABLE_ENTRIES[pal]
+    if not 1 <= count <= entries:
+        raise ValueError(f"descriptor table count {count} is outside 1 to {entries} for Pal={pal}")
+    if count * 2 != table_bytes:
+        raise ValueError(
+            f"descriptor table_bytes {table_bytes} disagrees with {count} fp16 entries")
+    if kdim <= 0 or ndim <= 0:
+        raise ValueError(f"descriptor geometry must be positive, got kdim={kdim!r} ndim={ndim!r}")
+    header = struct.calcsize(DESC_HEADER)
+    if len(data) < header + table_bytes:
+        raise ValueError(
+            f"descriptor table overruns the buffer: {len(data)} bytes, "
+            f"header and table need {header + table_bytes}")
+    table = list(struct.unpack_from(f"<{count}e", data, header))
+    packed = data[header + table_bytes:header + table_bytes + packed_bytes]
     codes = unpack_indices(packed, kdim * ndim, pal)
     return PalDescriptor(
         pal=pal, table=tuple(table), packed=packed, kdim=kdim, ndim=ndim,
