@@ -90,10 +90,19 @@ def analyze(burst, per_pass=None):
     pp = per_pass or burst.get("per_pass") or 1
     walls, offs = burst["wall_ns"], burst["offset_ns"]
     n_pass = len(walls) // pp
+    if n_pass < 1:
+        # A truncated or stale burst (fewer walls than one pass, or none)
+        # used to die on po[-1].
+        raise GapError("burst has %d walls for %d-call passes - no whole pass"
+                       % (len(walls), pp))
     pw = [sum(walls[i * pp:(i + 1) * pp]) / pp for i in range(n_pass)]  # mean call wall of each pass
     po = [offs[i * pp] for i in range(n_pass)]
     final_from = FINAL_FRACTION * po[-1]
     final = st.median(w for o, w in zip(po, pw) if o >= final_from)
+    if final <= 0:
+        # Every window's excess divides by the final level; a zeroed
+        # burst must refuse, not ZeroDivisionError.
+        raise GapError("final pass level %s ns is not positive" % final)
     windows = []
     for lo, hi in WINDOWS_MS:
         sel = [w for o, w in zip(po, pw) if lo * MS <= o < hi * MS]
