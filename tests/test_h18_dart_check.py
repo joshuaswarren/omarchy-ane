@@ -32,11 +32,13 @@ def prop(name, data):
         b"\0" * ((4 - len(data) % 4) % 4)
 
 
-def node(name, props, kids=b""):
+def node(name, props, kids=()):
     body = prop("name", name.encode() + b"\0")
     for key, val in props.items():
         body += prop(key, val)
-    return struct.pack("<II", len(props) + 1, 1 if kids else 0) + body + kids
+    # the header's second word is the child COUNT parse() reads — packing a
+    # blob with 1 drops every child past the first
+    return struct.pack("<II", len(props) + 1, len(kids)) + body + b"".join(kids)
 
 
 def tunables(records=1, truncate=False):
@@ -59,10 +61,10 @@ def adt(*, interrupts=True, tun_truncate=False, child_phandle=True, ip_halves=(P
         kids.append(node("mapper-ane", {"reg": struct.pack("<I", PHANDLE_MAPPER0)}))
     kids.append(node("mapper-ane-mpm", {"reg": struct.pack("<I", PHANDLE_MAPPER11),
                                         "AAPL,phandle": struct.pack("<I", PHANDLE_MAPPER11)}))
-    dart = node("dart-ane", dart_props, b"".join(kids))
+    dart = node("dart-ane", dart_props, kids)
     ane = node("ane", {"iommu-parent": struct.pack("<Q", ip_halves[0] | ip_halves[1] << 32)})
-    arm_io = node("arm-io", {}, b"".join([dart, ane]))
-    return node("device-tree", {}, arm_io)
+    arm_io = node("arm-io", {}, [dart, ane])
+    return node("device-tree", {}, [arm_io])
 
 
 def iommu_body(i, *, with_phandle=True, with_interrupts=True):
