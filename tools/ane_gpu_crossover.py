@@ -27,7 +27,9 @@ resident — and loses when they do not (the M4 24 GB `13.3 GiB` cliff drove
 receipts measure 2.31x single-engine scaling (6,563.1 calls/s aggregate) and
 2.131x/2.139x on 16-program wavefront bursts, so a second engine lowers the
 ANE dispatch floor for independent programs (Mode-2 ShExp alongside a
-GPU-routed MoE).
+GPU-routed MoE). The ANE leg is priced per GiB of weights streamed — every
+ANE receipt in hand is a matvec — with per-GFLOP compute held at zero until
+a receipt exists to price it.
 
 `route()` is a pure function of (layer, chip, context); `plan()` walks a
 stack and reports the critical path with Mode-2 overlap folded in. Every
@@ -109,7 +111,15 @@ ANE_DISPATCH_US = {13: 320.0, 14: 260.0, 15: 210.0, 16: 190.0, 17: 150.0, 18: 14
 # µs per GiB of layer weights streamed through one ANE engine. The H14 S-row
 # receipt (0.0223 ms/row post-residency) sits near the 38 GiB/s implied by
 # this constant for small rows; treat it as the residency-amortized figure.
+# That receipt is a matvec, so the price tracks weight bytes, not FLOPs:
+# attention's score/pv flops carry no matching weights and do not pay here.
 ANE_GIB_US = 26.0
+
+# µs per GFLOP of ANE-side compute. No receipt yet — the only ANE timing in
+# hand is the streaming-bound S-row above — so compute prices at zero until
+# one exists. Kept as a named constant so the first compute receipt lands in
+# one place instead of silently reusing the weight figure.
+ANE_GFLOP_US = 0.0
 
 # Second ANE engine: T8152 dual receipts measured 2.31x aggregate on
 # interleaved calls and 2.131x/2.139x on wavefront bursts. Mode-2 dispatch
@@ -234,7 +244,9 @@ def ane_cost_us(layer: Layer, c: Chip, ctx: Context) -> float:
         # Mode-2: independent programs interleave across both engines; the
         # dispatch floor sees the wavefront-measured scaling.
         dispatch /= DUAL_ANE_DISPATCH_SPEEDUP
-    return dispatch + layer.work_gflops * ANE_GIB_US
+    return (dispatch
+            + layer.weight_gib * ANE_GIB_US
+            + layer.work_gflops * ANE_GFLOP_US)
 
 
 def gpu_cost_us(layer: Layer, c: Chip, ctx: Context) -> float:

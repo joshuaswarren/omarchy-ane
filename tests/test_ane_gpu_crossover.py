@@ -66,8 +66,23 @@ class TestAneCost:
         single = x.ane_cost_us(l, x.chip("t8142"), x.Context())
         dual = x.ane_cost_us(l, x.chip("t8152"), x.Context())
         assert dual < single
-        # The floor drop is the wavefront-measured 2.13x on dispatch only.
-        assert dual == pytest.approx(x.ANE_DISPATCH_US[18] / x.DUAL_ANE_DISPATCH_SPEEDUP)
+        # The floor drop is the wavefront-measured 2.13x on dispatch only;
+        # the 2.0 GiB weight stream still costs its 52 µs on top.
+        assert dual == pytest.approx(
+            x.ANE_DISPATCH_US[18] / x.DUAL_ANE_DISPATCH_SPEEDUP + 2.0 * x.ANE_GIB_US)
+
+    def test_ane_price_tracks_weight_bytes_not_flops(self):
+        # ANE_GIB_US is µs per GiB of streamed weights (the S-row receipt is a
+        # matvec), so a 2 GiB layer at zero flops still pays its stream, and
+        # extra flops do not move the price until a compute receipt exists.
+        c, ctx = x.chip("t8142"), x.Context()
+        heavy = layer(x.LayerKind.SHEXP, weight=2.0, gflops=0.0)
+        light = layer(x.LayerKind.SHEXP, weight=0.0, gflops=0.0)
+        flops = layer(x.LayerKind.SHEXP, weight=2.0, gflops=8.0)
+        assert x.ane_cost_us(heavy, c, ctx) > x.ane_cost_us(light, c, ctx)
+        assert x.ane_cost_us(heavy, c, ctx) == pytest.approx(
+            x.ANE_DISPATCH_US[17] + 2.0 * x.ANE_GIB_US)
+        assert x.ane_cost_us(flops, c, ctx) == x.ane_cost_us(heavy, c, ctx)
 
     def test_routed_moe_and_kv_never_run_on_ane(self):
         for kind in (x.LayerKind.ROUTED_MOE, x.LayerKind.KV):
@@ -159,8 +174,10 @@ class TestGpuCost:
 class TestRouteAndCrossover:
     def test_same_layer_flips_between_static_chips(self):
         # 10c M2's GPU is too narrow to beat the ANE; the 19c Pro's is not —
-        # same generation, pure core-count crossover.
-        l = layer(x.LayerKind.SHEXP)
+        # same generation, pure core-count crossover. Weighted 5 GiB so the
+        # per-GiB ANE stream price (390 µs) lands between the two GPU legs
+        # (418 µs on 10c, 362 µs on 19c).
+        l = layer(x.LayerKind.SHEXP, weight=5.0)
         r = x.crossover(l, x.chip("t8112"), x.chip("t6020"))
         assert r["M2"] == "ane" and r["M2 Pro"] == "gpu" and r["flip"]
 
