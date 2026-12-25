@@ -8,6 +8,7 @@ order makes those the neighbours), which cancels a slow drift that pooled median
 """
 import argparse
 import json
+import math
 import os
 import statistics as st
 import sys
@@ -21,6 +22,13 @@ def time_to_n_ms(burst, n_passes, calls_per_pass):
     k = n_passes * calls_per_pass
     if len(burst["wall_ns"]) < k:
         raise BurstError("gap %s s: only %d calls, need %d for %d passes" % (burst["gap_s"], len(burst["wall_ns"]), k, n_passes))
+    for name in ("offset_ns", "wall_ns"):
+        v = burst[name][k - 1]
+        # `v < 0` is False on NaN and json.loads admits Infinity: a non-finite
+        # or negative sample used to flow into the medians and savings.
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) or v < 0:
+            raise BurstError("gap %s s: %s[%d] is %r, need a finite non-negative nanosecond count"
+                             % (burst["gap_s"], name, k - 1, v))
     return (burst["offset_ns"][k - 1] + burst["wall_ns"][k - 1]) / 1e6
 
 
@@ -58,7 +66,11 @@ def summarize(runs, n_passes):
                         refs.append(per_run[j][1][gap])
                         break
             if refs:
-                savings.append(100 * (1 - pg[gap] / st.mean(refs)))
+                mean = st.mean(refs)
+                if mean <= 0:
+                    raise BurstError("gap %s s: neighbouring unpinned runs average %r ms, nothing to pair against"
+                                     % (gap, mean))
+                savings.append(100 * (1 - pg[gap] / mean))
         if savings:
             paired[gap] = {"n_pairs": len(savings), "saving_pct": st.median(savings),
                            "pinned_faster_in": sum(1 for x in savings if x > 0)}

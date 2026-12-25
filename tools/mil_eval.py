@@ -99,7 +99,10 @@ def literal(text, env, weights):
     return np.array(json.loads(inner), dtype=np.float64 if dtype.startswith("fp") else np.int64).reshape(shape)
 
 
-_DTYPE = {"fp16": np.float16, "fp32": np.float32, "int32": np.int32,
+# numpy computes each op in the type of its arrays, so a real fp16 array would
+# round every op after the cast. Float casts stay in float64, like every other
+# fp16 value here; a rounding model belongs in run_mil's post hook.
+_DTYPE = {"fp16": np.float64, "fp32": np.float64, "int32": np.int32,
           "uint16": np.uint16, "uint32": np.uint32, "int16": np.int16,
           "int8": np.int8, "uint8": np.uint8, "bool": np.bool_}
 
@@ -171,8 +174,20 @@ def run_op(op, a):
         return np.sqrt((a["x"] ** 2).sum(axis=axes, keepdims=a["keep_dims"]))
     if op == "slice_by_size":
         x = a["x"]
-        return x[tuple(slice(int(b), x.shape[i] if int(s) == -1 else int(b) + int(s))
-                       for i, (b, s) in enumerate(zip(a["begin"], a["size"])))]
+        begin, size = np.asarray(a["begin"]), np.asarray(a["size"])
+        if begin.shape != (x.ndim,) or size.shape != (x.ndim,):
+            raise ValueError("slice_by_size needs one begin and size per input axis")
+        slices = []
+        for axis, (extent, b, s) in enumerate(zip(x.shape, begin, size)):
+            start, count = int(b), int(s)
+            # MIL counts a negative begin from the end before adding size.
+            # Passing [-1:0] to NumPy would normalize only the start.
+            if start < 0:
+                start += extent
+                if start < 0:
+                    raise ValueError(f"slice_by_size begin {b} precedes axis {axis} of length {extent}")
+            slices.append(slice(start, None if count == -1 else start + count))
+        return x[tuple(slices)]
     if op == "concat":
         if a["interleave"]:
             raise ValueError("concat interleave")
