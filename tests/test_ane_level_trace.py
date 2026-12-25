@@ -153,6 +153,23 @@ def test_sample_once_reads_temperatures_fan_frequencies_and_power_state(tmp_path
     assert lt.sensor_labels(hw) == {"temp10": "SMC Tp10", "temp11": "SMC Tp11"}
 
 
+def _raw_trace(passes):
+    return {"calls_per_pass": K, "origin_ns": 0, "truncated": False, "passes": passes}
+
+
+@pytest.mark.parametrize("field,value", [("wall", float("nan")), ("wall", float("inf")),
+                                         ("wall", 0), ("dev", float("nan")), ("dev", -4)])
+def test_pass_windows_refuses_a_corrupt_pass_sample(field, value):
+    """json.loads admits NaN/Infinity, a zero wall sends the dev-share ratio to 0/0, and a negative
+    sample measures nothing: each is refused by pass index and field instead of crashing analyze."""
+    t0, wall, dev = 0, K * 300_000, K * 270_000
+    sample = {"wall": wall, "dev": dev}
+    sample[field] = value
+    with pytest.raises(lt.LevelError, match="%s=" % field):
+        lt.pass_windows(_raw_trace([(0, sample["wall"], sample["dev"]),
+                                   (S, K * 300_000, K * 270_000)]), 1.0)
+
+
 def test_median_is_the_middle_value_not_the_mean():
     assert lt.median([1.0, 2.0, 10.0]) == 2.0 and lt.median([1.0, 2.0, 3.0, 10.0]) == 2.5
 
