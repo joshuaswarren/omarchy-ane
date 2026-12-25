@@ -9,6 +9,7 @@ chain steps, and per-engine parallelism."""
 
 import ctypes
 import errno
+import json
 import struct
 import sys
 import threading
@@ -1577,6 +1578,63 @@ def test_run_reopens_fresh_sessions_after_close(tmp_path):
         assert len(retains) == 1
 
 
+def _engine_runner(engines):
+    return ChainRunner({"engines": engines, "programs": {}, "steps": []}, opener=lambda p: None)
+
+
+def test_an_out_of_range_engine_index_is_refused_by_name():
+    r = _engine_runner(["eng0", "eng1"])
+    with pytest.raises(ChainError, match="out of range"):
+        r._step_engine({"engine": 5, "program": "sq"})
+    with pytest.raises(ChainError, match="out of range"):
+        r._step_engine({"engine": 2, "program": "sq"})
+
+
+def test_a_negative_engine_index_cannot_alias_the_last_engine():
+    r = _engine_runner(["eng0", "eng1"])
+    with pytest.raises(ChainError, match="out of range"):
+        r._step_engine({"engine": -1, "program": "sq"})
+
+
+def test_a_non_integer_engine_is_refused():
+    r = _engine_runner(["eng0", "eng1"])
+    with pytest.raises(ChainError, match="must be an integer"):
+        r._step_engine({"engine": "0", "program": "sq"})
+    with pytest.raises(ChainError, match="must be an integer"):
+        r._step_engine({"engine": True, "program": "sq"})
+
+
+def test_an_engine_less_spec_is_refused_before_the_shard_math():
+    r = _engine_runner([])
+    with pytest.raises(ChainError, match="no engines"):
+        r._step_engine({"program": "sq"})
+
+
+def test_explicit_and_default_engines_still_resolve():
+    r = _engine_runner(["eng0", "eng1"])
+    assert r._step_engine({"engine": 1, "program": "sq"}) == 1
+    single = _engine_runner(["eng0"])
+    assert single._step_engine({"program": "sq"}) == 0
+
+
+def test_dry_run_lists_a_pool_step(monkeypatch, tmp_path, capsys):
+    # "engine": "pool" is a documented step engine; the --dry-run listing
+    # calls _step_engine on every step and must print it, not raise.
+    pack = _pack(tmp_path)
+    spec = {
+        "engines": ["eng0", "eng1"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"x": {"hex": "11" * 32}},
+        "steps": [
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "a"}},
+        ],
+    }
+    path = tmp_path / "spec.json"
+    path.write_text(json.dumps(spec))
+    monkeypatch.setattr(sys, "argv", ["ane_chain", str(path), "--dry-run"])
+    assert ane_chain.main() == 0
+    assert "engine pool" in capsys.readouterr().out
 def test_run_refuses_an_emit_naming_no_produced_surface(tmp_path):
     """An emit alias no step produces (and no data entry fills) used to
     die on a bare KeyError after the run; it refuses up front like the

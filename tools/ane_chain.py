@@ -854,8 +854,26 @@ class ChainRunner:
         forward when a class sibling already lives there so same-IOVA
         programs never share an engine. Stable per program."""
         if "engine" in step:
-            return step["engine"]
+            # bounds-checked here, not at _engine(): a too-large index crashed
+            # on the engines table with a bare IndexError, and a negative one
+            # silently aliased the last engine's slot table - exactly the IOVA
+            # co-residency invariant the slot classes exist to keep.
+            idx = step["engine"]
+            if idx == "pool":
+                # a documented engine: run() lifts pool steps out before this
+                # is called, so only callers that walk every step (the
+                # --dry-run listing) see it - hand the name back.
+                return idx
+            if isinstance(idx, bool) or not isinstance(idx, int):
+                raise ChainError(f"step engine must be an integer index, got {idx!r}")
+            n = len(self.spec["engines"])
+            if not 0 <= idx < n:
+                raise ChainError(
+                    f"step engine {idx} out of range: the spec has {n} engines")
+            return idx
         n = len(self.spec["engines"])
+        if n == 0:
+            raise ChainError("the spec lists no engines")
         if n <= 1:
             return 0
         name = step["program"]
