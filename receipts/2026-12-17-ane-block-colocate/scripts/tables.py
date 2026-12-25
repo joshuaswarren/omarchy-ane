@@ -58,7 +58,13 @@ def arms(host, data=None):
 
 
 def main(argv=None):
-    data = Path(argv[argv.index("--data") + 1]) if argv and "--data" in argv else DATA
+    argv = list(sys.argv[1:] if argv is None else argv)
+    data = DATA
+    if "--data" in argv:
+        i = argv.index("--data")
+        if i + 1 >= len(argv):
+            raise ValueError("--data needs a directory after it")
+        data = Path(argv[i + 1])
     for host, pairs in ROWS.items():
         print(f"== {host}")
         for base, test in pairs:

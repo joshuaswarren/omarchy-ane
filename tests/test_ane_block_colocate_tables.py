@@ -92,3 +92,14 @@ def test_a_broken_data_directory_exits_cleanly(tmp_path):
     assert r.returncode == 1
     assert "no 'rounds N' header" in r.stderr
     assert "Traceback" not in r.stderr, r.stderr
+
+
+def test_data_without_a_value_exits_cleanly():
+    """`tables.py --data` with nothing after it must refuse by name, not
+    IndexError past the end of argv."""
+    r = subprocess.run(
+        [sys.executable, str(SCRIPT), "--data"],
+        capture_output=True, text=True, check=False, timeout=120)
+    assert r.returncode == 1
+    assert "--data needs a directory" in r.stderr
+    assert "Traceback" not in r.stderr, r.stderr
