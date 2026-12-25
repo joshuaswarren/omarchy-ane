@@ -1575,3 +1575,42 @@ def test_run_reopens_fresh_sessions_after_close(tmp_path):
     for _path, dev in opened:
         retains = [w for w in dev.writes if w.startswith(b"retain")]
         assert len(retains) == 1
+
+
+def _runner(engines):
+    return ChainRunner({"engines": engines, "programs": {}, "steps": []}, opener=lambda p: None)
+
+
+def test_an_out_of_range_engine_index_is_refused_by_name():
+    r = _runner(["eng0", "eng1"])
+    with pytest.raises(ChainError, match="out of range"):
+        r._step_engine({"engine": 5, "program": "sq"})
+    with pytest.raises(ChainError, match="out of range"):
+        r._step_engine({"engine": 2, "program": "sq"})
+
+
+def test_a_negative_engine_index_cannot_alias_the_last_engine():
+    r = _runner(["eng0", "eng1"])
+    with pytest.raises(ChainError, match="out of range"):
+        r._step_engine({"engine": -1, "program": "sq"})
+
+
+def test_a_non_integer_engine_is_refused():
+    r = _runner(["eng0", "eng1"])
+    with pytest.raises(ChainError, match="must be an integer"):
+        r._step_engine({"engine": "0", "program": "sq"})
+    with pytest.raises(ChainError, match="must be an integer"):
+        r._step_engine({"engine": True, "program": "sq"})
+
+
+def test_an_engine_less_spec_is_refused_before_the_shard_math():
+    r = _runner([])
+    with pytest.raises(ChainError, match="no engines"):
+        r._step_engine({"program": "sq"})
+
+
+def test_explicit_and_default_engines_still_resolve():
+    r = _runner(["eng0", "eng1"])
+    assert r._step_engine({"engine": 1, "program": "sq"}) == 1
+    single = _runner(["eng0"])
+    assert single._step_engine({"program": "sq"}) == 0
