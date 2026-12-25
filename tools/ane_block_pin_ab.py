@@ -65,7 +65,13 @@ def summarize(runs, base="U", test="P"):
                     refs.append(runs[j][1])
                     break
         if refs:
-            pcts.append(100 * (1 - v / st.mean(refs)))
+            ref_mean = st.mean(refs)
+            # A base run with a 0.00 ms wall measures nothing; dividing by it
+            # was a ZeroDivisionError instead of a refusal.
+            if ref_mean <= 0:
+                raise BlockError("%s runs measure %r us per block, nothing to pair against"
+                                 % (base, ref_mean))
+            pcts.append(100 * (1 - v / ref_mean))
     return {"median_us": med, "saving_pct": st.median(pcts), "pairs_pct": pcts, "n_pairs": len(pcts),
             "pinned_faster_in": sum(1 for x in pcts if x > 0)}
 
@@ -73,8 +79,13 @@ def summarize(runs, base="U", test="P"):
 def load(directory, parse=wall_us_per_block):
     d = Path(directory)
     runs = []
-    digests = dict(re.findall(r"^run (\d+) y_sha256=(\w+)", (d / "runs.txt").read_text(), re.M))
-    for m in re.finditer(r"^run (\d+) arm=(\w) rc=(\d+)", (d / "runs.txt").read_text(), re.M):
+    runs_txt = d / "runs.txt"
+    try:
+        text = runs_txt.read_text()
+    except OSError as exc:
+        raise BlockError("missing %s (%s)" % (runs_txt, exc.strerror)) from exc
+    digests = dict(re.findall(r"^run (\d+) y_sha256=(\w+)", text, re.M))
+    for m in re.finditer(r"^run (\d+) arm=(\w) rc=(\d+)", text, re.M):
         n, arm, rc = m.group(1), m.group(2), int(m.group(3))
         if rc != 0:
             raise BlockError("run %s rc=%d" % (n, rc))

@@ -38,6 +38,29 @@ def test_no_effect_reads_as_zero_through_drift():
     assert abs(bp.summarize(runs(0.0, drift=0.04))["saving_pct"]) < 2.0
 
 
+def test_summarize_refuses_a_zero_base_measurement():
+    """An unpinned run with a 0.00 ms wall measures nothing; dividing by its
+    mean was a ZeroDivisionError instead of a refusal (w71's remark)."""
+    broken = runs(0.0)
+    broken[0] = ("U", 0.0, "abc")
+    try:
+        bp.summarize(broken)
+    except bp.BlockError as e:
+        assert "measure" in str(e) and "nothing to pair" in str(e)
+    else:
+        raise AssertionError("a zero base measurement must be refused")
+
+
+def test_load_refuses_a_missing_runs_txt(tmp_path):
+    """A directory without runs.txt died in a raw FileNotFoundError traceback."""
+    try:
+        bp.load(tmp_path)
+    except bp.BlockError as e:
+        assert "runs.txt" in str(e)
+    else:
+        raise AssertionError("a missing runs.txt must be refused")
+
+
 def test_a_slowdown_reads_negative():
     s = bp.summarize(runs(-0.08))
     assert s["saving_pct"] < -7.0 and s["pinned_faster_in"] == 0
