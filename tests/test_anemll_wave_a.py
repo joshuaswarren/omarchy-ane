@@ -100,26 +100,31 @@ def test_split_refuses_degenerate_inputs():
 # --- (3) Bonsai paired-VQ -------------------------------------------------------
 
 def _desc(**kw):
-    base = dict(name="bonsai.lut0", rows_a=4096, rows_b=4096, dim_a=32, dim_b=32,
-                dtype_a="u4", dtype_b="u4")
+    base = dict(name="bonsai.lut0", entries=16, entry_width=2, index_dtype="u4",
+                scales=(1.0, 0.5))
     base.update(kw)
     return wa.PairedVQDescriptor(**base)
 
 
 def test_paired_vq_happy_path():
+    """Bonsai 2.5's shape: 16 entries, pair per entry, u4 index, one scale per output."""
     out = wa.verify_paired_vq(_desc())
-    assert out == {"name": "bonsai.lut0", "rows": 4096, "dim": 32, "dtype": "u4"}
+    assert out == {"name": "bonsai.lut0", "entries": 16, "entry_width": 2,
+                   "index_dtype": "u4", "scales_count": 2}
 
 
 def test_paired_vq_refuses_each_broken_invariant_by_name():
     cases = [
-        (_desc(rows_b=4095), "equal rows"),
-        (_desc(dim_b=16), "equal dims"),
-        (_desc(dtype_b="u8"), "equal dtype"),
-        (_desc(dtype_a="f64"), "allowed VQ dtype"),
-        (_desc(rows_a=0), "rows on both sides"),
+        (_desc(entry_width=3), "2 weights"),
+        (_desc(index_dtype="fp16"), "allowed index dtype"),
+        (_desc(index_dtype="u4", entries=32), "cannot be addressed"),
+        (_desc(entries=0), "must be >= 0"),
+        (_desc(scales=()), "non-empty tuple"),
+        (_desc(scales=(1.0, float("nan"))), "finite positive"),
+        (_desc(scales=(1.0, -2.0)), "finite positive"),
+        (_desc(scales=[1.0, 0.5]), "non-empty tuple"),
         (_desc(name="  "), "non-empty"),
-        (_desc(rows_a=-1), "must be >= 0"),
+        (_desc(entries=-1), "must be >= 0"),
     ]
     for desc, needle in cases:
         try:

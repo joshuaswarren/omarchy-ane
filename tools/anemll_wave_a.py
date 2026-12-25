@@ -1,29 +1,39 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only OR MIT
-"""Wave A (WB #376) Linux ANE verification/planner helpers ported from the ANEMLL sweep.
+"""Wave A (WB #376) Linux ANE verification/planner helpers, modeled on the ANEMLL sweep.
 
 Three standalone helpers for the Linux ANE verification/planner path. Pure functions and
 one frozen dataclass: no module is loaded, no ANE register is touched, no file is written.
 
-(1) fp16_mib_cliff — flag and guard FP16 payloads that cross the 1 MiB single-surface
-    boundary where measured ANE FP16 throughput falls off a cliff. Callers split the
-    surface or refuse before enqueue instead of silently eating the cliff.
+Provenance is stated per helper — nothing here claims a measurement it does not carry.
 
-(2) m5_int8_projection_split — pick the 2/4/8x projection split factor for M5 INT8
-    plans: the smallest configured factor whose per-split chunk fits the configured
-    per-split byte cap. When no factor fits, refuse by name — never a silent 1x.
+(1) fp16_mib_cliff — flag and guard FP16 payloads crossing a 1 MiB single-surface
+    boundary. ASSUMPTION, not a receipt: no in-repo or ANEMLL measurement pins 1 MiB
+    as an ANE FP16 cliff; the constant exists so callers can encode the boundary
+    their own measurement found. The guard refuses by name with an explicit
+    allow_over opt-out for exactly that reason.
 
-(3) Bonsai paired-VQ descriptor and verification — a frozen descriptor for a paired-VQ
-    entry (two codebooks that must describe the same lattice) and verify_paired_vq(),
-    which checks the pairing invariants by name before a descriptor reaches a plan.
+(2) m5_int8_projection_split — pick the smallest configured split factor whose
+    per-split chunk fits a caller-supplied byte cap. The factor set is CALLER
+    POLICY (default 2/4/8x): ANEMLL's M5 INT8 results do not publish a split
+    ladder, so choose factors and caps from your own measurement and pass them in.
+    No factor fits: refuse by name — never a silent 1x.
+
+(3) Bonsai paired-VQ descriptor and verification — a frozen descriptor for ONE
+    shared VQ table as ANEMLL's Bonsai 2.5 article describes it (source:
+    huggingface.co/blog/anemll/ternary-to-vq-bonsai-2-5-27b-m6): a table of
+    entries where each entry is a PAIR of weights, an index picks the entry, and
+    each output carries one scale. verify_paired_vq checks the descriptor's
+    invariants by name before it reaches a plan.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
-FP16_MIB_CLIFF_BYTES = 1 << 20
+FP16_MIB_CLIFF_BYTES = 1 << 20  # assumption — encode your measured boundary, not gospel
 FP16_ELEMENT_BYTES = 2
-M5_SPLIT_FACTORS = (2, 4, 8)
+M5_SPLIT_FACTORS = (2, 4, 8)  # caller policy — override per your own measurement
 
 
 class WaveAError(ValueError):
@@ -136,61 +146,72 @@ def plan_m5_int8_projection_split(
 
 @dataclass(frozen=True)
 class PairedVQDescriptor:
-    """A paired-VQ entry: two codebooks that must describe the same lattice.
+    """ONE shared VQ table whose entries are pairs, as Bonsai 2.5 uses it.
 
-    `a` and `b` carry each side's row count, per-row dimension and element dtype.
-    The pairing invariants (equality across sides, allowed dtypes) live in
-    verify_paired_vq so a descriptor can be built anywhere and verified where it
-    is about to be used.
+    Modeled on ANEMLL's article (huggingface.co/blog/anemll/
+    ternary-to-vq-bonsai-2-5-27b-m6): a single table of entries where each entry
+    is a pair of two weights; an index (u4/u8) picks the entry; each output
+    carries one scale. `entries` is the table length (Bonsai 2.5 ships 16),
+    `entry_width` is the weights per entry (2 for a paired table), `scales` is
+    the per-output scale tuple.
     """
 
     name: str
-    rows_a: int
-    rows_b: int
-    dim_a: int
-    dim_b: int
-    dtype_a: str
-    dtype_b: str
+    entries: int
+    entry_width: int
+    index_dtype: str
+    scales: tuple[float, ...]
 
 
-BONSAI_PAIRED_VQ_DTYPES = frozenset({"u4", "u8", "s8", "fp16"})
+BONSAI_PAIRED_VQ_INDEX_DTYPES = frozenset({"u4", "u8"})
+BONSAI_PAIRED_VQ_ENTRY_WIDTH = 2  # a paired entry is a pair of weights
 
 
 def verify_paired_vq(
     desc: PairedVQDescriptor,
-    allowed_dtypes=BONSAI_PAIRED_VQ_DTYPES,
+    index_dtypes=BONSAI_PAIRED_VQ_INDEX_DTYPES,
+    max_entries: int = 65536,
 ) -> dict:
-    """Check a paired-VQ descriptor's invariants; return the verified summary or refuse.
+    """Check a paired-VQ table descriptor's invariants; return the summary or refuse.
 
-    Invariants: non-empty name; both sides present with equal row counts (a paired
-    entry indexes one lattice), equal per-row dims, equal dtype; dtype in the allowed
-    set; all counts and dims positive ints. First violated invariant is named.
+    Invariants: non-empty name; entry_width == 2 (a paired entry is a pair of
+    weights); entries a positive int that the index dtype can address
+    (u4 -> 16) and under max_entries; index_dtype allowed; scales a non-empty
+    tuple of finite positive numbers (one per output). First violation is named.
     """
     if not isinstance(desc, PairedVQDescriptor):
         raise PairedVQError(f"verify_paired_vq expects a PairedVQDescriptor, got {type(desc).__name__}")
     if not isinstance(desc.name, str) or not desc.name.strip():
         raise PairedVQError("descriptor name must be a non-empty string")
     try:
-        rows_a = _positive_int(desc.rows_a, "rows_a")
-        rows_b = _positive_int(desc.rows_b, "rows_b")
-        dim_a = _positive_int(desc.dim_a, "dim_a")
-        dim_b = _positive_int(desc.dim_b, "dim_b")
+        entries = _positive_int(desc.entries, "entries")
+        width = _positive_int(desc.entry_width, "entry_width")
     except WaveAError as e:
         raise PairedVQError(f"{desc.name}: {e}") from e
-    if rows_a == 0 or rows_b == 0:
-        raise PairedVQError(f"{desc.name}: a paired-VQ entry needs rows on both sides")
-    if rows_a != rows_b:
+    if width != BONSAI_PAIRED_VQ_ENTRY_WIDTH:
         raise PairedVQError(
-            f"{desc.name}: paired-VQ sides must have equal rows (a={rows_a}, b={rows_b})"
+            f"{desc.name}: a paired-VQ entry holds {BONSAI_PAIRED_VQ_ENTRY_WIDTH} weights, got {width}"
         )
-    if dim_a != dim_b:
-        raise PairedVQError(f"{desc.name}: paired-VQ sides must have equal dims (a={dim_a}, b={dim_b})")
-    for side in ("dtype_a", "dtype_b"):
-        dtype = getattr(desc, side)
-        if dtype not in allowed_dtypes:
-            raise PairedVQError(f"{desc.name}: {side}={dtype!r} is not an allowed VQ dtype")
-    if desc.dtype_a != desc.dtype_b:
+    if desc.index_dtype not in index_dtypes:
+        raise PairedVQError(f"{desc.name}: index_dtype={desc.index_dtype!r} is not an allowed index dtype")
+    addressable = 1 << (4 if desc.index_dtype == "u4" else 8)
+    if entries > addressable:
         raise PairedVQError(
-            f"{desc.name}: paired-VQ sides must have equal dtype (a={desc.dtype_a!r}, b={desc.dtype_b!r})"
+            f"{desc.name}: {entries} entries cannot be addressed by {desc.index_dtype} "
+            f"({addressable} addressable)"
         )
-    return {"name": desc.name, "rows": rows_a, "dim": dim_a, "dtype": desc.dtype_a}
+    if entries > max_entries:
+        raise PairedVQError(f"{desc.name}: {entries} entries exceed the max_entries cap {max_entries}")
+    scales = desc.scales
+    if not isinstance(scales, tuple) or not scales:
+        raise PairedVQError(f"{desc.name}: scales must be a non-empty tuple (one per output)")
+    for i, scale in enumerate(scales):
+        if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(scale) or scale <= 0:
+            raise PairedVQError(f"{desc.name}: scales[{i}] must be a finite positive number, got {scale!r}")
+    return {
+        "name": desc.name,
+        "entries": entries,
+        "entry_width": width,
+        "index_dtype": desc.index_dtype,
+        "scales_count": len(scales),
+    }
