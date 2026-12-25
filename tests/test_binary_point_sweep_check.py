@@ -6,6 +6,7 @@ joshuaswarren/mil-hwx-compiler #124 and is not needed here."""
 
 import contextlib
 import io
+import json
 import sys
 from pathlib import Path
 
@@ -216,3 +217,34 @@ def test_an_h13_stream_still_needs_its_first_size_and_count():
         ne.split_tasks(blob, "h13")
     rows = ne.ne_table(ne.split_tasks(blob, "h13", first_words, len(written)), "h13")
     assert written_pairs(rows) == written
+# --- the sweep reader end to end ----------------------------------------------
+
+def sweep_json():
+    """Three tasks at two settings: a moving fp16 slot, a constant int8 slot, and a slot
+    whose MacCfg is omitted at one setting and written 0x0 at the other, so it moves."""
+    return {"cases": {"wb334": {"h16": {
+        "sweep": {
+            "4": ["0x00101000", "0x00102000", None],
+            "16": ["0x00103C00", "0x00102000", "0x0"],
+        },
+        "tasks": [["0x82", "-"], ["0x80", "-"], ["0x82", "-"]],
+    }}}}
+
+
+def test_the_sweep_counts_both_readings_and_the_left_out_words(tmp_path, capsys):
+    path = tmp_path / "binary_point_sweep.json"
+    path.write_text(json.dumps(sweep_json()))
+    cs.sweep(path)
+    lines = capsys.readouterr().out.strip().splitlines()
+    # six readings, two compiles of three tasks. The moving fp16 slot is right at B = 16
+    # (0x00103C00) and wrong at B = 4 -- 0x00101000 is raw 16, B 36, the word for 4 on the
+    # 5-bit family, not here. The constant int8 slot invents a setting in the old reading
+    # and shows none under the rule. The last slot moves (None then 0x0): its omitted word
+    # drops MacCfg entirely, so the old reading shows none where the rule invents the
+    # default 20, and its written 0x0 gives 20 against a compile at 16. The omitted word
+    # follows an earlier descriptor that wrote one, so it is also left out.
+    assert lines[0] == "MacCfg alone (#943): {'WRONG NUMBER': 4, 'right': 1, 'shows none': 1}"
+    # the constant int8 slot reads None and wants None: the rule agreeing with absence is
+    # counted right, which is why a "shows none" only survives where a setting was wanted
+    assert lines[1] == "this rule: {'WRONG NUMBER': 3, 'right': 3}"
+    assert lines[2] == "MacCfg left out after an earlier descriptor of the program wrote another word: 1"
