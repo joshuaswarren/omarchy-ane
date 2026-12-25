@@ -152,10 +152,8 @@ def compare(got: np.ndarray, x: np.ndarray, w: np.ndarray):
         raise ValueError(f"ANE output shape must be ({w.shape[0]},), got {got.shape}")
     terms = w.astype(np.float64) * x.astype(np.float64)
     exact, sumabs = terms.sum(axis=1), np.abs(terms).sum(axis=1)
-    if len(exact) == 0:
-        # np.max below would raise zero-size-array on a surface with no lanes,
-        # and a vacuous pass over nothing is not a verification
-        raise ValueError("the output surface carries no lanes to compare")
+    # _check_oracle_shapes already refused a laneless surface, so exact here
+    # always carries at least one lane.
     want = np.array([to_half_away(float(v)) for v in exact], dtype="<f2")
     _, exponent = np.frexp(np.abs(want.astype(np.float64)))
     ulp = np.maximum(np.ldexp(np.ones(len(want)), exponent - 11), 2.0 ** -24)
