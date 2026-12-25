@@ -93,6 +93,39 @@ def test_load_refuses_a_run_that_failed(tmp_path):
         raise AssertionError("a nonzero rc must be refused")
 
 
+def test_load_refuses_a_missing_per_run_file_by_name(tmp_path):
+    host = _write_run_dir(tmp_path, [("U", 0), ("P", 0)])
+    (host / "run2-P.txt").unlink()
+    try:
+        bp.load(host)
+    except bp.BlockError as e:
+        assert "missing per-run file" in str(e) and "run2-P.txt" in str(e)
+    else:
+        raise AssertionError("a missing per-run file must be refused")
+
+
+def test_load_refuses_a_run_without_its_digest_line(tmp_path):
+    host = _write_run_dir(tmp_path, [("U", 0), ("P", 0)])
+    (host / "runs.txt").write_text(
+        "rounds 4000\nrun 1 arm=U rc=0 busy_ns=1 jobs=1\nrun 1 y_sha256=abc\n"
+        "run 2 arm=P rc=0 busy_ns=1 jobs=1\n")
+    try:
+        bp.load(host)
+    except bp.BlockError as e:
+        assert "no y_sha256" in str(e) and "run 2" in str(e)
+    else:
+        raise AssertionError("a run without its digest line must be refused")
+
+
+def test_wall_division_refuses_zero_rounds():
+    try:
+        bp.wall_us_per_block("total wall 30.00 ms / 0 rounds")
+    except bp.BlockError as e:
+        assert "at least one" in str(e)
+    else:
+        raise AssertionError("a zero rounds count must be refused")
+
+
 PREFILL = (
     "envelope fast path: rows 288 as 144+144 block(s)\n"
     "pass 0 layer 0: wall {a} ms device 1.0 ms (0.9 ms/token, 100 tok/s)\n"

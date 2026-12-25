@@ -28,7 +28,10 @@ def wall_us_per_block(text):
     m = WALL.search(text)
     if not m:
         raise BlockError("no total wall line in the run output")
-    return float(m.group(1)) * 1000.0 / int(m.group(2))
+    wall_ms, rounds = float(m.group(1)), int(m.group(2))
+    if rounds <= 0:
+        raise BlockError("total wall line names %d rounds; the per-block division needs at least one" % rounds)
+    return wall_ms * 1000.0 / rounds
 
 
 def prefill_ms_per_layer(text):
@@ -75,7 +78,14 @@ def load(directory, parse=wall_us_per_block):
         n, arm, rc = m.group(1), m.group(2), int(m.group(3))
         if rc != 0:
             raise BlockError("run %s rc=%d" % (n, rc))
-        runs.append((arm, parse((d / ("run%s-%s.txt" % (n, arm))).read_text()), digests[n]))
+        run_path = d / ("run%s-%s.txt" % (n, arm))
+        try:
+            run_text = run_path.read_text()
+        except OSError as exc:
+            raise BlockError("run %s: missing per-run file %s (%s)" % (n, run_path, exc.strerror)) from exc
+        if n not in digests:
+            raise BlockError("run %s: runs.txt carries no y_sha256= digest line for it" % n)
+        runs.append((arm, parse(run_text), digests[n]))
     return runs
 
 
