@@ -59,6 +59,10 @@ class TestValidate:
         with pytest.raises(vas.Violation, match="lowercase T-number"):
             vas.validate(write(tmp_path, doc(soc="T9999"), "T9999.json"))
 
+    def test_soc_letters_refused(self, tmp_path):
+        with pytest.raises(vas.Violation, match="lowercase T-number"):
+            vas.validate(write(tmp_path, doc(soc="test"), "test.json"))
+
     def test_state_must_be_data_only(self, tmp_path):
         with pytest.raises(vas.Violation, match="data-only"):
             vas.validate(write(tmp_path, doc(state="live")))
@@ -121,6 +125,24 @@ class TestValidate:
         p = tmp_path / "t9999.json"
         p.write_text("{nope")
         with pytest.raises(vas.Violation, match="invalid JSON"):
+            vas.validate(p)
+
+    def test_non_strict_json_constant_refused(self, tmp_path):
+        # NaN/Infinity are not JSON: a strict parser (jq, Apple tools)
+        # rejects the file, so this validator must too rather than admit
+        # a leaf whose float cannot be represented downstream.
+        p = tmp_path / "t9999.json"
+        p.write_text(json.dumps(doc()).replace('"h99"', "NaN"))
+        with pytest.raises(vas.Violation, match="non-strict JSON"):
+            vas.validate(p)
+
+    def test_deep_nesting_is_a_violation_not_a_crash(self, tmp_path):
+        # Deeper than the json parser's recursion limit: must surface as
+        # Violation, not an uncaught RecursionError traceback out of
+        # validate() and main()'s error handling.
+        p = tmp_path / "t9999.json"
+        p.write_text('{"a":' * 20000 + "0" + "}" * 20000)
+        with pytest.raises(vas.Violation, match="nested"):
             vas.validate(p)
 
 
