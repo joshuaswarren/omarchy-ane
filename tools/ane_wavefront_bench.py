@@ -225,6 +225,21 @@ def main():
                  "engine between stop checks)")
     if not math.isfinite(args.keepalive_ms) or args.keepalive_ms < 0:
         ap.error("--keepalive-ms must be finite and >= 0 (0 = off)")
+    try:
+        idxs = [int(i) for i in args.engines.split(",")]
+    except ValueError:
+        ap.error("--engines must be a comma-separated list of engine "
+                 "indexes (e.g. 0,1 or 0), got %r" % args.engines)
+    if not 1 <= len(idxs) <= 2:
+        ap.error("--engines takes one or two engine indexes "
+                 "(serial arm, optional dual arm)")
+    if len(set(idxs)) != len(idxs) or any(i < 0 for i in idxs):
+        ap.error("--engines indexes must be distinct and >= 0 "
+                 "(a negative index would silently time the last node)")
+    if args.n < 1:
+        ap.error("--n must be >= 1 programs per engine")
+    if args.pairs < 1:
+        ap.error("--pairs must be >= 1: the medians need samples")
 
     pinned = pcore_mask.pin_fast_cluster()
     man = json.loads(Path(args.spec).read_text())
@@ -237,7 +252,11 @@ def main():
     # debugfs resident nodes instead - prefer the accel ABI where it exists.
     paths = (sorted(glob.glob("/dev/accel/accel[0-9]*"))
              or sorted(glob.glob("/sys/kernel/debug/*/resident")))
-    idxs = [int(i) for i in args.engines.split(",")]
+    bad = [i for i in idxs if i >= len(paths)]
+    if bad:
+        ap.error("--engines index %s has no node: %d resident node(s) "
+                 "found (%s)"
+                 % (bad[0], len(paths), ", ".join(paths) or "none"))
     sessions = [ane_chain.open_resident(paths[i]).open() for i in idxs]
     results = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "engines": [paths[i] for i in idxs], "n": args.n,
