@@ -219,3 +219,64 @@ def test_analyze_refuses_a_burst_without_one_whole_pass():
          "dev_ns": z, "busy_ns": 0, "jobs": 0, "per_pass": 1}
     with pytest.raises(gap.GapError):
         gap.analyze(b)
+
+
+def _burst(**over):
+    b = {"gap_s": 1.0, "offset_ns": [0, 300_000, 600_000, 900_000], "wall_ns": [300_000] * 4,
+         "dev_ns": [300_000] * 4, "busy_ns": 0, "jobs": 0, "per_pass": 1}
+    b.update(over)
+    return b
+
+
+def test_analyze_refuses_non_numeric_and_non_finite_walls():
+    # A NaN wall poisoned medians silently: "nan" excess printed instead of a refusal.
+    # A string wall died inside sum(). Both are malformed receipt fields now.
+    for walls in ([float("nan")] * 4, [float("inf")] * 4, ["x"] * 4, "notalist"):
+        with pytest.raises(gap.GapError):
+            gap.analyze(_burst(wall_ns=walls))
+
+
+def test_analyze_refuses_offsets_too_short_for_the_passes():
+    # offs[i * pp] died with IndexError when offset_ns stopped early.
+    with pytest.raises(gap.GapError, match="offsets"):
+        gap.analyze(_burst(offset_ns=[0]))
+
+
+def test_analyze_refuses_bursts_that_are_not_whole_objects():
+    for b in (None, [], "x", _burst(gap_s="soon"), _burst(gap_s=float("nan")),
+              _burst(per_pass=0.5), _burst(per_pass="1"), _burst(jobs="many"),
+              _burst(busy_ns=None, jobs=4)):
+        with pytest.raises(gap.GapError):
+            gap.analyze(b)
+
+
+def test_summarize_refuses_receipts_without_the_meta_and_bursts_envelope():
+    good_meta = {"backend": "resident", "burst_s": 0.8, "calls_per_pass": 1, "gaps_s": [1.0]}
+    b = _burst()
+    assert gap.summarize({"meta": good_meta, "bursts": [b]})  # the tool's own shape still summarizes
+    for result in (None, [], "x", {"bursts": [b]}, {"meta": {}, "bursts": [b]},
+                   {"meta": dict(good_meta, calls_per_pass="1"), "bursts": [b]},
+                   {"meta": good_meta, "bursts": "none"}, {"meta": good_meta, "bursts": [None]},
+                   {"meta": good_meta, "bursts": [_burst(offset_ns=[])]}):
+        with pytest.raises(gap.GapError):
+            gap.summarize(result)
+
+
+def test_cluster_view_refuses_malformed_pass_cpu_and_clusters():
+    b = _burst(pass_cpu=[0, 1, 0, 1])
+    assert gap.cluster_view(b, {"fast": [0], "slow": [1]})
+    for cpus, clusters in (("0,1", {"fast": [0]}), ([0, "x"], {"fast": [0]}),
+                           ([0, 1, 0, 1], "fast"), ([0, 1, 0, 1], {"fast": "0"})):
+        with pytest.raises(gap.GapError):
+            gap.cluster_view(_burst(pass_cpu=cpus), clusters)
+
+
+def test_summarize_cli_refuses_malformed_files_without_a_traceback(tmp_path, monkeypatch, capsys):
+    for payload in ("{not json", '{"meta": {}, "bursts": []}'):
+        f = tmp_path / "receipt.json"
+        f.write_text(payload)
+        monkeypatch.setattr(sys, "argv", ["ane_gap_response.py", "--summarize", str(f)])
+        with pytest.raises(SystemExit) as e:
+            gap.main()
+        assert e.value.code == 2
+        assert "refused" in capsys.readouterr().err
