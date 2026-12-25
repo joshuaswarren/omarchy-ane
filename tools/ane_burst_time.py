@@ -26,10 +26,9 @@ def time_to_n_ms(burst, n_passes, calls_per_pass):
         # raised KeyError on a missing key and IndexError when offset_ns
         # was shorter than wall_ns.
         if not isinstance(samples, list) or len(samples) < k:
-            raise BurstError("gap %s s: %s holds %d of the %d samples needed for %d passes"
-                             % (burst.get("gap_s"), name,
-                                len(samples) if isinstance(samples, list) else 0,
-                                k, n_passes))
+            have = len(samples) if isinstance(samples, list) else 0
+            raise BurstError("gap %s s: %s has only %d calls/samples, need %d for %d passes (%s holds %d)"
+                             % (burst.get("gap_s"), name, have, k, n_passes, name, have))
     for name in ("offset_ns", "wall_ns"):
         v = burst[name][k - 1]
         # `v < 0` is False on NaN and json.loads admits Infinity: a non-finite
