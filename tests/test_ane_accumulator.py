@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Host checks for tools/ane_accumulator.py: the order of the K products, sums that cancel, the overflow
-limit, the single-product grid measured on the M2 Max, and the overflow rows measured on an M1. No device."""
+limit, the single-product grid measured on the M2 Max, the overflow rows measured on an M1, and the
+outputs an M1 and an M2 Max gave bit for bit. No device."""
 
 import itertools
 import json
@@ -167,6 +168,19 @@ def test_the_output_drops_a_product_by_the_exponents_of_its_factors():
     assert acc.output([2.0 ** -10] * 256, [2.0 ** -10] * 256, 20) == 2.0 ** -12
 
 
+def test_fp16_array_factors_are_widened_before_multiplying():
+    a = 1.0 + 2.0 ** -10
+    left = np.array([a, -(1.0 + 2.0 ** -9)], dtype=np.float16)
+    right = np.array([a, 1.0], dtype=np.float16)
+    # The products cancel except for the low term from squaring a.
+    assert acc.output(left, right, 20) == 2.0 ** -20
+
+    with np.errstate(over="raise"):
+        # The product is finite in fp64 but overflows the accumulator at B = 20.
+        assert acc.output(np.array([1024], dtype=np.float16),
+                          np.array([64], dtype=np.float16), 20) == math.inf
+
+
 def test_fp16_rounds_ties_away_from_zero():
     assert [acc.fp16(v) for v in (2049.0, -2049.0, 2048.9, 65515.0, 1.0, 0.0)] == [2050.0, -2050.0, 2048.0, 65504.0, 1.0, 0.0]
     with pytest.raises(OverflowError):
@@ -229,6 +243,10 @@ def test_index_order_gives_the_158_overflows_an_m1_showed_at_b_31():
     sums = [[a * b for a, b in zip(x, row)] for row in weights]
     assert sum(math.isinf(acc.accumulate(products, 31)) for products in sums) == 158
     assert sum(math.isinf(acc.accumulate(products[::-1], 31)) for products in sums) == 159
+    # the whole rule gives the same counts: at B = 31 no product of this row is lost
+    assert all(len(acc.kept_products(x, row, 31)) == 256 for row in weights)
+    assert sum(math.isinf(acc.output(x, row, 31)) for row in weights) == 158
+    assert sum(math.isinf(acc.output(x[::-1], row[::-1], 31)) for row in weights) == 159
 
 
 def test_the_model_is_known_to_be_wrong_for_products_near_one_step_on_an_m1():
@@ -246,3 +264,212 @@ def test_no_products_is_zero_and_a_non_finite_one_is_refused():
             acc.accumulate([1.0, bad], 16)
         with pytest.raises(ValueError, match="finite"):
             acc.can_overflow([1.0, bad], 16)
+
+
+@pytest.mark.parametrize("first", [2048, -2048])
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_opposite_overflows_do_not_hide_a_non_finite_tail(first, bad):
+    assert acc.accumulate(iter([first, -first, 1]), 20) == 0
+    with pytest.raises(ValueError, match="finite"):
+        acc.accumulate(iter([first, -first, bad]), 20)
+
+
+# ---- one overflow rule for `accumulate` and `output`, and the order of factor pairs
+
+M1_SETTINGS = (4, 8, 12, 15, 16, 17, 18, 19, 20, 21, 22, 24, 26, 28, 31)  # the B of the programs of that M1 receipt
+
+
+def test_256_products_of_2_to_the_minus_20_come_out_as_an_m1_gave_them_at_every_setting():
+    """0 up to B = 19 and 2^-12 from B = 20. `accumulate` alone is wrong at B = 19, as the test above says: it
+    is given the products and not their factors."""
+    tiny = [2.0 ** -10] * 256
+    assert all(acc.output(tiny, tiny, b) == (0 if b < 20 else 2.0 ** -12) for b in M1_SETTINGS)
+
+
+def test_kept_products_are_the_ones_whose_factors_keep_them():
+    assert acc.kept_products([1.5 * 2.0 ** -8, 2.0 ** -8], [1.5 * 2.0 ** -9, 2.0 ** -8], 16) == [2.0 ** -16]
+    assert acc.exponent(1.5 * 2.0 ** -17) == acc.exponent(2.0 ** -14) == -14 and acc.exponent(2.0 ** -14 - 2.0 ** -24) == -14
+    assert acc.exponent(1.0) == 0 and acc.exponent(-1.5) == 0 and acc.exponent(2.0 - 2.0 ** -10) == 0 and acc.exponent(2.0) == 1
+    # the largest product that is lost is just under two steps
+    almost_two = 2.0 - 2.0 ** -10
+    assert acc.output([almost_two], [almost_two * 2.0 ** -13], 12) == 0 and almost_two ** 2 * 2.0 ** -13 > 1.99 * 2.0 ** -12
+    # a factor of 0 gives no product, whatever its sign
+    assert acc.kept_products([0.0, -0.0, 1.0], [1.0, 1.0, -0.0], 16) == []
+
+
+@pytest.mark.parametrize("first,second,measured", [(20, 24, 2.0 ** -14), (24, 24, 2.0 ** -14), (16, 16, 0), (20, 16, 0), (16, 24, 0)])
+def test_two_matmuls_in_series_each_use_their_own_binary_point(first, second, measured):
+    """mil-hwx-compiler, receipts/2026-12-23-ane-binary-point: an M1 ran both in one package. Each output of the
+    first is a factor of the second."""
+    tiny = [2.0 ** -10] * 256
+    between = acc.output(tiny, tiny, first)
+    assert acc.output([between] * 256, tiny, second) == measured
+
+
+def with_ones(products):
+    return products, [1.0] * len(products)
+
+
+@pytest.mark.parametrize("products,at_20", [
+    ([-2048], -math.inf), ([*ONES, 2048, -2048], 0), ([2048, -2048, *ONES], 0), ([-2048, *ONES, 2048], 0),
+    ([*ONES[:127], 2048, *ONES[127:], -2048], 0)])
+def test_the_output_has_the_rows_of_the_m1_that_only_accumulate_was_held_to(products, at_20):
+    """One product of -2048, and the other four orders of the row that overflows on both sides. At B = 16 the
+    limit is 32768, and the rule gives the exact sums."""
+    assert acc.output(*with_ones(list(map(float, products))), 20) == at_20
+    assert acc.output(*with_ones(list(map(float, products))), 16) == sum(products)
+
+
+def test_the_output_and_accumulate_overflow_by_one_rule():
+    rng = random.Random(339)
+    seen = set()
+    for _ in range(400):
+        products = [float(rng.choice([1024, -1024, 2048, -2048, 1023, -1, 512, -3072])) for _ in range(rng.randint(1, 6))]
+        got, want = acc.output(*with_ones(products), 20), acc.accumulate(products, 20)
+        assert got == want
+        seen.add(got if math.isinf(got) else got == 0 and acc.can_overflow(products, 20))
+    assert seen >= {math.inf, -math.inf, True, False}
+
+
+def test_a_sum_that_overflows_and_then_a_product_the_other_way_is_not_measured():
+    """No checked-in row has it. Infinities add as in IEEE here, so it gives 0. `output` in #945 gave the
+    first infinity. [1024, 1024, -2048] at B = 20 on an engine would tell the two apart."""
+    assert acc.output(*with_ones([1024.0, 1024.0, -2048.0]), 20) == 0
+    assert acc.output(*with_ones([-1024.0, -1024.0, -1024.0, 2048.0]), 20) == 0
+    # in the other order nothing differs: no finite sum moves an infinity
+    assert acc.output(*with_ones([2048.0, -1024.0, -1024.0, -1024.0]), 20) == math.inf
+    assert acc.output(*with_ones([-2048.0, 1024.0, 1024.0]), 20) == -math.inf
+
+
+def fp16_pairs(rng, count, low, high):
+    """Two lists of fp16 numbers of both signs, with exponents from low to high and subnormals among them."""
+    def one():
+        if rng.random() < 0.1:
+            value = rng.randrange(1, 1024) * 2.0 ** -24
+        else:
+            value = (1 + rng.randrange(1024) / 1024) * 2.0 ** rng.randint(low, high)
+        return -value if rng.random() < 0.5 else value
+    return [one() for _ in range(count)], [one() for _ in range(count)]
+
+
+def test_the_order_of_the_factor_pairs_never_changes_an_output_that_cannot_overflow():
+    rng = random.Random(337)
+    seen = set()
+    for b in (4, 11, 16, 20, 26):
+        for _ in range(40):
+            left, right = fp16_pairs(rng, rng.randint(2, 5), -12, 1)
+            kept = acc.kept_products(left, right, b)
+            assert not acc.can_overflow(kept, b)
+            pairs = list(zip(left, right))
+            assert len({acc.output(*zip(*order), b) for order in itertools.permutations(pairs)}) == 1
+            seen.add(len(kept) < len(pairs))
+        left, right = fp16_pairs(rng, 500, -12, 1)
+        want, pairs = acc.output(left, right, b), list(zip(left, right))
+        for _ in range(5):
+            rng.shuffle(pairs)
+            assert acc.output(*zip(*pairs), b) == want
+    assert seen == {False, True}
+
+
+def test_a_small_product_survives_large_ones_that_cancel_only_when_its_factors_keep_it():
+    """The same two orders that give 0 and 2^-16 in fp32. Both small products are over one step of 2^-16."""
+    for left, right, want in (([512.0, 2.0 ** -8, -512.0], [1.0, 2.0 ** -8, 1.0], 2.0 ** -16),
+                              ([512.0, 1.5 * 2.0 ** -8, -512.0], [1.0, 1.5 * 2.0 ** -9, 1.0], 0)):
+        assert {acc.output(*zip(*order), 16) for order in itertools.permutations(zip(left, right))} == {want}
+
+
+def test_parts_added_as_fp16_lose_the_small_product_that_one_sum_keeps():
+    """How mil-hwx-compiler adds more than 512 products on H13: each part is one sum, and the parts are
+    then added as fp16 numbers. No engine ran this; it is what the two roundings give."""
+    left, right = [512.0, 2.0 ** -8, -512.0], [1.0, 2.0 ** -8, 1.0]
+    assert acc.output(left, right, 16) == 2.0 ** -16
+    for cut in (1, 2):  # the small product shares a part with 512 or with -512, and neither sum is an fp16 number
+        assert acc.output(left[:cut], right[:cut], 16) + acc.output(left[cut:], right[cut:], 16) == 0
+
+
+def test_the_error_before_the_last_rounding_is_under_two_steps_a_product():
+    """Half a step for a product that is kept, and under two for one that is lost. `accumulate` alone
+    promises half a step each, which the engine does not keep."""
+    rng = random.Random(338)
+    for b in (4, 11, 16, 20):
+        left, right = fp16_pairs(rng, 640, -b // 2 - 3, -b // 2 + 2)
+        kept = acc.kept_products(left, right, b)
+        got, exact = acc.accumulate(kept, b), sum(Fraction(x) * Fraction(y) for x, y in zip(left, right))
+        lost = len(left) - len(kept)
+        assert 100 < lost < 600
+        assert abs(got - exact) < Fraction(len(kept), 2 ** (b + 1)) + Fraction(2 * lost, 2 ** b)
+    # 256 products just under two steps, all of one sign: the whole sum of almost 512 steps is lost
+    almost_two = 2.0 - 2.0 ** -10
+    assert acc.output([almost_two * 2.0 ** -8] * 256, [almost_two * 2.0 ** -9] * 256, 16) == 0
+    assert 255 / 2 ** 15 < 256 * almost_two ** 2 * 2.0 ** -17 < 2.0 ** -7
+
+
+def test_fp16_at_the_ends_of_its_range():
+    values = (2.0 ** -25, -(2.0 ** -25), 3 * 2.0 ** -25, 1.0 - 2.0 ** -12, 65519.99, math.inf, -math.inf)
+    assert [acc.fp16(v) for v in values] == [2.0 ** -24, -(2.0 ** -24), 2.0 ** -23, 1.0, 65504.0, math.inf, -math.inf]
+    for beyond in (65520.0, -65520.0, 1e9):
+        with pytest.raises(OverflowError, match="not measured"):
+            acc.fp16(beyond)
+
+
+def test_the_output_refuses_what_is_not_fp16_and_a_binary_point_the_compiler_does_not_take():
+    for bad in (math.nan, math.inf, -math.inf, 0.1, 65536.0, 2.0 ** -25):
+        with pytest.raises(ValueError, match="fp16"):
+            acc.output([1.0, bad], [1.0, 1.0])
+        with pytest.raises(ValueError, match="fp16"):
+            acc.output([0.0], [bad])  # also beside a factor of 0
+    for b in (3, 32, 16.0, 30.5, "16", None, math.nan, math.inf):
+        with pytest.raises(ValueError, match="4 to 31"):
+            acc.output([4.0], [4.0], b)
+    assert acc.output([1.0], [1.0], np.int64(16)) == 1.0
+    with pytest.raises(ValueError):
+        acc.output([1.0, 2.0], [1.0])
+    assert acc.output([], []) == 0 and acc.output([0.5], [1.0], 4) == acc.output([0.5], [1.0], 31) == 0.5
+    # B under 16 leaves room for a sum that fp16 cannot hold: 2^17 at B = 12 is inside 2^19
+    with pytest.raises(OverflowError, match="not measured"):
+        acc.output([256.0, 256.0], [256.0, 256.0], 12)
+    assert acc.output([256.0, 256.0], [256.0, 256.0], 16) == math.inf
+def test_steps_rounds_ties_away_from_zero_on_both_sides():
+    step = 2.0 ** -16
+    # +0.5 and +1.5 steps go up, -0.5 and -1.5 steps go down: never toward zero
+    assert acc.steps(0.5 * step, 16) == 1 and acc.steps(1.5 * step, 16) == 2
+    assert acc.steps(-0.5 * step, 16) == -1 and acc.steps(-1.5 * step, 16) == -2
+    assert acc.steps(2.5 * step, 16) == 3 and acc.steps(-2.5 * step, 16) == -3
+    # exact grid values stay put, and -0.0 is not a negative product
+    assert acc.steps(2.0 * step, 16) == 2 and acc.steps(-2.0 * step, 16) == -2
+    assert acc.steps(-0.0, 16) == 0
+
+
+@pytest.mark.parametrize("b", [4, 16, 31])
+def test_can_overflow_is_open_below_and_closed_above(b):
+    """A running sum may reach -2^(31-B) (open below) but not +2^(31-B) (closed above);
+    a single product at either bound overflows (closed on both sides)."""
+    limit = 2.0 ** (31 - b)
+    step = 2.0 ** -b
+    assert not acc.can_overflow([-limit / 2, -limit / 2, step], b)   # the dip reaches -limit and holds
+    assert acc.can_overflow([-limit / 2, -limit / 2, -step], b)
+    assert acc.can_overflow([limit / 2, limit / 2, step], b)         # the positive bound is closed
+    assert acc.can_overflow([limit / 2, limit / 2], b) and acc.can_overflow([-limit], b)
+    assert acc.can_overflow([limit], b) and not acc.can_overflow([-limit / 2, -limit / 2], b)
+
+
+def test_whole_number_products_are_accepted_like_any_other():
+    # 2 and 3 at B = 4: 32 and 48 steps of 2^-4, exact, and the sum is the value 5
+    assert acc.steps(2, 4) == 32 and acc.steps(3, 4) == 48
+    assert acc.accumulate([2, 3], 4) == Fraction(5)
+    assert acc.accumulate([Fraction(1, 2 ** 16)], 16) == Fraction(1, 2 ** 16)
+
+
+def test_fp16_rounds_normal_range_ties_away_from_zero_on_both_sides():
+    """The ends-of-range test pins the subnormal ties; the same rule holds a full ULP grid up,
+    where the IEEE ties-to-even neighbor is the one toward zero and the engine's rule moves off it."""
+    tie, ulp = 4.5 * 2.0 ** -8, 2.0 ** -16  # an exact fp16 and the fp16 ULP at exponent -6
+    assert acc.fp16(tie + ulp / 2) == tie + ulp   # even says "toward", the engine says "away"
+    assert acc.fp16(tie - ulp / 2) == tie         # the same tie read from the other side
+    assert acc.fp16(-(tie + ulp / 2)) == -(tie + ulp)  # and away from zero, not toward it
+
+
+def test_exponent_counts_a_negative_subnormal_as_minus_fourteen():
+    assert acc.exponent(2.0 ** -20) == -14 and acc.exponent(-2.0 ** -20) == -14
+    assert acc.exponent(2.0 ** -14) == -14 and acc.exponent(2.0 ** -13) == -13
+    assert acc.exponent(-3.0 * 2.0 ** -12) == -11  # 1.5 * 2**-11: frexp's exponent, not the value's

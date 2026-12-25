@@ -79,6 +79,14 @@ def test_the_arithmetic():
     assert same["beyond_reference_ms"] == pytest.approx(0.0)
 
 
+@pytest.mark.parametrize("linux", [100.0, 99.0])
+def test_there_is_no_dispatch_share_without_a_positive_gap(linux):
+    pairs = db.encoder_pairs(TABLE)
+    pairs["big, level 5"] = (linux, 100.0, linux / 100.0)
+    with pytest.raises(ValueError, match="positive Linux-to-macOS gap"):
+        db.bound(pairs, 10000, [("A", [50.0] * db.PROGRAMS)], "big, level 5", "small")
+
+
 def test_the_committed_figures_and_what_follows_from_them():
     """The receipt's README quotes these. If a cited file changes, this fails and the README is stale."""
     pairs = db.encoder_pairs((ROOT / db.PAIRS).read_text())
@@ -105,3 +113,8 @@ def test_the_checked_in_output_is_what_the_script_prints(tmp_path):
     out = SCRIPT.with_name("dispatch_bound.out.txt").read_text()
     assert out == "\n".join(db.report(ROOT)) + "\n"
     assert db.main(["dispatch_bound.py", str(tmp_path)]) == 1  # a tree without the cited files
+
+
+def test_the_report_run_exits_zero_on_the_real_tree():
+    """The failure exit is 1; the success exit is what a rerun of the receipt gives."""
+    assert db.main(["dispatch_bound.py", str(ROOT)]) == 0

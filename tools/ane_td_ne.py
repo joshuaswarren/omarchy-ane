@@ -73,6 +73,8 @@ FP16_KERNEL = 2  # KernelCfg bits 0 and 1
 
 def binary_point(word, target):
     """The accumulator's fractional bits in a MacCfg word. The compiler writes 4 to 31 only."""
+    if target not in TARGETS:
+        raise ValueError(f"unknown ANE target {target!r}")
     width = 5 if target in ("h13", "h14", "h15") else 6
     raw = word >> 8 & (1 << width) - 1
     return 20 + raw - (raw >> width - 1 << width)
@@ -267,7 +269,10 @@ def hexword(value):
 
 def bit_range(text):
     lsb, _, width = text.partition(":")
-    lsb, width = int(lsb), int(width)
+    try:
+        lsb, width = int(lsb), int(width)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a bit range of two integers, LSB:WIDTH") from None
     if lsb < 0 or width < 1 or lsb + width > 32:
         raise argparse.ArgumentTypeError("LSB:WIDTH must name bits inside a 32-bit word")
     return lsb, width
@@ -367,6 +372,10 @@ def main(argv=None):
     parser.add_argument("--bits", type=bit_range, metavar="LSB:WIDTH",
                         help="print these MacCfg bits as a number in the summary instead of the binary point")
     args = parser.parse_args(argv)
+    if args.tsv and args.bits:
+        parser.error("--bits is a summary option; --tsv prints the table of every word")
+    if args.diff and (args.tsv or args.bits):
+        parser.error("--diff compares the summaries; it takes neither --tsv nor --bits")
     try:
         rows = load(args.program, args.target)
         other = load(args.diff, args.target) if args.diff else None

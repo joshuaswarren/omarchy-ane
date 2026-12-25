@@ -20,9 +20,22 @@ def number(text):
     return None if text is None else int(text, 16)
 
 
+def mac_at(words, index):
+    """The MacCfg a compile left in slot `index`. A word the compile never wrote reads as the
+    OMITTED_MACCFG sentinel; a word it did write -- including 0x0 -- reads as itself. (The old
+    `number(w) or OMITTED_MACCFG` conflated a written 0x0 with a missing word.)"""
+    text = words[index]
+    return ne.OMITTED_MACCFG if text is None else number(text)
+
+
 def from_word_only(written, target):
     """What the tool showed in #943: MacCfg alone, whatever the kernel."""
     return ne.binary_point(written["MacCfg"], target) if "MacCfg" in written else None
+
+
+def moves_at(compiles, index):
+    """True when some compile of this task wrote a different MacCfg here: the slot carries the setting."""
+    return len({mac_at(words, index) for words in compiles.values()}) > 1
 
 
 def sweep(path):
@@ -31,7 +44,7 @@ def sweep(path):
         for target, case in targets.items():
             compiles = {int(b): words for b, words in case["sweep"].items() if words}
             for index, (kernel, _) in enumerate(case["tasks"]):
-                moves = len({number(words[index]) or ne.OMITTED_MACCFG for words in compiles.values()}) > 1
+                moves = moves_at(compiles, index)
                 for b, words in compiles.items():
                     pair = (("KernelCfg", number(kernel)), ("MacCfg", number(words[index])))
                     written = {name: value for name, value in pair if value is not None}
@@ -61,8 +74,17 @@ def corpus(root):
         print(target, dict(sorted(counts.items())))
 
 
-if __name__ == "__main__":
-    if len(sys.argv) != 2:
+def main(argv):
+    if len(argv) != 1:
         sys.exit(__doc__)
-    sweep(Path(sys.argv[1]) / "tests/fixtures/binary_point_sweep.json")
-    corpus(Path(sys.argv[1]) / "research/oracles")
+    try:
+        sweep(Path(argv[0]) / "tests/fixtures/binary_point_sweep.json")
+        corpus(Path(argv[0]) / "research/oracles")
+    except (OSError, ValueError) as error:
+        print(f"check_sweep: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

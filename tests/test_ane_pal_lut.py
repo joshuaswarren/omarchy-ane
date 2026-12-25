@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""H18G Pal=1 / Pal=2 palettized LUT lowering: bit-exactness and guards (WB #355)."""
+import struct
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+
+import ane_pal_lut as pal  # noqa: E402
+
+
+def _palette_weights(table):
+    return [table[i % len(table)] for i in range(64)]
+
+
+class TestTableKinds:
+    def test_pal_kinds_hold_four_or_sixteen_entries(self):
+        assert pal.table_entries(1) == 16
+        assert pal.table_entries(2) == 4
+
+    def test_unknown_pal_codes_refuse_by_name(self):
+        for bad in (0, 3, -1, "1", None):
+            with pytest.raises(ValueError, match="pal must be 1"):
+                pal.table_entries(bad)
+
+
+class TestEncodeDecodeBitExactness:
+    def test_pal1_sixteen_value_weights_round_trip_bit_exact(self):
+        # 16 distinct fp16 values, including the edge patterns.
+        table = [0.0, 1.0, -1.0, 0.5, -0.25, 65504.0, 2.0 ** -14, 1.5,
+                 -2.5, 3.0, -4.0, 0.0625, 7.0, -8.0, 11.0, -13.0]
+        weights = _palette_weights(table)
+        lut, codes = pal.build_palette(weights, pal.PAL_1)
+        assert len(lut) == 16
+        packed = pal.pack_indices(codes, pal.PAL_1)
+        assert len(packed) == 32  # 64 nibbles = 32 bytes
+        unpacked = pal.unpack_indices(packed, 64, pal.PAL_1)
+        decoded = pal.decode(lut, unpacked, pal.PAL_1)
+        assert decoded == [struct.unpack("<e", struct.pack("<e", w))[0] for w in weights]
+
+    def test_pal2_four_value_weights_round_trip_bit_exact(self):
+        table = [0.0, 1.0, -0.5, 2.0]
+        weights = _palette_weights(table)
+        lut, codes = pal.build_palette(weights, pal.PAL_2)
+        assert len(lut) == 4
+        packed = pal.pack_indices(codes, pal.PAL_2)
+        assert len(packed) == 16  # 64 two-bit fields = 16 bytes
+        decoded = pal.decode(lut, pal.unpack_indices(packed, 64, pal.PAL_2), pal.PAL_2)
+        assert decoded == [struct.unpack("<e", struct.pack("<e", w))[0] for w in weights]
+
+    def test_first_index_sits_in_the_low_bits(self):
+        packed = pal.pack_indices([3, 2, 1, 0], pal.PAL_2)
+        assert packed[0] == 0b00_01_10_11  # 3 in bits 0-1, then 2, 1, 0
+
+    def test_odd_counts_pack_without_trailing_garbage(self):
+        for count in (1, 3, 5, 7, 9, 17, 63):
+            codes = [i % 16 for i in range(count)]
+            packed = pal.pack_indices(codes, pal.PAL_1)
+            assert pal.unpack_indices(packed, count, pal.PAL_1) == codes
+            tail = packed[(count // 2) + 1:]
+            assert set(tail) <= {0}  # nothing written past the last nibble
+
+    def test_fp16_rounding_is_visible_not_silent(self):
+        # A value only representable after fp16 rounding lowers to its fp16
+        # pattern; the palette entry IS the fp16 value, so decode matches it.
+        lut, codes = pal.build_palette([0.1, 0.2, 0.1, 0.2], pal.PAL_2)
+        assert pal.decode(lut, codes, pal.PAL_2) == [lut[0], lut[1], lut[0], lut[1]]
+        assert all(struct.unpack("<e", struct.pack("<e", v))[0] == v for v in lut)
+
+
+class TestInvalidPaletteGuards:
+    def test_pal1_refuses_a_seventeenth_distinct_value(self):
+        weights = [float(i) for i in range(17)]
+        with pytest.raises(ValueError, match="more distinct values than the Pal=1 table"):
+            pal.build_palette(weights, pal.PAL_1)
+
+    def test_pal2_refuses_a_fifth_distinct_value(self):
+        weights = [float(i) for i in range(5)]
+        with pytest.raises(ValueError, match="more distinct values than the Pal=2 table"):
+            pal.build_palette(weights, pal.PAL_2)
+
+    def test_non_finite_weights_refuse(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with pytest.raises(ValueError, match="not finite"):
+                pal.build_palette([1.0, bad], pal.PAL_2)
+
+    def test_empty_weights_refuse(self):
+        with pytest.raises(ValueError, match="no weights"):
+            pal.build_palette([], pal.PAL_1)
+
+    def test_out_of_range_codes_refuse_by_name(self):
+        for bad in (16, -1, 1.0, True):
+            with pytest.raises(ValueError, match="outside the Pal"):
+                pal.pack_indices([bad], pal.PAL_1)
+        with pytest.raises(ValueError, match="outside the Pal"):
+            pal.pack_indices([4], pal.PAL_2)  # 4 is fine for Pal=1, over for Pal=2
+
+    def test_short_packed_buffer_refuses(self):
+        with pytest.raises(ValueError, match="packed index buffer"):
+            pal.unpack_indices(b"\x00", 64, pal.PAL_1)
+
+    def test_decode_refuses_an_oversized_table(self):
+        with pytest.raises(ValueError, match="table holds 17 entries"):
+            pal.decode([0.0] * 17, [0], pal.PAL_1)
+
+
+class TestDescriptor:
+    def test_descriptor_round_trips_through_the_wire_form(self):
+        table = [0.0, 1.0, -1.0, 2.0]
+        weights = _palette_weights(table)
+        desc = pal.pal_descriptor(weights, pal.PAL_2, kdim=8, ndim=8)
+        wire = pal.descriptor_bytes(desc)
+        parsed, decoded = pal.parse_descriptor(wire)
+        assert parsed.pal == 2 and parsed.kdim == 8 and parsed.ndim == 8
+        assert parsed.table == desc.table
+        assert decoded == [struct.unpack("<e", struct.pack("<e", w))[0] for w in weights]
+
+    def test_kern_span_is_surface_aligned(self):
+        desc = pal.pal_descriptor([0.0, 1.0] * 8, pal.PAL_2, kdim=4, ndim=4)
+        assert desc.kern_span >= pal.SURFACE_BYTES
+        assert desc.kern_span % pal.SURFACE_BYTES == 0
+
+    def test_descriptor_id_is_content_stable_and_weight_sensitive(self):
+        a = pal.pal_descriptor([0.0, 1.0] * 8, pal.PAL_2, kdim=4, ndim=4)
+        b = pal.pal_descriptor([0.0, 1.0] * 8, pal.PAL_2, kdim=4, ndim=4)
+        c = pal.pal_descriptor([0.0, 2.0] * 8, pal.PAL_2, kdim=4, ndim=4)
+        assert a.descriptor_id == b.descriptor_id
+        assert a.descriptor_id != c.descriptor_id
+
+    def test_geometry_mismatch_refuses_by_name(self):
+        with pytest.raises(ValueError, match="does not fill"):
+            pal.pal_descriptor([0.0, 1.0, 2.0], pal.PAL_2, kdim=2, ndim=2)
+
+    def test_bad_geometry_refuses(self):
+        with pytest.raises(ValueError, match="must be positive"):
+            pal.pal_descriptor([0.0], pal.PAL_2, kdim=0, ndim=1)
+
+    def test_truncated_descriptor_refuses(self):
+        with pytest.raises(ValueError, match="descriptor too small"):
+            pal.parse_descriptor(b"\x00" * 8)
+
+    def test_magic_pal_mismatch_refuses(self):
+        desc = pal.pal_descriptor([0.0, 1.0, 0.0, 1.0], pal.PAL_2, kdim=2, ndim=2)
+        wire = bytearray(pal.descriptor_bytes(desc))
+        wire[4] = 1  # claim Pal=1 against a Pal=2 body
+        with pytest.raises(ValueError, match="does not match pal"):
+            pal.parse_descriptor(bytes(wire))

@@ -49,7 +49,7 @@ import numpy as np
 # in the same directory and is the source of truth for the
 # per-channel description; we re-import rather than duplicate.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from island_ref import ISLANDS, alloc_for_ch, write_fp16_surface, write_bool_surface, read_fp16_surface, read_bool_surface  # noqa: E402
+from island_ref import ISLANDS, alloc_for_ch, write_fp16_surface, write_bool_surface, read_fp16_surface, read_bool_surface, pad_lanes_are_zero  # noqa: E402
 
 ANE_RUN_REMOTE = "/var/tmp/inst/tools/ane-run"
 M2_ALIAS = "jw14m2-linux"
@@ -225,8 +225,12 @@ def bmm_verdict(metrics):
         and metrics["inf_count"] == 0
         and metrics["in_band_pct"] >= 99.5
     ) else "FAIL"
-def metrics_bmm(dev_full, ref_full, cd_o, w, x, cd_w=None, cd_x=None):
-    """Per-island matmul metrics and the measured in-band rate."""
+def metrics_bmm(dev_full, ref_full, cd_o, w, x, cd_w=None, cd_x=None, *, dev_flat):
+    """Per-island matmul metrics and the measured in-band rate.
+
+    dev_flat is the packed device surface the full array was unpacked from:
+    the pad-zero gate reads its per-row pad lanes, which the [N, C, H, W]
+    array has already dropped."""
     if w.ndim == 1 or x.ndim == 1:
         if cd_w is None or cd_x is None:
             raise ValueError("channel descriptors are required for padded BMM surfaces")
@@ -258,12 +262,7 @@ def metrics_bmm(dev_full, ref_full, cd_o, w, x, cd_w=None, cd_x=None):
             r = ref_full[n, c]
             denom = max(float(np.sqrt((r ** 2).sum())), 1e-30)
             per_head_rel_l2.append(float(np.sqrt((d ** 2).sum()) / denom))
-    valid_mask = np.zeros(dev_full.shape, dtype=bool)
-    for n in range(N):
-        for c in range(C):
-            for h in range(H):
-                valid_mask[n, c, h, :W] = True
-    pad_zero = bool((dev_full[~valid_mask] == 0).all())
+    pad_zero = pad_lanes_are_zero(dev_flat, cd_o)
     return dict(
         rel_l2=rel_l2,
         max_abs=max_abs,
@@ -277,8 +276,10 @@ def metrics_bmm(dev_full, ref_full, cd_o, w, x, cd_w=None, cd_x=None):
     )
 
 
-def metrics_select(dev_full, ref_full, cd_o, cond_u8):
-    """Select: byte-exact equality on output lanes + rel_l2 of fp16 numerics."""
+def metrics_select(dev_full, ref_full, cd_o, cond_u8, *, dev_flat):
+    """Select: byte-exact equality on output lanes + rel_l2 of fp16 numerics.
+
+    dev_flat is the packed device surface (see metrics_bmm)."""
     N, C, H, W = cd_o["N"], cd_o["C"], cd_o["H"], cd_o["W"]
     dev16 = dev_full.astype(np.float16)
     ref16 = ref_full.astype(np.float16)
@@ -287,14 +288,7 @@ def metrics_select(dev_full, ref_full, cd_o, cond_u8):
     diff = dev_full - ref_full
     rel_l2 = float(np.sqrt((diff ** 2).sum()) / max(np.sqrt((ref_full ** 2).sum()), 1e-30))
     max_abs = float(np.abs(diff).max())
-    # pad-zero check
-    valid_mask = np.zeros(dev_full.shape, dtype=bool)
-    rb = cd_o["row_bytes"]
-    for n in range(N):
-        for c in range(C):
-            for h in range(H):
-                valid_mask[n, c, h, :W] = True
-    pad_zero = bool((dev_full[~valid_mask] == 0).all())
+    pad_zero = pad_lanes_are_zero(dev_flat, cd_o)
     return dict(
         byte_exact=exact,
         byte_total=total,
@@ -396,7 +390,8 @@ def main():
         ch5_arr = in_files[5][2]  # fp16
         ch6_arr = in_files[6][2]
         ref_full = bmm_reference_from_inputs(island, ch5_arr, ch6_arr, cd_o)
-        m = metrics_bmm(dev_full, ref_full, cd_o, ch5_arr, ch6_arr, island["channels"][5], island["channels"][6])
+        m = metrics_bmm(dev_full, ref_full, cd_o, ch5_arr, ch6_arr, island["channels"][5], island["channels"][6],
+                        dev_flat=dev_arr_flat)
         # Match the receipt gate while retaining the aggregate error metrics.
         verdict_bmm = bmm_verdict(m)
         result = {
@@ -432,7 +427,7 @@ def main():
                 for hh in range(H):
                     base = ((n * C + c) * H + hh) * cd_c["row_bytes"]
                     cond_u8[n, c, hh] = ch7_arr[base : base + W]
-        m = metrics_select(dev_full, ref_full, cd_o, cond_u8)
+        m = metrics_select(dev_full, ref_full, cd_o, cond_u8, dev_flat=dev_arr_flat)
         # Plan-doc comparator for select: byte-exact on every valid lane.
         verdict_sel = "PASS" if (m["byte_exact"] == m["byte_total"] and m["pad_zero"]) else "FAIL"
         result = {

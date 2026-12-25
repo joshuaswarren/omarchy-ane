@@ -446,6 +446,13 @@ def test_the_summary_counts_words_and_tasks_that_write_none():
     assert ne.summary(rows, "h14")[-1].startswith("register addresses no block table lists: 2, first 0x07000, 0x07004 (")
 
 
+def test_unknown_targets_cannot_use_a_guessed_binary_point_width():
+    with pytest.raises(ValueError, match="unknown ANE target"):
+        ne.binary_point(0x3100, "h19")
+    with pytest.raises(ValueError, match="unknown ANE target"):
+        ne.descriptor_binary_point({"KernelCfg": 2}, "h19")
+
+
 def test_the_binary_point_is_20_plus_a_signed_field_from_bit_8():
     """Words the reference compiler wrote for ANEBinaryPoint = B (mil-hwx-compiler, research/bitfield_sweeps)."""
     for targets, words in ((("h13", "h14", "h15"), {4: 0x00101000, 16: 0x00101C00, 19: 0x00101F00}),
@@ -685,7 +692,8 @@ def test_the_command_line(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("text,bits", [("0:32", (0, 32)), ("0:1", (0, 1)), ("31:1", (31, 1)), ("-1:4", None),
-                                       ("0:0", None), ("1:32", None), ("32:1", None)])
+                                       ("0:0", None), ("1:32", None), ("32:1", None), ("x:4", None),
+                                       ("4", None), ("1:2:3", None), (":8", None), ("8:", None)])
 def test_the_bits_option_takes_ranges_inside_the_word_only(text, bits):
     if bits:
         assert ne.bit_range(text) == bits
@@ -714,6 +722,26 @@ def test_the_watched_bits_are_the_range_asked_for_and_no_neighbour():
         "1", "1", "0", str(0x80000001)]
 
 
+def test_with_no_bits_option_the_column_is_the_binary_point(tmp_path, capsys):
+    """No --bits prints the binary point column (#951's default; the word has no fp16
+    kernel, so it reads '-'). MacCfg 0x600 has bits 9 and 10 set: 10:4 reads 1, 9:4 reads 3."""
+    task = h14_task([h14_run(0xD00, 0x10080, 0x00000600)])
+    program = tmp_path / "bits.anec"
+    program.write_bytes(anec(h14_stream(task), len(task), 1))
+    assert ne.main(["--target", "h14", str(program)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1].startswith("MacCfg written | task descriptors | binary point | ")
+    assert out[2] == "0x00000600 | 1 | - | 0 | 0x00010080 x1"
+    assert ne.main(["--target", "h14", str(program), "--bits", "10:4"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1].startswith("MacCfg written | task descriptors | bits 10 to 13 | ")
+    assert out[2] == "0x00000600 | 1 | 1 | 0 | 0x00010080 x1"
+    assert ne.main(["--target", "h14", str(program), "--bits", "9:4"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1].startswith("MacCfg written | task descriptors | bits 9 to 12 | ")
+    assert out[2] == "0x00000600 | 1 | 3 | 0 | 0x00010080 x1"
+
+
 def test_an_h14_task_of_1024_words_or_more_is_one_task():
     """The size of an H14 to H18 task is an eleven-bit field: its top bit counts."""
     big = h14_task([h14_run(0xD00, 0x10082, 0x00101C00)] + [h14_run(0x0504, index) for index in range(600)])
@@ -727,3 +755,45 @@ def test_an_h14_task_of_1024_words_or_more_is_one_task():
 def test_the_last_summary_line_tells_tasks_after_a_maccfg_write_from_tasks_before_any():
     rows = table({}, {}, {}, {"MacCfg": 0x00101C00}, {}, {"KernelCfg": 0x82})
     assert ne.summary(rows, "h13")[-1] == "not writing MacCfg: 2 after an earlier descriptor wrote it, 3 before any did"
+
+
+def run_main(argv):
+    try:
+        return ne.main(argv)
+    except SystemExit as exit_code:
+        return exit_code.code
+
+
+@pytest.fixture
+def h18_program():
+    paths = sorted(ROOT.glob("tests/fixtures/h18-*/program-0.hwx"))
+    assert paths, "the checked-in H18 programs are missing"
+    return str(paths[0])
+
+
+def test_the_rejected_option_combinations_exit_with_a_usage_error(h18_program):
+    for argv in (
+        [h18_program, "--target", "h18", "--tsv", "--bits", "8:6"],
+        [h18_program, "--target", "h18", "--diff", h18_program, "--tsv"],
+        [h18_program, "--target", "h18", "--diff", h18_program, "--bits", "8:6"],
+    ):
+        assert run_main(argv) == 2
+
+
+def test_the_tsv_run_of_a_checked_in_program_succeeds(h18_program, capsys):
+    assert run_main([h18_program, "--target", "h18", "--tsv"]) in (0, 2)
+    captured = capsys.readouterr()
+    assert captured.out.startswith("task\t")
+
+def test_the_diff_of_a_program_with_itself_agrees(h18_program, capsys):
+    assert run_main([h18_program, "--target", "h18", "--diff", h18_program]) == 0
+    out = capsys.readouterr().out
+    assert "the two write each MacCfg word the same number of times" in out
+
+
+def test_the_diff_of_two_different_programs_reports_the_differences(h18_program, capsys):
+    other = str(max(ROOT.glob("tests/fixtures/h18-*/program-0.hwx")))
+    code = run_main([h18_program, "--target", "h18", "--diff", other])
+    out = capsys.readouterr().out
+    assert code in (0, 1)
+    assert ("the two write each MacCfg word the same number of times" in out) == (code == 0)
