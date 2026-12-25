@@ -67,7 +67,13 @@ def delta(run, token, use_journal):
     ts0, count, seen, out = float(ts0), int(count), 0, []
     for ts, raw in _stamped(run(["dmesg"])):
         t = float(ts)
+        if t < ts0 and not out and seen == 0:
+            continue  # older than the mark: the pre-run ring content
         if t < ts0:
+            # the monotonic clock moved backward mid-run (suspend/resume or
+            # ring slot reuse): the mark is meaningless from here on. The old
+            # drop silently hid every post-reset kernel line (fail-open).
+            out.append(raw)
             continue
         if t == ts0 and seen < count:
             seen += 1
