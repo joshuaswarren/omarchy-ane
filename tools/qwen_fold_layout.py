@@ -9,8 +9,8 @@ A fold joins the DeltaNet state block of one layer to the program after it, so a
 every program) names the tensors of each program. This tool turns that record into manifest entries and checks the
 result against the control, on the host, without a device:
 
-  * A program that is not folded must have the MIL of the control program at the same place in the order, and its
-    manifest entry is copied from the control manifest unchanged.
+  * A program that is not folded must have the same MIL bytes and capture tag as the control program it replaces,
+    and its manifest entry is copied from the control manifest unchanged.
   * A folded program must be the control state block (inputs beta, gt, k, q, v, output o) followed by the next
     control program, in that order. Its entry is built from its PORTMAP line and its MIL signature.
   * With the equivalence check on (the default) every folded program must also be the chain of those two control programs, op for op
@@ -48,7 +48,7 @@ def mil_files(directory: Path) -> dict[int, Path]:
     return {int(f.name.split("-")[0]): f for f in sorted(directory.glob("*.mil"))}
 
 
-def mil_hash(path: Path) -> str:
+def mil_tag(path: Path) -> str:
     return path.name.split("-")[1].split(".")[0]
 
 
@@ -171,12 +171,19 @@ def build(control: dict, rec_control: Path, rec_layout: Path, equiv: bool = True
         return None, None, problems
     programs, mapping, cursor = [], [], 0
     for i in sorted(lmaps):
-        folded = None
-        if cursor < n_control and is_state_block(control["programs"][cursor]) and cursor + 1 < n_control:
-            if mil_hash(lmils[i]) != mil_hash(cmils[cursor]):
-                folded = True
-        if folded:
-            entry = entry_from_record(lmaps[i], lmils[i])
+        if cursor >= n_control:
+            problems.append(f"layout program {i}: no control program left")
+            break
+        layout_mil, control_mil = lmils[i], cmils[cursor]
+        layout_tag, control_tag = mil_tag(layout_mil), mil_tag(control_mil)
+        same_tag = layout_tag == control_tag
+        # Tags come from filenames, not the files being compared. A stale
+        # capture label must not bypass the chain check or certify unchanged MIL.
+        if same_tag and layout_mil.read_bytes() != control_mil.read_bytes():
+            problems.append(f"layout program {i}: MIL contents differ from control {cursor} despite matching tag {layout_tag}")
+            return None, None, problems
+        if not same_tag and cursor + 1 < n_control and is_state_block(control["programs"][cursor]):
+            entry = entry_from_record(lmaps[i], layout_mil)
             first, second = control["programs"][cursor], control["programs"][cursor + 1]
             lane_shapes = {d["lane"]: d["shape"] for d in entry["dsts"]}
             want = {s["lane"]: s["shape"] for s in second["srcs"] if s["kind"] == "lane" and s["lane"] != "o"}
@@ -195,19 +202,17 @@ def build(control: dict, rec_control: Path, rec_layout: Path, equiv: bool = True
                 problems.append(f"layout program {i}: {len(entry['states'])} states, control {cursor} and {cursor + 1} hold "
                                 f"{len(first['states']) + len(second['states'])}")
             if equiv:
-                equal, text = chain_equivalent((lmaps[i], lmils[i]), (cmaps[cursor], cmils[cursor]), (cmaps[cursor + 1], cmils[cursor + 1]))
+                equal, text = chain_equivalent((lmaps[i], layout_mil), (cmaps[cursor], control_mil),
+                                               (cmaps[cursor + 1], cmils[cursor + 1]))
                 if not equal:
                     problems.append(f"layout program {i}: the MIL is not the chain of control {cursor} and {cursor + 1}: {text}")
             programs.append(entry)
             mapping.append([cursor, cursor + 1])
             cursor += 2
         else:
-            if cursor >= n_control:
-                problems.append(f"layout program {i}: no control program left")
-                break
-            if mil_hash(lmils[i]) != mil_hash(cmils[cursor]):
-                problems.append(f"layout program {i}: MIL {mil_hash(lmils[i])} is not control {cursor}'s {mil_hash(cmils[cursor])}")
-            if norm(entry_from_record(lmaps[i], lmils[i])) != norm(control["programs"][cursor]):
+            if not same_tag:
+                problems.append(f"layout program {i}: MIL {layout_tag} is not control {cursor}'s {control_tag}")
+            if norm(entry_from_record(lmaps[i], layout_mil)) != norm(control["programs"][cursor]):
                 problems.append(f"layout program {i}: PORTMAP entry differs from control manifest entry {cursor}")
             programs.append(control["programs"][cursor])
             mapping.append([cursor])
