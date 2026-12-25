@@ -594,6 +594,14 @@ def test_main_zero_s_refused():
         swb.main()
 
 
+def test_main_non_integer_and_negative_rounds_refused():
+    # "-1", "abc" and "1.5" all fail isdigit(), so each silently became
+    # rounds=20 instead of being refused.
+    for rounds in ("-1", "abc", "1.5"):
+        with _argv("128", rounds), pytest.raises(SystemExit, match="integer|>= 1"):
+            swb.main()
+
+
 def test_main_zero_rounds_refused():
     # "0".isdigit() parsed as rounds=0 -> wall_ms / rounds after the arm ran
     with _argv("128", "0"), pytest.raises(SystemExit, match=">= 1"):

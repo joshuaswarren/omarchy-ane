@@ -309,7 +309,15 @@ def main():
         raise SystemExit(f"S needs an integer, got {s_arg!r}") from None
     if S < 1:
         raise SystemExit(f"S must be >= 1, got {S}")
-    rounds = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4].isdigit() else 20
+    # ROUNDS defaults only when it is absent or the next flag; "-1", "abc"
+    # and "1.5" all used to pass isdigit()'s else-branch into rounds=20.
+    if len(sys.argv) > 4 and not sys.argv[4].startswith("--"):
+        try:
+            rounds = int(sys.argv[4])
+        except ValueError:
+            raise SystemExit(f"ROUNDS needs an integer, got {sys.argv[4]!r}") from None
+    else:
+        rounds = 20
     if rounds < 1:
         raise SystemExit(f"rounds must be >= 1, got {rounds}")
     if "--weights" in sys.argv:
