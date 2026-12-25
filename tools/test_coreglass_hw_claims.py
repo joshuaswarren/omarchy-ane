@@ -202,6 +202,55 @@ class ExtractionFailClosed(unittest.TestCase):
             cc.REPO = saved
 
 
+class DisappearingFactsRefused(unittest.TestCase):
+    """Review finding on PR #1011: a contradiction check alone never notices
+    a fact that silently drops — the pinned EXPECTED_FACTS count refuses
+    every one of these mutations."""
+
+    T8103 = "ane: ane@26bc04000 {\n\treg = <0x2 0x6bc04000 0x0 0x4000>;\n};\n"
+    T6030 = "ane-reg = <0x3 0x08000000 0x0 0x02000000>;\n"
+
+    def _fake_repo(self, files: dict[str, str]) -> Path:
+        tmp = Path(tempfile.mkdtemp())
+        for rel, text in files.items():
+            path = tmp / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        return tmp
+
+    def _run(self, files: dict[str, str], expected: int):
+        saved_repo, saved_n = cc.REPO, cc.EXPECTED_FACTS
+        cc.REPO = self._fake_repo(files)
+        cc.EXPECTED_FACTS = expected
+        try:
+            return cc.build_claims()
+        finally:
+            cc.REPO, cc.EXPECTED_FACTS = saved_repo, saved_n
+
+    def test_matching_count_passes(self):
+        doc = self._run({"packaging/dt/t8103-ane.dts": self.T8103}, 2)
+        self.assertEqual(len(doc["observations"]), 2)
+
+    def test_wrong_reg_address_dropped_refused(self):
+        # a reg float() can't parse ("0X", capital) emits no reg claim
+        dts = self.T8103.replace("0x2 0x6bc04000", "0X2 0X6bc04000")
+        with self.assertRaisesRegex(cc.ExtractError, "expected 2"):
+            self._run({"packaging/dt/t8103-ane.dts": dts}, 2)
+
+    def test_removed_reg_line_refused(self):
+        with self.assertRaisesRegex(cc.ExtractError, "expected 2"):
+            self._run({"packaging/dt/t8103-ane.dts": "ane: ane@26bc04000 {\n};\n"}, 2)
+
+    def test_renamed_node_refused(self):
+        dts = self.T8103.replace("ane: ane@26bc04000", "npu: npu@26bc04000")
+        with self.assertRaisesRegex(cc.ExtractError, "expected 2"):
+            self._run({"packaging/dt/t8103-ane.dts": dts}, 2)
+
+    def test_removed_ane_reg_line_refused(self):
+        with self.assertRaisesRegex(cc.ExtractError, "expected 1"):
+            self._run({"packaging/dt/t6030-ane-dataonly.dts": "// ane-reg gone\n"}, 1)
+
+
 class RealTreeSmoke(unittest.TestCase):
     def test_real_extraction_produces_well_formed_evidence(self):
         doc = cc.build_claims()

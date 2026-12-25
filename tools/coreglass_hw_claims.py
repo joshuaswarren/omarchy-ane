@@ -95,6 +95,13 @@ DT_CHIP_MAP: dict[str, tuple[str, ...]] = {
 STRIP_BLOCK = re.compile(r"/\*.*?\*/", re.DOTALL)
 STRIP_LINE = re.compile(r"//[^\n]*")
 
+# The gate must not stay green when a fact disappears: a renamed node, a
+# dropped `reg` tuple or a removed ane-reg line emits fewer observations
+# and a pure contradiction check never notices (review finding on PR
+# #1011). Pin the expected fact count — a legitimate new overlay bumps
+# this constant in the same change, like DT_CHIP_MAP.
+EXPECTED_FACTS = 40
+
 
 class ExtractError(Exception):
     """A named refusal: the repo state is not extractable, so no claims."""
@@ -272,6 +279,11 @@ def build_claims() -> dict[str, Any]:
             "note": claim["evidence"],
         })
     observations.sort(key=lambda o: o["invariant"])
+    if len(observations) != EXPECTED_FACTS:
+        raise ExtractError(
+            f"extracted {len(observations)} hardware facts, expected {EXPECTED_FACTS}; "
+            "a node, reg tuple or ane-reg line went missing (or a legitimate new "
+            "overlay needs EXPECTED_FACTS bumped)")
     return {"schema": "coreglass/spec-evidence/v1", "observations": observations}
 
 
