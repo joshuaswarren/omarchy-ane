@@ -46,17 +46,19 @@ def test_a_nan_weight_row_is_refused_by_name():
 
 
 def test_a_partial_overflow_names_the_first_bad_lane():
-    w = [[1.0] * 7 + [600.0]]
+    # w is rows-of-lanes: lanes 0-6 sum to 4800 (fits fp16), lane 7 sums
+    # 8 * 360000 (does not), so lane 7 is the first non-finite golden.
+    w = [[1.0] * 8 for _ in range(7)] + [[600.0] * 8]
     x = [600.0] * 8
     with pytest.raises(ValueError, match=r"golden lane 7 is not finite"):
         _case(w, x, [1.0] * 8)
 
 
 def test_a_finite_golden_still_passes_and_reports_finite_error():
-    # the pinned shape: small weights, engine answer inside the 2-ulp band
-    w = [[1.0, 2.0, 3.0, 4.0]]
-    x = [1.0, 1.0, 1.0, 1.0]
-    got = [10.0, 0.0, 0.0, 0.0]
+    # the pinned shape: four one-term lanes, engine answer exactly golden
+    w = [[1.0], [2.0], [3.0], [4.0]]
+    x = [1.0]
+    got = [1.0, 2.0, 3.0, 4.0]
     r = _case(w, x, got)
     assert r["pass"] is True
     assert r["lanes_in_band"] == r["lanes"] == 4
