@@ -180,3 +180,13 @@ class TestDescriptor:
     def test_decode_refuses_an_index_past_the_table(self):
         with pytest.raises(ValueError, match="outside the 2-entry table"):
             pal.decode([0.0, 1.0], [2], pal.PAL_1)
+
+
+def test_build_palette_refuses_unrepresentable_weights():
+    # A finite float beyond fp16's range crashed _fp16 with the raw
+    # struct OverflowError before the non-finite check could refuse it;
+    # a non-numeric weight crashed with struct.error. Both must refuse
+    # like the module's other malformed weights.
+    for bad in (1e20, -1e20, "abc", None):
+        with pytest.raises(ValueError):
+            pal.build_palette([1.0, bad], pal.PAL_1)
