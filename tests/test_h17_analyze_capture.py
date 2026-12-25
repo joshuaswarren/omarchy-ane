@@ -41,6 +41,7 @@ def tree(ane, pmgr_name="pmgr"):
 def write_bundle(root, ane, files=None):
     root.mkdir(parents=True, exist_ok=True)
     blobs = {"service-tree.plist": plistlib.dumps(tree(ane)),
+             "device-tree.plist": plistlib.dumps({"IORegistryEntryName": "device"}),
              "os.txt": b"Darwin 25.2.0\n", "model.txt": b"Mac16,1\n"}
     blobs.update(files or {})
     lines = []
@@ -80,7 +81,7 @@ def test_a_hash_only_sums_line_is_refused_by_name(tmp_path):
     root = write_bundle(tmp_path, ane)
     sums = root / "SHA256SUMS"
     sums.write_text(sums.read_text() + hashlib.sha256(b"x").hexdigest() + "\n")
-    with pytest.raises(ValueError, match="SHA256SUMS line 4"):
+    with pytest.raises(ValueError, match="SHA256SUMS line 5"):
         ac.analyze(root, "pmgr")
 
 
@@ -103,11 +104,14 @@ def test_a_checksum_mismatch_is_refused_by_name(tmp_path):
 def test_a_broken_bundle_exits_cleanly(tmp_path):
     """The __main__ contract: a named stderr line and exit 1, no traceback."""
     write_bundle(tmp_path, ane_node())
-    (tmp_path / "SHA256SUMS").write_text(
-        "0" * 64 + "  service-tree.plist\n")  # drops os.txt/model.txt too
+    sums = tmp_path / "SHA256SUMS"
+    # every listed file still matches; one required file is simply not listed
+    sums.write_text("".join(line + "\n" for line in
+                            sums.read_text().splitlines()
+                            if not line.endswith("model.txt")))
     r = subprocess.run([sys.executable, str(SCRIPT), str(tmp_path),
                         "--pmgr-name", "pmgr"], capture_output=True,
                        text=True, check=False, timeout=120)
     assert r.returncode == 1
-    assert "analyze-macos-capture: Missing checksum" in r.stderr
+    assert "analyze-macos-capture: Missing checksum: model.txt" in r.stderr
     assert "Traceback" not in r.stderr
