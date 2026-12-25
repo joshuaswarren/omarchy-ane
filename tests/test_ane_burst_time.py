@@ -169,3 +169,38 @@ def test_time_to_n_refuses_a_zero_or_negative_call_target():
             pass
         else:
             raise AssertionError("passes=%d calls_per_pass=%d must be refused" % (n_passes, pp))
+
+
+def test_time_to_n_refuses_a_sample_past_the_float_range():
+    """A JSON whole number has no size limit: math.isfinite raised OverflowError,
+    which is not a BurstError, so one result file ended the tool in a traceback."""
+    b = burst(0.5, 400, n_calls=10)
+    b["wall_ns"][9] = 10 ** 400
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "wall_ns" in str(e) and "finite" in str(e)
+    else:
+        raise AssertionError("a wall past the float range must be refused")
+    b["wall_ns"][9] = 400 * 1000
+    b["offset_ns"][9] = -10 ** 400
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "offset_ns" in str(e) and "finite" in str(e)
+    else:
+        raise AssertionError("an offset past the float range must be refused")
+
+
+def test_cli_refuses_a_sample_past_the_float_range_without_a_traceback(tmp_path):
+    import json
+    paths = []
+    for i, (arm, res) in enumerate(runs_abba(0.15)):
+        if i == 1:  # the first pinned run; index 999 is the sample 500 passes x 2 calls per pass reads
+            res["bursts"][0]["wall_ns"][999] = 10 ** 400
+        p = tmp_path / f"{i + 1:02d}-{arm}.json"
+        p.write_text(json.dumps(res))
+        paths.append(str(p))
+    r = subprocess.run([sys.executable, TOOL, "--passes", "500", *paths], capture_output=True, text=True, check=False)
+    assert r.returncode == 1, r.stderr
+    assert r.stderr.startswith("refused:") and "finite" in r.stderr and "Traceback" not in r.stderr
