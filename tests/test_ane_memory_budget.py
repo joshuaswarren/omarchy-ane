@@ -18,7 +18,7 @@ def make_probe(tmp_path, body, name="probe.sh"):
 def test_a_hung_probe_is_a_recorded_timeout(tmp_path, monkeypatch):
     monkeypatch.setenv("ANE_BO_PROBE_SYSFS_SENTINEL", "1")
     hang = make_probe(tmp_path, "sleep 30\n", "probe-hang.sh")
-    entry = mb.bo_ladder(str(hang), "--sizes 4096", None, timeout=1)
+    entry = mb.bo_ladder(str(hang), "4096", None, timeout=1)
     # the command and sysfs stay on the record either way
     assert entry["command"] == ["probe-hang.sh", "--sizes", "4096"]
     assert entry["sysfs"] == "/sys/module/none/parameters"
@@ -31,7 +31,7 @@ def test_a_hung_probe_is_a_recorded_timeout(tmp_path, monkeypatch):
 
 def test_a_fast_probe_keeps_the_real_result(tmp_path):
     quick = make_probe(tmp_path, "echo probe ok\n", "probe-ok.sh")
-    entry = mb.bo_ladder(str(quick), "--sizes 4096", "ane_driver", timeout=10)
+    entry = mb.bo_ladder(str(quick), "4096", "ane_driver", timeout=10)
     assert "timeout" not in entry
     assert entry["returncode"] == 0
     assert entry["stdout"] == ["probe ok"]
@@ -59,7 +59,6 @@ def test_selfcheck_success_still_works(tmp_path, monkeypatch):
     make_probe(tools, "echo self ok\n", "ane-selfcheck")
     monkeypatch.setattr(mb, "__file__", str(tools / "ane_memory_budget.py"))
     out = mb.selfcheck(timeout=10)
-    assert out["timeout"] is not True
     assert "timeout" not in out
     assert out["returncode"] == 0
     assert "self ok" in out["tail"]
