@@ -122,3 +122,16 @@ def test_cli_prints_a_table(tmp_path):
     r = subprocess.run([sys.executable, TOOL, "--passes", "500", *paths], capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stderr
     assert "gap  0.50 s" in r.stdout and "gap  3.00 s" in r.stdout and "saving +15" in r.stdout
+
+
+def test_time_to_n_refuses_a_zero_or_negative_call_target():
+    """k = 0 read wall_ns[-1] — the LAST call's total labeled "the first 0
+    passes"; k < 0 escaped as IndexError past the BurstError catch."""
+    b = burst(0.5, 400, n_calls=10)
+    for n_passes, pp in ((0, 2), (-1, 2), (5, 0), (5, -3)):
+        try:
+            bt.time_to_n_ms(b, n_passes, pp)
+        except bt.BurstError:
+            pass
+        else:
+            raise AssertionError("passes=%d calls_per_pass=%d must be refused" % (n_passes, pp))

@@ -20,6 +20,9 @@ class BurstError(Exception):
 
 def time_to_n_ms(burst, n_passes, calls_per_pass):
     k = n_passes * calls_per_pass
+    if k < 1:
+        raise BurstError("gap %s s: need at least one call to time (passes %d, calls per pass %d)"
+                         % (burst["gap_s"], n_passes, calls_per_pass))
     if len(burst["wall_ns"]) < k:
         raise BurstError("gap %s s: only %d calls, need %d for %d passes" % (burst["gap_s"], len(burst["wall_ns"]), k, n_passes))
     for name in ("offset_ns", "wall_ns"):
