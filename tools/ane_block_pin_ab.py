@@ -64,6 +64,12 @@ def summarize(runs, base="U", test="P"):
                 if runs[j][0] == base:
                     refs.append(runs[j][1])
                     break
+        if v <= 0:
+            # The pinned arm's mirror hole: a 0.00 ms pinned run measured
+            # nothing either, and pairing it against live neighbours printed
+            # a bogus ~+100% saving.
+            raise BlockError("%s run measures %r us per block, nothing to pair"
+                             % (test, v))
         if refs:
             # A base run with a 0.00 ms wall measures nothing; dividing by it
             # was a ZeroDivisionError instead of a refusal. The mean-only check

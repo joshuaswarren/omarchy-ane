@@ -51,6 +51,22 @@ def test_summarize_refuses_a_zero_base_measurement():
         raise AssertionError("a zero base measurement must be refused")
 
 
+def test_summarize_refuses_a_zero_pinned_measurement():
+    """The pinned arm had the mirror hole (w71's remark): a 0.00 ms P run
+    against live neighbours printed a ~+100% saving instead of refusing."""
+    broken = runs(-0.10)
+    for i, (a, v, d) in enumerate(broken):
+        if a == "P":
+            broken[i] = ("P", 0.0, d)
+            break
+    try:
+        bp.summarize(broken)
+    except bp.BlockError as e:
+        assert "P run measures 0.0" in str(e) and "nothing to pair" in str(e)
+    else:
+        raise AssertionError("a zero pinned measurement must be refused")
+
+
 def test_load_refuses_a_missing_runs_txt(tmp_path):
     """A directory without runs.txt died in a raw FileNotFoundError traceback."""
     try:
