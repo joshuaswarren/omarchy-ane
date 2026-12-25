@@ -227,3 +227,18 @@ def test_cli_writes_json_and_returns_zero(fake, tmp_path, monkeypatch):
     d = json.loads(out.read_text())
     assert set(d["configs"]) == {"chain", "chain+link", "chainr", "chainr+link"}
     assert d["configs"]["chain"]["wall_speedup"] > 0
+
+
+def test_main_refuses_repeats_and_rounds_below_one():
+    # arm_order drops the arming call, so repeats=0 leaves every arm with zero timed calls
+    for argv in (["--repeats", "0"], ["--repeats", "-2"], ["--rounds", "0"], ["--rounds", "-1"]):
+        with pytest.raises(SystemExit) as caught:
+            ab.main(argv)
+        assert caught.value.code == 2, argv
+
+
+def test_analyze_refuses_an_arm_with_no_timed_calls():
+    s = _samples(300, 150)
+    s["list"]["wall_us"] = []
+    with pytest.raises(ValueError, match="no timed calls"):
+        ab.analyze({ab.Cfg(False, False): s})
