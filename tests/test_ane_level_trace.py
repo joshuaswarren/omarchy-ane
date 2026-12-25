@@ -178,3 +178,31 @@ def test_analyze_reports_levels_host_share_and_the_sensor_test():
     assert r["constant"] == ["fan"]
     text = lt.summarize(r)
     assert "temp2" in text and "two levels" in text.lower()
+
+
+def test_pass_windows_refuses_a_nonpositive_window():
+    t = trace(lambda s: 100.0, seconds=20)
+    with pytest.raises(lt.LevelError, match="window must be positive"):
+        lt.pass_windows(t, 0.0)
+    with pytest.raises(lt.LevelError, match="window must be positive"):
+        lt.pass_windows(t, -1.0)
+
+
+def test_pass_windows_refuses_a_trace_that_recorded_no_calls():
+    t = trace(lambda s: 100.0, seconds=20)
+    t["calls_per_pass"] = 0
+    with pytest.raises(lt.LevelError, match="calls_per_pass"):
+        lt.pass_windows(t, 1.0)
+
+
+def test_analyze_of_a_no_call_trace_refuses_by_name():
+    t = trace(lambda s: 100.0, seconds=20)
+    t["calls_per_pass"] = 0
+    with pytest.raises(lt.LevelError, match="recorded no calls"):
+        lt.analyze(t, [], win_s=1.0)
+
+
+def test_two_levels_with_an_undefined_relative_gap_reports_one_level():
+    for vals in ([0.0, 0.0], [-1.0, 0.0, 1.0]):
+        lv = lt.two_levels(vals)
+        assert lv["split"] is None and lv["gap"] == 0.0
