@@ -173,4 +173,6 @@ def test_zero_or_negative_counts_refuse(tmp_path, monkeypatch, flag, value):
 def test_engine_index_beyond_resident_nodes_refuses(tmp_path, monkeypatch):
     monkeypatch.setattr(bench.glob, "glob",
                         lambda pattern: ["/sys/kernel/debug/ane0/resident"])
-    _refuse(tmp_path, monkeypatch, "--engines", "0,1")
+    # --n defaults to 16 but the spec carries 8 programs; main() checks
+    # that mismatch before the engine index, so pin --n to reach the new check.
+    _refuse(tmp_path, monkeypatch, "--engines", "0,1", "--n", "8")
