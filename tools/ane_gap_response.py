@@ -86,11 +86,21 @@ def run_gap_trials(call_pass, gaps_s, burst_s, sleep=time.sleep, clock=time.perf
 
 
 
+def _finite(v):
+    """A real, finite number: bools are not numbers, and a JSON whole number past
+    the float range makes math.isfinite raise OverflowError - refused like NaN."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        return False
+
+
 def _series(burst, key):
     """A burst field that must be a list of finite numbers; anything else is a malformed receipt, not a sum."""
     vals = burst.get(key)
-    if not isinstance(vals, list) or any(not isinstance(v, (int, float)) or isinstance(v, bool)
-                                       or not math.isfinite(v) for v in vals):
+    if not isinstance(vals, list) or any(not _finite(v) for v in vals):
         raise GapError("burst %s is not a list of finite numbers" % key)
     return vals
 
@@ -118,13 +128,13 @@ def analyze(burst, per_pass=None):
     length inside a pass do not make the medians swing between two levels. per_pass defaults to the burst's own record, else 1."""
     pp, walls, offs, n_pass = _burst_geometry(burst, per_pass)
     gap_s = burst.get("gap_s")
-    if not isinstance(gap_s, (int, float)) or isinstance(gap_s, bool) or not math.isfinite(gap_s):
+    if not _finite(gap_s):
         raise GapError("burst gap_s %r is not a finite number" % (gap_s,))
     jobs, busy = burst.get("jobs"), burst.get("busy_ns")
-    if jobs is not None and (not isinstance(jobs, (int, float)) or isinstance(jobs, bool) or not math.isfinite(jobs)):
+    if jobs is not None and not _finite(jobs):
         raise GapError("burst jobs %r is not a finite number" % (jobs,))
     if busy is not None or jobs:
-        if not isinstance(busy, (int, float)) or isinstance(busy, bool) or not math.isfinite(busy):
+        if not _finite(busy):
             raise GapError("burst busy_ns %r is not a finite number" % (busy,))
     if n_pass < 1:
         # A truncated or stale burst (fewer walls than one pass, or none)
@@ -196,8 +206,7 @@ def summarize(result):
     for key in ("backend", "burst_s", "calls_per_pass", "gaps_s"):
         if key not in meta:
             raise GapError("receipt meta has no %s" % key)
-    if not isinstance(meta["burst_s"], (int, float)) or isinstance(meta["burst_s"], bool) \
-            or not math.isfinite(meta["burst_s"]):
+    if not _finite(meta["burst_s"]):
         raise GapError("receipt meta burst_s %r is not a finite number" % (meta["burst_s"],))
     cpp = meta["calls_per_pass"]
     if not isinstance(cpp, int) or isinstance(cpp, bool) or cpp < 1:

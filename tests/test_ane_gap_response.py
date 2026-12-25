@@ -242,6 +242,19 @@ def test_analyze_refuses_offsets_too_short_for_the_passes():
         gap.analyze(_burst(offset_ns=[0]))
 
 
+def test_analyze_and_summarize_refuse_whole_numbers_past_the_float_range():
+    # A JSON int has no size limit: 10**400 parses fine but math.isfinite and
+    # float() both raise OverflowError on it, so each field used to traceback.
+    huge = 10 ** 400
+    for b in (_burst(wall_ns=[huge] * 4), _burst(offset_ns=[huge] * 4),
+              _burst(gap_s=huge), _burst(jobs=huge), _burst(busy_ns=huge, jobs=4)):
+        with pytest.raises(gap.GapError):
+            gap.analyze(b)
+    meta = {"backend": "resident", "burst_s": huge, "calls_per_pass": 1, "gaps_s": [1.0]}
+    with pytest.raises(gap.GapError):
+        gap.summarize({"meta": meta, "bursts": [_burst()]})
+
+
 def test_analyze_refuses_bursts_that_are_not_whole_objects():
     for b in (None, [], "x", _burst(gap_s="soon"), _burst(gap_s=float("nan")),
               _burst(per_pass=0.5), _burst(per_pass="1"), _burst(jobs="many"),
