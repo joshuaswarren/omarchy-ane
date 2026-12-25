@@ -167,6 +167,35 @@ def main():
             root / "tampered", archive, text, data,
             mutate=lambda r, d: (d / "data.bin").write_bytes(
                 data[:100] + b"\xff" + data[101:]))))
+        refuses("sums escape", lambda: ingest.load(result_dir(
+            root / "escape", archive, text, data,
+            post_mutate=lambda r, d: (d / "SHA256SUMS").write_text(
+                (d / "SHA256SUMS").read_text() + "deadbeef  ../outside\n"))),
+            "inside the result directory")
+        refuses("sums abs", lambda: ingest.load(result_dir(
+            root / "abs", archive, text, data,
+            post_mutate=lambda r, d: (d / "SHA256SUMS").write_text(
+                (d / "SHA256SUMS").read_text() + "deadbeef  /etc/passwd\n"))),
+            "inside the result directory")
+        refuses("sums bad line", lambda: ingest.load(result_dir(
+            root / "badline", archive, text, data,
+            post_mutate=lambda r, d: (d / "SHA256SUMS").write_text(
+                (d / "SHA256SUMS").read_text() + "noseparator\n"))),
+            "malformed line")
+        refuses("seg escape", lambda: ingest.load(result_dir(
+            root / "segesc", archive, text, data,
+            mutate=lambda r, d: r["segments"][0].update(file="../outside"))),
+            "inside the result directory")
+        refuses("soc not hex", lambda: ingest.load(result_dir(
+            root / "sochex", archive, text, data,
+            mutate=lambda r, d: r.update(soc={"bad": 1}))), "not a hex integer")
+        refuses("no segments", lambda: ingest.load(result_dir(
+            root / "nosegs", archive, text, data,
+            mutate=lambda r, d: r.pop("segments"))), "missing field")
+        refuses("result not object", lambda: ingest.load(result_dir(
+            root / "notdict", archive, text, data,
+            post_mutate=lambda r, d: (d / "t8112-result.json").write_text("[1]"))),
+            "schema")
 
         # verify refusals
         def v(mut):
@@ -211,6 +240,21 @@ def main():
         f_bad2["pmu_base"] = hex(PMU + 0x8000)
         refuses("driver pmu", lambda: ingest.check_driver(f_bad2, soc),
                 "pmgr")
+        f_bad3 = dict(f)
+        f_bad3["pmu_base"] = {"x": 1}
+        refuses("pmu not hex", lambda: ingest.check_driver(f_bad3, soc),
+                "not a hex integer")
+        f_bad4 = dict(f)
+        f_bad4["tunables_hex"] = "zz"
+        refuses("tunables not hex", lambda: ingest.check_driver(f_bad4, soc),
+                "not hex text")
+        f_bad5 = dict(f)
+        f_bad5["soc_revision"] = None
+        refuses("rev not hex", lambda: ingest.check_driver(f_bad5, soc),
+                "not a hex integer")
+        refuses("no decode", lambda: ingest.verify(
+            {k: v for k, v in result.items() if k != "decode"}, soc, segs, archive),
+            "missing field")
 
         # macos(): a synthetic tarball
         seg = struct.pack("<QQQII", 0x800000000, 0, ENTRY, 0xB4000, 0)
@@ -247,6 +291,42 @@ def main():
                 t.addfile(ti, io.BytesIO(b))
         refuses("macos sums", lambda: ingest.macos(tarball2),
                 "changed")
+
+        # macos refusal: the manifest names a file the tarball does not carry
+        base = {
+            "sw_vers.txt": b"ProductName: macOS\n",
+            "hw.model.txt": b"Mac14,7\n",
+            "hardware.txt": b"hw\n",
+            "chosen.txt": b"chosen\n",
+            "arm-io.txt": b'"chip-revision" = <10000000>\n',
+            "ioreg-ane.plist": plistlib.dumps(node),
+        }
+        sums3 = "".join(f"{hashlib.sha256(b).hexdigest()}  {n}\n"
+                        for n, b in base.items())
+        tar3 = {n: b for n, b in base.items() if n != "sw_vers.txt"}
+        tar3["SHA256SUMS"] = sums3.encode()
+        tarball3 = root / "macos3.tar"
+        with tarfile.open(tarball3, "w") as t:
+            for n, b in tar3.items():
+                ti = tarfile.TarInfo(n)
+                ti.size = len(b)
+                t.addfile(ti, io.BytesIO(b))
+        refuses("macos missing member", lambda: ingest.macos(tarball3),
+                "not in the tarball")
+
+        # macos refusal: a plist root that is not an object
+        base["ioreg-ane.plist"] = plistlib.dumps(["x"])
+        base["SHA256SUMS"] = "".join(
+            f"{hashlib.sha256(b).hexdigest()}  {n}\n"
+            for n, b in base.items()).encode()
+        tarball4 = root / "macos4.tar"
+        with tarfile.open(tarball4, "w") as t:
+            for n, b in base.items():
+                ti = tarfile.TarInfo(n)
+                ti.size = len(b)
+                t.addfile(ti, io.BytesIO(b))
+        refuses("macos plist root", lambda: ingest.macos(tarball4),
+                "root is not an object")
 
     if fails:
         print("\n".join(fails), file=sys.stderr)
