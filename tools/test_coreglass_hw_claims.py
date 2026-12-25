@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Tests for tools/coreglass_hw_claims.py (stdlib unittest, run by CI directly).
+
+Parser behaviour is exercised on synthetic trees; one smoke test runs the
+real extraction so a refactor cannot silently return zero claims. The
+address VALUES are not asserted here — the Coreglass hardware spec bundle
+owns them (see .github/workflows/coreglass-hw-spec.yml).
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+MODULE_PATH = Path(__file__).resolve().parent / "coreglass_hw_claims.py"
+spec = importlib.util.spec_from_file_location("coreglass_hw_claims", MODULE_PATH)
+cc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cc)
+
+
+def strip(text: str) -> str:
+    return cc._strip_comments(text)
+
+
+def nodes(text: str) -> list[tuple[str, str]]:
+    out = []
+    for match in cc.NODE_RE.finditer(strip(text)):
+        label, hex_body, plain_body = match.groups()
+        addr = "0x" + (hex_body or plain_body)
+        out.append(("ane1" if label == "ane1" else "ane", addr))
+    return out
+
+
+class DtNodeParsing(unittest.TestCase):
+    def test_plain_node(self):
+        self.assertEqual(nodes("ane@26bc04000 {\n};\n"), [("ane", "0x26bc04000")])
+
+    def test_labelled_die0_node(self):
+        self.assertEqual(nodes("ane: ane@3c8000000 {\n};\n"), [("ane", "0x3c8000000")])
+
+    def test_labelled_die1_node(self):
+        self.assertEqual(nodes("ane1: ane@284000000 {\n};\n"), [("ane1", "0x284000000")])
+
+    def test_dart_node_excluded(self):
+        self.assertEqual(nodes("dart-ane@419800000 {\n};\n"), [])
+
+    def test_unlabelled_ane1_node_excluded(self):
+        # second-engine instances (ane1@...) are out of v1 scope
+        self.assertEqual(nodes("ane1@481600000 {\n};\n"), [])
+
+    def test_comment_mention_excluded(self):
+        self.assertEqual(nodes("/* the node is ane@285c04000 there */\n"), [])
+
+    def test_line_comment_excluded(self):
+        self.assertEqual(nodes("// see ane@284000000\n"), [])
+
+    def test_target_path_excluded(self):
+        text = 'target-path = "/soc/ane@285c04000";\nane@284000000 {\n};\n'
+        self.assertEqual(nodes(text), [("ane", "0x284000000")])
+
+    def test_unmatched_leaves_empty(self):
+        self.assertEqual(nodes("compatible = \"apple,t6021-ane\";\n"), [])
+
+
+class AneRegParsing(unittest.TestCase):
+    def test_two_cell_address_composes(self):
+        match = cc.ANE_REG_RE.search(
+            "ane-reg = <0x3 0x08000000 0x0 0x02000000>,\n\t\t\t  <0x3 0x50700000 0x0 0x00018000>;")
+        self.assertIsNotNone(match)
+        hi, lo = int(match.group(1), 16), int(match.group(2), 16)
+        self.assertEqual(f"0x{hi:x}{lo:08x}", "0x308000000")
+
+    def test_no_ane_reg_is_none(self):
+        self.assertIsNone(cc.ANE_REG_RE.search("reg = <0x2 0x85800000 0 0x1c000>;"))
+
+
+class ExtractionFailClosed(unittest.TestCase):
+    def _fake_repo(self, files: dict[str, str]) -> Path:
+        tmp = Path(tempfile.mkdtemp())
+        for rel, text in files.items():
+            path = tmp / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        return tmp
+
+    def _run_dt(self, files: dict[str, str]):
+        saved = cc.REPO
+        cc.REPO = self._fake_repo(files)
+        try:
+            return cc.dt_claims()
+        finally:
+            cc.REPO = saved
+
+    def test_unknown_stem_refused(self):
+        with self.assertRaisesRegex(cc.ExtractError, "not in DT_CHIP_MAP"):
+            self._run_dt({"packaging/dt/t9000-ane.dts": "ane@1000 {};\n"})
+
+    def test_node_without_chip_mapping_refused(self):
+        with self.assertRaisesRegex(cc.ExtractError, "maps to no chips"):
+            self._run_dt({"packaging/dt/t6001-pmp-enable.dts": "ane@26bc04000 {};\n"})
+
+    def test_conflicting_addresses_refused(self):
+        files = {
+            "packaging/dt/t8103-ane.dts": "ane@26bc04000 {};\n",
+            "packaging/dt/t8103-ane-new.dts": "ane@26bc04001 {};\n",
+        }
+        # both stems must be known to reach the conflict check
+        cc_map = dict(cc.DT_CHIP_MAP)
+        cc_map["t8103-ane-new"] = ("t8103",)
+        saved = cc.DT_CHIP_MAP
+        cc.DT_CHIP_MAP = cc_map
+        try:
+            with self.assertRaisesRegex(cc.ExtractError, "overlays disagree"):
+                self._run_dt(files)
+        finally:
+            cc.DT_CHIP_MAP = saved
+
+    def test_family_dtsi_claims_all_mapped_chips(self):
+        claims = self._run_dt({"packaging/dt/t602x-ane.dts": "ane: ane@284000000 {};\n"})
+        chips = {c["chip"] for c in claims}
+        self.assertEqual(chips, {"t6020", "t6021", "t6022"})
+        self.assertEqual({c["value"] for c in claims}, {"0x284000000"})
+
+    def test_die1_file_maps_die1_field(self):
+        claims = self._run_dt({"packaging/dt/t6002-ane-die1.dts": "ane1: ane@284000000 {};\n"})
+        self.assertEqual([(c["chip"], c["field"]) for c in claims],
+                         [("t6002", "dt_unit_address_die1")])
+
+    def test_ane_reg_claim_composes_base(self):
+        claims = self._run_dt({
+            "packaging/dt/t6030-ane-dataonly.dts":
+                "ane-reg = <0x3 0x08000000 0x0 0x02000000>;\n",
+        })
+        self.assertEqual([(c["chip"], c["field"], c["value"]) for c in claims],
+                         [("t6030", "dataonly_engine_base", "0x308000000")])
+
+    def test_soc_filename_must_match(self):
+        saved = cc.REPO
+        cc.REPO = self._fake_repo({"data/ane-soc/t8103.json": json.dumps({"soc": "t8112"})})
+        try:
+            with self.assertRaisesRegex(cc.ExtractError, "does not match soc"):
+                cc.soc_claims()
+        finally:
+            cc.REPO = saved
+
+    def test_soc_non_hex_base_refused(self):
+        saved = cc.REPO
+        doc = {"soc": "t6030", "ane": {"reg": [{"v": {"name": "engine", "base": "bogus"}}]}}
+        cc.REPO = self._fake_repo({"data/ane-soc/t6030.json": json.dumps(doc)})
+        try:
+            with self.assertRaisesRegex(cc.ExtractError, "not a lowercase hex address"):
+                cc.soc_claims()
+        finally:
+            cc.REPO = saved
+
+
+class RealTreeSmoke(unittest.TestCase):
+    def test_real_extraction_produces_well_formed_claims(self):
+        claims = cc.build_claims()["claims"]
+        self.assertGreater(len(claims), 0, "the repo has machine-readable ANE facts; "
+                                           "a refactor must not return zero claims")
+        known_chips = set().union(*cc.DT_CHIP_MAP.values())
+        soc_dir = cc.REPO / "data" / "ane-soc"
+        for path in soc_dir.glob("*.json"):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            known_chips.add(doc["soc"])
+        for claim in claims:
+            self.assertRegex(claim["chip"], r"^t[0-9]+$")
+            self.assertIn(claim["chip"], known_chips)
+            self.assertIn(claim["field"], cc.FIELDS)
+            self.assertRegex(claim["value"], r"^0x[0-9a-f]+$")
+            self.assertTrue(claim["evidence"].strip())
+        # claims are sorted and unique per (chip, field)
+        keys = [(c["chip"], c["field"]) for c in claims]
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual(len(keys), len(set(keys)))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,63 @@
+name: Coreglass hardware spec
+
+# The repo's machine-readable ANE hardware address facts must conform to the
+# Coreglass hardware spec bundle (joshuaswarren/coreglass
+# specs/hardware/v1/bundle.json). tools/coreglass_hw_claims.py extracts the
+# claims this repo actually makes (packaging/dt overlay ane@ node addresses,
+# data/ane-soc ADT window bases, data-only ane-reg engine bases) and
+# `coreglass hw-spec-verify` fails closed on any contradiction, unpinned
+# field, or unknown chip — so an address cannot drift in either repo without
+# CI going red. To revise a hardware fact: land the revision in the
+# coreglass bundle first, bump COREGLASS_PIN here in the same change.
+# Driver C headers carry prose hardware facts; DT and the SoC JSON receipts
+# are the machine-readable surfaces this gate pins.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packaging/dt/**
+      - data/ane-soc/**
+      - tools/coreglass_hw_claims.py
+      - tools/test_coreglass_hw_claims.py
+      - .github/workflows/coreglass-hw-spec.yml
+  pull_request:
+    paths:
+      - packaging/dt/**
+      - data/ane-soc/**
+      - tools/coreglass_hw_claims.py
+      - tools/test_coreglass_hw_claims.py
+      - .github/workflows/coreglass-hw-spec.yml
+  workflow_dispatch:
+
+concurrency:
+  group: coreglass-hw-spec-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hw-spec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # coreglass commit the bundle is pinned to; keep in sync with
+      # specs/hardware/v1/bundle.json's source_commit.
+      COREGLASS_PIN: eb9796b1c824c7843acd53327f39eaab7e3fae0d
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the pinned coreglass (bundle + validator)
+        run: |
+          git clone --quiet --filter=blob:none \
+            https://github.com/joshuaswarren/coreglass /tmp/coreglass
+          git -C /tmp/coreglass checkout --quiet "$COREGLASS_PIN"
+          echo "pinned $(git -C /tmp/coreglass rev-parse HEAD)"
+      - name: Extract this repo's hardware claims (fail closed)
+        run: python3 tools/coreglass_hw_claims.py --out claims.json
+      - name: Extractor tests (stdlib unittest)
+        run: python3 tools/test_coreglass_hw_claims.py -v
+      - name: Verify claims against the hardware spec bundle
+        run: |
+          python3 -m coreglass hw-spec-verify \
+            --bundle /tmp/coreglass/specs/hardware/v1/bundle.json \
+            --claims claims.json
+        env:
+          PYTHONPATH: /tmp/coreglass
