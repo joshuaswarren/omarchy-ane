@@ -65,9 +65,16 @@ def summarize(runs, base="U", test="P"):
                     refs.append(runs[j][1])
                     break
         if refs:
-            ref_mean = st.mean(refs)
             # A base run with a 0.00 ms wall measures nothing; dividing by it
-            # was a ZeroDivisionError instead of a refusal.
+            # was a ZeroDivisionError instead of a refusal. The mean-only check
+            # still let ONE dead base run ride: mean([0.0, 300.0]) = 150 fired
+            # nothing and the pair reported a bogus -100%. Refuse on any
+            # non-positive member, not just on the mean.
+            dead = [x for x in refs if x <= 0]
+            if dead:
+                raise BlockError("%s runs measure %r us per block, nothing to pair against"
+                                 % (base, dead))
+            ref_mean = st.mean(refs)
             if ref_mean <= 0:
                 raise BlockError("%s runs measure %r us per block, nothing to pair against"
                                  % (base, ref_mean))
