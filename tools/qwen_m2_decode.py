@@ -206,13 +206,18 @@ def top2(logits):
 def ref_row_record(logits, ref_row, v1, ref_top1):
     """The per-step logit-error stats against one reference row.
 
-    A reference row with zero norm (a dead or fully masked row) has no
-    meaningful relative error: logit_rel_l2 is None instead of the NaN a
-    bare 0/0 would record, so the conformance receipt says "not
-    computable" rather than looking like a measured value."""
+    A reference row with a zero or non-finite norm (a dead row, or a
+    fully masked one carrying -inf) has no meaningful relative error:
+    logit_rel_l2 is None instead of the NaN a bare 0/0 or inf/inf would
+    record, so the conformance receipt says "not computable" rather
+    than looking like a measured value."""
     delta = logits - ref_row
     ref_norm = float(np.linalg.norm(ref_row))
-    rel = float(np.linalg.norm(delta) / ref_norm) if ref_norm > 0.0 else None
+    rel = None
+    if np.isfinite(ref_norm) and ref_norm > 0.0:
+        rel = float(np.linalg.norm(delta) / ref_norm)
+        if not np.isfinite(rel):
+            rel = None
     return {"logit_max_abs": float(np.abs(delta).max()),
             "logit_rel_l2": rel,
             "gap_to_ref_top1": v1 - float(logits[ref_top1])}
@@ -613,6 +618,9 @@ def run(args):
         if ref_rec:
             rec["max_logit_abs_err"] = max(r["logit_max_abs"] for r in ref_rec.values())
             rec["min_ref_margin"] = min(r["ref_margin"] for r in ref_rec.values())
+        if rl is not None:
+            rec["ref_rows_compared"] = len(ref_rec)
+            rec["ref_rows_total"] = len(rl)
         record(rec)
         print(f"{pid} {'MATCH' if div is None else 'MISMATCH'} first_divergence={div} "
               f"wall={rec['wall_s']}s min_margin={rec['min_margin']:.4f}", flush=True)
