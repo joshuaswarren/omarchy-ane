@@ -159,3 +159,23 @@ class TestMain:
     def test_unmatched_glob_skipped(self, tmp_path, capsys):
         assert vas.main([str(tmp_path / "*.json")]) == 0
         assert capsys.readouterr().out == ""
+
+    def test_deep_nesting_refused_by_name(self, tmp_path):
+        # A 500-deep value is malformed input like any other: walk must raise
+        # the explicit nesting Violation, not die with a RecursionError.
+        deep = doc()
+        node = {"v": "h99", "src": "s1"}
+        for _ in range(500):
+            node = [node]
+        deep["generation"] = node
+        with pytest.raises(vas.Violation, match="nesting exceeds 64"):
+            vas.validate(write(tmp_path, deep))
+
+    def test_absurd_depth_refused_not_crashed(self, tmp_path, capsys):
+        # json.loads itself raises RecursionError on absurd depth before the
+        # walk depth check can run; main must turn that into a refusal.
+        p = write(tmp_path, doc(), "t9999.json")
+        p.write_text("[" * 200000 + "]" * 200000)
+        rc = vas.main([str(p)])
+        out = capsys.readouterr().out
+        assert rc == 1 and "FAIL" in out
