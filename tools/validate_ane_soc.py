@@ -35,8 +35,13 @@ def walk(node: Any, path: str, refs: set[str], depth: int = 0) -> None:
                 raise Violation(f"{path}.src: expected a non-empty source id")
             if isinstance(value, str) and len(value) > MAX_LEAF_STR:
                 raise Violation(f"{path}.v: string value exceeds {MAX_LEAF_STR} characters")
-            if isinstance(value, (dict, list)) and len(json.dumps(value)) > MAX_LEAF_STR:
-                raise Violation(f"{path}.v: structured value exceeds {MAX_LEAF_STR} bytes")
+            if isinstance(value, (dict, list)):
+                try:
+                    encoded = json.dumps(value)
+                except RecursionError:
+                    raise Violation(f"{path}.v: leaf value nested too deeply to serialize") from None
+                if len(encoded) > MAX_LEAF_STR:
+                    raise Violation(f"{path}.v: structured value exceeds {MAX_LEAF_STR} bytes")
             refs.add(src)
             return
         if keys == {"v", "reason"} and node["v"] is None:
@@ -143,12 +148,6 @@ def main(argv=None) -> int:
             result = validate(path)
         except (OSError, Violation) as e:
             print(f"FAIL  {e}")
-            failed += 1
-            continue
-        except RecursionError:
-            # json.loads raises one on absurd nesting depth before the walk
-            # depth check can run; refuse the file instead of crashing.
-            print(f"FAIL  {path}: nesting is too deep to parse")
             failed += 1
             continue
         print(f"ok    {result['soc']} state={result['state']} sources={result['sources']} "

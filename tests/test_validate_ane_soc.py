@@ -172,10 +172,15 @@ class TestMain:
             vas.validate(write(tmp_path, deep))
 
     def test_absurd_depth_refused_not_crashed(self, tmp_path, capsys):
-        # json.loads itself raises RecursionError on absurd depth before the
-        # walk depth check can run; main must turn that into a refusal.
-        p = write(tmp_path, doc(), "t9999.json")
-        p.write_text("[" * 200000 + "]" * 200000)
+        # A ~1200-deep value under a valid key: on main it dies with a
+        # RecursionError traceback out of walk() or the parser; with the
+        # depth guard it must be a named refusal, not a traceback.
+        deep = "[" * 1200 + "]" * 1200
+        p = tmp_path / "t9999.json"
+        p.write_text('{"soc":"t9999","generation":' + deep +
+                     ',"boards":[],"sources":[{"id":"s1","kind":"hw-adt",'
+                     '"ref":"r","sha256":"' + "a" * 64 + '"}],'
+                     '"state":"data-only"}')
         rc = vas.main([str(p)])
         out = capsys.readouterr().out
         assert rc == 1 and "FAIL" in out
