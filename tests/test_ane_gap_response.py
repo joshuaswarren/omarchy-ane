@@ -202,3 +202,20 @@ def test_a_single_slow_patch_late_in_a_flat_burst_does_not_move_the_settle_time(
         t += w
     b = {"gap_s": 1.0, "offset_ns": off, "wall_ns": wall, "dev_ns": wall, "busy_ns": 0, "jobs": 0}
     assert gap.analyze(b)["settle_ms"] == 0
+
+
+def test_analyze_refuses_a_burst_without_one_whole_pass():
+    # A truncated or stale burst (fewer walls than calls_per_pass, or
+    # none) used to die on po[-1] with IndexError; a zeroed burst
+    # ZeroDivisionError'd on med / final. Both must refuse like the
+    # module's other malformed inputs.
+    for walls, offs, pp in (([], [], 4), ([5], [0], 4)):
+        b = {"gap_s": 1.0, "offset_ns": offs, "wall_ns": walls,
+             "dev_ns": walls, "busy_ns": 0, "jobs": 0, "per_pass": pp}
+        with pytest.raises(gap.GapError):
+            gap.analyze(b)
+    z = [0, 0]
+    b = {"gap_s": 1.0, "offset_ns": [0, 1], "wall_ns": z,
+         "dev_ns": z, "busy_ns": 0, "jobs": 0, "per_pass": 1}
+    with pytest.raises(gap.GapError):
+        gap.analyze(b)
