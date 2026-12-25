@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from dataclasses import dataclass
 from enum import Enum
 
@@ -196,6 +197,16 @@ class Layer:
     work_gflops: float
     reg_heavy: bool = False
     chainable: bool = True
+
+    def __post_init__(self):
+        # the CLI parses --weight-gib/--gflops as plain floats, and a NaN slips
+        # every comparison downstream: nan > wired_gib is False, so the residency
+        # gate passes it, and ane <= gpu is False, so route() hands back a GPU
+        # Route whose cost is nan without a word. Negative sizes invent negative
+        # costs and a backwards crossover table. Both are refuse-by-name.
+        for field_name, value in (("weight_gib", self.weight_gib), ("work_gflops", self.work_gflops)):
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{field_name} must be a finite non-negative number, got {value!r}")
 
 
 @dataclass(frozen=True)

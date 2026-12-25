@@ -262,3 +262,38 @@ class TestConstants:
         assert x.REG_HEAVY_NARROW_GAIN == 0.98            # +2% on M6 12c
         assert x.REG_HEAVY_WIDE_LOSS == 1.028             # -2.8% on M5 Max 40c
         assert 290 <= x.HANDOFF_US <= 314                 # the chained bubble
+
+
+def test_a_nan_weight_is_refused_at_construction_not_routed_silently():
+    with pytest.raises(ValueError, match="weight_gib"):
+        layer(x.LayerKind.SHEXP, weight=float("nan"))
+
+
+def test_an_inf_gflops_is_refused_by_name():
+    with pytest.raises(ValueError, match="work_gflops"):
+        layer(x.LayerKind.ATTENTION, gflops=float("inf"))
+
+
+def test_negative_sizes_are_refused():
+    with pytest.raises(ValueError, match="weight_gib must be a finite non-negative"):
+        layer(x.LayerKind.SHEXP, weight=-1.0)
+    with pytest.raises(ValueError, match="work_gflops must be a finite non-negative"):
+        layer(x.LayerKind.SHEXP, gflops=-4.0)
+
+
+def test_bools_do_not_count_as_sizes():
+    with pytest.raises(ValueError, match="weight_gib"):
+        layer(x.LayerKind.SHEXP, weight=True)
+
+
+def test_zero_sizes_stay_legal():
+    l = layer(x.LayerKind.ATTENTION, weight=0.0, gflops=0.0)
+    assert l.weight_gib == 0.0 and l.work_gflops == 0.0
+
+
+def test_every_table_row_still_routes_the_whole_stack():
+    layers = [layer(x.LayerKind.SHEXP), layer(x.LayerKind.ROUTED_MOE),
+              layer(x.LayerKind.ATTENTION, weight=0.5), layer(x.LayerKind.KV, weight=0.5)]
+    for c in x.CHIPS.values():
+        out = x.plan(layers, c)
+        assert out["critical_path_us"] > 0
