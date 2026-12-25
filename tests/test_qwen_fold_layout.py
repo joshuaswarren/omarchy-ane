@@ -190,3 +190,33 @@ class TestBuild:
         assert manifest["programs"] == control["programs"]
         assert mapping == [[0]]
         assert manifest["equiv_checked"] is False
+
+    @pytest.mark.parametrize("fold_eligible", [False, True], ids=["ordinary", "state-block"])
+    @pytest.mark.parametrize("equiv_flags", [(), ("--no-equiv",)], ids=["with-equiv", "without-equiv"])
+    def test_reused_tag_cannot_certify_changed_mil(self, tmp_path, capsys, fold_eligible, equiv_flags):
+        inputs = dict(zip(fl.STATE_BLOCK_IN, "abcde", strict=True)) if fold_eligible else {"k": "a"}
+        programs = {0: ([(p, [8]) for p in inputs.values()], [("o", [8])], [("o", [8])])}
+        maps = {0: portmap(x=inputs, h={"o": "o"})}
+        if fold_eligible:
+            # Program 0 really is eligible for the fold-vs-unchanged branch:
+            # it is a DeltaNet state block followed by a consumer of o.
+            programs[1] = ([("a", [8])], [("res", [8])], [("res", [8])])
+            maps[1] = portmap(x={"o": "a"}, h={"x": "res"})
+
+        control = stage_record(tmp_path, "control", programs, maps)
+        layout = stage_record(tmp_path, "candidate", programs, maps)
+        entries = [fl.entry_from_record(pm, fl.mil_files(control / "mil")[i]) for i, pm in maps.items()]
+        manifest = tmp_path / "control.json"
+        manifest.write_text(json.dumps({"programs": entries}))
+        out = tmp_path / "candidate.json"
+        args = [str(manifest), str(tmp_path), "candidate", str(out), *equiv_flags]
+        assert fl.main(args) == 0
+        out.unlink()
+        capsys.readouterr()
+
+        program = fl.mil_files(layout / "mil")[0]
+        program.write_text(program.read_text().replace("add(x = a", "sub(x = a", 1))
+        assert fl.signature(program) == fl.signature(fl.mil_files(control / "mil")[0])
+        assert fl.main(args) == 1
+        assert "layout program 0: MIL contents differ from control 0 despite matching tag" in capsys.readouterr().out
+        assert not out.exists()
