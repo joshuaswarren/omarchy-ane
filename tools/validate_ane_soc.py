@@ -13,6 +13,7 @@ RESERVED = {"blob", "raw", "payload", "bytes"}
 MAX_FILE_BYTES = 256 * 1024
 MAX_LEAF_STR = 4096
 MAX_ARRAY_ITEMS = 256
+MAX_DEPTH = 64
 KINDS = {"hw-adt", "hw-behaviour", "hw-chip-map", "aurora-dts", "aurora-src", "community-row", "hw-firmware", "compiler-oracle"}
 
 
@@ -20,8 +21,12 @@ class Violation(Exception):
     """A schema violation with a readable location."""
 
 
-def walk(node: Any, path: str, refs: set[str]) -> None:
+def walk(node: Any, path: str, refs: set[str], depth: int = 0) -> None:
     """Validate every non-metadata branch and collect its source references."""
+    if depth > MAX_DEPTH:
+        # A pathological nesting depth is malformed input like any other:
+        # refuse it by name instead of dying with a RecursionError traceback.
+        raise Violation(f"{path}: nesting exceeds {MAX_DEPTH} levels")
     if isinstance(node, dict):
         keys = set(node)
         if keys == {"v", "src"}:
@@ -30,8 +35,13 @@ def walk(node: Any, path: str, refs: set[str]) -> None:
                 raise Violation(f"{path}.src: expected a non-empty source id")
             if isinstance(value, str) and len(value) > MAX_LEAF_STR:
                 raise Violation(f"{path}.v: string value exceeds {MAX_LEAF_STR} characters")
-            if isinstance(value, (dict, list)) and len(json.dumps(value)) > MAX_LEAF_STR:
-                raise Violation(f"{path}.v: structured value exceeds {MAX_LEAF_STR} bytes")
+            if isinstance(value, (dict, list)):
+                try:
+                    encoded = json.dumps(value)
+                except RecursionError:
+                    raise Violation(f"{path}.v: leaf value nested too deeply to serialize") from None
+                if len(encoded) > MAX_LEAF_STR:
+                    raise Violation(f"{path}.v: structured value exceeds {MAX_LEAF_STR} bytes")
             refs.add(src)
             return
         if keys == {"v", "reason"} and node["v"] is None:
@@ -47,13 +57,13 @@ def walk(node: Any, path: str, refs: set[str]) -> None:
                 raise Violation(f"{path}: object keys must be non-empty strings")
             if key.lower() in RESERVED:
                 raise Violation(f"{path}.{key}: raw Apple payload content is forbidden")
-            walk(value, f"{path}.{key}", refs)
+            walk(value, f"{path}.{key}", refs, depth + 1)
         return
     if isinstance(node, list):
         if len(node) > MAX_ARRAY_ITEMS:
             raise Violation(f"{path}: array exceeds {MAX_ARRAY_ITEMS} items")
         for i, value in enumerate(node):
-            walk(value, f"{path}[{i}]", refs)
+            walk(value, f"{path}[{i}]", refs, depth + 1)
         return
     if isinstance(node, (str, int, float, bool)) or node is None:
         raise Violation(f"{path}: bare value {node!r}; every data leaf needs a source envelope")
