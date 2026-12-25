@@ -157,25 +157,31 @@ class ExtractionFailClosed(unittest.TestCase):
 
 
 class RealTreeSmoke(unittest.TestCase):
-    def test_real_extraction_produces_well_formed_claims(self):
-        claims = cc.build_claims()["claims"]
-        self.assertGreater(len(claims), 0, "the repo has machine-readable ANE facts; "
-                                           "a refactor must not return zero claims")
-        known_chips = set().union(*cc.DT_CHIP_MAP.values())
+    def test_real_extraction_produces_well_formed_evidence(self):
+        doc = cc.build_claims()
+        self.assertEqual(doc["schema"], "coreglass/spec-evidence/v1")
+        observations = doc["observations"]
+        self.assertGreater(len(observations), 0, "the repo has machine-readable ANE facts; "
+                                                 "a refactor must not return zero observations")
+        known_chips = {c.upper() for c in set().union(*cc.DT_CHIP_MAP.values())}
         soc_dir = cc.REPO / "data" / "ane-soc"
         for path in soc_dir.glob("*.json"):
-            doc = json.loads(path.read_text(encoding="utf-8"))
-            known_chips.add(doc["soc"])
-        for claim in claims:
-            self.assertRegex(claim["chip"], r"^t[0-9]+$")
-            self.assertIn(claim["chip"], known_chips)
-            self.assertIn(claim["field"], cc.FIELDS)
-            self.assertRegex(claim["value"], r"^0x[0-9a-f]+$")
-            self.assertTrue(claim["evidence"].strip())
-        # claims are sorted and unique per (chip, field)
-        keys = [(c["chip"], c["field"]) for c in claims]
-        self.assertEqual(keys, sorted(keys))
-        self.assertEqual(len(keys), len(set(keys)))
+            record = json.loads(path.read_text(encoding="utf-8"))
+            known_chips.add(record["soc"].upper())
+        prefixes = {v[0] for v in cc.SPEC_MAP.values()}
+        for obs in observations:
+            self.assertEqual(set(obs) - {"note"}, {"invariant", "values"})
+            prefix, _, chip = obs["invariant"].rpartition("-")
+            self.assertIn(prefix, prefixes)
+            self.assertIn(chip, known_chips)
+            (_metric, base), = obs["values"].items()
+            self.assertIsInstance(base, int)
+            self.assertGreaterEqual(base, 0)
+            self.assertTrue(obs.get("note", "").strip())
+        # observations are sorted and unique per invariant
+        names = [o["invariant"] for o in observations]
+        self.assertEqual(names, sorted(names))
+        self.assertEqual(len(names), len(set(names)))
 
 
 if __name__ == "__main__":

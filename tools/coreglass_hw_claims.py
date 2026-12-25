@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""Extract the repo's machine-readable ANE hardware address facts as claims.
+"""Extract the repo's machine-readable ANE hardware facts as spec evidence.
 
-The output feeds `coreglass hw-spec-verify` against the Coreglass hardware
-spec bundle (specs/hardware/v1/bundle.json in joshuaswarren/coreglass), which
-CI runs in .github/workflows/coreglass-hw-spec.yml. A claim that contradicts
-the bundle fails CI, so an address edit here without a spec revision is
+The output is a coreglass/spec-evidence/v1 file whose observations are
+judged by `coreglass check-specs evidence.json --specs <coreglass>/specs`
+against the `ane-hardware` pack in joshuaswarren/coreglass, which CI runs in
+.github/workflows/coreglass-hw-spec.yml. An observation that contradicts a
+pinned address fails CI, so an address edit here without a spec revision is
 caught, and vice versa.
 
-Scope (v1): address facts only, from the two machine-readable surfaces —
+Scope: address facts only, from the two machine-readable surfaces —
 
 - packaging/dt/*.dts,*.dtsi  `ane@<addr>` node unit addresses this repo
-  overlays (die-1 nodes in *-die1.dts map to the *_die1 field).
-- data/ane-soc/<soc>.json    ADT register windows: the "engine" window base
-  (adt_engine_base) and the "ane" window base (adt_ane_base).
+  overlays (labelled die-1 nodes in *-die1.dts map to the DIE1 invariants).
+- data/ane-soc/<soc>.json    ADT register windows: the "engine" window base,
+  the "ane" window base, and the engine base a data-only overlay carries.
 
 Driver C headers carry prose hardware facts but are not parsed here; DT and
-the SoC JSON files are the surfaces the hardware spec pins. `target-path=`
+the SoC JSON files are the surfaces the spec pack pins. `target-path=`
 references (e.g. t6001-ane-level.dts targeting the aurora kernel's own
 ane@285c04000 node) are assertions about the kernel tree, not this repo's
-overlay nodes, and are intentionally not claims.
+overlay nodes, and are intentionally not evidence.
 
 Standard library only. Fails closed: an unrecognised packaging/dt filename
 or an unreadable SoC JSON is an error, not a silent skip.
@@ -36,6 +37,14 @@ REPO = Path(__file__).resolve().parent.parent
 
 FIELDS = ("dt_unit_address", "dt_unit_address_die1", "adt_engine_base", "adt_ane_base",
           "dataonly_engine_base")
+# field -> (invariant prefix in specs/ane-hardware.json, metric name)
+SPEC_MAP = {
+    "dt_unit_address": ("ANE-DT-ENGINE", "engine_base"),
+    "dt_unit_address_die1": ("ANE-DT-ENGINE-DIE1", "engine_base"),
+    "adt_engine_base": ("ANE-ADT-ENGINE", "engine_base"),
+    "adt_ane_base": ("ANE-ADT-ANE", "ane_base"),
+    "dataonly_engine_base": ("ANE-DATAONLY-ENGINE", "engine_base"),
+}
 HEX = re.compile(r"^0x[0-9a-f]+$")
 # (?<![\w-]) excludes companion nodes such as the ANE DARTs (dart-ane@...):
 # only the ANE engine node ane@<addr> is an engine-address claim. A node
@@ -211,19 +220,28 @@ def build_claims() -> dict[str, Any]:
     unique: dict[tuple[str, str, str], dict[str, Any]] = {}
     for claim in claims:
         unique.setdefault((claim["chip"], claim["field"], claim["value"]), claim)
-    claims = list(unique.values())
+    # sort claims by chip/field, then emit observations ordered by invariant
+    # name so the evidence file diffs stably against the pack
+    claims = sorted(unique.values(), key=lambda c: (c["chip"], c["field"], c["value"]))
+    observations = []
     for claim in claims:
         if claim["field"] not in FIELDS:
             raise ExtractError(f"internal: unknown claim field {claim['field']}")
         if not HEX.fullmatch(claim["value"]):
             raise ExtractError(f"internal: claim value {claim['value']!r} is not lowercase hex")
-    claims.sort(key=lambda c: (c["chip"], c["field"], c["value"]))
-    return {"claims": claims}
+        prefix, metric = SPEC_MAP[claim["field"]]
+        observations.append({
+            "invariant": f"{prefix}-{claim['chip'].upper()}",
+            "values": {metric: int(claim["value"], 16)},
+            "note": claim["evidence"],
+        })
+    observations.sort(key=lambda o: o["invariant"])
+    return {"schema": "coreglass/spec-evidence/v1", "observations": observations}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=Path, help="write the claims JSON here (default stdout)")
+    parser.add_argument("--out", type=Path, help="write the evidence JSON here (default stdout)")
     args = parser.parse_args(argv)
     try:
         claims = build_claims()
@@ -233,7 +251,8 @@ def main(argv: list[str] | None = None) -> int:
     text = json.dumps(claims, indent=1, sort_keys=True) + "\n"
     if args.out is not None:
         args.out.write_text(text, encoding="utf-8")
-        print(f"coreglass_hw_claims: {len(claims['claims'])} claims -> {args.out}", file=sys.stderr)
+        print(f"coreglass_hw_claims: {len(claims['observations'])} observations -> {args.out}",
+              file=sys.stderr)
     else:
         sys.stdout.write(text)
     return 0
