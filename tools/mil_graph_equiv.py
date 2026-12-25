@@ -16,9 +16,10 @@ operands. Each node gets a Weisfeiler-Lehman label from its own text and its
 producers' labels. Function arguments are labelled by LANE, so a fused
 program that swapped two same-shaped inputs, such as q and k, is not equal to
 the chain. The chain graph is FIRST followed by SECOND with one SECOND
-argument replaced by one FIRST output (--link). The two graphs are equal when
-their node label multisets match and every named output lane of the fused
-program carries the same label as the chain output it names.
+argument replaced by one exported FIRST output of the same type (--link).
+The two graphs are equal when their node label multisets match and every
+named output lane of the fused program carries the same label as the chain
+output it names.
 
 This is strong host evidence of the same ops on the same operands in the
 same order of dependence, not a proof of graph isomorphism (colour refinement
@@ -132,8 +133,18 @@ def chain(first: dict, second: dict, link_arg: str, link_output: str, lanes_firs
     """The graph of FIRST then SECOND with SECOND's `link_arg` replaced by FIRST's `link_output`."""
     if link_output not in first["nodes"]:
         raise MilError(f"--link output {link_output!r} is not an op of the first program")
-    if link_arg not in {name for name, _ in second["args"]}:
+    if link_output not in first["outputs"]:
+        raise MilError(f"--link {link_output!r} is not an output of the first program")
+    second_types = dict(second["args"])
+    if link_arg not in second_types:
         raise MilError(f"--link argument {link_arg!r} is not an argument of the second program")
+    output_type = first["nodes"][link_output][1]
+    input_type = second_types[link_arg]
+    # Substitution erases the second argument and its type. Check the actual
+    # stage boundary first; formatting whitespace is not part of a MIL type.
+    if "".join(output_type.split()) != "".join(input_type.split()):
+        raise MilError(f"--link type mismatch: first output {link_output!r} ({output_type}) "
+                       f"does not match second argument {link_arg!r} ({input_type})")
     nodes, args, lanes = {}, [], {}
     for name, (op, kind, literals, refs) in first["nodes"].items():
         nodes[f"A_{name}"] = (op, kind, literals, tuple((key, f"A_{ref}") for key, ref in refs))
