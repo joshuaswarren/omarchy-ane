@@ -295,3 +295,93 @@ def test_parallel_wavefront_pool_reuse_and_opt_out(monkeypatch):
     assert parallel_wavefront([], []) == []
     out_single = parallel_wavefront([res[0]], [[9]])
     assert len(out_single) == 1 and out_single[0].mode == "callm"
+
+
+class LyingSession:
+    """callm answers a fixed queued-count n; serial calls are recorded."""
+
+    def __init__(self, n):
+        self.n = n
+        self.serial = []
+
+    def callm(self, batch):
+        return (1000, "d", self.n)
+
+    def call(self, h):
+        self.serial.append(h)
+        return (7, "serial:" + h)
+
+
+# --- wavefront_calls validates the callm queued-count n, never trusts it ---
+# (moved here from tools/test_ane_wavefront_n.py: CI's pytest job runs tests/
+# only, and the tools listing never included that file, so the guards were
+# invisible to CI. The bad-n refusal raises ChainError directly — the piece
+# does not know its engine index, and a hard-coded WavefrontError(0, ...)
+# made a two-engine run blame engine 0 from engine 1's guard.)
+
+
+def test_negative_n_raises_by_name_and_never_reruns_a_handle():
+    sess = LyingSession(-1)
+    with pytest.raises(ChainError) as caught:
+        wavefront_calls(sess, ["h1", "h2", "h3"])
+    assert "n=-1" in str(caught.value)
+    assert "batch of 3" in str(caught.value)
+    assert sess.serial == []  # nothing re-ran serially
+
+
+def test_over_count_n_raises_by_name_and_fabricates_nothing():
+    sess = LyingSession(5)  # 3-handle batch, claims 5 queued
+    with pytest.raises(ChainError) as caught:
+        wavefront_calls(sess, ["h1", "h2", "h3"])
+    assert "n=5" in str(caught.value)
+    assert sess.serial == []
+
+
+def test_a_bool_n_is_refused_like_any_other_garbage():
+    sess = LyingSession(True)  # True is an int 1; a bool is still garbage
+    with pytest.raises(ChainError):
+        wavefront_calls(sess, ["h1", "h2", "h3"])
+    assert sess.serial == []
+
+
+def test_full_count_n_reports_every_handle_exactly_once():
+    sess = LyingSession(3)
+    result = wavefront_calls(sess, ["h1", "h2", "h3"])
+    assert result.results == [(1000, "d")] * 3
+    assert sess.serial == []
+
+
+def test_partial_count_n_reruns_exactly_the_suffix():
+    sess = LyingSession(2)
+    result = wavefront_calls(sess, ["h1", "h2", "h3"])
+    assert result.results[:2] == [(1000, "d"), (1000, "d")]
+    assert result.results[2] == (7, "serial:h3")
+    assert sess.serial == ["h3"]
+
+
+def test_zero_count_n_reruns_the_whole_batch_serially():
+    sess = LyingSession(0)
+    result = wavefront_calls(sess, ["h1", "h2", "h3"])
+    assert result.results == [(7, "serial:h1"), (7, "serial:h2"),
+                              (7, "serial:h3")]
+    assert sess.serial == ["h1", "h2", "h3"]
+
+
+def test_unsupported_probe_path_still_goes_serial():
+    class NoCallm:
+        def call(self, h):
+            return (1, "serial:" + h)
+
+    result = wavefront_calls(NoCallm(), ["h1", "h2"])
+    assert result.mode == "serial"
+    assert len(result.results) == 2
+
+
+def test_parallel_bad_n_blames_the_right_engine_not_engine_zero():
+    """The guard on engine 1 must not report engine 0 (w71's finding)."""
+    good, bad = LyingSession(2), LyingSession(-1)
+    with pytest.raises(ane_wavefront.WavefrontError) as caught:
+        parallel_wavefront([good, bad], [["h1", "h2"], ["h3", "h4"]])
+    assert caught.value.engine == 1
+    assert "engine 1 failed: callm returned n=-1" in str(caught.value)
+    assert "engine 0 failed" not in str(caught.value)

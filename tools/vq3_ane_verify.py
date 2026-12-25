@@ -70,8 +70,19 @@ def emit(case_dir: Path, w: np.ndarray) -> None:
 
 def pack_surface(values: np.ndarray, alloc: int) -> np.ndarray:
     """Strided fp16 input surface: one value per 64-byte channel."""
+    values = np.asarray(values, dtype="<f2")
+    if alloc % 2:
+        # an odd allocation drops its last byte in the // 2 below, silently
+        # shrinking the surface the program was told to expect
+        raise ValueError(f"allocation must be a whole number of fp16 words, got {alloc} bytes")
     out = np.zeros(alloc // 2, dtype="<f2")
-    out[: len(values) * STRIDE:STRIDE] = values.astype("<f2")
+    end = len(values) * STRIDE
+    if end > out.size:
+        # numpy would refuse the strided assignment with a shape-mismatch
+        # traceback; name the two sizes instead
+        raise ValueError(
+            f"{len(values)} values need {end} fp16 words but the surface allocates {out.size}")
+    out[:end:STRIDE] = values
     return out
 
 
@@ -124,6 +135,10 @@ def to_half_away(d: float) -> np.float16:
 
 
 def _check_oracle_shapes(x: np.ndarray, w: np.ndarray):
+    if w.shape[:1] == (0,):
+        # a laneless weight surface verifies nothing: refuse by name ahead
+        # of the generic shape refusal (a (0, K) w would fail "nonempty")
+        raise ValueError("the output surface carries no lanes to compare")
     if w.ndim != 2 or 0 in w.shape:
         raise ValueError(f"oracle weight matrix must be nonempty and 2-D, got {w.shape}")
     if x.shape != (w.shape[1],):
@@ -137,6 +152,8 @@ def compare(got: np.ndarray, x: np.ndarray, w: np.ndarray):
         raise ValueError(f"ANE output shape must be ({w.shape[0]},), got {got.shape}")
     terms = w.astype(np.float64) * x.astype(np.float64)
     exact, sumabs = terms.sum(axis=1), np.abs(terms).sum(axis=1)
+    # _check_oracle_shapes already refused a laneless surface, so exact here
+    # always carries at least one lane.
     want = np.array([to_half_away(float(v)) for v in exact], dtype="<f2")
     # a golden that is not finite (the fp64 exact product overflows fp16, or
     # a weight/input is nan) has no ulp band: np.frexp(inf) returns exponent

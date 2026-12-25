@@ -73,6 +73,40 @@ def test_summarize_refuses_a_zero_unpinned_neighbour():
         raise AssertionError("a zero unpinned mean must be refused")
 
 
+def test_summarize_refuses_a_zero_pinned_measurement():
+    """The pinned arm had the mirror hole: an all-zeros P run measured nothing,
+    and pairing it printed "saving +100.00 % (pinned faster in 1 of 1 runs)"."""
+    zero = {"gap_s": 0.5, "wall_ns": [0] * 20, "offset_ns": [0] * 20}
+    runs = [("U", result([burst(0.5, 400, n_calls=20)])), ("P", result([zero]))]
+    try:
+        bt.summarize(runs, 5)
+    except bt.BurstError as e:
+        assert "pinned run measures" in str(e) and "nothing to pair" in str(e)
+    else:
+        raise AssertionError("a zero pinned measurement must be refused")
+
+
+def test_time_to_n_refuses_a_missing_or_short_sample_list():
+    """offset_ns missing named the wall count (KeyError on wall_ns first) and
+    a shorter offset_ns died in IndexError on burst[name][k - 1]."""
+    b = burst(0.5, 400, n_calls=10)
+    del b["offset_ns"]
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "offset_ns" in str(e) and "holds 0" in str(e)
+    else:
+        raise AssertionError("a missing offset_ns must be refused")
+    b = burst(0.5, 400, n_calls=10)
+    b["offset_ns"] = b["offset_ns"][:3]
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "offset_ns" in str(e) and "holds 3" in str(e)
+    else:
+        raise AssertionError("a short offset_ns must be refused")
+
+
 def runs_abba(speedup, drift=0.0, n_calls=2000):
     """U P P U U P P U; the pinned arm is faster by `speedup`, every run creeps up by `drift` per run."""
     out = []
@@ -122,3 +156,16 @@ def test_cli_prints_a_table(tmp_path):
     r = subprocess.run([sys.executable, TOOL, "--passes", "500", *paths], capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stderr
     assert "gap  0.50 s" in r.stdout and "gap  3.00 s" in r.stdout and "saving +15" in r.stdout
+
+
+def test_time_to_n_refuses_a_zero_or_negative_call_target():
+    """k = 0 read wall_ns[-1] — the LAST call's total labeled "the first 0
+    passes"; k < 0 escaped as IndexError past the BurstError catch."""
+    b = burst(0.5, 400, n_calls=10)
+    for n_passes, pp in ((0, 2), (-1, 2), (5, 0), (5, -3)):
+        try:
+            bt.time_to_n_ms(b, n_passes, pp)
+        except bt.BurstError:
+            pass
+        else:
+            raise AssertionError("passes=%d calls_per_pass=%d must be refused" % (n_passes, pp))

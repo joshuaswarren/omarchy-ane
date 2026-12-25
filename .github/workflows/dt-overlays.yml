@@ -94,6 +94,7 @@ jobs:
           python3 tools/test_parakeet_encoder_islands.py
           python3 tools/test_qwen_fold_set_ab.py
           python3 tools/test_qwen_m2_decode.py
+          python3 tools/test_qwen_m2_ref_row.py
           python3 tools/test_hwx_ports_units.py
           python3 tools/test_mil_eval.py
           python3 tools/test_qwen_resident_ab.py
@@ -127,6 +128,7 @@ jobs:
           python3 tools/test_ane_check_t6050.py
           ANE_DTBS="$RUNNER_TEMP/asahi/dtbs" python3 tools/test_ane_m2.py
           python3 tools/test_t8112_kit.py
+          python3 tools/t8112-kit/test_ingest.py
           ANE_DTBS="$RUNNER_TEMP/asahi/dtbs" python3 tools/test_ane_overlays.py
           python3 tools/test_promotion_check.py
           python3 tools/test_ane_intree.py

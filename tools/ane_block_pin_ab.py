@@ -28,7 +28,10 @@ def wall_us_per_block(text):
     m = WALL.search(text)
     if not m:
         raise BlockError("no total wall line in the run output")
-    return float(m.group(1)) * 1000.0 / int(m.group(2))
+    wall_ms, rounds = float(m.group(1)), int(m.group(2))
+    if rounds <= 0:
+        raise BlockError("total wall line names %d rounds; the per-block division needs at least one" % rounds)
+    return wall_ms * 1000.0 / rounds
 
 
 def prefill_ms_per_layer(text):
@@ -61,8 +64,27 @@ def summarize(runs, base="U", test="P"):
                 if runs[j][0] == base:
                     refs.append(runs[j][1])
                     break
+        if v <= 0:
+            # The pinned arm's mirror hole: a 0.00 ms pinned run measured
+            # nothing either, and pairing it against live neighbours printed
+            # a bogus ~+100% saving.
+            raise BlockError("%s run measures %r us per block, nothing to pair"
+                             % (test, v))
         if refs:
-            pcts.append(100 * (1 - v / st.mean(refs)))
+            # A base run with a 0.00 ms wall measures nothing; dividing by it
+            # was a ZeroDivisionError instead of a refusal. The mean-only check
+            # still let ONE dead base run ride: mean([0.0, 300.0]) = 150 fired
+            # nothing and the pair reported a bogus -100%. Refuse on any
+            # non-positive member, not just on the mean.
+            dead = [x for x in refs if x <= 0]
+            if dead:
+                raise BlockError("%s runs measure %r us per block, nothing to pair against"
+                                 % (base, dead))
+            ref_mean = st.mean(refs)
+            if ref_mean <= 0:
+                raise BlockError("%s runs measure %r us per block, nothing to pair against"
+                                 % (base, ref_mean))
+            pcts.append(100 * (1 - v / ref_mean))
     return {"median_us": med, "saving_pct": st.median(pcts), "pairs_pct": pcts, "n_pairs": len(pcts),
             "pinned_faster_in": sum(1 for x in pcts if x > 0)}
 
@@ -70,12 +92,24 @@ def summarize(runs, base="U", test="P"):
 def load(directory, parse=wall_us_per_block):
     d = Path(directory)
     runs = []
-    digests = dict(re.findall(r"^run (\d+) y_sha256=(\w+)", (d / "runs.txt").read_text(), re.M))
-    for m in re.finditer(r"^run (\d+) arm=(\w) rc=(\d+)", (d / "runs.txt").read_text(), re.M):
+    runs_txt = d / "runs.txt"
+    try:
+        text = runs_txt.read_text()
+    except OSError as exc:
+        raise BlockError("missing %s (%s)" % (runs_txt, exc.strerror)) from exc
+    digests = dict(re.findall(r"^run (\d+) y_sha256=(\w+)", text, re.M))
+    for m in re.finditer(r"^run (\d+) arm=(\w) rc=(\d+)", text, re.M):
         n, arm, rc = m.group(1), m.group(2), int(m.group(3))
         if rc != 0:
             raise BlockError("run %s rc=%d" % (n, rc))
-        runs.append((arm, parse((d / ("run%s-%s.txt" % (n, arm))).read_text()), digests[n]))
+        run_path = d / ("run%s-%s.txt" % (n, arm))
+        try:
+            run_text = run_path.read_text()
+        except OSError as exc:
+            raise BlockError("run %s: missing per-run file %s (%s)" % (n, run_path, exc.strerror)) from exc
+        if n not in digests:
+            raise BlockError("run %s: runs.txt carries no y_sha256= digest line for it" % n)
+        runs.append((arm, parse(run_text), digests[n]))
     return runs
 
 

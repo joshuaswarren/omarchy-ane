@@ -156,6 +156,32 @@ oa(on[1])['dmesg_faults'] = list(oa(on[0])['dmesg_faults'])
 oa(on[0])['dmesg_faults'] = []
 assert pc.verdict(on)[(spec, 0)]['revert'] == [], 'a clean latest judged row clears the revert'
 
+# 'latest' is picked by a strict received_at parse: a stamp that cannot parse
+# is oldest evidence, never the latest — before the fix it lexically outranked
+# every real ISO stamp and a clean such row suppressed the revert.
+ghost = row(9, soc=spec, at='9999-99-99T99:99:99Z')
+oa(ghost)['smoke'] = {'attempted': True}  # judged by attempt alone; clean
+oa(ghost)['dmesg_faults'] = []
+faulting = row(5, soc=spec, at='2026-10-05T00:00:00.000Z')
+oa(faulting)['dmesg_faults'] = ['[ 9.0] ane_t6021: call completion wait failed -110']
+v = pc.verdict([ghost, faulting])[(spec, 0)]
+assert v['latest'] == '050000000000' and v['revert'], v
+
+# A fractional-second stamp is LATER than the same second whole; the string
+# compare ordered it earlier ("Z" sorts after "."), so a clean whole-second
+# row could suppress a faulting half-second row received moments later.
+whole = row(10, soc=spec, at='2026-10-05T00:00:00Z')
+frac = row(11, soc=spec, at='2026-10-05T00:00:00.500Z')
+oa(frac)['dmesg_faults'] = ['[ 9.0] ane_t6021: call completion wait failed -110']
+v = pc.verdict([whole, frac])[(spec, 0)]
+assert v['latest'] == '0b0000000000' and v['revert'], v
+
+# A numeric received_at used to crash max() on a str/int compare.
+epoch_row = row(12, soc=spec)
+epoch_row['received_at'] = 1730000000
+v = pc.verdict([epoch_row, faulting])[(spec, 0)]
+assert v['latest'] == '050000000000', v
+
 # Four real rows from the live dataset reproduce both reported defects.
 fixture_dir = Path(__file__).parent / 'fixtures' / 'promotion_check'
 real = [json.loads(p.read_text()) for p in sorted(fixture_dir.glob('*.json'))]

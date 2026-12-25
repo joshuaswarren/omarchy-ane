@@ -1251,6 +1251,7 @@ int ane_chan_export_fd(struct ane_nn *nn, int bdx)
 int ane_chan_import_fd(struct ane_nn *nn, int bdx, int dmabuf_fd)
 {
 	struct drm_prime_handle ph;
+	uint64_t surface;
 	uint32_t saved;
 	off_t dsize;
 
@@ -1262,13 +1263,23 @@ int ane_chan_import_fd(struct ane_nn *nn, int bdx, int dmabuf_fd)
 	}
 	/* Gemini/Kilo review on the dmabuf PR: the imported buffer must be
 	 * at least as large as the surface this channel feeds, or the ANE
-	 * DMAs past the end. dmabuf fds answer lseek(SEEK_END). */
+	 * DMAs past the end. dmabuf fds answer lseek(SEEK_END). The size is
+	 * the one the program declares: an import sets chans[bdx].size to 0,
+	 * so that field would let any buffer replace an imported one. */
+	surface = tile_size(nn, bdx);
+	if (!surface) {
+		fprintf(stderr,
+			"ane_chan_import: channel %d has no surface; refused\n",
+			bdx);
+		errno = EINVAL;
+		return -1;
+	}
 	dsize = lseek(dmabuf_fd, 0, SEEK_END);
-	if (dsize < 0 || (uint64_t)dsize < nn->chans[bdx].size) {
+	if (dsize < 0 || (uint64_t)dsize < surface) {
 		fprintf(stderr,
 			"ane_chan_import: dmabuf %lld B < surface %llu B refused\n",
 			(long long)(dsize < 0 ? -1 : dsize),
-			(unsigned long long)nn->chans[bdx].size);
+			(unsigned long long)surface);
 		return -1;
 	}
 	if (lseek(dmabuf_fd, 0, SEEK_SET) < 0)

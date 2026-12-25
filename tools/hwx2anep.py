@@ -97,6 +97,8 @@ def parse_hwx(data):
     refs = []
     cursor = 32
     for _ in range(command_count):
+        if cursor + 8 > 32 + command_bytes:
+            raise ValueError("load command at 0x%x is out of range" % cursor)
         command, command_size = struct.unpack_from("<2I", data, cursor)
         if command_size < 8 or cursor + command_size > 32 + command_bytes:
             raise ValueError("load command at 0x%x is out of range" % cursor)

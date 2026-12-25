@@ -114,7 +114,17 @@ def run_arm(session_argv, cfg, serial, repeats, cwd=None, hang_s=60, edge="out 0
         hdr = p.stdout.readline().decode().strip()
         w = hdr.split()
         # only a chain reply carries a payload: OK LOADIDX <name> <n_in> <n_out> has a 4th field that is not a length
-        data = p.stdout.read(int(w[3])) if w[:1] == ["OK"] and len(w) > 3 and w[1] in ("CHAIN", "CHAINR") else b""
+        if not (w[:1] == ["OK"] and len(w) > 3 and w[1] in ("CHAIN", "CHAINR")):
+            return hdr, b"", (time.perf_counter() - t0) * 1e6
+        try:
+            n = int(w[3])
+        except ValueError:
+            raise RuntimeError(f"{line}: malformed reply {hdr!r}: payload length is not an integer")
+        if n < 0:
+            raise RuntimeError(f"{line}: malformed reply {hdr!r}: negative payload length {n}")
+        data = p.stdout.read(n)
+        if len(data) != n:
+            raise RuntimeError(f"{line}: session sent {len(data)} of the {n} payload bytes it promised")
         return hdr, data, (time.perf_counter() - t0) * 1e6
 
     try:
@@ -133,7 +143,10 @@ def run_arm(session_argv, cfg, serial, repeats, cwd=None, hang_s=60, edge="out 0
             if i == 0:
                 continue  # the arming call carries first-use costs; every arm discards its first
             wall.append(us)
-            ex.append(int(hdr.split()[2]))
+            try:
+                ex.append(int(hdr.split()[2]))
+            except ValueError:
+                raise RuntimeError(f"{line}: malformed reply {hdr!r}: exec_us is not an integer")
             sha.append(hashlib.sha256(data).hexdigest()[:16])
     finally:
         dog.cancel()
@@ -162,6 +175,11 @@ def analyze(results):
         lw = statistics.median(arms["list"]["wall_us"])
         se = statistics.median(arms["serial"]["exec_us"])
         le = statistics.median(arms["list"]["exec_us"])
+        for name, med in (("serial wall", sw), ("list wall", lw),
+                          ("serial exec", se), ("list exec", le)):
+            if med <= 0:
+                raise ValueError(f"{cfg.name}: {name} median {med} us is not positive;"
+                                 " the speedup and host-share ratios are not measurable")
         out[cfg.name] = {
             "n_serial": len(arms["serial"]["wall_us"]), "n_list": len(arms["list"]["wall_us"]),
             "serial_wall_median": sw, "list_wall_median": lw, "wall_speedup": sw / lw,
