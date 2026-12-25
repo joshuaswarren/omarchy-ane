@@ -43,13 +43,15 @@ def test_selfcheck_hang_is_recorded_not_raised(tmp_path, monkeypatch):
     root = tmp_path / "checkout"
     tools = root / "tools"
     tools.mkdir(parents=True)
-    make_probe(tools, "sleep 30\n", "ane-selfcheck")
+    make_probe(tools, "echo node ok\necho driver ok\nsleep 30\n", "ane-selfcheck")
     # selfcheck() finds the checkout relative to the module's __file__'s parent.parent
     monkeypatch.setattr(mb, "__file__", str(tools / "ane_memory_budget.py"))
     out = mb.selfcheck(timeout=1)
     assert out["tool"] == "tools/ane-selfcheck"
     assert out["timeout"] is True
     assert out["timed_out_after_s"] == 1
+    # the tail keeps line breaks: a joined-without-newlines read says "node okdriver ok"
+    assert "node ok\ndriver ok" in out["tail"]
 
 
 def test_selfcheck_success_still_works(tmp_path, monkeypatch):

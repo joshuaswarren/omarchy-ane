@@ -199,7 +199,7 @@ def selfcheck(timeout: int = 120) -> dict:
             except subprocess.TimeoutExpired as e:
                 return {"tool": str(tool.relative_to(here)), "timeout": True,
                         "timed_out_after_s": timeout,
-                        "tail": "".join(_lines(e.stdout) + _lines(e.stderr))[-400:]}
+                        "tail": "\n".join(_lines(e.stdout) + _lines(e.stderr))[-400:]}
             return {"tool": str(tool.relative_to(here)), "returncode": r.returncode,
                     "tail": (r.stdout + r.stderr)[-400:]}
     return {"ran": False, "reason": "ane-selfcheck not built on this host"}
