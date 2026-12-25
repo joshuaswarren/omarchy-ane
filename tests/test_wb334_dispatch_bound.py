@@ -87,6 +87,37 @@ def test_there_is_no_dispatch_share_without_a_positive_gap(linux):
         db.bound(pairs, 10000, [("A", [50.0] * db.PROGRAMS)], "big, level 5", "small")
 
 
+@pytest.mark.parametrize("cell", ["0.00 ms", "-3.20 ms"])
+def test_a_non_positive_printed_time_is_refused_at_parse_not_divided_by(cell):
+    bad = TABLE.replace("| small | 150.00 ms | 100.00 ms |", f"| small | 150.00 ms | {cell} |")
+    with pytest.raises(ValueError, match="non-positive encoder time"):
+        db.encoder_pairs(bad)
+
+
+def test_a_zero_task_descriptor_count_is_refused_not_divided_by():
+    with pytest.raises(ValueError, match="task-descriptor count must be positive"):
+        db.task_descriptors("the example shows 0 task descriptors")
+
+
+def test_bound_also_refuses_a_non_positive_descriptor_count():
+    pairs = db.encoder_pairs(TABLE)
+    sets = [("A", [50.0] * db.PROGRAMS)]
+    for count in (0, -1):
+        with pytest.raises(ValueError, match="task-descriptor count must be positive"):
+            db.bound(pairs, count, sets, "big, level 5", "small")
+
+
+def test_missing_reference_rows_are_a_named_error_not_stopiteration():
+    pairs = db.encoder_pairs(TABLE)
+    del pairs["big, level 5"]  # no M1 Max row at all
+    with pytest.raises(ValueError, match="expected a non-M1-Max row"):
+        db.select_rows(pairs)
+    pairs = db.encoder_pairs(TABLE)
+    del pairs["small"]  # only M1 Max rows: no reference chip
+    with pytest.raises(ValueError, match="expected a non-M1-Max row"):
+        db.select_rows(pairs)
+
+
 def test_the_committed_figures_and_what_follows_from_them():
     """The receipt's README quotes these. If a cited file changes, this fails and the README is stale."""
     pairs = db.encoder_pairs((ROOT / db.PAIRS).read_text())

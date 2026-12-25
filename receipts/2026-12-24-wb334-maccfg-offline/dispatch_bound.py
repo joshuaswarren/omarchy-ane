@@ -29,7 +29,12 @@ def encoder_pairs(text):
     for line in text.splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if len(cells) == 5 and cells[1].endswith(" ms") and cells[2].endswith(" ms") and cells[3].endswith(" times"):
-            rows[cells[0]] = (float(cells[1][:-3]), float(cells[2][:-3]), float(cells[3][:-6]))
+            linux, macos = float(cells[1][:-3]), float(cells[2][:-3])
+            if linux <= 0 or macos <= 0:
+                raise ValueError(
+                    f"{cells[0]}: non-positive encoder time {linux}/{macos} ms; "
+                    "times are measured, not placeholders")
+            rows[cells[0]] = (linux, macos, float(cells[3][:-6]))
     if not rows:
         raise ValueError("no row of the form | chip | N ms | N ms | N times | N percent |")
     return rows
@@ -40,7 +45,10 @@ def task_descriptors(text):
     found = {int(number.replace(",", "")) for number in re.findall(r"\b([\d,]+) task descriptors\b", text)}
     if len(found) != 1:
         raise ValueError(f"expected one task-descriptor count, found {sorted(found)}")
-    return found.pop()
+    count = found.pop()
+    if count <= 0:
+        raise ValueError(f"task-descriptor count must be positive, found {count}")
+    return count
 
 
 def lean_jobs(text):
@@ -58,6 +66,8 @@ def lean_jobs(text):
 def bound(pairs, descriptors, sets, chip, reference):
     """The figures the report prints for `chip`, with `reference` the chip whose Linux-to-macOS ratio
     the last two are measured against."""
+    if descriptors <= 0:
+        raise ValueError(f"task-descriptor count must be positive, found {descriptors}")
     linux, macos, _ = pairs[chip]
     ref_linux, ref_macos, _ = pairs[reference]
     gap_ms = linux - macos
@@ -83,6 +93,19 @@ def inconsistencies(pairs):
     return [chip for chip, (linux, macos, takes) in pairs.items() if abs(linux / macos - takes) > 0.005 + 1e-9]
 
 
+def select_rows(pairs):
+    """(reference chip, M1-Max level-5 chip) with a named refusal when the
+    pairs table does not carry both — next() without a default would escape
+    main()'s handler as a raw StopIteration traceback."""
+    m1 = next((chip for chip in pairs if "M1 Max" not in chip), None)
+    level5 = next((chip for chip in pairs if "M1 Max" in chip and "level 5" in chip), None)
+    if m1 is None or level5 is None:
+        raise ValueError(
+            f"{PAIRS}: expected a non-M1-Max row and an 'M1 Max ... level 5' row; "
+            f"found {sorted(pairs)}")
+    return m1, level5
+
+
 def report(root):
     root = pathlib.Path(root)
     pairs = encoder_pairs((root / PAIRS).read_text())
@@ -91,8 +114,7 @@ def report(root):
     wrong = inconsistencies(pairs)
     if wrong:
         raise ValueError(f"{PAIRS}: 'Linux takes' is not Linux / macOS for {wrong}")
-    m1 = next(chip for chip in pairs if "M1 Max" not in chip)
-    level5 = next(chip for chip in pairs if "M1 Max" in chip and "level 5" in chip)
+    m1, level5 = select_rows(pairs)
     lines = [f"Parakeet encoder: one submit of {descriptors:,} task descriptors per call",
              "",
              "chip\tLinux ms\tmacOS ms\tgap ms\tLinux us per task descriptor\tgap us per task descriptor"]
