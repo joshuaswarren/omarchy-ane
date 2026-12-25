@@ -303,6 +303,41 @@ def test_producer_graph_refusals(tmp_path):
         build_plan(spec)
 
 
+def test_malformed_spec_shapes_refuse_by_name(tmp_path):
+    """Every wrong-shaped spec field used to escape as a traceback; each
+    now refuses with a named PlanError (the runner's own contract)."""
+    good = _two_step(tmp_path)
+    with pytest.raises(PlanError, match="JSON object"):
+        build_plan(["not", "an", "object"])
+    for mutate, msg in (
+        (lambda s: s.pop("steps"), "needs a 'steps' list"),
+        (lambda s: s.update(steps="p"), "needs a 'steps' list"),
+        (lambda s: s.update(programs=["p"]), "must be an object"),
+        (lambda s: s.update(data=["x"]), "must be an object"),
+        (lambda s: s.update(emit=["out"]), "must be an object"),
+        (lambda s: s.update(programs={"p": "p.anep"}), "needs a 'file' path"),
+        (lambda s: s.update(programs={"p": {"file": 7}}), "needs a 'file' path"),
+        (lambda s: s.update(steps=["x"]), "not an object"),
+        (lambda s: s.update(steps=[{"outputs": {"4": "a"}}]), "has no 'program'"),
+        (lambda s: s.update(steps=[{"program": "p", "inputs": ["5"]}]),
+         "not an object"),
+        (lambda s: s.update(steps=[{"program": "p", "inputs": {"z": "x"}}]),
+         "not an integer"),
+        (lambda s: s.update(data={"x": "blob"}), "exactly one"),
+        (lambda s: s.update(data={"x": {"file": "f", "hex": "00"}}),
+         "exactly one"),
+        (lambda s: s.update(data={"x": {"hex": 7}}), "must be a string"),
+        (lambda s: s.update(data={"x": {"hex": "zz"}}), "invalid hex"),
+    ):
+        spec = dict(good)
+        spec["steps"] = list(good["steps"])
+        spec["programs"] = dict(good["programs"])
+        spec["data"] = dict(good["data"])
+        mutate(spec)
+        with pytest.raises(PlanError, match=msg):
+            build_plan(spec)
+
+
 def test_io_count_and_step_bounds(tmp_path):
     spec = _spec(tmp_path, [
         {"program": "p",
@@ -349,3 +384,17 @@ def test_cli(tmp_path):
                        capture_output=True, text=True)
     assert r.returncode == 0
     assert len(out.read_bytes()) == 0xA620
+
+
+def test_cli_refuses_a_malformed_spec_by_name(tmp_path):
+    """Bad input used to die as a traceback; it now prints a named
+    refusal and exits 2, the way ane_td_ne reports bad input."""
+    tool = ROOT / "tools" / "ane_chain_plan.py"
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json")
+    for target in (str(bad), str(tmp_path / "missing.json")):
+        r = subprocess.run([sys.executable, str(tool), target, "--dry"],
+                           capture_output=True, text=True)
+        assert r.returncode == 2
+        assert "ane_chain_plan:" in r.stderr
+        assert "Traceback" not in r.stderr

@@ -103,6 +103,13 @@ def _collect_steps(spec):
     """
     producers = {}
     for i, step in enumerate(spec["steps"]):
+        if not isinstance(step, dict):
+            raise PlanError("step %d is not an object" % i)
+        if "program" not in step:
+            raise PlanError("step %d has no 'program'" % i)
+        for side in ("inputs", "outputs"):
+            if not isinstance(step.get(side, {}), dict):
+                raise PlanError("step %d: %r is not an object" % (i, side))
         for alias in step.get("outputs", {}).values():
             if alias in producers:
                 raise PlanError("output %r is produced twice" % alias)
@@ -118,12 +125,18 @@ def _collect_steps(spec):
                     "step %d: input %r is produced later" % (i, src))
     emit_names = set(spec.get("emit", {}))
     step_ios = []
-    for step in spec["steps"]:
-        step_ios.append({
-            "inputs": {int(s): src
-                       for s, src in step.get("inputs", {}).items()},
-            "outputs": {int(s): a
-                        for s, a in step.get("outputs", {}).items()}})
+    for i, step in enumerate(spec["steps"]):
+        io = {}
+        for side in ("inputs", "outputs"):
+            io[side] = {}
+            for s, v in (step.get(side) or {}).items():  # gated dict above
+                try:
+                    io[side][int(s)] = v
+                except (TypeError, ValueError):
+                    raise PlanError(
+                        "step %d: surface id %r is not an integer"
+                        % (i, s)) from None
+        step_ios.append(io)
     values = {}
     for name in data_names:
         last = max((i for i, io in enumerate(step_ios)
@@ -182,8 +195,21 @@ def _pack_slots(values):
 
 def build_plan(spec, arena_base=0):
     """Resolve the spec into (plan dict, image bytes). Pure - no io."""
+    if not isinstance(spec, dict):
+        raise PlanError("spec must be a JSON object")
+    programs_spec = spec.get("programs", {})
+    data_spec = spec.get("data", {})
+    for key in ("programs", "data", "emit"):
+        if not isinstance(spec.get(key, {}), dict):
+            raise PlanError("%r must be an object" % key)
+    steps = spec.get("steps")
+    if not isinstance(steps, list):
+        raise PlanError("spec needs a 'steps' list")
     programs = {}
-    for name, pspec in spec.get("programs", {}).items():
+    for name, pspec in programs_spec.items():
+        if not isinstance(pspec, dict) \
+                or not isinstance(pspec.get("file"), str):
+            raise PlanError("program %r needs a 'file' path" % name)
         secs, ios = parse_anep(Path(pspec["file"]).read_bytes())
         programs[name] = {
             "secs": secs, "ios": ios,
@@ -192,10 +218,19 @@ def build_plan(spec, arena_base=0):
         raise PlanError("%d programs exceed the %d-entry table"
                         % (len(programs), MAX_PROGRAMS))
     data = {}
-    for name, src in spec.get("data", {}).items():
-        data[name] = (Path(src["file"]).read_bytes() if "file" in src
-                      else bytes.fromhex(src["hex"]))
-    steps = spec["steps"]
+    for name, src in data_spec.items():
+        if not isinstance(src, dict) or ("file" in src) == ("hex" in src):
+            raise PlanError(
+                "data %r needs exactly one of 'file' and 'hex'" % name)
+        field = "file" if "file" in src else "hex"
+        if not isinstance(src[field], str):
+            raise PlanError(
+                "data %r: %r must be a string" % (name, field))
+        try:
+            data[name] = (Path(src["file"]).read_bytes() if "file" in src
+                          else bytes.fromhex(src["hex"]))
+        except ValueError:
+            raise PlanError("data %r: invalid hex" % name) from None
     if len(steps) > MAX_STEPS:
         raise PlanError("%d steps exceed the %d-entry table"
                         % (len(steps), MAX_STEPS))
@@ -433,8 +468,12 @@ def main():
     ap.add_argument("--dry", action="store_true",
                     help="print the resolved plan; write nothing")
     args = ap.parse_args()
-    spec = json.loads(Path(args.spec).read_text())
-    plan, image = build_plan(spec, arena_base=int(args.arena_base, 0))
+    try:
+        spec = json.loads(Path(args.spec).read_text())
+        plan, image = build_plan(spec, arena_base=int(args.arena_base, 0))
+    except (OSError, ValueError, ChainError) as error:
+        print(f"ane_chain_plan: {error}", file=sys.stderr)
+        return 2
     if args.dry:
         print("arena: base %#x, %d bytes, %d slots"
               % (plan["arena_base"], plan["arena_size"],
