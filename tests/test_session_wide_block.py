@@ -570,3 +570,45 @@ def test_main_colocates_before_it_starts_its_workers():
                 first[name] = min(first.get(name, n.lineno), n.lineno)
     assert set(first) == {"colocate_fast_cpu", "SubmitWorker"}
     assert first["colocate_fast_cpu"] < first["SubmitWorker"]
+
+
+def _argv(*args):
+    return mock.patch.object(
+        sys, "argv", ["session_wide_block.py", "session.bin", "packs", *args])
+
+
+def test_main_missing_args_is_a_usage_error():
+    with mock.patch.object(sys, "argv", ["session_wide_block.py"]), \
+            pytest.raises(SystemExit, match="usage"):
+        swb.main()
+
+
+def test_main_non_integer_s_refused():
+    with _argv("abc"), pytest.raises(SystemExit, match="integer"):
+        swb.main()
+
+
+def test_main_zero_s_refused():
+    # S=0 reached the summary's mean_ms / S and S * 1000 / mean_ms divides
+    with _argv("0"), pytest.raises(SystemExit, match=">= 1"):
+        swb.main()
+
+
+def test_main_non_integer_and_negative_rounds_refused():
+    # "-1", "abc" and "1.5" all fail isdigit(), so each silently became
+    # rounds=20 instead of being refused.
+    for rounds in ("-1", "abc", "1.5"):
+        with _argv("128", rounds), pytest.raises(SystemExit, match="integer|>= 1"):
+            swb.main()
+
+
+def test_main_zero_rounds_refused():
+    # "0".isdigit() parsed as rounds=0 -> wall_ms / rounds after the arm ran
+    with _argv("128", "0"), pytest.raises(SystemExit, match=">= 1"):
+        swb.main()
+
+
+def test_main_trailing_weights_flag_refused():
+    with _argv("128", "20", "--weights"), \
+            pytest.raises(SystemExit, match="--weights"):
+        swb.main()
