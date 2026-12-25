@@ -18,6 +18,17 @@ class BurstError(Exception):
     pass
 
 
+def _finite(v):
+    """A real, finite number: bools are not numbers, and a JSON whole number past
+    the float range makes math.isfinite raise OverflowError - refused like NaN."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        return False
+
+
 def time_to_n_ms(burst, n_passes, calls_per_pass):
     k = n_passes * calls_per_pass
     if k < 1:
@@ -35,8 +46,11 @@ def time_to_n_ms(burst, n_passes, calls_per_pass):
     for name in ("offset_ns", "wall_ns"):
         v = burst[name][k - 1]
         # `v < 0` is False on NaN and json.loads admits Infinity: a non-finite
-        # or negative sample used to flow into the medians and savings.
-        if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) or v < 0:
+        # or negative sample used to flow into the medians and savings. A JSON
+        # whole number past the float range raised OverflowError out of
+        # math.isfinite, which is not a BurstError: the tool ended in a
+        # traceback instead of refusing the file.
+        if not _finite(v) or v < 0:
             raise BurstError("gap %s s: %s[%d] is %r, need a finite non-negative nanosecond count"
                              % (burst["gap_s"], name, k - 1, v))
     return (burst["offset_ns"][k - 1] + burst["wall_ns"][k - 1]) / 1e6
