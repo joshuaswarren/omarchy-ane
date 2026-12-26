@@ -1,0 +1,52 @@
+name: ANE session name lookup benchmark
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ane-session-names-benchmark.yml
+      - tools/Makefile
+      - tools/ane-session.c
+      - tools/ane_session_names_abba.py
+      - tools/test_ane_session_names.c
+
+permissions:
+  contents: read
+
+jobs:
+  native-session-abba:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Install native headers
+        run: |
+          if ! pkg-config --exists libdrm; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libdrm-dev
+          fi
+      - name: Compare against the exact PR base
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 tools/ane_session_names_abba.py --base "$PR_BASE_SHA" | tee session-names-abba.json
+          {
+            printf '### Native ane-session name lookup ABBA (host only)\n\n'
+            printf '```json\n'
+            cat session-names-abba.json
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - name: Check fake-device session protocol
+        run: |
+          make -C tools -j2 test_ane_session_cache test_ane_session_idx test_ane_session_link test_ane_session_plan
+          cd tools
+          ./test_ane_session_cache
+          ./test_ane_session_idx
+          ./test_ane_session_link
+          ./test_ane_session_plan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: session-names-abba
+          path: session-names-abba.json
