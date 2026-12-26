@@ -49,7 +49,7 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ane_chain import ChainError, read_anep_metadata, _resolve_layout
+from ane_chain import ChainError, _resolve_layout, read_anep_metadata
 
 ANCP_MAGIC = 0x50434E41            # 'ANCP'
 ANCP_VERSION = 1
