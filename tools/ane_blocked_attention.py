@@ -108,6 +108,67 @@ def block_panels(workload: Workload, tile: Tile, start: int) -> Iterator[Panel]:
         yield Panel(queries, Span(_oldest(panel_start, workload.window), panel_stop), workload.window)
 
 
+def _floor_sum(count: int, step: int, offset: int, divisor: int) -> int:
+    """Sum floor((step*i + offset) / divisor) for i in [0, count).
+
+    Remove the quotient terms, then exchange the remaining rows and columns
+    under the integer line. Each exchange decreases the divisor.
+    """
+    total = 0
+    while count:
+        slope, step = divmod(step, divisor)
+        intercept, offset = divmod(offset, divisor)
+        total += slope * count * (count - 1) // 2 + intercept * count
+        count, offset = divmod(step * count + offset, divisor)
+        if count:
+            step, divisor = divisor, step
+    return total
+
+
+def _schedule_counts(workload: Workload, tile: Tile) -> tuple[int, int, int]:
+    """Count panels, key rows and Q/K tile visits without expanding the schedule.
+
+    All full prefill blocks have the same panel/query offsets. For global
+    attention, visit counts are sums of floors over block starts. With a
+    sliding window, the sum splits where the oldest key leaves position zero:
+    first it is clipped, then the whole K/V span translates with the block.
+    The final partial prefill block is counted on its own.
+    """
+    step = workload.prefill_block
+    full, tail = divmod(workload.tokens, step)
+    lag = None if workload.window is None else workload.window - 1
+    panels = kv_rows = visits = 0
+    for blocks, base, width in ((full, 0, step), (int(bool(tail)), full * step, tail)):
+        if not blocks:
+            continue
+        stride = tile.q * tile.reuse
+        for panel_start in range(0, width, stride):
+            panel_stop = min(panel_start + stride, width)
+            # Key start is 0 before this index and b*step+base+panel_start-lag
+            # afterwards. The equality boundary can belong to either segment.
+            warm = blocks if lag is None else min(blocks, max(0, _ceil_div(lag - base - panel_start, step)))
+            steady = blocks - warm
+            panels += blocks
+            kv_rows += warm * (base + panel_stop) + step * warm * (warm - 1) // 2
+            if steady:
+                kv_rows += steady * (panel_stop - panel_start + lag)
+            for q in range(panel_start, panel_stop, tile.q):
+                q_end = min(q + tile.q, panel_stop)
+                # While panel key start is zero, the last overlapping K tile
+                # advances with the query's absolute end.
+                visits += _floor_sum(warm, step, base + q_end + tile.k - 1, tile.k)
+                if lag is not None:
+                    # Later queries in the panel can reach steady state before
+                    # the panel's first query; subtract their valid K offset.
+                    active = max(0, _ceil_div(lag - base - q, step))
+                    if active < warm:
+                        visits -= _floor_sum(warm - active, step, base + active * step + q - lag, tile.k)
+                    if steady:
+                        visits += steady * (_ceil_div(q_end - panel_start + lag, tile.k)
+                                            - (q - panel_start) // tile.k)
+    return panels, kv_rows, visits
+
+
 def live_bytes(workload: Workload, tile: Tile, alignment: int) -> int:
     """Aligned simultaneous allocations, excluding the backend's scratch reserve."""
     d = workload.head_dim
@@ -179,17 +240,7 @@ def estimate(workload: Workload, tile: Tile, profile: DeviceProfile) -> Estimate
     if peak > profile.sram_bytes:
         raise ValueError(f"tile {tile} requires {peak} SRAM bytes, budget is {profile.sram_bytes}")
 
-    panels = kv_rows = visits = 0
-    for start in range(0, workload.tokens, workload.prefill_block):
-        for panel in block_panels(workload, tile, start):
-            panels += 1
-            kv_rows += panel.keys.rows
-            for q in panel.queries:
-                # Same overlap predicate as Panel.steps, counted without
-                # visiting every K tile. Tails still consume a full rectangle.
-                hi = _ceil_div(q.stop - panel.keys.start, tile.k)
-                lo = (_oldest(q.start, workload.window) - panel.keys.start) // tile.k
-                visits += hi - lo
+    panels, kv_rows, visits = _schedule_counts(workload, tile)
 
     dispatches = panels * workload.kv_heads
     matrix_tiles = visits * workload.query_heads

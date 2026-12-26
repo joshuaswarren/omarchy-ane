@@ -111,7 +111,11 @@ keys alive until their last use. This implements the IO schedule behind
 score or softmax-state surface across dispatches.
 
 The model counts real FP16 Q/output and K/V bytes, padded QK/PV work,
-and calibrated launch/tile overhead. Its matched staged comparison adds
+and calibrated launch/tile overhead. It sums identical block geometries
+without materializing their schedules, including the clipped prefix of a
+sliding window and the last partial block. This speeds plan selection;
+`block_panels()` and `Panel.steps()` still emit the same execution schedule.
+Its matched staged comparison adds
 one padded FP32 score write plus read per executed tile and changes
 nothing else. Its second comparison keeps the selected Q/K tile but
 removes cross-Q-tile K/V reuse. These are **one-layer attention estimates**,
