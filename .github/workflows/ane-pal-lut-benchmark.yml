@@ -1,0 +1,49 @@
+name: H18G Pal LUT benchmark
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ane-pal-lut-benchmark.yml'
+      - 'tools/ane_pal_lut.py'
+      - 'tools/ane_pal_lut_abba.py'
+      - 'tests/test_ane_pal_lut.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ane-pal-lut-abba:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'pytest>=8,<9' 'numpy==2.2.6'
+      - name: Check exact Pal=1/Pal=2 parity and guards
+        run: |
+          python -m pytest -q tests/test_ane_pal_lut.py tests/test_ane_loop_programs.py
+      - name: Measure exact base and head in matched ABBA order
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git show "$BASE_SHA:tools/ane_pal_lut.py" > "$RUNNER_TEMP/ane_pal_lut_base.py"
+          python tools/ane_pal_lut_abba.py --baseline "$RUNNER_TEMP/ane_pal_lut_base.py" \
+            --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" \
+            --output "$RUNNER_TEMP/ane-pal-lut-abba.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ane-pal-lut-abba
+          path: ${{ runner.temp }}/ane-pal-lut-abba.json
+          if-no-files-found: error
