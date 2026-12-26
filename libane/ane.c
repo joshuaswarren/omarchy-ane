@@ -1850,6 +1850,22 @@ int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
 	return 0;
 }
 
+/* Rows this long are not worth writing twice: ane_tile clears only the gap
+ * behind each one. Below it, one memset of the surface beats a call per row.
+ * Measured with tools/ane_tile_abba.c. */
+#define TILE_LONG_ROW 4
+
+/* The rows of a [N, C, 1, 1] surface are 2 bytes. A constant length makes that
+ * a load and a store in place of a call. */
+static inline void copy_row(uint8_t *dst, const uint8_t *src,
+			    const uint64_t bytes)
+{
+	if (bytes == sizeof(uint16_t))
+		memcpy(dst, src, sizeof(uint16_t));
+	else
+		memcpy(dst, src, bytes);
+}
+
 // clang-format off
 void ane_tile(void *data, void *tile, const uint64_t N, const uint64_t C,
 	      const uint64_t H, const uint64_t W, const uint64_t P,
@@ -1878,7 +1894,8 @@ void ane_tile(void *data, void *tile, const uint64_t N, const uint64_t C,
 		return;
 	}
 
-	memset(tile, 0, total_tile);
+	if (row_bytes < TILE_LONG_ROW)
+		memset(tile, 0, total_tile);
 	src_base = (const uint8_t *)data;
 	dst_base = (uint8_t *)tile;
 
@@ -1890,7 +1907,11 @@ void ane_tile(void *data, void *tile, const uint64_t N, const uint64_t C,
 					(plane_idx * H + h) * row_bytes;
 				uint8_t *dst = dst_base +
 					plane_idx * P + h * R;
-				memcpy(dst, src, row_bytes);
+				copy_row(dst, src, row_bytes);
+				if (row_bytes >= TILE_LONG_ROW)
+					memset(dst + row_bytes, 0,
+					       (h + 1 < H ? R : P - h * R) -
+						       row_bytes);
 			}
 		}
 	}
@@ -1924,7 +1945,6 @@ void ane_untile(void *data, void *tile, const uint64_t N, const uint64_t C,
 		return;
 	}
 
-	memset(data, 0, total_dense);
 	src_base = (const uint8_t *)tile;
 	dst_base = (uint8_t *)data;
 
@@ -1936,7 +1956,7 @@ void ane_untile(void *data, void *tile, const uint64_t N, const uint64_t C,
 					plane_idx * P + h * R;
 				uint8_t *dst = dst_base +
 					(plane_idx * H + h) * row_bytes;
-				memcpy(dst, src, row_bytes);
+				copy_row(dst, src, row_bytes);
 			}
 		}
 	}
