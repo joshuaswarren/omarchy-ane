@@ -23,6 +23,7 @@
 #define ANE_V3_HWX_SUBTYPE_H15	6u
 #define ANE_V3_HWX_SUBTYPE_H16	7u
 #define ANE_V3_HWX_SUBTYPE_H17	9u
+#define ANE_V3_HWX_SUBTYPE_H18	11u
 
 struct ane_v3_sections {
 	void *data[DRM_ANE_H16_SECTIONS];

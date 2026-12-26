@@ -307,11 +307,12 @@ int ane_v3_build_sections(const void *hwx, size_t hwx_size,
 	} else if (subtype == ANE_V3_HWX_SUBTYPE_H16) {
 		header_words = 9u;
 		allow_zero_prologue = 0;
-	} else if (subtype == ANE_V3_HWX_SUBTYPE_H17) {
+	} else if (subtype == ANE_V3_HWX_SUBTYPE_H17 ||
+		   subtype == ANE_V3_HWX_SUBTYPE_H18) {
 		header_words = 9u;
 		allow_zero_prologue = 1;
 	} else {
-		ane_v3_err("unsupported HWX subtype %u (expected 6/7/9)\n",
+		ane_v3_err("unsupported HWX subtype %u (expected 6/7/9/11)\n",
 			   subtype);
 		return -ENOEXEC;
 	}
