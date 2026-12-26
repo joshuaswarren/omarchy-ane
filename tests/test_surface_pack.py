@@ -98,3 +98,26 @@ class TestPackUnpack:
         with pytest.raises(ValueError, match="do not fit"):
             sp.pack_into(bytearray(4), np.ones(shape, np.float16),
                          port(shape, 16, 8))
+
+
+class TestMemoryviewSlices:
+    def test_pack_into_a_memoryview_slice_writes_only_the_slice(self):
+        shape = (1, 1, 2, 2)
+        p = port(shape, 16, 8)
+        buf = bytearray(b"\xAA" * 256)
+        sp.pack_into(memoryview(buf)[64:192],
+                     np.arange(4, dtype=np.float16).reshape(shape), p)
+        assert bytes(buf[:64]) == b"\xAA" * 64
+        assert bytes(buf[192:]) == b"\xAA" * 64
+        whole = bytearray(256)
+        sp.pack_into(whole, np.arange(4, dtype=np.float16).reshape(shape), p)
+        assert bytes(buf[64:192]) == bytes(whole[:128])
+
+
+def test_unpack_accepts_a_memoryview_slice():
+    shape = (1, 1, 2, 2)
+    p = port(shape, 16, 8)
+    buf = bytearray(256)
+    sp.pack_into(buf, np.arange(4, dtype=np.float16).reshape(shape), p)
+    np.testing.assert_array_equal(
+        sp.unpack(memoryview(bytes(buf))[0:256], p), [[[[0, 1], [2, 3]]]])

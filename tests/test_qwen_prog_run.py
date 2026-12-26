@@ -98,3 +98,73 @@ if __name__ == "__main__":
     test_scratch_entry_needs_coverage_and_is_never_named()
     test_pack_follows_padded_descriptor_strides()
     print("named-port runner checks passed")
+
+
+def _session():
+    """A ResidentSession shell for payload tests: no subprocess is spawned."""
+    import qwen_prog_run as qpr
+    s = qpr.ResidentSession.__new__(qpr.ResidentSession)
+    s._plans = {}
+    return s
+
+
+def _in_ports():
+    # strides satisfy check_strides: s3 == 2, s2 >= 2w, s1 >= s2*h, s0 >= s1*c,
+    # all even, and (n-1)s0 + (c-1)s1 + (h-1)s2 + 2w <= tile_bytes.
+    return [
+        ("t0", {"direction": "input", "shape": [1, 2, 3, 4],
+                "strides": [96, 48, 16, 2], "tile_bytes": 1024}),
+        ("t1", {"direction": "input", "shape": [1, 1, 2, 8],
+                "strides": [64, 64, 32, 2], "tile_bytes": 256}),
+    ]
+
+
+def _arrays():
+    rng = np.random.default_rng(0)
+    return {"t0": rng.uniform(-1, 1, 24).astype(np.float16).reshape(1, 2, 3, 4),
+            "t1": rng.uniform(-1, 1, 16).astype(np.float16).reshape(1, 1, 2, 8)}
+
+
+def _join_payload(ins, arrays):
+    """The pre-plan payload path, verbatim."""
+    import qwen_prog_run as qpr
+    return b"".join(
+        qpr.pack_surface(arrays[n].reshape(p["shape"]), p["strides"],
+                         p["tile_bytes"]).tobytes() for n, p in ins)
+
+
+def test_call_payload_is_byte_identical_to_the_per_port_join():
+    import qwen_prog_run as qpr
+    if qpr._fast_pack() is None:
+        pytest.skip("surface_pack .so unavailable")
+    s, ins = _session(), _in_ports()
+    payload = s._payload("prog", ins, _arrays())
+    want = _join_payload(ins, _arrays())
+    assert bytes(payload) == want
+    assert isinstance(payload, bytearray) and len(payload) == 1024 + 256
+
+
+def test_call_payload_reuses_the_buffer_and_keeps_pads_zero():
+    import qwen_prog_run as qpr
+    if qpr._fast_pack() is None:
+        pytest.skip("surface_pack .so unavailable")
+    s, ins = _session(), _in_ports()
+    first = s._payload("prog", ins, _arrays())
+    second = s._payload("prog", ins, _arrays())
+    assert first is second  # one persistent buffer, no per-call alloc
+    rng = np.random.default_rng(9)
+    arrays2 = {"t0": rng.uniform(-1, 1, 24).astype(np.float16).reshape(1, 2, 3, 4),
+               "t1": rng.uniform(-1, 1, 16).astype(np.float16).reshape(1, 1, 2, 8)}
+    assert bytes(s._payload("prog", ins, arrays2)) == _join_payload(ins, arrays2)
+
+
+def test_call_plan_rebuilds_when_the_input_set_changes():
+    import qwen_prog_run as qpr
+    if qpr._fast_pack() is None:
+        pytest.skip("surface_pack .so unavailable")
+    s, ins = _session(), _in_ports()
+    s._payload("prog", ins, _arrays())
+    small = ins[:1]
+    payload = s._payload("prog", small, _arrays())
+    assert bytes(payload) == _join_payload(small, _arrays())
+    assert len(payload) == 1024
