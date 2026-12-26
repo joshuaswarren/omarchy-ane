@@ -1,0 +1,43 @@
+name: M2 EXEC_LIST benchmark
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/m2-exec-list-benchmark.yml
+      - libane/ane_m2.c
+      - tools/ane_m2_exec_list_abba.py
+      - tools/test_ane_m2_exec_list.c
+
+permissions:
+  contents: read
+
+jobs:
+  m2-exec-list-abba:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Install native headers if needed
+        run: |
+          if ! pkg-config --exists libdrm; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libdrm-dev
+          fi
+      - name: Compare native marshaling with the exact PR base
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          python3 tools/ane_m2_exec_list_abba.py --base "$PR_BASE_SHA" | tee m2-exec-list-abba.json
+          {
+            printf '### M2 EXEC_LIST host marshaling ABBA\n\n'
+            printf '```json\n'
+            cat m2-exec-list-abba.json
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: m2-exec-list-abba
+          path: m2-exec-list-abba.json
