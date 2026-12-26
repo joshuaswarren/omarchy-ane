@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from ane_blocked_attention import DeviceProfile, Tile, Workload, plan_attention
 import gemma4_prefill_bench as bench
+from kv_handoff_descriptor import KvHandoffDescriptor, KvLayout, KvRegion
 
 
 class FakeAdapter:
@@ -42,7 +45,8 @@ class FakeAdapter:
 
 
 def reference(n=5, block_size=2):
-    positions = np.unique([block_size - 1, block_size, n - 1])
+    positions = np.unique([block_size - 1, block_size, n - 1] +
+                          ([511, 512] if n > 512 else []))
     logits = np.zeros((positions.size, bench.VOCAB_SIZE), dtype=np.float32)
     logits[np.arange(positions.size), positions] = 1
     return bench.Reference(np.arange(n), positions, logits, "gemma-revision", "test Core AI capture")
@@ -154,3 +158,74 @@ def test_cli_passes_attention_plans_to_adapter_and_records_requested_digests(tmp
     assert result["parity"]["passed"]
     assert result["requested_attention_plan_sha256"] == [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
     assert events[-1] == "close"
+
+
+@pytest.mark.parametrize("control_drift", [0, 0.25])
+def test_matched_abba_pairs_same_prompt_and_checks_both_arms(control_drift):
+    class MatchedAdapter(FakeAdapter):
+        def select_attention_arm(self, arm):
+            self.events.append(arm)
+            self.drift = control_drift if arm == "control" else 0
+
+    events = []
+    # Individual A/B and B/A ratios differ from a ratio of unpaired medians.
+    clock = iter((0, 12, 12, 15, 15, 24, 24, 42)).__next__
+    report = bench.benchmark(MatchedAdapter(events), reference(), block_size=2,
+                             warmup=1, rounds=1, atol=0, rtol=0, matched=True, clock=clock)
+    matched = report["matched"]
+    assert [e for e in events if e in ("control", "candidate")] == [
+        "control", "candidate", "control", "candidate", "candidate", "control", "control", "candidate",
+    ]
+    assert report["prefill_wall_s"] == pytest.approx([3e-9, 9e-9])
+    assert matched["control_prefill_wall_s"] == pytest.approx([12e-9, 18e-9])
+    assert matched["control_parity"]["passed"] == (control_drift == 0)
+    assert matched["candidate_speedup"] == (pytest.approx(3) if control_drift == 0 else None)
+
+
+def test_capture_crosses_sliding_window_rollover():
+    ref = reference(514)
+    keep = [0, 1, 4]
+    with pytest.raises(ValueError, match=r"511, 512"):
+        bench.Reference(ref.token_ids, ref.positions[keep], ref.logits[keep],
+                        ref.checkpoint, ref.source).validate(2)
+
+
+def test_gpu_step_borrows_the_verified_candidate_cache(tmp_path):
+    events = []
+    data = tmp_path / "device-surface"
+    data.write_bytes(bytes(range(64)))
+
+    class PrefillAdapter(FakeAdapter):
+        def kv_descriptor(self):
+            assert self.cursor == 5 and events[-1] == (4, 1, (4,))
+            physical = tuple(KvRegion(0, role, 1, 0, 64, offset, 5, 1, "fp16", KvLayout("dense"))
+                             for role, offset in (("K", 0), ("V", 32)))
+            return KvHandoffDescriptor(bench.MODEL, 35, 1, "fp16", 5, physical, (0,) * 35)
+
+        def export_kv_surface(self, direction, index):
+            assert (direction, index) == (1, 0)
+            events.append("export")
+            return os.open(data, os.O_RDONLY)
+
+    class Decoder:
+        @contextmanager
+        def bind_kv(self, descriptor, surfaces):
+            self.fd = surfaces[1, 0].fd
+            assert descriptor.layer_sources[34] == 0
+            assert os.fstat(self.fd).st_ino == data.stat().st_ino
+            events.append("bind")
+            yield self
+            assert os.pread(self.fd, 1, 32) == b"\x20"
+            events.append("unbind")
+
+        def step(self, token, *, position):
+            events.append(("step", token, position))
+            return 17
+
+    decoder = Decoder()
+    report = bench.benchmark(PrefillAdapter(events), reference(), block_size=2, warmup=1, rounds=1,
+                             atol=0, rtol=0, decoder=decoder, clock=iter((0, 1)).__next__)
+    assert report["gpu_decode"] == {"seed_token": 4, "position": 5, "next_token": 17}
+    assert events[-4:] == ["export", "bind", ("step", 4, 5), "unbind"]
+    with pytest.raises(OSError):
+        os.fstat(decoder.fd)
