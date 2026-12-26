@@ -63,8 +63,11 @@ def compare(base, *, groups, rounds, constants):
     expected = mil_eval.run_mil(ref, inputs)
     assert_bit_parity(expected, mil_eval.run_mil(a, inputs))
     assert_bit_parity(expected, mil_eval.run_mil(b, inputs))
-    before, after = counts(old), counts(new)
-    if after["pad_elements"] >= before["pad_elements"]:
+    raw, before, after = counts(text), counts(old), counts(new)
+    if hasattr(base, "pass_crop_pad"):
+        if after["pad_elements"] > before["pad_elements"] or after["pad_elements"] >= raw["pad_elements"]:
+            raise ValueError("candidate did not preserve crop-pad materialization reduction")
+    elif after["pad_elements"] >= before["pad_elements"]:
         raise ValueError("candidate did not reduce the padded materialization")
     return {"case": "constant-fold" if constants else "activation-crop", "bit_exact": True,
             "before": before, "after": after, "rewrite": rewrite,

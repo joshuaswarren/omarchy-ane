@@ -354,3 +354,45 @@ class TestCli:
         assert r["schema"] == "mil-fold-prepass/1" and r["parity_ok"] is True
         ops2, _ = ops_of(out.read_text())
         assert names(ops2) == ["out"]
+
+
+class TestSinglePassCascade:
+    def test_const_chain_folds_in_one_pass_and_preserves_parity(self):
+        lines = [
+            '        tensor<fp16, [2, 2]> c0 = const()[name = string("c0"), '
+            'val = tensor<fp16, [2, 2]>([1.0, 2.0, 3.0, 4.0])];\n',
+            '        tensor<fp16, [2, 2]> step = const()[name = string("step"), '
+            'val = tensor<fp16, [2, 2]>([0.5, 0.5, 0.5, 0.5])];\n',
+        ]
+        prev = "c0"
+        for i in range(1, 12):
+            cur = f"c{i}"
+            lines.append(f'        tensor<fp16, [2, 2]> {cur} = add(x = {prev}, y = step)[name = string("{cur}")];\n')
+            prev = cur
+        lines.append(f'        tensor<fp16, [2, 2]> out = mul(x = {prev}, y = a)[name = string("out")];\n')
+        text = mil("".join(lines), sig="tensor<fp16, [2, 2]> a")
+        ops, _ = fp.parse_ops(text)
+        cenv = fp.eval_literal_consts(ops)
+        assert fp.pass_const_fold(ops, ["out"], 8192, cenv) == 11
+        folded, rets, rep = fp.fold_program(text)
+        assert rep["folded_consts"] == 11
+        emitted = fp.emit_text(folded, rets, fp.split_text(text)[0])
+        assert fp.parity_check(text, emitted)["out"] == 0.0
+
+    def test_blobfile_weights_stay_unfolded_alongside_inline_consts(self):
+        body = (
+            '        tensor<fp16, [2, 3]> w = const()[name = string("w"), '
+            'val = BLOBFILE(path = string("@model_path/weights/weight.bin"), offset = uint64(64))];\n'
+            '        tensor<fp16, [2, 3]> c1 = const()[name = string("c1"), '
+            'val = tensor<fp16, [2, 3]>([1.0, 1.0, 1.0, 1.0, 1.0, 1.0])];\n'
+            '        tensor<fp16, [2, 3]> c2 = add(x = c1, y = c1)[name = string("c2")];\n'
+            '        tensor<fp16, [2, 3]> tmp = mul(x = a, y = w)[name = string("tmp")];\n'
+            '        tensor<fp16, [2, 3]> out = add(x = tmp, y = c2)[name = string("out")];\n'
+        )
+        text = mil(body, sig="tensor<fp16, [2, 3]> a")
+        ops, rets, rep = fp.fold_program(text)
+        assert rep["folded_consts"] == 1
+        assert next(o for o in ops if o.name == "w").const_val is None
+        emitted = fp.emit_text(ops, rets, fp.split_text(text)[0])
+        assert fp.parity_check(text, emitted)["out"] == 0.0
+
