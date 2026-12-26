@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Build the 48 shexp tile packs (one layer) for a given row batch S and
-emit the spec file tools/ane_shexp_layer.py runs from.
+"""Build shared-expert tile packs for a row batch S and emit the runner spec.
 
     tools/ane_shexp_build.py --rows 8 --npy NPY_DIR --out OUT_DIR
-        --milc PATH --hwx2anep PATH [--layer 0] [--prefix q4sx8]
-        [--iova 0x30000000] [--fused]
+        --milc PATH --hwx2anep PATH [--layer 0] [--prefix NAME]
+        [--iova 0x30000000] [--fused | --legacy-tiles]
         [--tiles '{"gate":[1,2,512,1024],"up":[1,2,512,1024],
                    "down":[2,1,1024,512]}']
 
---fused packs concat(W_gate, W_up) into one [2G, K] weight ("gu"
-tiles): 4 programs/layer instead of 6, and both gu K-tiles land on
-separate engines so the gate/up phase parallelizes. For multi-layer
-residency build one OUT_DIR per layer with a disjoint --iova base
+For S=8 with gate/up [512,2048] and down [2048,512], the default
+uses four calls: two K-tiles from concat(W_gate, W_up), one per engine,
+then two down N-tiles. The 48-tile control is available via --legacy-tiles.
+Other row batches keep the historical choice unless a layout is requested.
+Fused packs default to a separate prefix to avoid baseline firmware names.
+For multi-layer residency build one OUT_DIR per layer with a disjoint --iova base
 (layer L -> base + L*ntiles*16MiB); every program needs its own
 16 MiB window.
 
@@ -23,14 +24,16 @@ S=64 packs retain and ack but produce zero output on the resident path
 (m6 receipt 2026-12-11-m6-h18-batched-prefill) - build them only for
 stream forensics.
 
-Packs land in OUT_DIR/packs-<prefix>-l<layer>-<tile>.anep plus
+Packs land in OUT_DIR/<prefix>-l<layer>-<tile>.anep plus
 OUT_DIR/spec-<prefix>.json for the runner; copy the .anep set into
 /lib/firmware on the bench host.
 """
 import argparse
+import hashlib
 import json
 import pathlib
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -39,13 +42,40 @@ import numpy as np
 
 ROWS_OK = (1, 2, 8, 64)
 WINDOW = 0x01000000  # 16 MiB per-program iova window
-# (n-blocks, k-blocks, n-tile, k-tile) per mat; the default is the
-# 48-tile 256x256 layout.
+# (n-blocks, k-blocks, n-tile, k-tile) per mat; historical 48-tile control.
 DEFAULT_TILES = {"gate": (2, 8, 256, 256), "up": (2, 8, 256, 256),
                  "down": (8, 2, 256, 256)}
 # fused gate+up: one [1024, 2048] weight (concat of the two [512, 2048]),
 # 2 K-tiles; down unchanged. 4 programs/layer, 2 resident slots/engine.
 FUSED_TILES = {"gu": (1, 2, 1024, 1024), "down": (2, 1, 1024, 512)}
+MEASURED_SHAPES = {"gate": (512, 2048), "up": (512, 2048), "down": (2048, 512)}
+
+
+def weight_paths(npy, layer):
+    return {m: pathlib.Path(npy) / f"blk.{layer}.ffn_{m}_shexp.weight.npy" for m in MEASURED_SHAPES}
+
+
+def select_tiles(rows, shapes, *, fused=False, legacy=False, custom=None):
+    """Use only the exact four-call cell measured by the M6 S=8 A/B."""
+    if fused:
+        return FUSED_TILES
+    if custom is not None:
+        return custom
+    if not legacy and rows == 8 and shapes == MEASURED_SHAPES:
+        return FUSED_TILES
+    return DEFAULT_TILES
+
+
+def fingerprint(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def weight_fingerprints(npy, layer):
+    return {name: fingerprint(path) for name, path in weight_paths(npy, layer).items()}
 
 
 def names_of(tiles):
@@ -134,20 +164,28 @@ def main():
                     help="iova window base for program 0 (each program "
                          "gets +16MiB); give each layer a disjoint base "
                          "for multi-layer residency")
-    ap.add_argument("--fused", action="store_true",
-                    help="fused gate+up: 4 tiles/layer "
-                         "(gu [1,2,1024,1024] + down [2,1,1024,512]); "
-                         "overrides --tiles")
-    ap.add_argument("--tiles",
-                    help="JSON {mat: [nb, kb, n_tile, k_tile]}; default "
-                         "is the 48-tile 256x256 layout")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--fused", action="store_true", help="force the existing four-tile fused layout; overrides --tiles")
+    mode.add_argument("--legacy-tiles", action="store_true", help="force the 48-tile 256x256 control")
+    ap.add_argument("--tiles", help="explicit JSON {mat: [nb, kb, n_tile, k_tile]}")
     args = ap.parse_args()
+    if args.legacy_tiles and args.tiles is not None:
+        ap.error("--legacy-tiles and --tiles cannot be combined")
 
-    tiles = (FUSED_TILES if args.fused else
-             {m: tuple(t) for m, t in json.loads(args.tiles).items()}
-             if args.tiles else DEFAULT_TILES)
+    custom = ({m: tuple(t) for m, t in json.loads(args.tiles).items()}
+              if args.tiles is not None and not args.fused else None)
+    shapes = ({m: np.load(p, mmap_mode="r", allow_pickle=False).shape
+               for m, p in weight_paths(args.npy, args.layer).items()}
+              if args.rows == 8 and not (args.fused or args.legacy_tiles or custom is not None) else {})
+    tiles = select_tiles(args.rows, shapes, fused=args.fused, legacy=args.legacy_tiles, custom=custom)
+    provenance = {
+        "layer": args.layer,
+        "weights_sha256": weight_fingerprints(args.npy, args.layer),
+        "milc_sha256": fingerprint(shutil.which(args.milc) or args.milc),
+        "hwx2anep_sha256": fingerprint(args.hwx2anep),
+    }
 
-    prefix = args.prefix or "q4sx%d" % args.rows
+    prefix = args.prefix or ("q4sx%d" % args.rows + ("-fused" if "gu" in tiles else ""))
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     programs = {}
@@ -170,7 +208,7 @@ def main():
         print("built", i, name, flush=True)
     spec = out / ("spec-%s.json" % prefix)
     spec.write_text(json.dumps({"rows": args.rows, "tiles": tiles,
-                                "programs": programs}, indent=1))
+                                "programs": programs, "provenance": provenance}, indent=1))
     print("wrote", spec, "with", len(programs), "programs")
 
 
