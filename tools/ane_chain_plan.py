@@ -49,7 +49,7 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ane_chain import ChainError, parse_anep, _resolve_layout
+from ane_chain import ChainError, read_anep_metadata, _resolve_layout
 
 ANCP_MAGIC = 0x50434E41            # 'ANCP'
 ANCP_VERSION = 1
@@ -235,7 +235,7 @@ def build_plan(spec, arena_base=0):
         # Aliases in this plan can share decoding, but their layout/IOVA
         # overrides are per program. Don't cache payloads or across builds.
         if path not in descriptors:
-            secs, ios = parse_anep(path.read_bytes())
+            secs, ios = read_anep_metadata(path)
             inputs = {sid: size for sid, direction, size, off, copied in ios
                       if direction == 0 and not off and not copied}
             outputs = {sid: size for sid, direction, size, _off, _copied in ios if direction == 1}

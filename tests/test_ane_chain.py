@@ -31,6 +31,38 @@ EMBEDDED_PACK = ROOT / "tests" / "fixtures" / "h18-relu" / "pack.anep"
 CLIP_PACK = ROOT / "tests" / "fixtures" / "h18-clip-low" / "pack-plain.anep"
 
 
+@pytest.mark.parametrize("path", [PACK, EMBEDDED_PACK, CLIP_PACK])
+def test_anep_metadata_matches_full_pack(path):
+    assert ane_chain.read_anep_metadata(path) == parse_anep(path.read_bytes())
+
+
+@pytest.mark.parametrize("damage", ["header", "table", "extent", "section", "embedded"])
+def test_anep_metadata_rejects_truncated_or_invalid_packs(tmp_path, damage):
+    blob = bytearray(EMBEDDED_PACK.read_bytes())
+    if damage == "header":
+        del blob[16:]
+    elif damage == "table":
+        del blob[64:]
+        struct.pack_into("<Q", blob, 16, len(blob))
+    elif damage == "extent":
+        del blob[-1:]
+    elif damage == "section":
+        struct.pack_into("<Q", blob, 0x30, (len(blob) + 15) & ~15)
+    else:
+        _, ios = parse_anep(blob)
+        nsec, = struct.unpack_from("<I", blob, 8)
+        i = next(i for i, io in enumerate(ios) if io[4])
+        struct.pack_into("<Q", blob, 0x20 * (1 + nsec + i) + 16, len(blob))
+
+    path = tmp_path / "bad.anep"
+    path.write_bytes(blob)
+    with pytest.raises(ChainError) as full:
+        parse_anep(blob)
+    with pytest.raises(ChainError) as prefix:
+        ane_chain.read_anep_metadata(path)
+    assert str(prefix.value) == str(full.value)
+
+
 class FakeDev:
     """A resident debugfs node: queued ASCII replies, a pmem registry for
     pinned buffers (the kernel reads/writes through the pointers, so the
