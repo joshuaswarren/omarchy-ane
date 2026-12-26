@@ -43,6 +43,45 @@ def test_schedule_visits_exactly_the_causal_window_across_tails(window):
     assert attn.estimate(work, tile, _profile()).matrix_tiles == visits * work.query_heads
 
 
+def test_integer_floor_sum_matches_direct_sums():
+    for count in range(13):
+        for step in (0, 1, 7, 16, 63):
+            for offset in (0, 1, 8, 63, 71):
+                for k in (1, 2, 7, 16, 31):
+                    assert attn._floor_sum(count, step, offset, k) == sum(
+                        (i * step + offset) // k for i in range(count))
+
+
+def test_aggregate_counts_match_explicit_schedule_on_cutoffs_and_partial_blocks():
+    rng = np.random.default_rng(385)
+    for _ in range(144):
+        n = int(rng.integers(1, 97))
+        block = int(rng.integers(1, 29))
+        q, k, reuse = (int(a) for a in rng.integers(1, [23, 17, 6]))
+        # Exercise a window ending on a block boundary, a cutoff inside a
+        # panel, single-token attention, and the fully global regime.
+        for window in (None, 1, block, max(1, block + q - 1), n + 1):
+            work = attn.Workload(n, block, 8, 2, 16, window)
+            tile = attn.Tile(q, k, reuse)
+            panels = [p for start in range(0, n, block) for p in attn.block_panels(work, tile, start)]
+            visits = sum(len(active) for p in panels for _, active in p.steps(tile))
+            assert attn._schedule_counts(work, tile) == (len(panels), sum(p.keys.rows for p in panels), visits)
+
+
+def test_planner_counts_long_context_without_expanding_dispatches(monkeypatch):
+    def unexpected_expansion(*args):
+        pytest.fail("costing must not enumerate the dispatch schedule")
+
+    monkeypatch.setattr(attn, "block_panels", unexpected_expansion)
+    profile = _profile()
+    tile = attn.Tile(16, 64, 2)
+    for window in (None, 512):
+        n = 32_769
+        work = attn.Workload(n, 128, 8, 2, 128, window)
+        result = attn.plan_attention(work, profile, [tile])
+        assert result["estimate"]["dispatches"] == (1024 + 1) * 2
+
+
 def _streaming_reference(work, tile, q, k, v):
     """Interpret the public schedule with a stable online softmax recurrence."""
     got = np.zeros_like(q)

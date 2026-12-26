@@ -149,11 +149,9 @@ def _collect_steps(spec):
         step_ios.append(io)
     values = {}
     for name in data_names:
-        last = max((i for i, io in enumerate(step_ios)
-                    for v in io["inputs"].values() if v == name), default=0)
+        # The common input walk below extends every value's last use.
         values[name] = {"producer": -1,
-                        "last_use": len(step_ios) if name in emit_names
-                        else last,
+                        "last_use": len(step_ios) if name in emit_names else 0,
                         "emit": name in emit_names, "size": None}
     for i, io in enumerate(step_ios):
         for v in io["outputs"].values():
@@ -174,13 +172,20 @@ def _pack_slots(values):
     only when their [producer, last_use] intervals do not overlap.
     Returns (slots, arena_size); each value gains a "slot" index."""
     slots = []  # {"size":, "off":, "busy": [(lo,hi)], "names": []}
+    occupied = []
     for name in sorted(values,
                        key=lambda n: (-(values[n]["size"] or 0), n)):
         ent = values[name]
         lo, hi = ent["producer"], ent["last_use"]
+        # Bit zero is the pre-chain producer (-1); the last bit can be
+        # the emit sentinel. Endpoints are inclusive: an input consumed
+        # at step i must not alias an output written at that same step.
+        live = ((1 << (hi - lo + 1)) - 1) << (lo + 1)
         placed = None
-        for si, slot in enumerate(slots):
-            if all(hi < b_lo or lo > b_hi for b_lo, b_hi in slot["busy"]):
+        for si, mask in enumerate(occupied):
+            if not live & mask:
+                occupied[si] = mask | live
+                slot = slots[si]
                 slot["busy"].append((lo, hi))
                 slot["names"].append(name)
                 slot["size"] = max(slot["size"], ent["size"])
@@ -193,6 +198,7 @@ def _pack_slots(values):
                     "handle bank" % (len(slots) + 1, MAX_SLOTS))
             slots.append({"size": ent["size"], "busy": [(lo, hi)],
                           "names": [name], "off": None})
+            occupied.append(live)
             placed = len(slots) - 1
         values[name]["slot"] = placed
     off = 0
@@ -220,14 +226,23 @@ def build_plan(spec, arena_base=0):
     steps = spec.get("steps")
     if not isinstance(steps, list):
         raise PlanError("spec needs a 'steps' list")
-    programs = {}
+    programs, descriptors = {}, {}
     for name, pspec in programs_spec.items():
         if not isinstance(pspec, dict) \
                 or not isinstance(pspec.get("file"), str):
             raise PlanError("program %r needs a 'file' path" % name)
-        secs, ios = parse_anep(Path(pspec["file"]).read_bytes())
+        path = Path(pspec["file"])
+        # Aliases in this plan can share decoding, but their layout/IOVA
+        # overrides are per program. Don't cache payloads or across builds.
+        if path not in descriptors:
+            secs, ios = parse_anep(path.read_bytes())
+            inputs = {sid: size for sid, direction, size, off, copied in ios
+                      if direction == 0 and not off and not copied}
+            outputs = {sid: size for sid, direction, size, _off, _copied in ios if direction == 1}
+            descriptors[path] = secs, ios, inputs, outputs
+        secs, ios, inputs, outputs = descriptors[path]
         programs[name] = {
-            "secs": secs, "ios": ios,
+            "inputs": inputs, "outputs": outputs,
             "layout": _resolve_layout(name, pspec, secs, ios)}
     if len(programs) > MAX_PROGRAMS:
         raise PlanError("%d programs exceed the %d-entry table"
@@ -261,26 +276,23 @@ def build_plan(spec, arena_base=0):
     for name, blob in data.items():
         if name in values:
             values[name]["size"] = len(blob)
-    ins_by_prog = {n: {b: s for b, d, s, o, ds in p["ios"]
-                       if d == 0 and not o and not ds}
-                   for n, p in programs.items()}
-    outs_by_prog = {n: {b: s for b, d, s, _o, _ds in p["ios"] if d == 1}
-                    for n, p in programs.items()}
     bindings = []
     for i, (step, io) in enumerate(zip(steps, step_ios)):
         pname = step["program"]
-        if pname not in programs:
+        program = programs.get(pname)
+        if program is None:
             raise PlanError("step %d: unknown program %r" % (i, pname))
+        ins, outs = program["inputs"], program["outputs"]
         if len(io["inputs"]) > MAX_STEP_IO or \
                 len(io["outputs"]) > MAX_STEP_IO:
             raise PlanError("step %d: more than %d io surfaces per call"
                             % (i, MAX_STEP_IO))
         for sid, value in sorted(io["inputs"].items()):
-            if sid not in ins_by_prog[pname]:
+            if sid not in ins:
                 raise PlanError(
                     "step %d: surface %d is not a plain input surface"
                     % (i, sid))
-            ent, want = values[value], ins_by_prog[pname][sid]
+            ent, want = values[value], ins[sid]
             if ent["producer"] >= 0:
                 if ent["size"] != want:
                     raise PlanError(
@@ -301,11 +313,11 @@ def build_plan(spec, arena_base=0):
             bindings.append({"step": i, "surface": sid, "dir": 0,
                              "value": value})
         for sid, value in sorted(io["outputs"].items()):
-            if sid not in outs_by_prog[pname]:
+            if sid not in outs:
                 raise PlanError(
                     "step %d: surface %d is not an output surface"
                     % (i, sid))
-            values[value]["size"] = outs_by_prog[pname][sid]
+            values[value]["size"] = outs[sid]
             bindings.append({"step": i, "surface": sid, "dir": 1,
                              "value": value})
         if io["outputs"] and not io["inputs"]:
