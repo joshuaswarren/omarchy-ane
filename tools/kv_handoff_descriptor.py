@@ -46,7 +46,7 @@ Pure stdlib + dataclasses: no numpy, no ANE register, no file writes.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from itertools import pairwise
 
 SURFACE_ALIGN = 32  # DMA surface offset convention: 64-byte channels, 32-byte minimum
@@ -127,6 +127,13 @@ class KvRegion:
             raise HandoffError(f"tokens/head_dim must be > 0, got {self.tokens}/{self.head_dim}")
         if self.dtype not in VALID_DTYPES:
             raise HandoffError(f"dtype must be one of {VALID_DTYPES}, got {self.dtype!r}")
+        if self.layout.kind == "strided":
+            content = self.head_dim * _ELEM_BYTES[self.dtype]
+            if self.layout.row_bytes < content:
+                raise HandoffError(
+                    f"layer {self.layer} {self.role}: strided pitch {self.layout.row_bytes} bytes is "
+                    f"narrower than a {content}-byte content row; row tails would overlap the next row"
+                )
         need = self.layout.extent_bytes(self.tokens * self.head_dim, _ELEM_BYTES[self.dtype])
         if self.offset + need > self.surface_bytes:
             raise HandoffError(
@@ -198,32 +205,35 @@ class KvHandoffDescriptor:
             d = json.loads(text)
         except json.JSONDecodeError as e:
             raise HandoffError(f"descriptor is not valid JSON: {e}") from e
-        regions = []
-        for r in d.get("regions", []):
-            lay = r.get("layout", {})
-            regions.append(
-                KvRegion(
-                    layer=r["layer"],
-                    role=r["role"],
-                    surface_dir=r["surface_dir"],
-                    surface_idx=r["surface_idx"],
-                    surface_bytes=r["surface_bytes"],
-                    offset=r["offset"],
-                    tokens=r["tokens"],
-                    head_dim=r["head_dim"],
-                    dtype=r["dtype"],
-                    layout=KvLayout(kind=lay.get("kind", "dense"), row_bytes=lay.get("row_bytes", 0), rows=lay.get("rows", 0)),
-                    seal=r.get("seal", ""),
+        try:
+            regions = []
+            for r in d.get("regions", []):
+                lay = r.get("layout", {})
+                regions.append(
+                    KvRegion(
+                        layer=r["layer"],
+                        role=r["role"],
+                        surface_dir=r["surface_dir"],
+                        surface_idx=r["surface_idx"],
+                        surface_bytes=r["surface_bytes"],
+                        offset=r["offset"],
+                        tokens=r["tokens"],
+                        head_dim=r["head_dim"],
+                        dtype=r["dtype"],
+                        layout=KvLayout(kind=lay.get("kind", "dense"), row_bytes=lay.get("row_bytes", 0), rows=lay.get("rows", 0)),
+                        seal=r.get("seal", ""),
+                    )
                 )
+            return KvHandoffDescriptor(
+                model_id=d["model_id"],
+                n_layers=d["n_layers"],
+                head_dim=d["head_dim"],
+                dtype=d["dtype"],
+                tokens=d["tokens"],
+                regions=tuple(regions),
             )
-        return KvHandoffDescriptor(
-            model_id=d["model_id"],
-            n_layers=d["n_layers"],
-            head_dim=d["head_dim"],
-            dtype=d["dtype"],
-            tokens=d["tokens"],
-            regions=tuple(regions),
-        )
+        except (KeyError, TypeError, AttributeError) as e:
+            raise HandoffError(f"descriptor field is missing or has the wrong shape: {e}") from e
 
 
 def verify_handoff(d: KvHandoffDescriptor) -> None:
@@ -231,7 +241,8 @@ def verify_handoff(d: KvHandoffDescriptor) -> None:
 
     Refuses by name: two regions on the same surface that overlap, a region whose
     tokens or head_dim disagree with the header, K/V pairs of a layer whose token
-    spans disagree, and a layer that names only one of its K and V.
+    spans disagree, a layer that names only one of its K and V, a (layer, role)
+    recorded twice, and a region set that leaves any declared layer uncovered.
     """
     by_surface: dict[tuple[int, int], list[KvRegion]] = {}
     for r in d.regions:
@@ -256,10 +267,18 @@ def verify_handoff(d: KvHandoffDescriptor) -> None:
 
     seen: dict[int, set[str]] = {}
     for r in d.regions:
+        if r.role in seen.get(r.layer, ()):
+            raise HandoffError(f"layer {r.layer} {r.role} is recorded more than once")
         seen.setdefault(r.layer, set()).add(r.role)
     for layer, roles in sorted(seen.items()):
         if roles != {"K", "V"}:
             raise HandoffError(f"layer {layer} names only {sorted(roles)}; a handoff needs both K and V per layer")
+    missing = sorted(set(range(d.n_layers)) - seen.keys())
+    if missing:
+        raise HandoffError(
+            f"regions cover {len(seen)} of the header's {d.n_layers} declared layers; "
+            f"missing layer(s) {missing}"
+        )
 
 
 def seal_extent(data: bytes, start: int, n: int) -> str:
@@ -271,7 +290,7 @@ def seal_extent(data: bytes, start: int, n: int) -> str:
     """
     if start < 0 or n < 0 or start + n > len(data):
         raise HandoffError(f"seal window [{start}, {start + n}) is outside the {len(data)}-byte buffer")
-    h = 1469598103934665603
+    h = 14695981039346656037
     for b in data[start:start + n]:
         h = ((h ^ b) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
     return f"{h:016x}"
@@ -286,9 +305,7 @@ class KvHandoffBuilder:
     """
 
     def __init__(self, model_id: str, n_layers: int, head_dim: int, dtype: str, tokens: int):
-        self._d = KvHandoffDescriptor(
-            model_id=model_id, n_layers=n_layers, head_dim=head_dim, dtype=dtype, tokens=tokens, regions=()
-        )
+        self._kwargs = dict(model_id=model_id, n_layers=n_layers, head_dim=head_dim, dtype=dtype, tokens=tokens)
         self._regions: list[KvRegion] = []
         self._frozen: KvHandoffDescriptor | None = None
 
@@ -303,7 +320,5 @@ class KvHandoffBuilder:
     def freeze(self) -> KvHandoffDescriptor:
         if self._frozen is not None:
             return self._frozen
-        d = replace(self._d, regions=tuple(self._regions))
-        verify_handoff(d)  # cross-region rules (overlap, pairing) hold at freeze
-        self._frozen = d
-        return d
+        self._frozen = KvHandoffDescriptor(**self._kwargs, regions=tuple(self._regions))
+        return self._frozen

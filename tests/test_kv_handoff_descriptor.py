@@ -140,6 +140,42 @@ def test_happy_descriptor_and_zero_copy_claim():
     assert len(d.regions) == 4
 
 
+def test_partial_layer_coverage_refuses():
+    # n_layers=2 but only layer 0 recorded: a consumer would bind 1 layer of nothing.
+    try:
+        kh.KvHandoffDescriptor(model_id="q4", n_layers=2, head_dim=64, dtype="fp16", tokens=8,
+                               regions=(region(layer=0, role="K", tokens=8),
+                                        region(layer=0, role="V", tokens=8, offset=1024)))
+    except kh.HandoffError as e:
+        assert "cover" in str(e) and "missing" in str(e)
+    else:
+        raise AssertionError("partial layer coverage must refuse")
+
+
+def test_duplicate_layer_role_records_refuse():
+    # The builder refuses a double record; a hand-built descriptor must too, even
+    # when the duplicate sits on a disjoint offset (or a different surface).
+    try:
+        kh.KvHandoffDescriptor(model_id="q4", n_layers=1, head_dim=64, dtype="fp16", tokens=8,
+                               regions=(region(layer=0, role="K", tokens=8),
+                                        region(layer=0, role="K", tokens=8, offset=2048),
+                                        region(layer=0, role="V", tokens=8, offset=4096)))
+    except kh.HandoffError as e:
+        assert "more than once" in str(e)
+    else:
+        raise AssertionError("a duplicate (layer, role) must refuse")
+
+
+def test_strided_pitch_narrower_than_a_row_refuses():
+    st = kh.KvLayout(kind="strided", row_bytes=32, rows=32)
+    try:
+        region(layer=0, role="K", tokens=32, head_dim=64, layout=st)
+    except kh.HandoffError as e:
+        assert "pitch" in str(e)
+    else:
+        raise AssertionError("a pitch narrower than a content row must refuse")
+
+
 # --- builder and json round trip ------------------------------------------------
 
 def test_builder_freeze_and_double_record_refuse():
@@ -185,6 +221,28 @@ def test_json_round_trip_preserves_strided_layout():
         raise AssertionError("broken JSON must refuse")
 
 
+def test_from_json_wraps_missing_and_mistyped_fields():
+    base = '{"model_id":"q4","n_layers":1,"head_dim":64,"dtype":"fp16","tokens":8,"regions":[%s]}'
+    full = ('{"layer":0,"role":"K","surface_dir":1,"surface_idx":0,"surface_bytes":1048576,'
+            '"offset":0,"tokens":8,"head_dim":64,"dtype":"fp16","layout":{"kind":"dense"},'
+            '"seal":""}')
+    missing = full.replace('"tokens":8,', '')
+    try:
+        kh.KvHandoffDescriptor.from_json(base % (full + "," + missing))
+    except kh.HandoffError as e:
+        assert "missing" in str(e) or "shape" in str(e)
+    else:
+        raise AssertionError("a region missing a field must refuse as HandoffError")
+    for bad in ('[]', '"x"'):
+        try:
+            kh.KvHandoffDescriptor.from_json(bad)
+        except kh.HandoffError as e:
+            assert "shape" in str(e) or "missing" in str(e)
+        else:
+            raise AssertionError("a non-object top level must refuse as HandoffError")
+
+
+
 # --- seal helper ----------------------------------------------------------------
 
 def test_seal_is_stable_and_windowed():
@@ -198,3 +256,9 @@ def test_seal_is_stable_and_windowed():
         assert "outside" in str(e)
     else:
         raise AssertionError("an out-of-window seal must refuse")
+
+
+def test_seal_is_published_fnv1a64():
+    # The documented fnv-1a 64 vector: seal_extent(b"a") == af63dc4c8601ec8c.
+    assert kh.seal_extent(b"a", 0, 1) == "af63dc4c8601ec8c"
+
