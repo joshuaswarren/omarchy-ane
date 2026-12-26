@@ -60,7 +60,14 @@ def _per_gap(result, n_passes):
     pp = result["meta"]["calls_per_pass"]
     out = {}
     for b in result["bursts"]:
-        out.setdefault(b["gap_s"], []).append(time_to_n_ms(b, n_passes, pp))
+        gap = b["gap_s"]
+        # `gap_s` keys the per-gap tables and lands in "gap %5.2f s" render
+        # lines: a bare NaN or Infinity JSON literal used to become a literal
+        # "gap nan s" row with exit 0 (the samples themselves are already
+        # refused; the key was not).
+        if not _finite(gap) or gap < 0:
+            raise BurstError("burst gap_s is %r, need a finite non-negative gap length" % (gap,))
+        out.setdefault(gap, []).append(time_to_n_ms(b, n_passes, pp))
     return {g: st.median(v) for g, v in out.items()}
 
 
