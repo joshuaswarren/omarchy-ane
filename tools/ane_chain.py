@@ -274,6 +274,7 @@ ANEP_MAX_SECS = 9
 ANEP_MAX_IO = 16
 ANEP_MAX_BUF = 0xa000000
 ANEP_MAX_BYTES = 0x28000000
+ANEP_PREFIX_BYTES = 0x20 * (1 + ANEP_MAX_SECS + ANEP_MAX_IO)
 
 
 def _overlap(a_off, a_size, b_off, b_size):
@@ -290,14 +291,26 @@ def parse_anep(data):
     no two buffers' data share a byte, a zero filled buffer carries a zero
     data offset, ids are unique and in range, and the sizes are within the
     driver's limits. Raises ChainError naming the first rule broken."""
+    return _parse_anep(data, len(data))
+
+
+def read_anep_metadata(path):
+    """Validate the descriptor tables without loading section or buffer contents."""
+    with open(path, "rb", buffering=0) as file:
+        prefix = file.read(ANEP_PREFIX_BYTES)
+        file_size = os.fstat(file.fileno()).st_size
+    return _parse_anep(prefix, file_size)
+
+
+def _parse_anep(data, file_size):
     if len(data) < 0x20:
         raise ChainError("pack shorter than its header")
     magic, _version, nsec, nio = struct.unpack_from("<IIII", data, 0)
     fsize = struct.unpack_from("<Q", data, 16)[0]
     if magic != ANEP_MAGIC:
         raise ChainError("not an ANEP file")
-    if fsize != len(data):
-        raise ChainError("header size %d != file size %d" % (fsize, len(data)))
+    if fsize != file_size:
+        raise ChainError("header size %d != file size %d" % (fsize, file_size))
     if not 1 <= nsec <= ANEP_MAX_SECS or not 1 <= nio <= ANEP_MAX_IO:
         raise ChainError("section or buffer count out of range: %d, %d" % (nsec, nio))
     pos = 0x20 + (nsec + nio) * 0x20
@@ -310,7 +323,7 @@ def parse_anep(data):
         sid, = struct.unpack_from("<I", data, r)
         size, off = struct.unpack_from("<QQ", data, r + 8)
         if not 1 <= sid <= ANEP_MAX_SECS or not size or size > ANEP_MAX_BUF \
-                or off % 16 or off < pos or off + size > len(data):
+                or off % 16 or off < pos or off + size > file_size:
             raise ChainError("a section record is out of range")
         if any(s[0] == sid for s in secs):
             raise ChainError("two sections with the same id")
@@ -323,7 +336,7 @@ def parse_anep(data):
         bid, dirn = struct.unpack_from("<II", data, r)
         size, doff, dsize = struct.unpack_from("<QQQ", data, r + 8)
         if dirn > 2 or not size or size > ANEP_MAX_BUF or dsize > size \
-                or (dsize and (doff < pos or doff + dsize > len(data))) \
+                or (dsize and (doff < pos or doff + dsize > file_size)) \
                 or (not dsize and doff):
             raise ChainError("a buffer record is out of range")
         if any(b[0] == bid for b in ios):
@@ -1010,7 +1023,7 @@ class ChainRunner:
             if name in self.programs:
                 continue
             file = spec["file"]
-            secs, ios = parse_anep(Path(file).read_bytes())
+            secs, ios = read_anep_metadata(file)
             self.programs[name] = {
                 "spec": spec, "secs": secs, "ios": ios, "file": file,
                 "unembed": bound.get(name, ()),

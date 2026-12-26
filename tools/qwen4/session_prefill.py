@@ -66,6 +66,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
+from math import gcd, inf
 from pathlib import Path
 
 import numpy as np
@@ -125,6 +126,21 @@ def _dev_ms(fam):
     return _DEV_MS.get(fam, _DEV_MS[512] * fam / 512)
 
 
+def _envelope_prefix_costs(rows, costs, stride):
+    exact = [inf] * (rows + 1)  # s -> min device ms summing to s
+    pick = [None] * (rows + 1)
+    exact[0] = 0.0
+    for s in range(stride, rows, stride):
+        for f, d in costs:
+            if f > s:
+                break
+            cand = exact[s - f] + d
+            if cand < exact[s]:
+                exact[s] = cand
+                pick[s] = f
+    return exact, pick
+
+
 def envelope_partition(rows, fams):
     """Partition rows over fams minimizing estimated wall time:
     total device time of the cover plus the host tail of the last
@@ -138,16 +154,10 @@ def envelope_partition(rows, fams):
     fams = sorted(fams)
     if not fams:
         return []
-    INF = float("inf")
-    exact = [INF] * (rows + 1)   # s -> min device ms summing to s
-    pick = [None] * (rows + 1)
-    exact[0] = 0.0
-    for s in range(1, rows + 1):
-        for f in fams:
-            if f <= s and exact[s - f] < INF and \
-                    exact[s - f] + _dev_ms(f) < exact[s]:
-                exact[s] = exact[s - f] + _dev_ms(f)
-                pick[s] = f
+    # Every reachable prefix is a multiple of the available packs' GCD.
+    stride = gcd(*fams)
+    costs = [(f, _dev_ms(f)) for f in fams]
+    exact, pick = _envelope_prefix_costs(rows, costs, stride)
 
     def cover(s):
         out = []
@@ -157,18 +167,16 @@ def envelope_partition(rows, fams):
             s -= f
         return out
 
-    best_cost, best = INF, None
-    for last in fams:
-        d = _dev_ms(last)
+    best_cost, best = inf, None
+    for last, d in costs:
         if last >= rows:                       # lone padded block
             cand = d + _TAIL_SOLO_MS_PER_ROW * last
             if cand < best_cost:
                 best_cost, best = cand, [last]
         # Multi-block: prefix blocks sum s < rows (all real), the
         # trailing block serves the remaining rows - s <= last.
-        for s in range(max(1, rows - last), rows):
-            if exact[s] >= INF:
-                continue
+        first = max(stride, rows - last)
+        for s in range(first + (-first % stride), rows, stride):
             cand = exact[s] + d + _TAIL_PIPE_MS_PER_ROW * (rows - s)
             if cand < best_cost:
                 best_cost, best = cand, cover(s) + [last]

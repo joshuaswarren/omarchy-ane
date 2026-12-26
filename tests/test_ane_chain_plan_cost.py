@@ -65,25 +65,25 @@ def test_decode_shared_pack_once_per_build_without_sharing_iova_overrides(tmp_pa
     pack = tmp_path / "pack.anep"
     fixtures = ROOT / "tests" / "fixtures"
     pack.write_bytes((fixtures / "h18-relu/pack-plain.anep").read_bytes())
-    parse = anc.parse_anep
+    read_metadata = anc.read_anep_metadata
     calls = []
 
-    def count(blob):
-        calls.append(len(blob))
-        return parse(blob)
+    def count(path):
+        calls.append(path)
+        return read_metadata(path)
 
-    monkeypatch.setattr(anc, "parse_anep", count)
+    monkeypatch.setattr(anc, "read_anep_metadata", count)
     spec = {"data": {"x": {"hex": "1234"}}, "emit": {"out": "o.bin"},
             "programs": {"p0": {"file": str(pack), "bufs": "0x30000000"},
                          "p1": {"file": str(pack), "bufs": "0x31000000"}},
             "steps": [{"program": "p0", "inputs": {"5": "x"}, "outputs": {"4": "mid"}},
                       {"program": "p1", "inputs": {"5": "mid"}, "outputs": {"4": "out"}}]}
     first, first_image = anc.build_plan(spec)
-    assert len(calls) == 1
+    assert calls == [pack]
     assert [p["bufs"] for p in first["programs"]] == [0x30000000, 0x31000000]
     pack.write_bytes((fixtures / "h18-clip-low/pack-plain.anep").read_bytes())
     second, second_image = anc.build_plan(spec)
-    assert len(calls) == 2 and calls[0] != calls[1]
+    assert calls == [pack, pack]
     assert [p["kern_slot"] for p in first["programs"]] == [0, 0]
     assert [p["kern_slot"] for p in second["programs"]] == [1, 1]
     assert first_image != second_image

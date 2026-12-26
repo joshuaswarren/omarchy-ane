@@ -1,6 +1,10 @@
 """kv_handoff_descriptor: unified-memory ANE-prefill -> GPU-decode KV handoff contract (Workbook #5 / Track 2)."""
+import errno
 import os
 import sys
+from dataclasses import replace
+
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import kv_handoff_descriptor as kh
@@ -261,4 +265,37 @@ def test_seal_is_stable_and_windowed():
 def test_seal_is_published_fnv1a64():
     # The documented fnv-1a 64 vector: seal_extent(b"a") == af63dc4c8601ec8c.
     assert kh.seal_extent(b"a", 0, 1) == "af63dc4c8601ec8c"
+
+
+def test_shared_mixed_width_kv_keeps_absolute_positions():
+    # 1,024 prompt tokens; sliding owner retained only the last 512.
+    sliding = tuple(replace(region(role=role, offset=off, tokens=512, head_dim=256),
+                            token_start=512) for role, off in (("K", 0), ("V", 1 << 18)))
+    full = tuple(region(layer=1, role=role, tokens=1024, head_dim=512, surface_idx=idx)
+                 for role, idx in (("K", 1), ("V", 2)))
+    descriptor = kh.KvHandoffDescriptor("gemma", 4, None, "fp16", 1024, sliding + full, (0, 1, 0, 1))
+    assert kh.KvHandoffDescriptor.from_json(descriptor.to_json()) == descriptor
+    with pytest.raises(kh.HandoffError, match="same token span"):
+        bad = replace(sliding[1], tokens=511, token_start=513)
+        replace(descriptor, regions=(sliding[0], bad, *full))
+    with pytest.raises(kh.HandoffError, match="physical KV owner"):
+        replace(descriptor, layer_sources=(0, 0, 1, 1))
+
+
+def test_partial_export_failure_releases_owned_fds(tmp_path):
+    backing = tmp_path / "buffer"
+    with backing.open("wb") as stream:
+        stream.truncate(1 << 20)
+    descriptor = kh.KvHandoffDescriptor("gemma", 1, 64, "fp16", 8, (
+        region(tokens=8), region(role="V", tokens=8, surface_idx=1),
+    ))
+    fd = os.open(backing, os.O_RDONLY)
+
+    def export(_direction, index):
+        return fd if index == 0 else -errno.EOPNOTSUPP
+
+    with pytest.raises(OSError, match=r"surface \(1, 1\)"), kh.export_kv_surfaces(descriptor, export):
+        pytest.fail("incomplete handle set reached the importer")
+    with pytest.raises(OSError):
+        os.fstat(fd)
 

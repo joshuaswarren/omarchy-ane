@@ -10,7 +10,10 @@ Adapter contract:
   load(config: Path, *, block_size: int) loads/compiles/wires the model once.
   With --attention-plan, the factory must additionally accept attention_plans
   (a tuple of ane_blocked_attention plan dicts, one per attention geometry).
-  It must lower the requested schedules or refuse; no implicit fallback.
+  For a same-boot ABBA run, --control-attention-plan also supplies
+  control_attention_plans; select_attention_arm("control"|"candidate")
+  switches between the two schedules on the same loaded weights and device.
+  Lower both schedules before timing or refuse; no implicit fallback.
   The returned object's metadata is a JSON-serializable dict with model
   (google/gemma-4-E2B-it), checkpoint (immutable upstream weights revision),
   runtime/build, hardware and candidate weights/precision identifiers.
@@ -28,6 +31,16 @@ Adapter contract:
   Taps may add output readback/projection but must not change the prefill
   implementation. No setup, decode, KV reset or parity readback is timed.
 
+  With --decoder MODULE:FACTORY, the prefill adapter also exposes
+  kv_descriptor() and export_kv_surface(dir, idx) for the completed cache
+  (owned DMA-BUF descriptors, e.g. libane ane_io_export_fd). The decoder
+  factory takes the config path and returns a model with close() and
+  bind_kv(descriptor, surfaces) returning a context-managed decode session.
+  Import the borrowed FDs as GPU external memory; do not stage a host copy.
+  The session's synchronous step(token, *, position) returns the next token
+  after consuming the seed from the final prefill logit row. Decode and its
+  buffer imports are outside timed prefill.
+
 Core AI capture contract:
   Export with np.savez(..., token_ids=ids, positions=positions, logits=logits,
                        checkpoint=revision, source=provenance).
@@ -35,8 +48,9 @@ Core AI capture contract:
   inserted tokens), sorted unique absolute positions, full 262144-wide float
   logit rows, and string scalars for weights revision and Core AI provenance
   (artifact/runtime and capture identifier). Capture both sides of the first
-  block seam and the last prompt token; more positions are supported. Do not
-  substitute generated text, top-k tokens or the public timing data for logits.
+  block seam, both sides of the first sliding-window rollover (if reached)
+  and the last prompt token. Do not substitute generated text, top-k tokens
+  or the public timing data for logits.
   Set tolerances for the compared weight formats before running. Every
   sampled row must pass elementwise atol + rtol*abs(reference) and top-1.
 
@@ -54,17 +68,18 @@ import json
 import platform
 import statistics
 import time
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-
 from ane_blocked_attention import PLAN_SCHEMA
+from kv_handoff_descriptor import export_kv_surfaces
 
 MODEL = "google/gemma-4-E2B-it"
 VOCAB_SIZE = 262_144
 ATTENTION_LAYERS = 35
+SLIDING_WINDOW = 512
 COREAI_4K = {
     "source": "https://huggingface.co/datasets/pratikgx/gemma-4-e2b-coreai-m5-pro-mac-mini-bench",
     "hardware": "Apple M5 Pro, macOS 27.2.1",
@@ -101,8 +116,11 @@ class Reference:
                 or np.any(self.positions >= n) or np.any(self.positions < 0)
                 or np.any(self.positions[1:] <= self.positions[:-1])):
             raise ValueError("reference positions must be sorted, unique prompt indices")
-        if not {block_size - 1, block_size, n - 1}.issubset(self.positions):
-            raise ValueError("capture logits on both sides of the first block seam and at the final token")
+        required = {block_size - 1, block_size, n - 1}
+        if n > SLIDING_WINDOW:
+            required.update((SLIDING_WINDOW - 1, SLIDING_WINDOW))
+        if not required.issubset(self.positions):
+            raise ValueError(f"capture logits at prompt positions {sorted(required)} (block/window seams and last token)")
         if (self.logits.shape != (self.positions.size, VOCAB_SIZE)
                 or self.logits.dtype.kind != "f" or not np.isfinite(self.logits).all()):
             raise ValueError("reference must contain finite, full-vocabulary logits at each position")
@@ -154,32 +172,48 @@ def compare_logits(candidate, reference, positions, atol, rtol):
     return {"passed": all(row["passed"] for row in rows), "atol": atol, "rtol": rtol, "rows": rows}
 
 
-def benchmark(adapter, reference, *, block_size, warmup, rounds, atol, rtol, clock=time.perf_counter_ns):
+def benchmark(adapter, reference, *, block_size, warmup, rounds, atol, rtol,
+              matched=False, decoder=None, clock=time.perf_counter_ns):
     reference.validate(block_size)
     metadata = adapter.metadata
     if metadata["model"] != MODEL or metadata["checkpoint"] != reference.checkpoint:
         raise ValueError("adapter and Core AI capture must use the same Gemma 4 E2B-it checkpoint")
     tokens = reference.token_ids.astype("<i4")
     tokens.flags.writeable = False
-    samples = []
-    for run in range(warmup + rounds):
+    arms = ("control", "candidate") if matched else ("candidate",)
+    samples = {arm: [] for arm in arms}
+
+    def prepare(arm):
+        if matched:
+            adapter.select_attention_arm(arm)
         adapter.reset()
-        if run < warmup:
+
+    for arm in arms:
+        for _ in range(warmup):
+            prepare(arm)
             prefill(adapter, tokens, block_size)
-        else:
+    order = ("control", "candidate", "candidate", "control") if matched else arms
+    for _ in range(rounds):
+        for arm in order:
+            prepare(arm)
             start = clock()
             prefill(adapter, tokens, block_size)
-            samples.append((clock() - start) / 1e9)
+            samples[arm].append((clock() - start) / 1e9)
 
-    # Logit taps/readback are a separate run and cannot inflate timed prefill.
-    adapter.reset()
-    got = prefill(adapter, tokens, block_size, reference.positions)
-    parity = compare_logits(got, reference.logits, reference.positions, atol, rtol)
-    rates = [len(tokens) / elapsed for elapsed in samples]
+    # Candidate goes last so the cache used for the optional GPU step is
+    # exactly the cache that produced the candidate parity logits.
+    parity_by_arm = {}
+    for arm in arms:
+        prepare(arm)
+        rows = prefill(adapter, tokens, block_size, reference.positions)
+        parity_by_arm[arm] = compare_logits(rows, reference.logits, reference.positions, atol, rtol)
+    parity = parity_by_arm["candidate"]
+    rates = [len(tokens) / elapsed for elapsed in samples["candidate"]]
     median = statistics.median(rates)
-    ratio = median / COREAI_4K["median_tok_s"] if len(tokens) == COREAI_4K["prefill_tokens"] else None
+    ratio = (median / COREAI_4K["median_tok_s"]
+             if parity["passed"] and len(tokens) == COREAI_4K["prefill_tokens"] else None)
     host = platform.uname()
-    return {
+    result = {
         "model": MODEL, "candidate": metadata,
         "host": {"kernel": host.release, "machine": host.machine},
         "coreai_capture_source": reference.source,
@@ -187,11 +221,35 @@ def benchmark(adapter, reference, *, block_size, warmup, rounds, atol, rtol, clo
         "block_size": block_size, "blocks_per_prefill": (len(tokens) + block_size - 1) // block_size,
         "ane_attention_layers_per_block": ATTENTION_LAYERS,
         "warmup": warmup, "rounds": rounds,
-        "prefill_wall_s": samples, "prefill_tok_s": rates, "median_prefill_tok_s": median,
+        "prefill_wall_s": samples["candidate"], "prefill_tok_s": rates, "median_prefill_tok_s": median,
         "coreai_4k_reference": COREAI_4K,
         "fraction_of_coreai_4k_reference": ratio,
         "parity": parity,
     }
+    if matched:
+        control = samples["control"]
+        control_rates = [len(tokens) / elapsed for elapsed in control]
+        both_pass = all(report["passed"] for report in parity_by_arm.values())
+        # Pair the adjacent A/B and B/A runs before taking a median.
+        speedup = statistics.median(a / b for a, b in zip(control, samples["candidate"], strict=True))
+        result["matched"] = {
+            "order": order,
+            "control_prefill_wall_s": control,
+            "control_prefill_tok_s": control_rates,
+            "control_median_prefill_tok_s": statistics.median(control_rates),
+            "control_parity": parity_by_arm["control"],
+            "candidate_speedup": speedup if both_pass else None,
+        }
+    if decoder is not None and all(report["passed"] for report in parity_by_arm.values()):
+        seed = parity["rows"][-1]["candidate_top1"]
+        descriptor = adapter.kv_descriptor()
+        if (descriptor.model_id, descriptor.n_layers, descriptor.tokens) != (MODEL, ATTENTION_LAYERS, len(tokens)):
+            raise ValueError("GPU handoff does not describe this Gemma prompt")
+        with (export_kv_surfaces(descriptor, adapter.export_kv_surface) as surfaces,
+              decoder.bind_kv(descriptor, surfaces) as session):
+            token = session.step(seed, position=len(tokens))
+        result["gpu_decode"] = {"seed_token": seed, "position": len(tokens), "next_token": int(token)}
+    return result
 
 
 def load_attention_plans(paths, *, tokens, block_size):
@@ -209,6 +267,11 @@ def load_attention_plans(paths, *, tokens, block_size):
     return tuple(plans), digests
 
 
+def load_factory(spec):
+    module, factory = spec.split(":", 1)
+    return getattr(importlib.import_module(module), factory)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -218,6 +281,10 @@ def main(argv=None):
     parser.add_argument("--block-size", required=True, type=int)
     parser.add_argument("--attention-plan", action="append", default=[], type=Path,
                         help="pass a compiled tile schedule request to a capable adapter (repeat per geometry)")
+    parser.add_argument("--control-attention-plan", action="append", default=[], type=Path,
+                        help="same-boot ABBA against a second schedule (repeat per geometry)")
+    parser.add_argument("--decoder", metavar="MODULE:FACTORY",
+                        help="run a GPU decode step from the verified ANE KV cache")
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--atol", required=True, type=float)
@@ -230,18 +297,29 @@ def main(argv=None):
         parser.error("tolerances must be finite and nonnegative")
     reference = Reference.load(args.reference)
     reference.validate(args.block_size)
-    module, _, factory = args.adapter.partition(":")
-    load = getattr(importlib.import_module(module), factory)
-    plans, digests = load_attention_plans(args.attention_plan, tokens=reference.token_ids.size,
-                                          block_size=args.block_size)
+    plan_args = {"tokens": reference.token_ids.size, "block_size": args.block_size}
+    plans, digests = load_attention_plans(args.attention_plan, **plan_args)
+    control, control_digests = load_attention_plans(args.control_attention_plan, **plan_args)
+    if control and sorted([p["workload"] for p in control], key=json.dumps) != sorted(
+            [p["workload"] for p in plans], key=json.dumps):
+        parser.error("control and candidate attention plans must cover the same workloads")
     options = {"attention_plans": plans} if plans else {}
-    with closing(load(args.config, block_size=args.block_size, **options)) as adapter:
+    if control:
+        options["control_attention_plans"] = control
+    load = load_factory(args.adapter)
+    with ExitStack() as stack:
+        adapter = stack.enter_context(closing(load(args.config, block_size=args.block_size, **options)))
+        decoder = stack.enter_context(closing(load_factory(args.decoder)(args.config))) if args.decoder else None
         result = benchmark(adapter, reference, block_size=args.block_size,
-                           warmup=args.warmup, rounds=args.rounds, atol=args.atol, rtol=args.rtol)
+                           warmup=args.warmup, rounds=args.rounds, atol=args.atol, rtol=args.rtol,
+                           matched=bool(control), decoder=decoder)
     if plans:
         result["requested_attention_plan_sha256"] = digests
+    if control:
+        result["matched"]["control_attention_plan_sha256"] = control_digests
     print(json.dumps(result, indent=2, allow_nan=False))
-    return 0 if result["parity"]["passed"] else 1
+    passed = result["parity"]["passed"] and (not control or result["matched"]["control_parity"]["passed"])
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

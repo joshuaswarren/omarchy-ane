@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import sys
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -141,6 +142,11 @@ def projection_placements(plan):
     return rows
 
 
+def _check_artifact(path):
+    if path.suffix not in {".mlpackage", ".mlmodelc"} or not path.is_dir():
+        raise AuditUnavailable("expected an existing .mlpackage or .mlmodelc directory")
+
+
 def inspect_package(path):
     from coremltools.models.utils import load_spec
     from coremltools.proto.MIL_pb2 import INT4, UINT4
@@ -151,44 +157,31 @@ def inspect_package(path):
     return static_risks(spec.mlProgram, {INT4: "INT4", UINT4: "UINT4"})
 
 
+def plan_rows(compiled):
+    """Preflight an exact compiled artifact: placement rows plus the requested units."""
+    from coremltools import ComputeUnit
+    from coremltools.models.compute_plan import MLComputePlan
+
+    compute_units = ComputeUnit.CPU_AND_NE
+    plan = MLComputePlan.load_from_path(str(compiled), compute_units=compute_units)
+    return projection_placements(plan), compute_units
+
+
 def inspect_compute_plan(path):
     if sys.platform != "darwin":
         raise AuditUnavailable("compute plans need an ANE-capable Mac; use --static-only for source MIL triage")
 
-    from coremltools import ComputeUnit
-    from coremltools.models.compute_plan import MLComputePlan
     from coremltools.models.utils import compile_model
 
-    def inspect(compiled):
-        plan = MLComputePlan.load_from_path(str(compiled), compute_units=ComputeUnit.CPU_AND_NE)
-        return projection_placements(plan)
-
     if path.suffix == ".mlmodelc":
-        return inspect(path)
+        return plan_rows(path)[0]
     with tempfile.TemporaryDirectory(prefix="ane-shard-audit-") as temp:
         compiled = compile_model(str(path), destination_path=str(Path(temp) / "shard.mlmodelc"))
-        return inspect(compiled)
+        return plan_rows(compiled)[0]
 
 
-def audit(path, static_only):
-    if path.suffix not in {".mlpackage", ".mlmodelc"} or not path.is_dir():
-        raise AuditUnavailable("expected an existing .mlpackage or .mlmodelc directory")
-    if static_only and path.suffix != ".mlpackage":
-        raise AuditUnavailable("--static-only requires a source .mlpackage; compiled plans omit MIL tensor types")
-    risks = []
-    if path.suffix == ".mlpackage":
-        risks = inspect_package(path)
-        for risk in risks:
-            print(f"{path}: MIL RISK: {risk}")
-    if static_only:
-        if risks:
-            print(f"{path}: REFUSED for static-only use: re-export with INT8 per-tensor or obtain a "
-                  "compute plan on the deployment Mac before approving the shard")
-            return 1
-        print(f"{path}: no linear 4-bit convolution weight pattern found (placement NOT checked)")
-        return 0
-
-    rows = inspect_compute_plan(path)
+def gate(path, rows):
+    """Print the CLI diagnostics for placement rows and return the audit exit code."""
     for row in rows:
         if row.preferred != "ANE":
             print(f"{path}: {row.projection}: preferred={row.preferred}; supported={','.join(row.supported) or 'none reported'}")
@@ -205,6 +198,78 @@ def audit(path, static_only):
         return 1
     print(f"{path}: PASS: all {len(rows)} conv(s) prefer ANE under CPU_AND_NE (compute plan, not a runtime trace)")
     return 0
+
+
+def audit(path, static_only):
+    _check_artifact(path)
+    if static_only and path.suffix != ".mlpackage":
+        raise AuditUnavailable("--static-only requires a source .mlpackage; compiled plans omit MIL tensor types")
+    risks = []
+    if path.suffix == ".mlpackage":
+        risks = inspect_package(path)
+        for risk in risks:
+            print(f"{path}: MIL RISK: {risk}")
+    if static_only:
+        if risks:
+            print(f"{path}: REFUSED for static-only use: re-export with INT8 per-tensor or obtain a "
+                  "compute plan on the deployment Mac before approving the shard")
+            return 1
+        print(f"{path}: no linear 4-bit convolution weight pattern found (placement NOT checked)")
+        return 0
+
+    rows = inspect_compute_plan(path)
+    return gate(path, rows)
+class ShardLoadError(Exception):
+    """The loader refused to construct a model; the gate never certified a shard."""
+
+
+@contextmanager
+def load_ane_shards(paths):
+    """Context-managed production loader for audited INT4 shards.
+
+    Compile each source package exactly once, keep the temporary compiled
+    packages alive until the context exits, preflight every compiled artifact
+    under CPU_AND_NE, and only after every projection plan passes construct
+    the ``CompiledMLModel`` instances with those exact artifacts and the same
+    configuration, yielding them in input order. Any CPU or unknown preferred
+    device, and any bridge failure, fails closed: no fallback configuration
+    and no retry.
+    """
+    from coremltools import ComputeUnit
+    from coremltools.models import CompiledMLModel
+
+    compute_units = ComputeUnit.CPU_AND_NE
+    temp = None
+    seen = {}
+    paths = [Path(raw) for raw in paths]
+    try:
+        compiled = []
+        for path in paths:
+            _check_artifact(path)
+            if path.suffix == ".mlmodelc":
+                compiled.append(path)
+                continue
+            if path not in seen:
+                if temp is None:
+                    temp = tempfile.TemporaryDirectory(prefix="ane-shard-load-")
+                from coremltools.models.utils import compile_model
+
+                seen[path] = Path(compile_model(
+                    str(path), destination_path=str(Path(temp.name) / f"shard-{len(seen)}.mlmodelc")))
+            compiled.append(seen[path])
+        units = compute_units
+        for path, artifact in zip(paths, compiled):
+            rows, planned_units = plan_rows(artifact)
+            if planned_units is not compute_units or gate(artifact, rows):
+                raise ShardLoadError(
+                    f"{path}: loader refused: placement gate did not pass; see diagnostics above")
+        # Only now, with every gate green, open the models: one construction
+        # attempt per shard with the audited artifact and identical
+        # configuration; never retried, never a fallback configuration.
+        yield tuple(CompiledMLModel(str(artifact), compute_units=units) for artifact in compiled)
+    finally:
+        if temp is not None:
+            temp.cleanup()
 
 
 def main(argv=None):

@@ -31,10 +31,9 @@ This module is that contract, as data:
     overlaps another, every extent fits its surface, every offset is 32-byte
     aligned (the DMA surface convention this repo's tools write), K/V dtypes match
     the header, and the token spans of the layers agree.
-  * Zero-copy claim: the descriptor carries only offsets into BOs the producer
-    already mapped. The consumer side is expected to reach the same pages through
-    the GEM namespace (ane_io_handle / exec_map borrow on ABI-1/3, the io BO map on
-    ABI-2) — this module records *where*, never *how to move*.
+  * `export_kv_surfaces` — borrows one DMA-BUF per surface for an in-process
+    GPU external-memory import. The same regions address those BOs; no KV
+    bytes are read or copied by the handoff.
 
 Provenance discipline (the Wave A rule): nothing here claims a measurement. The
 constant `SURFACE_ALIGN = 32` encodes the DMA surface convention the repo's own
@@ -45,9 +44,14 @@ Pure stdlib + dataclasses: no numpy, no ANE register, no file writes.
 """
 from __future__ import annotations
 
+import errno
 import json
+import os
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from itertools import pairwise
+from types import MappingProxyType
 
 SURFACE_ALIGN = 32  # DMA surface offset convention: 64-byte channels, 32-byte minimum
 VALID_DTYPES = ("fp16", "bf16", "fp32")
@@ -104,6 +108,7 @@ class KvRegion:
     dtype: str                # "fp16" | "bf16" | "fp32"
     layout: KvLayout
     seal: str = ""            # producer's content seal (sha256 or similar), advisory
+    token_start: int = 0      # absolute position of row zero; compact suffixes are contiguous
 
     def __post_init__(self):
         if self.layer < 0:
@@ -125,9 +130,13 @@ class KvRegion:
             )
         if self.tokens <= 0 or self.head_dim <= 0:
             raise HandoffError(f"tokens/head_dim must be > 0, got {self.tokens}/{self.head_dim}")
+        if self.token_start < 0:
+            raise HandoffError("token_start must be nonnegative")
         if self.dtype not in VALID_DTYPES:
             raise HandoffError(f"dtype must be one of {VALID_DTYPES}, got {self.dtype!r}")
         if self.layout.kind == "strided":
+            if self.layout.rows != self.tokens:
+                raise HandoffError("strided KV needs one row per token")
             content = self.head_dim * _ELEM_BYTES[self.dtype]
             if self.layout.row_bytes < content:
                 raise HandoffError(
@@ -154,17 +163,18 @@ class KvHandoffDescriptor:
 
     model_id: str
     n_layers: int
-    head_dim: int
+    head_dim: int | None      # None when full/sliding regions use different row widths
     dtype: str
-    tokens: int               # the token span the regions jointly cover
+    tokens: int               # absolute position where GPU decode starts
     regions: tuple[KvRegion, ...] = field(default=())
+    layer_sources: tuple[int, ...] = ()  # physical KV owner for each logical layer; empty = identity
 
     def __post_init__(self):
         if not self.model_id:
             raise HandoffError("model_id must be set")
         if self.n_layers <= 0:
             raise HandoffError(f"n_layers must be > 0, got {self.n_layers}")
-        if self.head_dim <= 0:
+        if self.head_dim is not None and self.head_dim <= 0:
             raise HandoffError(f"head_dim must be > 0, got {self.head_dim}")
         if self.dtype not in VALID_DTYPES:
             raise HandoffError(f"dtype must be one of {VALID_DTYPES}, got {self.dtype!r}")
@@ -180,6 +190,7 @@ class KvHandoffDescriptor:
                 "head_dim": self.head_dim,
                 "dtype": self.dtype,
                 "tokens": self.tokens,
+                **({"layer_sources": self.layer_sources} if self.layer_sources else {}),
                 "regions": [
                     {
                         "layer": r.layer,
@@ -189,6 +200,7 @@ class KvHandoffDescriptor:
                         "surface_bytes": r.surface_bytes,
                         "offset": r.offset,
                         "tokens": r.tokens,
+                        **({"token_start": r.token_start} if r.token_start else {}),
                         "head_dim": r.head_dim,
                         "dtype": r.dtype,
                         "layout": {"kind": r.layout.kind, "row_bytes": r.layout.row_bytes, "rows": r.layout.rows},
@@ -222,6 +234,7 @@ class KvHandoffDescriptor:
                         dtype=r["dtype"],
                         layout=KvLayout(kind=lay.get("kind", "dense"), row_bytes=lay.get("row_bytes", 0), rows=lay.get("rows", 0)),
                         seal=r.get("seal", ""),
+                        token_start=r.get("token_start", 0),
                     )
                 )
             return KvHandoffDescriptor(
@@ -231,6 +244,7 @@ class KvHandoffDescriptor:
                 dtype=d["dtype"],
                 tokens=d["tokens"],
                 regions=tuple(regions),
+                layer_sources=tuple(d.get("layer_sources", ())),
             )
         except (KeyError, TypeError, AttributeError) as e:
             raise HandoffError(f"descriptor field is missing or has the wrong shape: {e}") from e
@@ -244,19 +258,25 @@ def verify_handoff(d: KvHandoffDescriptor) -> None:
     spans disagree, a layer that names only one of its K and V, a (layer, role)
     recorded twice, and a region set that leaves any declared layer uncovered.
     """
+    sources = d.layer_sources or tuple(range(d.n_layers))
+    if len(sources) != d.n_layers or any(not 0 <= s <= i or sources[s] != s for i, s in enumerate(sources)):
+        raise HandoffError("each layer must name itself or an earlier physical KV owner")
+    owners = set(sources)
     by_surface: dict[tuple[int, int], list[KvRegion]] = {}
     for r in d.regions:
-        if r.head_dim != d.head_dim:
+        if d.head_dim is not None and r.head_dim != d.head_dim:
             raise HandoffError(f"layer {r.layer} {r.role}: head_dim {r.head_dim} disagrees with the header's {d.head_dim}")
         if r.dtype != d.dtype:
             raise HandoffError(f"layer {r.layer} {r.role}: dtype {r.dtype} disagrees with the header's {d.dtype}")
-        if r.tokens != d.tokens:
-            raise HandoffError(f"layer {r.layer} {r.role}: token span {r.tokens} disagrees with the header's {d.tokens}")
-        if r.layer >= d.n_layers:
-            raise HandoffError(f"layer {r.layer} is outside the header's {d.n_layers}-layer model")
+        if r.token_start + r.tokens != d.tokens:
+            raise HandoffError(f"layer {r.layer} {r.role}: token span must end at position {d.tokens}")
+        if r.layer not in owners:
+            raise HandoffError(f"layer {r.layer} is outside the set of physical KV owners")
         by_surface.setdefault((r.surface_dir, r.surface_idx), []).append(r)
 
     for (sdir, sidx), rs in sorted(by_surface.items()):
+        if len({r.surface_bytes for r in rs}) != 1:
+            raise HandoffError(f"surface dir {sdir} idx {sidx}: inconsistent allocation sizes")
         ordered = sorted(rs, key=lambda r: r.offset)
         for a, b in pairwise(ordered):
             if a.offset + a.extent_bytes() > b.offset:
@@ -265,20 +285,52 @@ def verify_handoff(d: KvHandoffDescriptor) -> None:
                     f"[{a.offset}, {a.offset + a.extent_bytes()}) overlaps layer {b.layer} {b.role} at {b.offset}"
                 )
 
-    seen: dict[int, set[str]] = {}
+    seen: dict[int, dict[str, KvRegion]] = {}
     for r in d.regions:
-        if r.role in seen.get(r.layer, ()):
+        pair = seen.setdefault(r.layer, {})
+        if r.role in pair:
             raise HandoffError(f"layer {r.layer} {r.role} is recorded more than once")
-        seen.setdefault(r.layer, set()).add(r.role)
-    for layer, roles in sorted(seen.items()):
-        if roles != {"K", "V"}:
-            raise HandoffError(f"layer {layer} names only {sorted(roles)}; a handoff needs both K and V per layer")
-    missing = sorted(set(range(d.n_layers)) - seen.keys())
-    if missing:
-        raise HandoffError(
-            f"regions cover {len(seen)} of the header's {d.n_layers} declared layers; "
-            f"missing layer(s) {missing}"
-        )
+        pair[r.role] = r
+    for layer, pair in seen.items():
+        if pair.keys() != {"K", "V"}:
+            raise HandoffError(f"layer {layer} needs both K and V")
+        k, v = pair["K"], pair["V"]
+        if (k.token_start, k.head_dim) != (v.token_start, v.head_dim):
+            raise HandoffError(f"layer {layer}: K and V need the same token span and row width")
+    if missing := sorted(owners - seen.keys()):
+        raise HandoffError(f"regions do not cover all physical KV owners; missing layer(s) {missing}")
+
+
+@dataclass(frozen=True)
+class DmaBufSurface:
+    fd: int                    # borrowed; dup before transferring ownership to a GPU API
+    allocation_bytes: int      # full exporter allocation used for GPU memory import
+
+
+@contextmanager
+def export_kv_surfaces(
+    descriptor: KvHandoffDescriptor, export
+) -> Iterator[Mapping[tuple[int, int], DmaBufSurface]]:
+    """Export each port once after synchronous prefill; keep FDs alive through GPU decode.
+
+    Export returns an owned fd or libane's negative errno. The caller must
+    keep the prefill cache intact until the GPU queues have finished reading
+    it. The GPU importer is responsible for external ownership/visibility
+    barriers and must duplicate an FD if the GPU API consumes it.
+    """
+    declared = {(r.surface_dir, r.surface_idx): r.surface_bytes for r in descriptor.regions}
+    surfaces = {}
+    with ExitStack() as stack:
+        for port, size in declared.items():
+            fd = export(*port)
+            if fd < 0:
+                raise OSError(-fd, f"ANE KV surface {port}: {os.strerror(-fd)}")
+            stack.callback(os.close, fd)
+            allocation = os.lseek(fd, 0, os.SEEK_END)
+            if allocation < size:
+                raise OSError(errno.EINVAL, f"ANE KV surface {port}: {allocation} bytes, expected at least {size}")
+            surfaces[port] = DmaBufSurface(fd, allocation)
+        yield MappingProxyType(surfaces)
 
 
 def seal_extent(data: bytes, start: int, n: int) -> str:
