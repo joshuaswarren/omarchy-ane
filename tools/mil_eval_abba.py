@@ -78,7 +78,7 @@ def gen_prog(root, idx, rng):
                       f'[val = tensor<fp16, [{r}, {cols}]>(BLOBFILE[offset = uint64({off})])];\n')
         off += blob.nbytes
     (prog / "weights.bin").write_bytes(b"\0" * 64 + b"".join(wbytes))
-    body = [f'    tensor<fp32, [1]> k{c} = const()[val = tensor<fp32, [1]>([{0.25 * (c + 1)})]];\n'
+    body = [f'    tensor<fp32, [1]> k{c} = const()[val = tensor<fp32, [1]>([{0.25 * (c + 1)}])];\n'
             for c in range(3)]
     # Chain dims: x[1,Xin] @ w0[Xin,C0] -> +s[1,C0] -> @ w1[C0,C1] ->
     # shape ops -> @ w2[C1,C2] -> reduce -> out. Inputs: x and s.
