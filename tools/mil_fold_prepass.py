@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright 2026 Joshua Warren
-"""MIL constant-fold + dead-transpose pre-pass: less HWX compile work, smaller intermediates.
+"""MIL routing, constant-fold and transpose pre-pass for HWX compilation.
 
 Reads a MIL program, rewrites the op list, and writes a MIL program with the
-same signature and returns. Three passes run to a fixpoint:
+same signature and returns. Static slice/concat routing runs once before the
+constant-fold, transpose and dead-code passes iterate to a fixpoint.
 
   const-fold   an op whose tensor inputs are all inline const literals is
                evaluated once on the host (tools/mil_eval.run_op, float64)
@@ -40,7 +41,7 @@ import json
 import re
 import sys
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -85,20 +86,6 @@ class Op:
 
     def tensor_arg_names(self):
         return DATA_ARG.get(self.kind, ("x",))
-
-    def operands(self):
-        """Variable names this op reads as tensor inputs (not const metadata)."""
-        out = []
-        for key in self.tensor_arg_names():
-            v = self.args.get(key)
-            if v is None:
-                continue
-            if self.kind == "concat" and key == "values" and v.startswith("("):
-                out += [t for t in re.findall(r"\w+", v) if not t.startswith(("fp", "int", "bool", "uint"))]
-            elif re.fullmatch(r"\w+", v) and not re.fullmatch(
-                    r"(bool|fp16|fp32|int32|uint64|string)\(.*", v):
-                out.append(v)
-        return out
 
 
 def parse_ops(text):
@@ -242,6 +229,166 @@ def _transpose_flag(operand, cenv):
     return None
 
 
+def _static_index(token, cenv, shape):
+    if token in cenv:
+        value = cenv[token]
+    else:
+        try:
+            value = mil_eval.literal(token, cenv, b"")
+        except (KeyError, ValueError):
+            return None
+    if isinstance(value, np.ndarray) and value.shape == shape and value.dtype.kind in "iu":
+        return value.tolist()
+    return value if not shape and type(value) is int else None
+
+
+def _slice_window(op, source_shape, cenv):
+    """Canonical positive begin and explicit size for a fully static window."""
+    rank = len(source_shape)
+    begin = _static_index(op.args["begin"], cenv, (rank,))
+    size = _static_index(op.args["size"], cenv, (rank,))
+    if begin is None or size is None:
+        return None
+    for i, extent in enumerate(source_shape):
+        if begin[i] < 0:
+            begin[i] += extent
+        if size[i] == -1:
+            size[i] = extent - begin[i]
+        if not (0 <= begin[i] < extent and 0 < size[i] <= extent - begin[i]):
+            return None
+    return (begin, size) if size == op.dims else None
+
+
+def _concat_layout(op, shapes, cenv):
+    rank = len(op.dims)
+    axis = _static_index(op.args.get("axis", ""), cenv, ())
+    if axis is None or not -rank <= axis < rank:
+        return None
+    if _transpose_flag(op.args.get("interleave"), cenv) is not False:
+        return None
+    axis %= rank
+    token = op.args["values"]
+    if not token.startswith("(") or not token.endswith(")"):
+        return None
+    # This rewrite only accepts SSA operands, not inline literals.
+    lanes = [name.strip() for name in token[1:-1].split(",")]
+    if len(lanes) < 2:
+        return None
+    width = 0
+    for name in lanes:
+        if name not in shapes:
+            return None
+        dtype, dims = shapes[name]
+        if (dtype != op.dtype or len(dims) != rank or dims[axis] <= 0
+                or any(d != want for i, (d, want) in enumerate(zip(dims, op.dims)) if i != axis)):
+            return None
+        width += dims[axis]
+    return (axis, lanes) if width == op.dims[axis] else None
+
+
+def pass_slice_concat(ops, cenv, signature, used_names):
+    """Route static slices around concat, and join adjacent windows without concat.
+
+    Only change the producer of the same SSA output. DCE decides which original
+    producers can go away; shared banks and tiles stay live.
+    """
+    if not any(o.kind == "concat" for o in ops):
+        return ops, 0, 0
+    shapes = {o.name: (o.dtype, o.dims) for o in ops}
+    for decl in signature:
+        match = re.fullmatch(r"tensor<(\w+),\s*\[([\d,\s]+)\]>\s+(\w+)", decl)
+        if match:
+            dtype, dims, name = match.groups()
+            shapes[name] = dtype, [int(d) for d in dims.split(",")]
+    byname = {}
+    layouts = {}
+    out = []
+    vectors = {}
+    reserved = None
+
+    def index_operand(op, key, value):
+        nonlocal reserved
+        raw = op.args.get(key)
+        if raw in cenv and _static_index(raw, cenv, (len(value),)) == value:
+            return raw
+        frozen = tuple(value)
+        if frozen not in vectors:
+            if reserved is None:
+                reserved = used_names | shapes.keys()
+                reserved.update(m.group(1) for o in ops if (m := NAME_ATTR.search(o.attrs)))
+            base = name = f"{op.name}_route_{key}"
+            for suffix in range(1, len(reserved) + 2):
+                if name not in reserved:
+                    break
+                name = f"{base}_{suffix}"
+            reserved.add(name)
+            cst = _emit_const(name, np.asarray(value, dtype=np.int64), "int32")
+            out.append(cst)
+            cenv[name] = cst.const_val
+            vectors[frozen] = name
+        return vectors[frozen]
+
+    def make_slice(op, source, begin, size):
+        args = {"begin": index_operand(op, "begin", begin),
+                "size": index_operand(op, "size", size), "x": source}
+        return replace(op, kind="slice_by_size", args=args, dirty=True)
+
+    sliced, joined = 0, 0
+    for op in ops:
+        if op.kind == "slice_by_size" and op.args["x"] in layouts:
+            source = op.args["x"]
+            axis, lanes = layouts[source]
+            window = _slice_window(op, shapes[source][1], cenv)
+            if window is not None:
+                begin, size = window
+                offset = 0
+                for lane in lanes:
+                    end = offset + shapes[lane][1][axis]
+                    if offset <= begin[axis] and begin[axis] + size[axis] <= end:
+                        begin[axis] -= offset
+                        op = make_slice(op, lane, begin, size)
+                        sliced += 1
+                        break
+                    offset = end
+        elif op.kind == "concat":
+            layout = _concat_layout(op, shapes, cenv)
+            if layout is not None:
+                axis, lanes = layout
+                parts = [byname.get(lane) for lane in lanes]
+                source = parts[0].args["x"] if parts[0] and parts[0].kind == "slice_by_size" else None
+                if (source in shapes and shapes[source][0] == op.dtype
+                        and all(p and p.kind == "slice_by_size" and p.args["x"] == source for p in parts)):
+                    windows = [_slice_window(p, shapes[source][1], cenv) for p in parts]
+                    if all(windows):
+                        begin, size = windows[0]
+                        end = begin[axis] + size[axis]
+                        for b, s in windows[1:]:
+                            if (b[axis] != end
+                                    or b[:axis] + b[axis + 1:] != begin[:axis] + begin[axis + 1:]
+                                    or s[:axis] + s[axis + 1:] != size[:axis] + size[axis + 1:]):
+                                break
+                            end += s[axis]
+                        else:
+                            size[axis] = end - begin[axis]
+                            # The common source can itself be a routed slice.
+                            # Compose the coordinate offsets before DCE.
+                            parent = byname.get(source)
+                            if parent is not None and parent.kind == "slice_by_size":
+                                orig = parent.args["x"]
+                                if orig in shapes and shapes[orig][0] == op.dtype:
+                                    window = _slice_window(parent, shapes[orig][1], cenv)
+                                    if window is not None:
+                                        begin = [a + b for a, b in zip(begin, window[0])]
+                                        source = orig
+                            op = make_slice(op, source, begin, size)
+                            joined += 1
+                if op.kind == "concat":
+                    layouts[op.name] = layout
+        out.append(op)
+        byname[op.name] = op
+    return out, sliced, joined
+
+
 def pass_transpose(ops, returns, cenv, used_names):
     """Returns (new_ops, counts, lost_returns).
 
@@ -249,6 +396,8 @@ def pass_transpose(ops, returns, cenv, used_names):
     lost_returns maps a returned name that was eliminated to
     (resolved_name, decl) so fold_program can re-bind it.
     """
+    if not any(o.kind == "transpose" for o in ops):
+        return ops, (0, 0, 0, 0), {}
     byname = {o.name: o for o in ops}
     used_names.update(byname)
     used_names.update(returns)
@@ -369,30 +518,37 @@ def pass_transpose(ops, returns, cenv, used_names):
 
 def pass_dce(ops, returns):
     live = set(returns)
+    kept = []
     for op in reversed(ops):
-        if op.name in live:
-            live.update(v for v in op.operands() + list(_meta_operands(op)))
-    return [o for o in ops if o.name in live], len(ops) - len([o for o in ops if o.name in live])
-
-
-def _meta_operands(op):
-    """Non-data operands that are still var refs (perm, shape, axes, dtype consts)."""
-    for k, v in op.args.items():
-        if k in op.tensor_arg_names():
+        if op.name not in live:
             continue
-        if isinstance(v, str) and re.fullmatch(r"\w+", v) and not re.fullmatch(
-                r"(bool|fp16|fp32|int32|uint64|string)\(.*", v):
-            yield v
+        kept.append(op)
+        for value in op.args.values():
+            if value.startswith(("(", "[")):
+                # Tuple/list operands also carry SSA uses, including names
+                # starting with dtype prefixes (e.g. fp16_tile).
+                live.update(re.findall(r"\w+", value))
+            else:
+                live.add(value)
+    kept.reverse()
+    return kept, len(ops) - len(kept)
 
 
 def fold_program(text, *, max_fold_elems=8192, max_iters=8):
     ops, returns = parse_ops(text)
     cenv = eval_literal_consts(ops)
     sig = re.search(r"\bfunc\s+\w+<\w+>\((.*?)\)\s*\{", text, re.S)
-    used_names = {decl.split()[-1] for decl in mil_eval.split_top(sig.group(1))} if sig else set()
+    signature = mil_eval.split_top(sig.group(1)) if sig else []
+    used_names = {decl.split()[-1] for decl in signature} | set(returns)
     report = {"folded_consts": 0, "transposes_eliminated": 0, "transpose_pairs_merged": 0,
               "matmul_flags_absorbed": 0, "elementwise_pushed": 0, "dce_removed": 0,
               "ops_before": len(ops)}
+    if max_iters > 0:
+        ops, sliced, joined = pass_slice_concat(ops, cenv, signature, used_names)
+        report.update(slices_routed=sliced, adjacent_slices_joined=joined)
+        if sliced or joined:
+            # Don't visit now-dead routing producers in the expensive passes.
+            ops, report["dce_removed"] = pass_dce(ops, returns)
     lost = {}
     for _ in range(max_iters):
         before = sum(report[k] for k in report if k != "ops_before")
