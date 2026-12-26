@@ -64,6 +64,8 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -314,6 +316,116 @@ def _load_rmsnorm_bridge():
     return _load_bridge("rmsnorm_bridge", "rmsnorm_bridge_fp16")
 
 
+@dataclass(frozen=True)
+class _PrefillPlan:
+    fns: tuple
+    dev_layer: tuple
+    successors: tuple
+    indegree: tuple
+    roots: tuple
+    layers: int
+
+
+def _plan_prefill(blocks, layers, bridge, finish, stamp, snaps=None):
+    """Compile the fixed block/layer DAG once for a run of resident programs.
+
+    A block may start its next layer when its own feedback is ready; layer
+    stamps observe all the tails without gating the next layer. Mapped
+    surfaces need neither send nor read nodes; staged blocks keep both.
+    """
+    fns, dev_layer, successors, indegree, roots = [], [], [], [], []
+
+    def add(fn, deps, layer=None):
+        index = len(fns)
+        fns.append(fn)
+        dev_layer.append(layer)
+        successors.append([])
+        indegree.append(len(deps))
+        if not deps:
+            roots.append(index)
+        for p in deps:
+            successors[p].append(index)
+        return (index,)
+
+    tails = [()] * len(blocks)
+    for ly in range(layers):
+        renorm = ly + 1 < layers
+        for bi, block in enumerate(blocks):
+            gu, dn = block["gu"], block["dn"]
+            deps = tails[bi]
+            if not block["direct"]:
+                deps = add(partial(gu.send, (block["xin"],)), deps)
+            deps = add(gu.exec_only, deps, ly)
+            if not block["direct"]:
+                deps = add(partial(gu.read, (block["gu_out"],)), deps)
+            deps = add(partial(bridge, block), deps)
+            if not block["direct"]:
+                deps = add(partial(dn.send, (block["xp"],)), deps)
+            deps = add(dn.exec_only, deps, ly)
+            snap = snaps[bi] if snaps is not None and ly == 0 else None
+            if not block["direct"] or renorm or snap is not None:
+                deps = add(partial(finish, block, renorm, snap), deps)
+            tails[bi] = deps
+        add(partial(stamp, ly), tuple(t[0] for t in tails))
+    return _PrefillPlan(tuple(fns), tuple(dev_layer), tuple(map(tuple, successors)),
+                        tuple(indegree), tuple(roots), layers)
+
+
+class _DagExec:
+    """One device/host worker pair with a fresh dependency state per replay."""
+
+    def __init__(self):
+        self.dev_q, self.host_q = queue.SimpleQueue(), queue.SimpleQueue()
+        self._td = threading.Thread(target=self._work, args=(self.dev_q,), daemon=True)
+        self._th = threading.Thread(target=self._work, args=(self.host_q,), daemon=True)
+        self._td.start()
+        self._th.start()
+
+    def _work(self, work):
+        for plan, state, i in iter(work.get, None):
+            try:
+                value = plan.fns[i]()
+                error = None
+            except Exception as exc:  # drain this replay before propagating
+                error, value = exc, None
+            with state["cond"]:
+                if error is not None:
+                    state["errs"].append(error)
+                layer = plan.dev_layer[i]
+                if layer is not None and isinstance(value, float):
+                    state["dev_sum"][layer] += value
+                pending = state["pending"]
+                for s in plan.successors[i]:
+                    pending[s] -= 1
+                    if pending[s] == 0:
+                        q = self.host_q if plan.dev_layer[s] is None else self.dev_q
+                        q.put((plan, state, s))
+                state["remaining"] -= 1
+                if state["remaining"] == 0:
+                    state["cond"].notify()
+
+    def run(self, plan):
+        state = {"pending": list(plan.indegree), "cond": threading.Condition(),
+                 "errs": [], "dev_sum": [0.0] * plan.layers, "remaining": len(plan.fns)}
+        t0 = time.perf_counter()
+        # Roots are immutable; workers cannot turn a ready successor into
+        # a second start node while this loop enqueues the original roots.
+        for i in plan.roots:
+            q = self.host_q if plan.dev_layer[i] is None else self.dev_q
+            q.put((plan, state, i))
+        with state["cond"]:
+            state["cond"].wait_for(lambda: state["remaining"] == 0)
+        if state["errs"]:
+            raise state["errs"][0]
+        return state["dev_sum"], t0
+
+    def close(self):
+        self.dev_q.put(None)
+        self.host_q.put(None)
+        self._td.join()
+        self._th.join()
+
+
 def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
     """xs [rows,2048] runs partitioned into envelope blocks
     (envelope_partition over the loaded pack sizes, or the caller's
@@ -417,141 +529,6 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
                       s[:b["real"]])
         return out
 
-    class _DagExec:
-        """One persistent (dev, host) worker pair shared by every
-        pipelined_layers call of this run. A worker thread's FIRST
-        ane_exec pays a ~0.1-0.2 ms dispatch penalty (measured on
-        m1max), so respawning workers each round lands that penalty on
-        the round's first device op every time; the pair instead lives
-        for the run. Queue items are (ctx, index) pairs: a worker can
-        never apply one round's op table to another's ctx."""
-
-        def __init__(self):
-            self.dev_q, self.host_q = queue.Queue(), queue.Queue()
-            self._td = threading.Thread(target=self._work,
-                                        args=(self.dev_q,), daemon=True)
-            self._th = threading.Thread(target=self._work,
-                                        args=(self.host_q,), daemon=True)
-            self._td.start(), self._th.start()
-
-        def _work(self, q):
-            while (item := q.get()) is not None:
-                ctx, i = item
-                try:
-                    v = ctx["fns"][i]()
-                    e = None
-                except Exception as err:  # recorded; run() re-raises
-                    e, v = err, None
-                with ctx["cond"]:
-                    if e is not None:
-                        ctx["errs"].append(e)
-                    if ctx["layer_of"][i] is not None and \
-                            isinstance(v, float):
-                        ctx["dev_sum"][ctx["layer_of"][i]] += v
-                    for s in ctx["succ"][i]:
-                        ctx["npend"][s] -= 1
-                        if ctx["npend"][s] == 0:
-                            (self.dev_q if ctx["kinds"][s] == "d"
-                             else self.host_q).put((ctx, s))
-                    ctx["done"][0] += 1
-                    ctx["cond"].notify_all()
-
-        def run(self, fns, kinds, prereq, layer_of, layers):
-            succ = [[] for _ in fns]
-            npend = [len(p) for p in prereq]
-            for i, ps in enumerate(prereq):
-                for p in ps:
-                    succ[p].append(i)
-            ctx = {"fns": fns, "kinds": kinds, "succ": succ,
-                   "npend": npend, "layer_of": layer_of,
-                   "cond": threading.Condition(), "errs": [],
-                   "dev_sum": [0.0] * layers, "done": [0]}
-            t0 = time.perf_counter()
-            # Seeds are collected BEFORE the first put: the queues are
-            # empty when run() starts (the previous round drained to
-            # done == len(fns)), so npend is still pristine during the
-            # scan. Once the puts begin, a fast completion can zero a
-            # successor's npend mid-enqueue -- that successor is put by
-            # the completion that cleared it, and it was never a seed
-            # (it had a prereq), so it enqueues exactly once.
-            seeds = [i for i in range(len(fns)) if npend[i] == 0]
-            for i in seeds:
-                (self.dev_q if kinds[i] == "d"
-                 else self.host_q).put((ctx, i))
-            with ctx["cond"]:
-                ctx["cond"].wait_for(
-                    lambda: ctx["done"][0] >= len(fns))
-            if ctx["errs"]:
-                raise ctx["errs"][0]
-            return ctx["dev_sum"], t0
-
-        def close(self):
-            self.dev_q.put(None)
-            self.host_q.put(None)
-            self._td.join()
-            self._th.join()
-
-    def pipelined_layers(pool, layers, snap_l1, dagx):
-        """Whole multi-layer run as one op stream. Per block each
-        layer is a 7-op chain sg->ge->rg->br->sd->de->rd, and block i's
-        layer L+1 sg depends only on block i's layer L rd: host
-        staging/bridge/read and the layer-boundary renorm of every
-        block stay hidden under device execs of other blocks (and of
-        the same block's next layer). One extra op per layer is a
-        barrier that depends on all blocks' rd — it only stamps the
-        drain time, never gates other work. Returns (wall_t, dev_sum)
-        per layer: wall_t is the barrier timestamp, dev_sum the
-        exec-only span total for that layer."""
-        fns, kinds, prereq, layer_of = [], [], [], []
-        end_t = [None] * layers
-        snaps = ([np.zeros((b["rows"], 2048), "<f2") for b in blocks]
-                 if snap_l1 else None)
-        prev_rds = [None] * len(blocks)
-        for ly in range(layers):
-            rds = []
-            for bi, b in enumerate(blocks):
-                # Under direct views xin/xp already live in the input
-                # channels and gu_out/y are the output channels, so the
-                # staging ops are no-ops that only keep the DAG edges.
-                sg = len(fns)
-                fns.append(
-                    _noop if b["direct"] else
-                    (lambda b=b: b["gu"].send([b["xin"]])))
-                ge = len(fns)
-                fns.append(lambda b=b: b["gu"].exec_only())
-                rg = len(fns)
-                fns.append(
-                    _noop if b["direct"] else
-                    (lambda b=b: b["gu"].read([b["gu_out"]])))
-                br = len(fns)
-                fns.append(lambda b=b: do_bridge(pool, b))
-                sd = len(fns)
-                fns.append(
-                    _noop if b["direct"] else
-                    (lambda b=b: b["dn"].send([b["xp"]])))
-                de = len(fns)
-                fns.append(lambda b=b: b["dn"].exec_only())
-                rd = len(fns)
-                snap = snaps[bi] if snap_l1 and ly == 0 else None
-                fns.append(lambda b=b, rn=ly != layers - 1, s=snap:
-                           finish(b, rn, s))
-                kinds += "hdhhhdh"
-                pre = [] if prev_rds[bi] is None else [prev_rds[bi]]
-                prereq += [pre, [sg], [ge], [rg], [br], [sd], [de]]
-                layer_of += [ly] * 7
-                rds.append(rd)
-            fns.append(lambda ly=ly:
-                       end_t.__setitem__(ly, time.perf_counter()))
-            kinds += "h"
-            prereq.append(rds)
-            layer_of.append(None)
-            prev_rds = rds
-        dev_sum, t0 = dagx.run(fns, kinds, prereq, layer_of, layers)
-        return end_t, dev_sum, t0, snaps
-
-    def _noop():
-        pass
-
     def guexec(b):
         return (b["gu"].exec_only() if b["direct"]
                 else b["gu"].exec([b["xin"]], [b["gu_out"]]))
@@ -562,12 +539,17 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
 
     stamps = []
     layer1 = products = None
-    dagx = None
+    dagx = steady_plan = None
     try:
         for b in blocks:                  # warm each program once
             guexec(b)
             dnexec(b)
         with ThreadPoolExecutor(2) as pool:
+            end_t = [None] * layers
+
+            def stamp(ly):
+                end_t[ly] = time.perf_counter()
+
             for rd in range(rounds):
                 for b in blocks:          # each round re-runs the
                     np.copyto(b["xin"][:b["real"]],
@@ -575,10 +557,19 @@ def envelope_run(packs, xs, rows, rounds, layers, sizes=None):
                 if len(blocks) > 1:
                     if dagx is None:
                         dagx = _DagExec()
-                    end_t, dev_sum, t0, snaps = pipelined_layers(
-                        pool, layers, snap_l1=(rd == 0), dagx=dagx)
+                    if rd == 0 or steady_plan is None:
+                        snaps = ([np.empty((b["real"], 2048), "<f2") for b in blocks]
+                                 if rd == 0 else None)
+                        plan = _plan_prefill(blocks, layers, partial(do_bridge, pool),
+                                             finish, stamp, snaps)
+                        if rd > 0:
+                            steady_plan = plan
+                    else:
+                        plan = steady_plan
+                    dev_sum, t0 = dagx.run(plan)
                     if rd == 0:
                         layer1 = assemble_snap(snaps)
+                        del plan, snaps
                     for ly in range(layers):
                         wall_dev = end_t[ly] - (
                             end_t[ly - 1] if ly else t0)
