@@ -279,3 +279,51 @@ def test_the_free_wall_carries_what_the_frees_cost():
         e.free = lambda h, real=real: (clock.__setattr__("t", clock.t + 10000), real(h))[1]
     c = ra.cycle("S", engs, [progs(3), progs(3)], retain_fn, clock=clock)
     assert c["free_ns"] >= 6 * 10000 and c["retain_ns"] < 1000
+
+
+def cli_summarize(tmp_path, doc_text):
+    p = tmp_path / "r.json"
+    p.write_text(doc_text)
+    return subprocess.run([sys.executable, TOOL, "--summarize", str(p)], capture_output=True, text=True, check=False)
+
+
+def test_summarize_refuses_a_receipt_without_cycles(tmp_path):
+    """doc["cycles"] used to raise KeyError on a receipt missing the key."""
+    import json
+    r = cli_summarize(tmp_path, json.dumps({"ts": "x"}))
+    assert r.returncode == 2 and "refused" in r.stderr
+
+
+def test_summarize_refuses_a_non_object_receipt(tmp_path):
+    import json
+    r = cli_summarize(tmp_path, json.dumps([["S", 1.0], ["D", 1.0]]))
+    assert r.returncode == 2 and "refused" in r.stderr
+
+
+def test_summarize_refuses_a_truncated_cycle_row(tmp_path):
+    """["S"] used to escape the two-field unpack as a bare ValueError."""
+    import json
+    r = cli_summarize(tmp_path, json.dumps({"cycles": [["S", 1000.0], ["D"], ["S", 1000.0]]}))
+    assert r.returncode == 2 and "refused" in r.stderr
+
+
+def test_summarize_refuses_non_finite_and_non_numeric_walls(tmp_path):
+    """nan/inf walls used to render "+nan %"; strings died in the division."""
+    import json
+    for w in ("NaN", "Infinity", '"soon"', "null", "0", "-5"):
+        body = '{"cycles": [["S", 1000.0], ["D", %s], ["D", 500.0], ["S", 1000.0]]}' % w
+        r = cli_summarize(tmp_path, body)
+        assert r.returncode == 2 and "refused" in r.stderr, w
+
+
+def test_summarize_refuses_malformed_free_cycles(tmp_path):
+    import json
+    r = cli_summarize(tmp_path, json.dumps(
+        {"cycles": [["S", 1000.0], ["D", 500.0], ["D", 500.0], ["S", 1000.0]],
+         "free_cycles": "all"}))
+    assert r.returncode == 2 and "refused" in r.stderr
+
+
+def test_summarize_refuses_a_receipt_that_is_not_json(tmp_path):
+    r = cli_summarize(tmp_path, "{not json")
+    assert r.returncode == 2 and "refused" in r.stderr
