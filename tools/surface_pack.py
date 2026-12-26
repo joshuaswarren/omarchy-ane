@@ -65,7 +65,7 @@ def _dims(port):
 
 
 def pack_into(buffer, dense, port) -> None:
-    """Write `dense` into the surface `buffer` (ctypes buffer or bytearray). The padding of `buffer` is not touched."""
+    """Write `dense` into the surface `buffer` (ctypes buffer, bytearray or a writable memoryview slice). The padding of `buffer` is not touched."""
     n, c, h, w, plane, row = _dims(port)
     a = np.asarray(dense)
     if a.dtype != np.float32 and a.dtype != np.float16:
@@ -73,11 +73,11 @@ def pack_into(buffer, dense, port) -> None:
     a = np.ascontiguousarray(a)
     if a.size != n * c * h * w:
         raise ValueError(f"dense has {a.size} values, the port takes {n * c * h * w}")
-    if isinstance(buffer, bytearray):
+    if isinstance(buffer, (bytearray, memoryview)):
         dst = (ctypes.c_char * len(buffer)).from_buffer(buffer)
     else:
         dst = buffer
-    size = ctypes.sizeof(dst) if not isinstance(buffer, bytearray) else len(buffer)
+    size = len(buffer) if isinstance(buffer, (bytearray, memoryview)) else ctypes.sizeof(dst)
     fn = _lib().surface_pack_f32 if a.dtype == np.float32 else _lib().surface_pack_f16
     if fn(ctypes.addressof(dst), size, a.ctypes.data, n, c, h, w, plane, row) != 0:
         raise ValueError("the port's rows do not fit the surface buffer")
