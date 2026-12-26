@@ -75,6 +75,24 @@ class TestConstFold:
         text2 = fp.emit_text(folded, rets, fp.split_text(mil(self.BODY))[0])
         assert fp.parity_check(mil(self.BODY), text2)["out"] == 0.0
 
+    def test_parity_fails_on_shape_mismatch_even_when_values_broadcast(self):
+        # A folded graph evaluating to a broadcast-compatible but different
+        # shape diffs to 0.0 elementwise - the gate must refuse it, not pass.
+        consts = ("        tensor<fp16, [2, 3]> c0 = const()[name = string(\"c0\"), "
+                  "val = tensor<fp16, [2, 3]>([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])];\n")
+        body = (consts +
+                "        tensor<fp16, [2, 3]> out = mul(x = a, y = c0)[name = string(\"out\")];\n")
+        folded = (consts +
+                  "        tensor<int32, [2]> sb = const()[name = string(\"sb\"), "
+                  "val = tensor<int32, [2]>([0, 0])];\n"
+                  "        tensor<int32, [2]> ss = const()[name = string(\"ss\"), "
+                  "val = tensor<int32, [2]>([1, 3])];\n"
+                  "        tensor<fp16, [2, 3]> z = mul(x = a, y = c0)[name = string(\"z\")];\n"
+                  "        tensor<fp16, [1, 3]> out = slice_by_size(x = z, begin = sb, "
+                  "size = ss)[name = string(\"out\")];\n")
+        # zeros (2,3) vs zeros (1,3): broadcasting hides the shape break.
+        assert fp.parity_check(mil(body), mil(folded))["out"] == float("inf")
+
     def test_growth_cap_refuses(self):
         body = ("        tensor<fp16, [1]> s = const()[name = string(\"s\"), "
                 "val = tensor<fp16, [1]>([1.0])];\n"

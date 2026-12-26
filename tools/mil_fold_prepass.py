@@ -457,6 +457,11 @@ def parity_check(orig_text, folded_text, *, seed=10815, trials=3):
         rets = re.search(r"\}\s*->\s*\(([^)]*)\)", orig_text).group(1)
         for name in (n.strip() for n in rets.split(",")):
             a, b = o_env[name], f_env[name]
+            if np.shape(a) != np.shape(b):
+                # A folded graph that broadcasts to the same values under a
+                # different declared shape must fail, not diff to 0.0.
+                diffs[name] = float("inf")
+                continue
             d = float(np.max(np.abs(np.asarray(a) - np.asarray(b)))) if a.shape else float(abs(a - b))
             diffs[name] = max(diffs.get(name, 0.0), d)
     return diffs
