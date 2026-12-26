@@ -73,17 +73,16 @@ def test_repack_refuses_a_weight_outside_fp32_range_like_the_scalar_path():
     """w70: np.asarray(dtype='<f4') silently cast 1e300 to inf where the
     scalar struct.pack_into path raised OverflowError - a corrupt kern blob
     with no error. The vectorized path keeps the scalar contract."""
-    positions = {0: [0]}
-    plan = kern_repack.RepackPlan(positions, n_bytes=64, widths={0: 4})
-    weights = np.zeros((1, 4), dtype=np.float64)
+    positions = {0: [2 * j for j in range(32)]}
+    plan = kern_repack.compile_plan(positions, n_bytes=128, width=4)
+    weights = np.zeros((32, 4), dtype=np.float64)
     weights[0, 0] = 1e300
-    kern = bytearray(64)
     with pytest.raises(OverflowError):
-        kern_repack.repack_scalar(kern, weights, positions)
+        kern_repack.repack_scalar(bytearray(128), weights, positions)
     with pytest.raises(OverflowError):
-        plan.apply(bytearray(64), weights)
+        plan.apply(bytearray(128), weights)
     with pytest.raises(OverflowError):
-        kern_repack.repack(bytearray(64), weights, positions)
+        kern_repack.repack(bytearray(128), weights, positions)
 
 
 def test_repack_duplicate_position():
