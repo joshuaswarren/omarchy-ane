@@ -188,6 +188,44 @@ def test_rounds_zero_rejected():
     _main_rejects(["--rounds", "0"])
 
 
+def test_missing_positional_args_rejected():
+    for argv in (["session_prefill.py"], ["session_prefill.py", "bin"],
+                 ["session_prefill.py", "bin", "base"]):
+        old = sys.argv
+        sys.argv = argv
+        try:
+            session_prefill.main()
+        except SystemExit:
+            continue
+        finally:
+            sys.argv = old
+        raise AssertionError(f"expected SystemExit for {argv}")
+
+
+def test_rows_zero_rejected():
+    _main_rejects(["--rows", "0"])
+
+
+def test_rows_negative_rejected():
+    _main_rejects(["--rows", "-3"])
+
+
+def test_rows_nonint_rejected():
+    _main_rejects(["--rows", "abc"])
+
+
+def test_trailing_rows_flag_rejected():
+    _main_rejects(["--rows"])
+
+
+def test_trailing_stamps_flag_rejected():
+    _main_rejects(["--stamps"])
+
+
+def test_max_progs_zero_rejected():
+    _main_rejects(["--max-progs", "0"])
+
+
 def test_envelope_partition_wall_aware():
     """Wall-aware partition: device time dominates the model, so the
     dev-cheapest cover wins; a lone block pays its exposed host tail

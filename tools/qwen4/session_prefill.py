@@ -696,44 +696,70 @@ def decode_row(out):
 
 
 def main():
+    if len(sys.argv) < 4:
+        raise SystemExit(
+            "usage: session_prefill.py SESSION_BIN BASE X_NPY [--rows N] "
+            "[--rounds N] [--layers N] [--save-out F] [--oracle DIR] "
+            "[--stamps F] [--plan-dir D] [--pack-base D] [--no-envelope] "
+            "[--max-progs N] [--cpu] [--gpu]")
     session_bin, base, x_path = sys.argv[1:4]
     rows, rounds, layers = 8, 10, 1
     save_out = oracle_dir = stamps_file = plan_dir = pack_base = None
     max_progs = do_cpu = do_gpu = None
     use_envelope = True
+
+    def int_opt(flag):
+        try:
+            return int(sys.argv[i + 1])
+        except IndexError:
+            raise SystemExit(f"{flag} needs a value")
+        except ValueError:
+            raise SystemExit(
+                f"{flag} must be an integer, got {sys.argv[i + 1]!r}")
+
+    def str_opt(flag):
+        try:
+            return sys.argv[i + 1]
+        except IndexError:
+            raise SystemExit(f"{flag} needs a value")
+
     i = 4
     while i < len(sys.argv):
         a = sys.argv[i]
         if a == "--rows":
-            rows, i = int(sys.argv[i + 1]), i + 2
+            rows, i = int_opt(a), i + 2
         elif a == "--rounds":
-            rounds, i = int(sys.argv[i + 1]), i + 2
+            rounds, i = int_opt(a), i + 2
         elif a == "--layers":
-            layers, i = int(sys.argv[i + 1]), i + 2
+            layers, i = int_opt(a), i + 2
         elif a == "--save-out":
-            save_out, i = sys.argv[i + 1], i + 2
+            save_out, i = str_opt(a), i + 2
         elif a == "--oracle":
-            oracle_dir, i = sys.argv[i + 1], i + 2
+            oracle_dir, i = str_opt(a), i + 2
         elif a == "--stamps":
-            stamps_file, i = sys.argv[i + 1], i + 2
+            stamps_file, i = str_opt(a), i + 2
         elif a == "--plan-dir":
-            plan_dir, i = sys.argv[i + 1], i + 2
+            plan_dir, i = str_opt(a), i + 2
         elif a == "--pack-base":
-            pack_base, i = sys.argv[i + 1], i + 2
+            pack_base, i = str_opt(a), i + 2
         elif a == "--no-envelope":
             use_envelope, i = False, i + 1
         elif a == "--max-progs":
-            max_progs, i = int(sys.argv[i + 1]), i + 2
+            max_progs, i = int_opt(a), i + 2
         elif a == "--cpu":
             do_cpu, i = True, i + 1
         elif a == "--gpu":
             do_gpu, i = True, i + 1
         else:
             raise SystemExit(f"bad arg {a}")
+    if rows < 1:
+        raise SystemExit("--rows must be >= 1")
     if layers < 1:
         raise SystemExit("--layers must be >= 1")
     if rounds < 1:
         raise SystemExit("--rounds must be >= 1")
+    if max_progs is not None and max_progs < 1:
+        raise SystemExit("--max-progs must be >= 1")
     if stamps_file is None:
         stamps_file = os.path.join(
             base if os.path.isdir(base) else ".",
