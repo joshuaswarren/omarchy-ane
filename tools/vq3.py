@@ -113,13 +113,22 @@ def fit_codebook(pairs: np.ndarray, iters: int = 40, seed: int = 0,
     span = max(float(q[-1] - q[0]), 1e-6)
     c = np.stack([x[np.argmin(np.abs(proj - qq))] for qq in np.sort(q)])
     c = c + rng.uniform(-span * 1e-3, span * 1e-3, c.shape).astype(np.float32)
+    prev_lab = None
     for _ in range(iters):
         lab = _nearest_pairs(x, c)
         num = np.zeros_like(c)
-        den = np.zeros(ENTRIES, dtype=np.float64)
-        np.add.at(num, lab, x)
-        np.add.at(den, lab, 1.0)
+        if num.dtype == np.float64:
+            # bincount's weight path accumulates in fp64 over the input in
+            # index order -- the same sequence np.add.at ran, vectorized.
+            num[:, 0] = np.bincount(lab, weights=x[:, 0], minlength=ENTRIES)
+            num[:, 1] = np.bincount(lab, weights=x[:, 1], minlength=ENTRIES)
+        else:
+            np.add.at(num, lab, x)
+        den = np.bincount(lab, minlength=ENTRIES).astype(np.float64)
         c = np.where(den[:, None] > 0, (num / np.maximum(den[:, None], 1e-30)), c)
+        if prev_lab is not None and np.array_equal(lab, prev_lab):
+            break  # a repeated assignment reproduces c; later iterations are no-ops
+        prev_lab = lab
     return c.astype(np.float16).astype(np.float32)
 
 
