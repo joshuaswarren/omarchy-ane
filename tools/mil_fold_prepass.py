@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright 2026 Joshua Warren
-"""MIL routing, constant-fold and transpose pre-pass for HWX compilation.
+"""MIL routing, crop/pad, constant-fold and transpose pre-pass for HWX compilation.
 
 Reads a MIL program, rewrites the op list, and writes a MIL program with the
-same signature and returns. Static slice/concat routing runs once before the
+same signature and returns. Static routing and constant-pad cropping run before
 constant-fold, transpose and dead-code passes iterate to a fixpoint.
 
   const-fold   an op whose tensor inputs are all inline const literals is
@@ -41,7 +41,9 @@ import json
 import re
 import sys
 import zlib
+from collections import Counter
 from dataclasses import dataclass, field, replace
+from math import prod
 
 import numpy as np
 
@@ -389,6 +391,119 @@ def pass_slice_concat(ops, cenv, signature, used_names):
     return out, sliced, joined
 
 
+def _constant_pad_pairs(op, source_shape, cenv):
+    """Resolve constant-mode widths on the trailing axes, as MIL defines them."""
+    if set(op.args) != {"x", "pad", "mode", "constant_val"}:
+        return None
+    try:
+        mode = mil_eval.literal(op.args["mode"], cenv, b"")
+        v = mil_eval.literal(op.args["pad"], cenv, b"")
+    except (KeyError, ValueError):
+        return None
+    rank = len(source_shape)
+    if (not isinstance(mode, str) or mode != "constant"
+            or not isinstance(v, np.ndarray) or v.ndim != 1 or v.dtype.kind not in "iu"
+            or not 0 < v.size <= 2 * rank or v.size % 2 or np.any(v < 0)):
+        return None
+    pairs = [(0, 0)] * (rank - v.size // 2) + [tuple(p) for p in v.reshape(-1, 2).tolist()]
+    if op.dims != [d + lo + hi for d, (lo, hi) in zip(source_shape, pairs)]:
+        return None
+    return pairs
+
+
+def pass_crop_pad(ops, returns, cenv, signature):
+    """Move a static crop through a private constant pad before materializing it."""
+    pads = {o.name: o for o in ops if o.kind == "pad"}
+    if not pads or not any(o.kind == "slice_by_size" for o in ops):
+        return ops, 0, 0, 0
+
+    uses = Counter(returns)
+    for op in ops:
+        for token in op.args.values():
+            refs = re.findall(r"\w+", token) if token.startswith(("(", "[")) else (token,)
+            uses.update(ref for ref in refs if ref in pads)
+
+    shapes = {o.name: (o.dtype, o.dims) for o in ops}
+    for decl in signature:
+        match = re.fullmatch(r"tensor<(\w+),\s*\[([\d,\s]+)\]>\s+(\w+)", decl)
+        if match:
+            dtype, dims, name = match.groups()
+            shapes[name] = dtype, [int(d) for d in dims.split(",")]
+    used = set(shapes) | set(returns)
+    used.update(m.group(1) for o in ops if (m := NAME_ATTR.search(o.attrs)))
+    vectors = {}
+    out = []
+
+    def fresh(stem):
+        name = stem
+        for ordinal in range(1, len(used) + 2):
+            if name not in used:
+                break
+            name = f"{stem}_{ordinal}"
+        used.add(name)
+        return name
+
+    def operand(stem, values):
+        key = tuple(values)
+        if key not in vectors:
+            name = fresh(stem)
+            op = _emit_const(name, np.asarray(values, dtype=np.int32), "int32")
+            out.append(op)
+            cenv[name] = op.const_val
+            vectors[key] = name
+        return vectors[key]
+
+    removed = trimmed = elements = 0
+    for op in ops:
+        source = op.args.get("x")
+        pad = pads.get(source) if op.kind == "slice_by_size" else None
+        if pad is None or uses[source] != 1 or set(op.args) != {"x", "begin", "size"}:
+            out.append(op)
+            continue
+        orig = pad.args.get("x")
+        dtype, dims = shapes.get(orig, (None, []))
+        pairs = _constant_pad_pairs(pad, dims, cenv)
+        window = _slice_window(op, pad.dims, cenv) if pairs is not None and op.dtype == pad.dtype == dtype else None
+        if window is None:
+            out.append(op)
+            continue
+
+        begin, size = window
+        lo = [max(b, left) for b, (left, _) in zip(begin, pairs)]
+        hi = [min(b + n, left + d) for b, n, d, (left, _) in zip(begin, size, dims, pairs)]
+        start = [a - left for a, (left, _) in zip(lo, pairs)]
+        inner = [b - a for a, b in zip(lo, hi)]
+        halo = [width for a, b, beg, n in zip(lo, hi, begin, size) for width in (a - beg, beg + n - b)]
+        has_halo = any(halo)
+        if (min(inner) <= 0 or max(start + inner + halo) >= 1 << 31
+                or (has_halo and prod(size) >= prod(pad.dims))):
+            out.append(op)
+            continue  # no interior to reuse, or no reduction
+
+        slice_args = None
+        if not has_halo or inner != dims:
+            slice_args = {"x": orig, "begin": operand(f"{op.name}_crop_begin", start),
+                          "size": operand(f"{op.name}_crop_size", inner)}
+        if not has_halo:
+            out.append(replace(op, args=slice_args, dirty=True))
+            removed += 1
+            elements += prod(pad.dims)
+            continue
+
+        # Keep only the halo intersecting the requested result. If the crop
+        # covers all of x we can repad x directly without adding a slice.
+        if inner != dims:
+            tmp = fresh(f"{op.name}_interior")
+            out.append(Op(tmp, "slice_by_size", op.dtype, inner, slice_args,
+                          f'name = string("{tmp}")', dirty=True))
+            orig = tmp
+        args = {**pad.args, "x": orig, "pad": operand(f"{op.name}_crop_pad", halo)}
+        out.append(replace(op, kind="pad", args=args, dirty=True))
+        trimmed += 1
+        elements += prod(pad.dims) - prod(size)
+    return out, removed, trimmed, elements
+
+
 def pass_transpose(ops, returns, cenv, used_names):
     """Returns (new_ops, counts, lost_returns).
 
@@ -547,8 +662,13 @@ def fold_program(text, *, max_fold_elems=8192, max_iters=8):
         ops, sliced, joined = pass_slice_concat(ops, cenv, signature, used_names)
         report.update(slices_routed=sliced, adjacent_slices_joined=joined)
         if sliced or joined:
-            # Don't visit now-dead routing producers in the expensive passes.
             ops, report["dce_removed"] = pass_dce(ops, returns)
+        ops, removed, trimmed, elements = pass_crop_pad(ops, returns, cenv, signature)
+        report.update(pads_bypassed=removed, pads_trimmed=trimmed, pad_elements_elided=elements)
+        if removed or trimmed:
+            # Do not evaluate the dead pad in constant-fold's next pass.
+            ops, dropped = pass_dce(ops, returns)
+            report["dce_removed"] += dropped
     lost = {}
     for _ in range(max_iters):
         before = sum(report[k] for k in report if k != "ops_before")
