@@ -265,19 +265,22 @@ def build_plan(spec, arena_base=0):
         raise PlanError("%d steps exceed the %d-entry table"
                         % (len(steps), MAX_STEPS))
     values, step_ios = _collect_steps(spec)
-    seen_programs = set()
+    step_engines = {}
     for i, step in enumerate(steps):
         pname = step["program"]
-        if pname in seen_programs:
+        if pname in step_engines:
             raise PlanError(
                 "step %d: program %r is used at more than one step; the "
                 "session's borrows apply per program name" % (i, pname))
-        seen_programs.add(pname)
+        step_engines[pname] = step.get("engine", 0)
     for name, blob in data.items():
         if name in values:
             values[name]["size"] = len(blob)
-    bindings = []
+    # Each step contributes its sorted inputs and then its sorted outputs,
+    # already the wire order (step, direction, surface).
+    bindings, groups = [], []
     for i, (step, io) in enumerate(zip(steps, step_ios)):
+        first_binding = len(bindings)
         pname = step["program"]
         program = programs.get(pname)
         if program is None:
@@ -320,6 +323,7 @@ def build_plan(spec, arena_base=0):
             values[value]["size"] = outs[sid]
             bindings.append({"step": i, "surface": sid, "dir": 1,
                              "value": value})
+        groups.append(list(range(first_binding, len(bindings))))
         if io["outputs"] and not io["inputs"]:
             raise PlanError(
                 "step %d: reading outputs needs explicit inputs "
@@ -338,12 +342,6 @@ def build_plan(spec, arena_base=0):
 
     prog_names = sorted(programs)
     prog_idx = {n: i for i, n in enumerate(prog_names)}
-    # Contiguous per-step binding groups in table order.
-    order = sorted(bindings,
-                   key=lambda b: (b["step"], b["dir"], b["surface"]))
-    groups = {}
-    for j, b in enumerate(order):
-        groups.setdefault(b["step"], []).append(j)
     emitted = [n for n in spec.get("emit", {}) if n in values]
     handles = {"bank1": [], "bank2": []}
     for si, slot in enumerate(slots):
@@ -360,10 +358,10 @@ def build_plan(spec, arena_base=0):
     # distinct bound slots in slot order.
     input_sets = {si: k for k, si in enumerate(sorted(
         {values[b["value"]]["slot"]
-         for b in order if b["dir"] == 0}))}
+         for b in bindings if b["dir"] == 0}))}
     output_sets = {si: k for k, si in enumerate(sorted(
         {values[b["value"]]["slot"]
-         for b in order if b["dir"] == 1}))}
+         for b in bindings if b["dir"] == 1}))}
     if len(output_sets) > OUTPUT_SET_MAX:
         raise PlanError("%d output sets exceed the %d-entry "
                         "output-set table" % (len(output_sets),
@@ -372,15 +370,14 @@ def build_plan(spec, arena_base=0):
     plan = {
         "arena_base": arena_base, "arena_size": arena_size,
         "programs": [{"name": n, "index": prog_idx[n],
-                      "engine": min((s.get("engine", 0) for s in steps
-                                     if s["program"] == n), default=0),
+                      "engine": step_engines.get(n, 0),
                       **programs[n]["layout"]} for n in prog_names],
         "steps": [{"index": i, "program": s["program"],
                    "program_idx": prog_idx[s["program"]],
                    "engine": s.get("engine", 0),
-                   "bindings": groups.get(i, [])}
+                   "bindings": groups[i]}
                   for i, s in enumerate(steps)],
-        "slots": slots, "bindings": order, "values": values,
+        "slots": slots, "bindings": bindings, "values": values,
         "handles": handles, "emitted": emitted,
         "input_sets": input_sets, "output_sets": output_sets}
     return plan, emit_image(plan)
