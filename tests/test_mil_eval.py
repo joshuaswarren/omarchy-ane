@@ -286,3 +286,96 @@ class TestEndToEnd:
             return value
         out = me.run_mil(program, {"x": np.ones(2)}, post=post)
         np.testing.assert_array_equal(out["z"], [0, 0])
+
+
+MIX_MIL = """program(1.0)
+{
+    func main<ios16>(tensor<fp32, [2]> a, tensor<fp32, [2]> b) {
+        tensor<fp32, [2]> k = const()[val = tensor<fp32, [2]>([1.0, 2.0])];
+        tensor<fp32, [4]> c = concat(values = (a, k), axis = int32(0), interleave = bool(false))[];
+        tensor<fp32, [2, 2]> r = reshape(x = c, shape = (int32(2), int32(2)))[];
+        tensor<fp32, [2, 2]> t = transpose(x = r, perm = (int32(1), int32(0)))[];
+        tensor<fp32, [2, 2]> z = mul(x = t, y = k)[];
+    } -> (z)
+}
+"""
+
+
+class TestCompiledArgs:
+    """parse_mil compiles each op's arguments into resolver tuples and
+    run_mil resolves them against env — the same values literal() used to
+    produce per call, decided once at parse."""
+
+    def stage(self, tmp_path, mil=MIX_MIL):
+        prog = tmp_path / "prog_000"
+        prog.mkdir()
+        (prog / "model.mil").write_text(mil)
+        w = np.zeros(128, np.uint8)
+        w[64:68] = np.frombuffer(np.array([2, 3], np.float16).tobytes(), np.uint8)
+        (prog / "weights.bin").write_bytes(w.tobytes())
+        return prog
+
+    def test_resolver_matches_literal_for_every_arg_form(self):
+        env = {"a": "A", "b": "B", "x": "X"}
+        for text in ["x", "int32(2)", "bool(false)", "fp32(1.5)",
+                     'string("hi")', "(a, b)", "(int32(1), x)",
+                     "((int32(1), a), int32(2))"]:
+            assert me._resolve(me._arg_spec(text), env) == me.literal(text, env, None)
+
+    def test_tuple_and_name_args_evaluate(self, tmp_path):
+        prog = self.stage(tmp_path)
+        out = me.run_mil(me.parse_mil(prog / "model.mil"),
+                         {"a": np.array([1, 2]), "b": np.array([0, 0])})
+        # c=[a|k]=[1,2,1,2] -> r=[[1,2],[1,2]] -> t=[[1,1],[2,2]] -> *k=[1,2]
+        np.testing.assert_array_equal(out["z"], [[1, 2], [2, 4]])
+
+    def test_post_observes_ops_and_const_args(self, tmp_path):
+        prog = self.stage(tmp_path)
+        seen = []
+
+        def post(op, value, const_args):
+            seen.append((op, frozenset(const_args)))
+            return value
+
+        program = me.parse_mil(prog / "model.mil")
+        me.run_mil(program, {"a": np.ones(2), "b": np.zeros(2)}, post=post)
+        assert [op for op, _ in seen] == ["concat", "reshape", "transpose", "mul"]
+        # only bare const names count — the concat tuple (a, k) is not one,
+        # and literal flags are not; mul's y = k is.
+        assert seen[0][1] == frozenset()
+        assert seen[3][1] == frozenset({"y"})
+
+    def test_raw_and_compiled_ops_share_env_and_post_hook(self, tmp_path):
+        prog = self.stage(tmp_path)
+        shapes, consts, ops, returns = me.parse_mil(prog / "model.mil")
+        # Keep parsed concat/transpose, but use the form emitted by rewrite tools
+        # for reshape and mul. Both formats read prior results from the same env.
+        ops[1] = ("r", "reshape", {"x": "c", "shape": "(int32(2), int32(2))"})
+        ops[3] = ("z", "mul", {"x": "t", "y": "k"})
+        inputs = {"a": np.array([1, 2]), "b": np.zeros(2)}
+        seen = []
+
+        def post(op, value, const_args):
+            seen.append((op, const_args))
+            return value + 1 if op == "reshape" else value
+
+        program = shapes, consts, ops, returns
+        np.testing.assert_array_equal(me.run_mil(program, inputs)["z"], [[1, 2], [2, 4]])
+        np.testing.assert_array_equal(me.run_mil(program, inputs, post=post)["z"], [[2, 4], [3, 6]])
+        assert seen == [("concat", set()), ("reshape", set()),
+                        ("transpose", set()), ("mul", {"y"})]
+
+    def test_sequential_calls_do_not_share_env(self, tmp_path):
+        prog = self.stage(tmp_path)
+        program = me.parse_mil(prog / "model.mil")
+        ins = {"a": np.array([1., 2.]), "b": np.zeros(2)}
+        first = me.run_mil(program, ins)["z"].copy()
+        first[0, 0] = -99  # mutating one call's result
+        second = me.run_mil(program, ins)["z"]
+        np.testing.assert_array_equal(second, [[1, 2], [2, 4]])
+
+    def test_a_bad_literal_arg_fails_at_parse(self, tmp_path):
+        prog = self.stage(tmp_path, MIX_MIL.replace(
+            "axis = int32(0)", "axis = int32()"))
+        with pytest.raises(ValueError):
+            me.parse_mil(prog / "model.mil")
