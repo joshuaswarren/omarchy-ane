@@ -369,13 +369,12 @@ class Resident:
         self.path = path
         self.dev = dev or OsDev()
         self.fd = None
-        # _cmd is a write+read pair: the keep-alive daemon and a caller
-        # must never interleave on the serial protocol or replies
-        # misattribute. The accel session needs no lock - every verb
-        # there is one ioctl.
-        self._call_lock = threading.Lock()
+        # Keep debugfs write/reply pairs and reusable ioctl plans under the
+        # same lock. Free holds it across the command and plan eviction.
+        self._call_lock = threading.RLock()
         self._last_call_ns = 0
         self._keepalive = _SessionKeepAlive(self)
+        self._plans = {}
 
     def open(self):
         self.fd = self.dev.open(self.path, os.O_RDWR)
@@ -387,6 +386,7 @@ class Resident:
             if self.fd is not None:
                 self.dev.close(self.fd)
                 self.fd = None
+            self._plans.clear()
 
     def _cmd(self, text):
         with self._call_lock:
@@ -445,15 +445,18 @@ class Resident:
 
     def free(self, handle):
         self._keepalive.stop_if_handle(handle)
-        reply = self._cmd("free %016x" % handle)
-        if reply != "ok":
-            raise ChainError("free: %r" % reply)
+        with self._call_lock:
+            reply = self._cmd("free %016x" % handle)
+            if reply != "ok":
+                raise ChainError("free: %r" % reply)
+            _evict_call_multi_plans(self._plans, handle)
 
     def call_multi(self, handle, inputs, outputs):
-        out = _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
-                             handle, inputs, outputs)
-        self._last_call_ns = time.monotonic_ns()
-        return out
+        with self._call_lock:
+            out = _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
+                                 handle, inputs, outputs, self._plans)
+            self._last_call_ns = time.monotonic_ns()
+            return out
 
 
 class AccelResident:
@@ -467,9 +470,10 @@ class AccelResident:
         self.path = path
         self.dev = dev or OsDev()
         self.fd = None
-        self._call_lock = threading.Lock()
+        self._call_lock = threading.RLock()
         self._last_call_ns = 0
         self._keepalive = _SessionKeepAlive(self)
+        self._plans = {}
 
     def open(self):
         self.fd = self.dev.open(self.path, os.O_RDWR)
@@ -481,6 +485,7 @@ class AccelResident:
             if self.fd is not None:
                 self.dev.close(self.fd)
                 self.fd = None
+            self._plans.clear()
 
     def arm_keepalive(self, handle, period_s):
         """Re-issue call(handle) whenever the session idles past
@@ -577,40 +582,96 @@ class AccelResident:
 
     def free(self, handle):
         self._keepalive.stop_if_handle(handle)
-        self._one(DRM_IOCTL_ACCEL_FREE, handle)
+        with self._call_lock:
+            self._one(DRM_IOCTL_ACCEL_FREE, handle)
+            _evict_call_multi_plans(self._plans, handle)
 
     def call_multi(self, handle, inputs, outputs):
         with self._call_lock:
             out = _call_multi_io(self.dev, self.fd,
                                  DRM_IOCTL_ACCEL_CALL_MULTI_IO,
-                                 handle, inputs, outputs)
-        self._last_call_ns = time.monotonic_ns()
-        return out
+                                 handle, inputs, outputs, self._plans)
+            self._last_call_ns = time.monotonic_ns()
+            return out
 
 
-def _call_multi_io(dev, fd, nr, handle, inputs, outputs):
+def _evict_call_multi_plans(plans, handle):
+    for key in tuple(plans):
+        if key[0] == handle:
+            del plans[key]
+
+
+def _input_nbytes(data):
+    return data.nbytes if isinstance(data, memoryview) else len(data)
+
+
+def _call_multi_plan(dev, outputs):
+    """The call's invariant part, cached per (handle, io signature): a
+    reusable 304-byte request with every output descriptor and pin
+    already packed, the pinned output buffers, and a per-slot scratch
+    for inputs that cannot be pinned in place."""
+    req = bytearray(struct.calcsize(MULTI_REQ))
+    out_bufs = [bytearray(n) for _sid, n in outputs]
+    for i, ((sid, _n), mem) in enumerate(zip(outputs, out_bufs)):
+        struct.pack_into("<IIQ", req, 24 + 8 * 16 + i * 16,
+                         sid, len(mem), dev.pin(mem))
+    return [req, out_bufs, [None] * ANE_H18_RES_MAX_USER_IO]
+
+
+def _call_multi_io(dev, fd, nr, handle, inputs, outputs, plans=None):
     """inputs [(surface_id, bytes)]; outputs [(surface_id, len)] ->
-    (latency_ns, digest, [bytes])."""
+    (latency_ns, digest, [bytes]).
+
+    With `plans` (a per-session dict) the request buffer, the output
+    buffers and their pins are built once per (handle, io signature)
+    and reused, so a call repacks only the header and the input
+    descriptors. Bytes, bytearrays and writable C-contiguous views
+    pin in place; other inputs copy into the plan's scratch slots."""
     if not (1 <= len(inputs) <= ANE_H18_RES_MAX_USER_IO
             and 1 <= len(outputs) <= ANE_H18_RES_MAX_USER_IO):
         raise ChainError("call_multi needs 1..%d io surfaces each"
                          % ANE_H18_RES_MAX_USER_IO)
-    in_mem = [bytearray(d) for _sid, d in inputs]
-    out_mem = [bytearray(n) for _sid, n in outputs]
-    fields = [ANE_H18_RES_ABI_VERSION, 0, handle,
-              len(inputs), len(outputs)]
-    descs = []
-    for (sid, _d), mem in zip(inputs, in_mem):
-        descs += [sid, len(mem), dev.pin(mem)]
-    descs += [0] * (3 * (ANE_H18_RES_MAX_USER_IO - len(inputs)))
-    for (sid, _n), mem in zip(outputs, out_mem):
-        descs += [sid, len(mem), dev.pin(mem)]
-    descs += [0] * (3 * (ANE_H18_RES_MAX_USER_IO - len(outputs)))
-    fields += descs + [0, 0, 0, 0]
-    req = bytearray(struct.pack(MULTI_REQ, *fields))
-    dev.ioctl(fd, nr, req)
+    key = (handle, tuple((sid, _input_nbytes(d)) for sid, d in inputs),
+           tuple(outputs)) if plans is not None else None
+    plan = plans.get(key) if plans is not None else None
+    if plan is None:
+        plan = _call_multi_plan(dev, outputs)
+        if plans is not None:
+            plans[key] = plan
+    elif not getattr(dev, "call_multi_full_output", False):
+        # A backend without the native ioctl's full-write guarantee can
+        # succeed after copying less than the whole output. Unwritten bytes
+        # must match the zero-filled outputs of a fresh plan.
+        for mem in plan[1]:
+            mem[:] = bytes(len(mem))
+
+    req, out_bufs, scratch = plan
+    struct.pack_into("<IIQII", req, 0, ANE_H18_RES_ABI_VERSION, 0,
+                     handle, len(inputs), len(outputs))
+    # The 304-byte ABI tail is two u64 results and two u32 reserved words.
+    # Pack every field without growing the ioctl argument on reuse.
+    struct.pack_into("<QQII", req, 280, 0, 0, 0, 0)
+    for i, (sid, d) in enumerate(inputs):
+        mem = d
+        nbytes = _input_nbytes(d)
+        if not isinstance(d, (bytes, bytearray, memoryview)) or \
+                (isinstance(d, memoryview) and (d.readonly or not d.c_contiguous)):
+            mem = scratch[i]
+            if mem is None:
+                mem = scratch[i] = bytearray(nbytes)
+            mem[:] = d.tobytes() if isinstance(d, memoryview) else d
+        struct.pack_into("<IIQ", req, 24 + i * 16,
+                         sid, nbytes, dev.pin(mem))
+    try:
+        dev.ioctl(fd, nr, req)
+    except OSError:
+        # A failed copy to userspace can leave the request or a subset of
+        # output buffers dirty. A retry must get fresh storage and pins.
+        if plans is not None:
+            plans.pop(key, None)
+        raise
     latency, digest = struct.unpack_from("<QQ", req, 280)
-    return latency, digest, [bytes(m) for m in out_mem]
+    return latency, digest, [bytes(m) for m in out_bufs]
 
 
 def open_resident(path, dev=None):
@@ -672,6 +733,9 @@ def start_keep_warm(call, period_s=None):
 class OsDev:
     """The real file/ioctl layer."""
 
+    # Both native CALL_MULTI_IO handlers copy every output byte or fail.
+    call_multi_full_output = True
+
     def open(self, path, flags):
         return os.open(path, flags)
 
@@ -690,8 +754,13 @@ class OsDev:
 
     def pin(self, mem):
         # fcntl.ioctl with a mutable buffer needs an address-stable
-        # object; the buffer holds the u64 so any object works.
+        # object; the buffer holds the u64 so any object works. A bytes
+        # input pins its own data pointer (read-only, but the kernel
+        # only reads input surfaces and the object stays alive for the
+        # ioctl); every other buffer pins its writable address.
         import ctypes
+        if isinstance(mem, bytes):
+            return ctypes.cast(ctypes.c_char_p(mem), ctypes.c_void_p).value
         return ctypes.addressof(ctypes.c_char.from_buffer(mem))
 
 
