@@ -583,13 +583,12 @@ def _expect_products(xs, fams, layers):
 def _check_pipelined(prog_cls, layers=3, rounds=2):
     """Shared assertions for both staging modes: products, layer1,
     stamp count, per-exec device span and exec counts."""
-    import numpy as np
     rows = 300
     products, stamps, layer1, made, xs, fams = \
         _run_pipelined(prog_cls, rows, layers, rounds)
     expect_y, expect_l1 = _expect_products(xs, fams, layers)
-    assert np.array_equal(layer1, expect_l1)
-    assert np.array_equal(products, expect_y)
+    assert layer1.tobytes() == expect_l1.tobytes()
+    assert products.tobytes() == expect_y.tobytes()
     assert len(stamps) == rounds * layers
     # every layer runs gu+dn execs for each block at the fake span
     want_dev = round(len(fams) * 2 * 0.0002 * 1000, 3)
@@ -614,9 +613,27 @@ def test_pipelined_scheduler_products():
 
 
 def test_pipelined_scheduler_direct_products():
-    """Same stream on surface views: the staging ops must become
-    no-ops while products, layer1 and exec counts stay identical."""
+    """On surface views no staging nodes are needed; the dataflow is unchanged."""
     _check_pipelined(_direct_prog_cls)
+
+
+def test_pipelined_reuses_the_steady_direct_plan(monkeypatch):
+    original = session_prefill._plan_prefill
+    compiled = []
+
+    def capture(*args, **kwargs):
+        plan = original(*args, **kwargs)
+        compiled.append(plan)
+        return plan
+
+    monkeypatch.setattr(session_prefill, "_plan_prefill", capture)
+    _check_pipelined(_direct_prog_cls, layers=1, rounds=4)
+    first, steady = compiled       # one snapshot plan, one plan for all later rounds
+    blocks = len(steady.roots)
+    assert blocks > 1
+    assert len(first.fns) == 4 * blocks + 1      # gu, bridge, dn, snapshot + barrier
+    assert len(steady.fns) == 3 * blocks + 1     # gu, bridge, dn + barrier
+    assert sum(ly is not None for ly in steady.dev_layer) == 2 * blocks
 
 
 def test_pipelined_direct_staged_parity():
