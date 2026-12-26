@@ -165,8 +165,8 @@ def run_op(op, a):
         return np.expand_dims(a["x"], tuple(int(d) for d in np.atleast_1d(a["axes"])))
     if op == "matmul":
         x, y = a["x"], a["y"]
-        return np.matmul(x.swapaxes(-1, -2) if a["transpose_x"] else x,
-                         y.swapaxes(-1, -2) if a["transpose_y"] else y)
+        return np.matmul(x.swapaxes(-1, -2) if a.get("transpose_x", False) else x,
+                         y.swapaxes(-1, -2) if a.get("transpose_y", False) else y)
     if op in ("reduce_sum", "reduce_l2_norm"):
         axes = tuple(int(d) for d in a["axes"])
         if op == "reduce_sum":

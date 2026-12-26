@@ -48,6 +48,7 @@ import mil_eval
 
 LINE = re.compile(
     r"^(\s*)(tensor<(\w+),\s*\[([^\]]*)\]>|(\w+))\s+(\w+)\s*=\s*(\w+)\((.*)\)\[(.*)\];\s*$")
+NAME_ATTR = re.compile(r'name\s*=\s*string\("([^"]*)"\)')
 
 # Ops whose tensor operands are data tensors (other attrs are shapes/flags).
 DATA_ARG = {
@@ -228,7 +229,20 @@ def _compose_perm(p1, p2):
     return [p1[j] for j in p2]
 
 
-def pass_transpose(ops, returns):
+def _transpose_flag(operand, cenv):
+    """Resolve a literal or scalar boolean const; omitted flags default false."""
+    if operand is None:
+        return False
+    match = re.fullmatch(r"bool\(\s*(true|false)\s*\)", operand)
+    if match is not None:
+        return match.group(1) == "true"
+    value = cenv.get(operand)
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    return None
+
+
+def pass_transpose(ops, returns, cenv, used_names):
     """Returns (new_ops, counts, lost_returns).
 
     counts = (eliminated, merged_pairs, flag_absorbed, pushed_through).
@@ -236,6 +250,22 @@ def pass_transpose(ops, returns):
     (resolved_name, decl) so fold_program can re-bind it.
     """
     byname = {o.name: o for o in ops}
+    used_names.update(byname)
+    used_names.update(returns)
+    for op in ops:
+        for attr in mil_eval.split_top(op.attrs):
+            if match := NAME_ATTR.fullmatch(attr):
+                used_names.add(match.group(1))
+
+    def fresh(base):
+        name = base
+        for suffix in range(1, len(used_names) + 2):
+            if name not in used_names:
+                break
+            name = f"{base}_{suffix}"
+        used_names.add(name)
+        return name
+
     elim, merged, absorbed, pushed = 0, 0, 0, 0
     new_ops = []
     alias = {}
@@ -273,8 +303,9 @@ def pass_transpose(ops, returns):
                         elim += 1
                         continue
                     # one transpose with the composed perm
-                    cst = _emit_const(op.name + "_mp", np.asarray(combo, dtype=np.int64), "int32")
+                    cst = _emit_const(fresh(op.name + "_mp"), np.asarray(combo, dtype=np.int64), "int32")
                     new_ops.append(cst)
+                    cenv[cst.name] = cst.const_val
                     op.args["perm"] = cst.name
                     op.args["x"] = src.args["x"]
                     op.dirty = True
@@ -286,18 +317,20 @@ def pass_transpose(ops, returns):
         if op.kind == "matmul":
             for flag, arg in (("transpose_x", "x"), ("transpose_y", "y")):
                 src = byname.get(op.args.get(arg, ""))
-                if src is not None and src.kind == "transpose":
-                    perm = _perm_of(src, byname)
-                    # the flag swaps only the last two dims
-                    want = list(range(len(src.dims)))
-                    want[-1], want[-2] = want[-2], want[-1]
-                    if perm == want:
-                        # the transpose stays iff another op or a return still
-                        # needs it - dce decides
-                        op.args[arg] = src.args["x"]
-                        op.args[flag] = "bool(true)" if op.args.get(flag) == "bool(false)" else "bool(false)"
-                        op.dirty = True
-                        absorbed += 1
+                if src is None or src.kind != "transpose" or len(src.dims) < 2:
+                    continue
+                perm = _perm_of(src, byname)
+                # The flag swaps only the last two dims.
+                want = list(range(len(src.dims)))
+                want[-1], want[-2] = want[-2], want[-1]
+                enabled = _transpose_flag(op.args.get(flag), cenv)
+                if perm == want and enabled is not None:
+                    # XOR the explicit transpose with the previous flag.
+                    # Other uses of the original transpose are left to DCE.
+                    op.args[arg] = src.args["x"]
+                    op.args[flag] = "bool(false)" if enabled else "bool(true)"
+                    op.dirty = True
+                    absorbed += 1
             new_ops.append(op)
             byname[op.name] = op
             continue
@@ -307,17 +340,24 @@ def pass_transpose(ops, returns):
             if (tx is not None and tx.kind == "transpose" and ty is not None
                     and ty.kind == "transpose"):
                 px, py = _perm_of(tx, byname), _perm_of(ty, byname)
-                if px is not None and px == py:
-                    # add(t_p(a), t_p(b)) -> t_p(add(a, b)): one buffer, not two
-                    inner_dims = [tx.dims[px.index(j)] for j in range(len(px))]
-                    inner = Op(op.name + "_ew", op.kind, op.dtype, inner_dims,
-                               dict(op.args), op.attrs)
+                rank = len(op.dims)
+                if (px is not None and px == py and rank == len(tx.dims) == len(ty.dims)
+                        and sorted(px) == list(range(rank))):
+                    # Invert the permutation on the broadcast result shape,
+                    # not on either of the (possibly narrower) operands.
+                    inner_dims = [op.dims[px.index(j)] for j in range(rank)]
+                    inner_name = fresh(op.name + "_ew")
+                    inner_attrs = [f'name = string("{inner_name}")']
+                    inner_attrs.extend(attr for attr in mil_eval.split_top(op.attrs)
+                                       if not NAME_ATTR.fullmatch(attr))
+                    inner = Op(inner_name, op.kind, op.dtype, inner_dims,
+                               dict(op.args), ", ".join(inner_attrs))
                     inner.args["x"] = resolve(tx.args["x"])
                     inner.args["y"] = resolve(ty.args["x"])
                     new_ops.append(inner)
                     byname[inner.name] = inner
-                    t = Op(op.name, "transpose", op.dtype, tx.dims,
-                           {"perm": tx.args["perm"], "x": inner.name}, op.attrs)
+                    t = Op(op.name, "transpose", op.dtype, op.dims,
+                           {"perm": tx.args["perm"], "x": inner.name}, op.attrs, decl=op.decl)
                     new_ops.append(t)
                     byname[t.name] = t
                     pushed += 1
@@ -348,6 +388,8 @@ def _meta_operands(op):
 def fold_program(text, *, max_fold_elems=8192, max_iters=8):
     ops, returns = parse_ops(text)
     cenv = eval_literal_consts(ops)
+    sig = re.search(r"\bfunc\s+\w+<\w+>\((.*?)\)\s*\{", text, re.S)
+    used_names = {decl.split()[-1] for decl in mil_eval.split_top(sig.group(1))} if sig else set()
     report = {"folded_consts": 0, "transposes_eliminated": 0, "transpose_pairs_merged": 0,
               "matmul_flags_absorbed": 0, "elementwise_pushed": 0, "dce_removed": 0,
               "ops_before": len(ops)}
@@ -355,7 +397,7 @@ def fold_program(text, *, max_fold_elems=8192, max_iters=8):
     for _ in range(max_iters):
         before = sum(report[k] for k in report if k != "ops_before")
         report["folded_consts"] += pass_const_fold(ops, returns, max_fold_elems, cenv)
-        ops, (elim, merged, absorbed, pushed), round_lost = pass_transpose(ops, returns)
+        ops, (elim, merged, absorbed, pushed), round_lost = pass_transpose(ops, returns, cenv, used_names)
         lost.update(round_lost)
         report["transposes_eliminated"] += elim
         report["transpose_pairs_merged"] += merged

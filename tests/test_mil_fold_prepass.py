@@ -158,6 +158,53 @@ class TestMatmulAbsorb:
         text2 = fp.emit_text(folded, rets, fp.split_text(mil(self.BODY))[0])
         assert fp.parity_check(mil(self.BODY), text2)["out"] == 0.0
 
+    @pytest.mark.parametrize("arg", ["x", "y"])
+    @pytest.mark.parametrize("flag_value", [None, False, True])
+    def test_default_and_const_var_flags_preserve_matmul(self, arg, flag_value):
+        # Non-square operands distinguish a real transpose from a dropped flag.
+        t_h, t_w = (2, 3) if flag_value else (3, 2)
+        if arg == "x":
+            other_dims, out_dims = [t_w, 4], [t_h, 4]
+            x, y = "t", "b"
+        else:
+            other_dims, out_dims = [4, t_h], [4, t_w]
+            x, y = "b", "t"
+        flag = "" if flag_value is None else f"transpose_{arg} = flag, "
+        const = "" if flag_value is None else (
+            f'        bool flag = const()[name = string("flag"), val = bool({str(flag_value).lower()})];\n')
+        text = mil(
+            '        tensor<int32, [2]> p = const()[name = string("p"), '
+            'val = tensor<int32, [2]>([1, 0])];\n'
+            + const
+            + '        tensor<fp16, [3, 2]> t = transpose(perm = p, x = a)[name = string("t")];\n'
+            + f'        tensor<fp16, {out_dims}> out = matmul({flag}x = {x}, y = {y})'
+            '[name = string("out")];\n',
+            sig=f"tensor<fp16, [2, 3]> a, tensor<fp16, {other_dims}> b")
+        ops, rets, rep = fp.fold_program(text)
+        assert rep["matmul_flags_absorbed"] == 1
+        assert "transpose" not in kinds(ops) and "flag" not in names(ops)
+        out = next(o for o in ops if o.name == "out")
+        assert out.args[arg] == "a"
+        assert out.args[f"transpose_{arg}"] == ("bool(false)" if flag_value else "bool(true)")
+        folded = fp.emit_text(ops, rets, fp.split_text(text)[0])
+        assert fp.parity_check(text, folded)["out"] == 0.0
+
+    def test_runtime_flag_does_not_absorb(self):
+        body = self.BODY.replace("transpose_x = bool(false)", "transpose_x = runtime")
+        ops, _, rep = fp.fold_program(mil(body, sig="tensor<fp16, [2, 3]> a, bool runtime"))
+        assert rep["matmul_flags_absorbed"] == 0
+        out = next(o for o in ops if o.name == "out")
+        assert out.args["x"] == "t" and out.args["transpose_x"] == "runtime"
+
+    def test_rank_one_with_unresolved_perm_does_not_absorb(self):
+        text = mil(
+            '        tensor<fp16, [2]> t = transpose(perm = p, x = a)[name = string("t")];\n'
+            '        tensor<fp16, [3]> out = matmul(x = t, y = b)[name = string("out")];\n',
+            sig="tensor<fp16, [2]> a, tensor<fp16, [2, 3]> b, tensor<int32, [1]> p")
+        ops, _, rep = fp.fold_program(text)
+        assert rep["matmul_flags_absorbed"] == 0
+        assert next(o for o in ops if o.name == "out").args["x"] == "t"
+
     def test_non_lasttwo_perm_not_absorbed(self):
         body = ("        tensor<int32, [3]> p = const()[name = string(\"p\"), "
                 "val = tensor<int32, [3]>([2, 0, 1])];\n"
@@ -193,6 +240,28 @@ class TestElementwisePush:
         folded, rets, _ = fp.fold_program(mil(self.BODY))
         text2 = fp.emit_text(folded, rets, fp.split_text(mil(self.BODY))[0])
         assert fp.parity_check(mil(self.BODY), text2)["out"] == 0.0
+
+    def test_push_uses_broadcast_shape_and_fresh_name(self):
+        text = mil(
+            '        tensor<int32, [3]> p = const()[name = string("out_ew"), '
+            'val = tensor<int32, [3]>([2, 0, 1])];\n'
+            '        tensor<fp16, [3, 2, 1]> ta = transpose(perm = p, x = a)[name = string("ta")];\n'
+            '        tensor<fp16, [3, 1, 4]> tb = transpose(perm = p, x = b)[name = string("tb")];\n'
+            '        tensor<fp16, [3, 2, 4]> out = sub(x = ta, y = tb)[name = string("out")];\n',
+            sig="tensor<fp16, [2, 1, 3]> a, tensor<fp16, [1, 4, 3]> b, tensor<fp16, [1]> out_ew_1")
+        ops, rets, rep = fp.fold_program(text)
+        assert rep["elementwise_pushed"] == 1
+        inner = next(o for o in ops if o.kind == "sub")
+        out = next(o for o in ops if o.name == "out")
+        assert inner.name == "out_ew_2" and inner.attrs == 'name = string("out_ew_2")'
+        assert inner.dims == [2, 4, 3]
+        assert inner.args == {"x": "a", "y": "b"}
+        assert out.kind == "transpose" and out.args["x"] == inner.name
+        assert out.dims == [3, 2, 4] and out.attrs == 'name = string("out")'
+        folded = fp.emit_text(ops, rets, fp.split_text(text)[0])
+        reparsed, _ = fp.parse_ops(folded)
+        assert [o.dims for o in reparsed if o.kind in {"sub", "transpose"}] == [[2, 4, 3], [3, 2, 4]]
+        assert fp.parity_check(text, folded)["out"] == 0.0
 
     def test_mixed_perms_not_pushed(self):
         body = ("        tensor<int32, [3]> p = const()[name = string(\"p\"), "
