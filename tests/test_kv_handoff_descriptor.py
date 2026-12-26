@@ -45,7 +45,7 @@ def test_extent_overrun_refuses_by_name():
         assert "overruns" in str(e) and "1048576" in str(e)
     else:
         raise AssertionError("an overrunning extent must refuse")
-    region(tokens=8192, head_dim=64, surface_bytes=(1 << 20) + 64)  # exactly fits
+    region(tokens=8192, head_dim=64, surface_bytes=1 << 20)  # exactly fits
 
 
 def test_field_refusals_name_the_field():
@@ -92,9 +92,12 @@ def test_descriptor_overlap_refuses_by_name():
 
 
 def test_descriptor_pairing_rule():
+    # Both regions match the header and do not overlap, so pairing is the
+    # only check that can reject this descriptor.
     try:
         kh.KvHandoffDescriptor(model_id="q4", n_layers=2, head_dim=64, dtype="fp16", tokens=8,
-                               regions=(region(layer=0, role="K"), region(layer=1, role="K")))
+                               regions=(region(layer=0, role="K", tokens=8),
+                                        region(layer=1, role="K", tokens=8, offset=1024)))
     except kh.HandoffError as e:
         assert "both K and V" in str(e)
     else:
@@ -140,21 +143,23 @@ def test_happy_descriptor_and_zero_copy_claim():
 # --- builder and json round trip ------------------------------------------------
 
 def test_builder_freeze_and_double_record_refuse():
-    b = kh.KvHandoffBuilder(model_id="q4", n_layers=2, head_dim=64, dtype="fp16", tokens=8)
-    b.record(region(layer=0, role="K")).record(region(layer=0, role="V"))
+    b = kh.KvHandoffBuilder(model_id="q4", n_layers=1, head_dim=64, dtype="fp16", tokens=8)
+    k = region(role="K", tokens=8)
+    v = region(role="V", tokens=8, offset=1024)
+    b.record(k).record(v)
     d = b.freeze()
     assert len(d.regions) == 2
     d2 = b.freeze()
     assert d2 is d
     try:
-        b.record(region(layer=1, role="K"))
+        b.record(k)
     except kh.HandoffError as e:
         assert "frozen" in str(e)
     else:
         raise AssertionError("a frozen builder must refuse more records")
     try:
-        kh.KvHandoffBuilder(model_id="q4", n_layers=2, head_dim=64, dtype="fp16", tokens=8).record(
-            region(layer=0, role="K")).record(region(layer=0, role="K")).freeze()
+        kh.KvHandoffBuilder(model_id="q4", n_layers=1, head_dim=64, dtype="fp16", tokens=8).record(
+            k).record(k).freeze()
     except kh.HandoffError as e:
         assert "twice" in str(e)
     else:
