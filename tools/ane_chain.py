@@ -376,6 +376,7 @@ class Resident:
         self._call_lock = threading.Lock()
         self._last_call_ns = 0
         self._keepalive = _SessionKeepAlive(self)
+        self._plans = {}
 
     def open(self):
         self.fd = self.dev.open(self.path, os.O_RDWR)
@@ -451,7 +452,7 @@ class Resident:
 
     def call_multi(self, handle, inputs, outputs):
         out = _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
-                             handle, inputs, outputs)
+                             handle, inputs, outputs, self._plans)
         self._last_call_ns = time.monotonic_ns()
         return out
 
@@ -470,6 +471,7 @@ class AccelResident:
         self._call_lock = threading.Lock()
         self._last_call_ns = 0
         self._keepalive = _SessionKeepAlive(self)
+        self._plans = {}
 
     def open(self):
         self.fd = self.dev.open(self.path, os.O_RDWR)
@@ -583,34 +585,64 @@ class AccelResident:
         with self._call_lock:
             out = _call_multi_io(self.dev, self.fd,
                                  DRM_IOCTL_ACCEL_CALL_MULTI_IO,
-                                 handle, inputs, outputs)
+                                 handle, inputs, outputs, self._plans)
         self._last_call_ns = time.monotonic_ns()
         return out
 
 
-def _call_multi_io(dev, fd, nr, handle, inputs, outputs):
+def _call_multi_plan(dev, outputs):
+    """The call's invariant part, cached per (handle, io signature): a
+    reusable 304-byte request with every output descriptor and pin
+    already packed, the pinned output buffers, and a per-slot scratch
+    for inputs that cannot be pinned in place."""
+    req = bytearray(struct.calcsize(MULTI_REQ))
+    out_bufs = [bytearray(n) for _sid, n in outputs]
+    for i, ((sid, _n), mem) in enumerate(zip(outputs, out_bufs)):
+        struct.pack_into("<IIQ", req, 24 + 8 * 16 + i * 16,
+                         sid, len(mem), dev.pin(mem))
+    return [req, out_bufs, [None] * ANE_H18_RES_MAX_USER_IO]
+
+
+def _call_multi_io(dev, fd, nr, handle, inputs, outputs, plans=None):
     """inputs [(surface_id, bytes)]; outputs [(surface_id, len)] ->
-    (latency_ns, digest, [bytes])."""
+    (latency_ns, digest, [bytes]).
+
+    With `plans` (a per-session dict) the request buffer, the output
+    buffers and their pins are built once per (handle, io signature)
+    and reused, so a call repacks only the header and the input
+    descriptors. bytes/bytearray inputs pin in place -- no copy -- and
+    only a non-buffer or read-only memoryview pays a copy into the
+    plan's scratch slot."""
     if not (1 <= len(inputs) <= ANE_H18_RES_MAX_USER_IO
             and 1 <= len(outputs) <= ANE_H18_RES_MAX_USER_IO):
         raise ChainError("call_multi needs 1..%d io surfaces each"
                          % ANE_H18_RES_MAX_USER_IO)
-    in_mem = [bytearray(d) for _sid, d in inputs]
-    out_mem = [bytearray(n) for _sid, n in outputs]
-    fields = [ANE_H18_RES_ABI_VERSION, 0, handle,
-              len(inputs), len(outputs)]
-    descs = []
-    for (sid, _d), mem in zip(inputs, in_mem):
-        descs += [sid, len(mem), dev.pin(mem)]
-    descs += [0] * (3 * (ANE_H18_RES_MAX_USER_IO - len(inputs)))
-    for (sid, _n), mem in zip(outputs, out_mem):
-        descs += [sid, len(mem), dev.pin(mem)]
-    descs += [0] * (3 * (ANE_H18_RES_MAX_USER_IO - len(outputs)))
-    fields += descs + [0, 0, 0, 0]
-    req = bytearray(struct.pack(MULTI_REQ, *fields))
+    plan = None
+    if plans is not None:
+        key = (handle, tuple((sid, len(d)) for sid, d in inputs),
+               tuple(outputs))
+        plan = plans.get(key)
+        if plan is None:
+            plan = _call_multi_plan(dev, outputs)
+            plans[key] = plan
+    if plan is None:
+        plan = _call_multi_plan(dev, outputs)
+    req, out_bufs, scratch = plan
+    struct.pack_into("<IIQII", req, 0, ANE_H18_RES_ABI_VERSION, 0,
+                     handle, len(inputs), len(outputs))
+    for i, (sid, d) in enumerate(inputs):
+        mem = d
+        if not isinstance(d, (bytes, bytearray, memoryview)) or \
+                (isinstance(d, memoryview) and d.readonly):
+            mem = scratch[i]
+            if mem is None:
+                mem = scratch[i] = bytearray(len(d))
+            mem[:] = d
+        struct.pack_into("<IIQ", req, 24 + i * 16,
+                         sid, len(d), dev.pin(mem))
     dev.ioctl(fd, nr, req)
     latency, digest = struct.unpack_from("<QQ", req, 280)
-    return latency, digest, [bytes(m) for m in out_mem]
+    return latency, digest, [bytes(m) for m in out_bufs]
 
 
 def open_resident(path, dev=None):
@@ -690,8 +722,13 @@ class OsDev:
 
     def pin(self, mem):
         # fcntl.ioctl with a mutable buffer needs an address-stable
-        # object; the buffer holds the u64 so any object works.
+        # object; the buffer holds the u64 so any object works. A bytes
+        # input pins its own data pointer (read-only, but the kernel
+        # only reads input surfaces and the object stays alive for the
+        # ioctl); every other buffer pins its writable address.
         import ctypes
+        if isinstance(mem, bytes):
+            return ctypes.cast(ctypes.c_char_p(mem), ctypes.c_void_p).value
         return ctypes.addressof(ctypes.c_char.from_buffer(mem))
 
 

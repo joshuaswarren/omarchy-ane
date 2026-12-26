@@ -1668,3 +1668,67 @@ def test_run_refuses_an_emit_naming_no_produced_surface(tmp_path):
             "emit": {"x": str(tmp_path / "x.bin")}}
     ChainRunner(spec, lambda p: None).run()
     assert (tmp_path / "x.bin").read_bytes() == bytes.fromhex("abcd")
+
+
+def test_call_multi_reuses_the_plan_across_calls():
+    """The second call with the same io signature repacks only the header
+    and the input descriptors: output buffers and pins are built once."""
+    class CountDev(FakeDev):
+        def __init__(self):
+            super().__init__()
+            self.pin_calls = 0
+
+        def pin(self, mem):
+            self.pin_calls += 1
+            return super().pin(mem)
+
+    dev = CountDev()
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    res.call_multi(handle, [(5, b"\x11" * 64)], [(4, 128)])
+    res.call_multi(handle, [(5, b"\x22" * 64)], [(4, 128)])
+    # call 1: 1 input pin + 1 output pin; call 2: the input pin only
+    assert dev.pin_calls == 3
+    buf1, _ins1, outs1 = dev.ioctls[0]
+    buf2, _ins2, outs2 = dev.ioctls[1]
+    # identical requests except the input descriptor's pinned pointer
+    assert buf1[:32] == buf2[:32]
+    assert buf1[40:] == buf2[40:]
+    # the output buffer is the same pinned object on both calls
+    assert outs1[0][1] is outs2[0][1]
+    assert outs2[0][2] == 128
+
+
+def test_call_multi_pins_input_bytes_in_place():
+    """bytes and bytearray inputs are pinned directly -- no per-call copy."""
+    dev = FakeDev()
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    payload = bytearray(b"\x33" * 64)
+    res.call_multi(handle, [(5, payload)], [(4, 128)])
+    _buf, ins, _outs = dev.ioctls[0]
+    assert ins == [(5, b"\x33" * 64)]
+    sid, ln, ptr = struct.unpack_from("<IIQ", dev.ioctls[0][0], 24)
+    assert dev.mem[ptr] is payload
+
+
+def test_call_multi_returns_bytes_for_every_output():
+    dev = FakeDev()
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    _lat, _dg, outs = res.call_multi(handle, [(5, b"\x07" * 64)],
+                                   [(4, 128), (6, 32)])
+    assert all(type(o) is bytes for o in outs)
+    assert outs[0] == bytes(b ^ 4 for b in b"\x07" * 128)
+    assert outs[1] == bytes(b ^ 6 for b in b"\x07" * 32)
+
+
+def test_osdev_pin_gives_bytes_their_own_data_address():
+    """OsDev.pin on bytes returns the object's data pointer: a read-only
+    input pins with no copy (verified, not assumed)."""
+    import ctypes
+    data = b"\x5a" * 32
+    addr = ane_chain.OsDev().pin(data)
+    assert ctypes.string_at(addr, 8) == b"\x5a" * 8
+    # a second pin of the same object is the same address: no copy
+    assert ane_chain.OsDev().pin(data) == addr
