@@ -186,7 +186,7 @@ def test_seal_is_stable_and_windowed():
     data = bytes(range(256)) * 4
     s1 = kh.seal_extent(data, 0, 1024)
     assert s1 == kh.seal_extent(data, 0, 1024) and len(s1) == 16
-    assert kh.seal_extent(data, 1, 1024) != s1  # window matters
+    assert kh.seal_extent(data, 1, 1023) != s1  # a shifted window seals differently
     try:
         kh.seal_extent(data, 0, 99999)
     except kh.HandoffError as e:
