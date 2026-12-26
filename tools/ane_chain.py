@@ -32,7 +32,11 @@ cap it submits each program's FREE on a worker right after its last
 use, so the ~25 ms free ioctl overlaps the engine's later calls and
 producer waits instead of sitting on a retain's path. On a strictly
 serial chain the freed time is conserved either way; "opt" helps plans
-with slack.
+with slack. "recurrent" uses farthest next use across the end of the
+spec and back into its next lap, and never prefrees at lap boundaries.
+Use it for repeated static schedules with --runs; it keeps imminent
+programs resident under slot pressure. This retains program handles,
+not a guarantee about physical weight placement in SRAM.
 
 A step's "engine" field pins it; a step without one runs on its
 program's shard slot: crc32(program_name) % len(engines), nudged to the
@@ -92,6 +96,7 @@ import sys
 import threading
 import time
 import zlib
+from bisect import bisect_right
 from pathlib import Path
 
 ANE_H18_RES_ABI_VERSION = 1
@@ -783,8 +788,8 @@ class ChainRunner:
         # idle slack (producer waits, hits); on a strictly serial chain
         # the freed time is conserved and "lru" is the same wall.
         self._evict = spec.get("eviction", "lru")
-        if self._evict not in ("opt", "lru"):
-            raise ChainError("eviction must be 'opt' or 'lru'")
+        if self._evict not in ("opt", "lru", "recurrent"):
+            raise ChainError("eviction must be 'opt', 'lru' or 'recurrent'")
         self._uses = {}
         self._last_step = {}
         self._pressure = set()
@@ -813,11 +818,13 @@ class ChainRunner:
                                    "prefreed": 0, "calls": 0})[key] += 1
 
     def _next_use(self, engine_idx, name, after):
-        """The first planned step index > after that runs name on this
-        engine; None when the plan holds no further use."""
-        for i in self._uses.get(engine_idx, {}).get(name, ()):
-            if i > after:
-                return i
+        """The next planned step on this engine, optionally in the next lap."""
+        uses = self._uses.get(engine_idx, {}).get(name, ())
+        i = bisect_right(uses, after)
+        if i < len(uses):
+            return uses[i]
+        if uses and self._evict == "recurrent":
+            return len(self.spec["steps"]) + uses[0]
         return None
 
     def _wait_free(self, engine_idx, slots, name):
@@ -942,7 +949,7 @@ class ChainRunner:
                        if "freeing" not in slots[n2]
                        and slots[n2]["cls"] == cls), None)
         if victim is None and len(slots) >= self.slot_cap:
-            if self._evict == "opt" and index is not None:
+            if self._evict in ("opt", "recurrent") and index is not None:
                 # Free the resident whose next use on this engine is
                 # farthest out - a program the plan never runs again is
                 # the best victim. Dict order is LRU order, so the
@@ -1195,6 +1202,8 @@ class ChainRunner:
 
         pool_set = {i for i, s in enumerate(steps)
                     if s.get("engine") == "pool"}
+        if self._evict == "recurrent" and pool_set:
+            raise ChainError("recurrent eviction needs a static engine schedule")
 
         def work(my_steps):
             for i in my_steps:
@@ -1282,12 +1291,12 @@ class ChainRunner:
             if i in pool_set:
                 continue
             by_engine.setdefault(self._step_engine(step), []).append(i)
-        # Residency plan ("opt" only): the step indices each program
+        # Residency plan: the step indices each program
         # runs on each engine, in spec order. A pool step names no
         # engine - its program counts as used on every engine at its
         # index, so a resident is never freed ahead of a pull that
-        # could land here.
-        if self._evict == "opt":
+        # could land here ("opt" only).
+        if self._evict in ("opt", "recurrent"):
             self._uses = {e: {} for e in range(len(self.spec["engines"]))}
             for i, step in enumerate(steps):
                 targets = (range(len(self.spec["engines"]))
@@ -1295,6 +1304,7 @@ class ChainRunner:
                 for e in targets:
                     self._uses[e].setdefault(
                         step["program"], []).append(i)
+        if self._evict == "opt":
             self._last_step = {e: idxs[-1]
                                for e, idxs in by_engine.items() if idxs}
             self._pressure = {e for e, uses in self._uses.items()

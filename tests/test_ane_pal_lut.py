@@ -4,6 +4,7 @@ import struct
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -180,6 +181,36 @@ class TestDescriptor:
     def test_decode_refuses_an_index_past_the_table(self):
         with pytest.raises(ValueError, match="outside the 2-entry table"):
             pal.decode([0.0, 1.0], [2], pal.PAL_1)
+
+
+@pytest.mark.parametrize("kind", [pal.PAL_1, pal.PAL_2])
+def test_fp16_plane_preserves_wire_on_strided_input_and_partial_byte(kind):
+    # Both encodings have a partial last byte. The earliest zero is
+    # negative, so the vector path must match the scalar zero representative.
+    flat = np.resize(np.array([1.0, -0.0, -3.0, 0.0, 9.0], dtype="<f2"), 15)
+    backing = np.zeros((3, 10), dtype="<f2")
+    weights = backing[:, ::2]
+    weights[...] = flat.reshape(3, 5)
+    scalar = pal.pal_descriptor(flat.tolist(), kind, 3, 5)
+    vector = pal.pal_descriptor(weights, kind, 3, 5)
+    assert pal.descriptor_bytes(vector) == pal.descriptor_bytes(scalar)
+    assert vector.descriptor_id == scalar.descriptor_id
+    assert vector.kern_span == scalar.kern_span
+    assert struct.pack("<e", vector.table[1]) == b"\x00\x80"
+    assert len(vector.packed) == (15 * (4 if kind == pal.PAL_1 else 2) + 7) // 8
+
+
+@pytest.mark.parametrize("kind", [pal.PAL_1, pal.PAL_2])
+def test_fp16_plane_fills_lut_with_late_entries(kind):
+    n = pal.table_entries(kind)
+    weights = np.full((2, 65536), 0.25, dtype="<f2")
+    weights[0, 1] = -1
+    weights[1, :n - 2] = np.arange(1, n - 1)
+    scalar = pal.pal_descriptor(weights.ravel().tolist(), kind, *weights.shape)
+    vector = pal.pal_descriptor(weights, kind, *weights.shape)
+    assert len(vector.table) == n
+    assert pal.descriptor_bytes(vector) == pal.descriptor_bytes(scalar)
+    assert vector.descriptor_id == scalar.descriptor_id
 
 
 def test_build_palette_refuses_unrepresentable_weights():

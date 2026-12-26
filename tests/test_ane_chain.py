@@ -782,6 +782,23 @@ def test_opt_evicts_the_farthest_next_use_at_the_slot_cap(tmp_path):
     assert runner.stats[0]["retained"] == n + 2
 
 
+def test_recurrent_ab_counts_real_retains_across_laps(tmp_path):
+    from ane_h18g_recurrent_ab import resident_ab
+
+    programs = {name: _distinct_pack(tmp_path, name, i)
+                for i, name in enumerate(("a", "b", "c", "d"))}
+    steps = [{"program": name, "outputs": {}} for name in programs]
+    runner, _ = _runner(tmp_path, steps, programs=programs,
+                         spec_extra={"resident_slots": 3})
+    result = resident_ab(runner.spec, laps=6, rounds=1, opener=runner.opener)
+    assert result["digests_match"]
+    assert len(result["arms"]["lru"]) == len(result["arms"]["recurrent"]) == 2
+    for lru, recurrent in zip(result["arms"]["lru"], result["arms"]["recurrent"]):
+        assert lru["calls"] == recurrent["calls"] == 24
+        assert lru["evicted"] == lru["retained"] == 24
+        assert recurrent["evicted"] == recurrent["retained"] == 8
+
+
 def test_opt_prefree_reclaims_slots_before_the_next_retain(tmp_path):
     """A linear 18-program chain never overflows: each program's FREE
     is submitted right after its last use, so every retain finds room
@@ -925,14 +942,16 @@ def test_same_class_siblings_never_share_an_engine(tmp_path):
     assert {e["engine"] for e in report} == {0, 1}
 
 
-def test_same_class_on_one_engine_forces_eviction(tmp_path):
+@pytest.mark.parametrize("eviction", ["lru", "recurrent"])
+def test_same_class_on_one_engine_forces_eviction(tmp_path, eviction):
     """Class siblings pinned to one engine: the incoming retain frees
     the resident sibling first - the colliding retain is never issued."""
     programs = {name: _distinct_pack(tmp_path, name)
                 for name in ("p", "q")}  # same default class
     steps = [{"engine": 0, "program": "p", "outputs": {}},
              {"engine": 0, "program": "q", "outputs": {}}]
-    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner, devs = _runner(tmp_path, steps, programs=programs,
+                           spec_extra={"eviction": eviction})
     runner.run()
     writes = next(iter(devs.values())).writes
     retains = [w for w in writes if w.startswith(b"retain")]
