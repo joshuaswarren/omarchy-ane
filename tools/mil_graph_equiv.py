@@ -12,19 +12,21 @@ DAGs, on the host, without running anything.
 
 The graph of a program is its ops: op type, literal attributes (BLOBFILE
 offsets are masked, tensor names are ignored) and the producers of its
-operands. Each node gets a Weisfeiler-Lehman label from its own text and its
-producers' labels. Function arguments are labelled by LANE, so a fused
-program that swapped two same-shaped inputs, such as q and k, is not equal to
-the chain. The chain graph is FIRST followed by SECOND with one SECOND
+operands. Each node gets a structural label from its own text and its
+producers' labels, computed in dependency order so every output reflects its
+full ancestry. Function arguments are labelled by LANE, so a fused program
+that swapped two same-shaped inputs, such as q and k, is not equal to the
+chain. The chain graph is FIRST followed by SECOND with one SECOND
 argument replaced by one exported FIRST output of the same type (--link).
 The two graphs are equal when their node label multisets match and every
 named output lane of the fused program carries the same label as the chain
 output it names.
 
 This is strong host evidence of the same ops on the same operands in the
-same order of dependence, not a proof of graph isomorphism (colour refinement
-cannot tell every pair of different graphs apart). It does not compare the constant bytes behind the BLOBFILE
-offsets (compare the ANEC constant sections for that), and it says nothing
+same order of dependence, not a proof of graph isomorphism (labels do not
+distinguish sharing between identically labelled producers). It does not
+compare the constant bytes behind the BLOBFILE offsets (compare the ANEC
+constant sections for that), and it says nothing
 about what a chip does with an intermediate that no longer crosses a
 program boundary. Only a device run can show that.
 
@@ -40,7 +42,6 @@ from __future__ import annotations
 
 import argparse
 import collections
-import hashlib
 import re
 import sys
 from pathlib import Path
@@ -51,7 +52,6 @@ OUTPUTS = re.compile(r"\}\s*->\s*\((.*)\);")
 OFFSET = re.compile(r"offset\s*=\s*uint64\(\d+\)")
 ATTR_NAME = re.compile(r'name\s*=\s*string\("[^"]*"\)\s*,?\s*')
 TUPLE = re.compile(r"\(\s*(\w+(?:\s*,\s*\w+)*)\s*\)")
-ROUNDS = 64  # the refinement must be at least as deep as the longest chain of ops (44 for the staged fold pair)
 
 
 class MilError(Exception):
@@ -115,18 +115,19 @@ def parse_mil(text: str) -> dict:
     return {"args": args, "outputs": outputs, "nodes": nodes}
 
 
-def label(nodes: dict, args: list, lanes: dict, rounds: int = ROUNDS) -> dict:
-    """WL labels for every node and argument. An argument's label is its lane and type."""
-    current = {name: f"arg:{lanes.get(name, '?')}:{kind}" for name, kind in args}
-    for name, (op, kind, literals, _) in nodes.items():
-        current[name] = "|".join([op, kind, str(literals)])
-    for _ in range(rounds):
-        following = {name: current[name] for name, _ in args}
-        for name, (_, _, _, refs) in nodes.items():
-            text = "|".join([current[name]] + [f"{key}:{current[ref]}" for key, ref in refs])
-            following[name] = hashlib.sha1(text.encode()).hexdigest()
-        current = following
-    return current
+def label(nodes: dict, args: list, lanes: dict, signatures: dict[tuple, int]) -> dict[str, int]:
+    """Intern structural signatures in a table shared by both graphs."""
+    labels = {}
+    for name, kind in args:
+        key = ("arg", lanes.get(name, "?"), kind)
+        labels[name] = signatures.setdefault(key, len(signatures))
+    # parse_mil inserts producers before consumers, and chain keeps that order
+    # by appending SECOND after FIRST. One pass sees the full ancestry without
+    # a refinement cutoff or recursion; each operand carries only an integer.
+    for name, (op, kind, literals, refs) in nodes.items():
+        key = ("node", op, kind, literals, tuple((role, labels[ref]) for role, ref in refs))
+        labels[name] = signatures.setdefault(key, len(signatures))
+    return labels
 
 
 def chain(first: dict, second: dict, link_arg: str, link_output: str, lanes_first: dict, lanes_second: dict):
@@ -164,8 +165,9 @@ def chain(first: dict, second: dict, link_arg: str, link_output: str, lanes_firs
 def compare(fused: dict, first: dict, second: dict, link: tuple[str, str], lanes: dict, outs: dict) -> dict:
     """lanes and outs: {'fused': {name: lane}, 'first': {...}, 'second': {...}}. Returns a report dict."""
     nodes, args, chain_lanes = chain(first, second, link[0], link[1], lanes.get("first", {}), lanes.get("second", {}))
-    fused_labels = label(fused["nodes"], fused["args"], lanes.get("fused", {}))
-    chain_labels = label(nodes, args, chain_lanes)
+    signatures: dict[tuple, int] = {}
+    fused_labels = label(fused["nodes"], fused["args"], lanes.get("fused", {}), signatures)
+    chain_labels = label(nodes, args, chain_lanes, signatures)
     fused_set = collections.Counter(fused_labels[name] for name in fused["nodes"])
     chain_set = collections.Counter(chain_labels[name] for name in nodes)
     report = {"fused_nodes": len(fused["nodes"]), "chain_nodes": len(nodes),
