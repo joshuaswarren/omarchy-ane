@@ -125,64 +125,90 @@ def _floor_sum(count: int, step: int, offset: int, divisor: int) -> int:
     return total
 
 
-def _schedule_counts(workload: Workload, tile: Tile) -> tuple[int, int, int]:
-    """Count panels, key rows and Q/K tile visits without expanding the schedule.
+def _prefix_visits(blocks: int, width: int, tile: Tile) -> int:
+    """Sum visits over whole blocks in which every query still sees key zero."""
+    q, k = tile.q, tile.k
+    queries = _ceil_div(width, q)
+    if width % k == 0:
+        first = _floor_sum(queries - 1, q, q + k - 1, k) + width // k
+        return blocks * first + queries * (width // k) * blocks * (blocks - 1) // 2
+    if blocks < queries:
+        return sum(_floor_sum(queries - 1, q, base + q + k - 1, k)
+                   + _ceil_div(base + width, k) for base in range(0, blocks * width, width))
+    return sum(_floor_sum(blocks, width, end + k - 1, k) for end in range(q, width, q)) + \
+        _floor_sum(blocks, width, width + k - 1, k)
 
-    All full prefill blocks have the same panel/query offsets. For global
-    attention, visit counts are sums of floors over block starts. With a
-    sliding window, the sum splits where the oldest key leaves position zero:
-    first it is clipped, then the whole K/V span translates with the block.
-    The final partial prefill block is counted on its own.
-    """
+
+def _panel_visits(rows: int, tile: Tile, lag: int, lead: int) -> int:
+    """Subtract the K tiles entirely before the oldest key of each Q tile."""
+    q, k = tile.q, tile.k
+    queries = _ceil_div(rows, q)
+    visits = _floor_sum(queries - 1, q, lead + q + k - 1, k) + _ceil_div(lead + rows, k)
+    first = _ceil_div(lag - lead, q)
+    if first < queries:
+        visits -= _floor_sum(queries - first, q, lead + first * q - lag, k)
+    return visits
+
+
+def _window_block(width: int, tile: Tile, lag: int, base: int) -> tuple[int, int]:
+    """Return one block's key rows and Q/K visits."""
+    stride = tile.q * tile.reuse
+    if base >= lag:
+        whole, tail = divmod(width, stride)
+        visits = whole * _panel_visits(stride, tile, lag, lag) if whole else 0
+        if tail:
+            visits += _panel_visits(tail, tile, lag, lag)
+        return width + _ceil_div(width, stride) * lag, visits
+    rows = visits = 0
+    for offset in range(0, width, stride):
+        count = min(stride, width - offset)
+        lead = min(lag, base + offset)
+        rows += lead + count
+        visits += _panel_visits(count, tile, lag, lead)
+    return rows, visits
+
+
+def _schedule_counts(workload: Workload, tile: Tile) -> tuple[int, int, int]:
+    """Count panels, key rows and Q/K visits without materializing a schedule."""
     step = workload.prefill_block
     full, tail = divmod(workload.tokens, step)
-    lag = None if workload.window is None else workload.window - 1
-    panels = kv_rows = visits = 0
-    for blocks, base, width in ((full, 0, step), (int(bool(tail)), full * step, tail)):
-        if not blocks:
-            continue
-        stride = tile.q * tile.reuse
-        for panel_start in range(0, width, stride):
-            panel_stop = min(panel_start + stride, width)
-            # Key start is 0 before this index and b*step+base+panel_start-lag
-            # afterwards. The equality boundary can belong to either segment.
-            warm = blocks if lag is None else min(blocks, max(0, _ceil_div(lag - base - panel_start, step)))
-            steady = blocks - warm
-            panels += blocks
-            kv_rows += warm * (base + panel_stop) + step * warm * (warm - 1) // 2
-            if steady:
-                kv_rows += steady * (panel_stop - panel_start + lag)
-            for q in range(panel_start, panel_stop, tile.q):
-                q_end = min(q + tile.q, panel_stop)
-                # While panel key start is zero, the last overlapping K tile
-                # advances with the query's absolute end.
-                visits += _floor_sum(warm, step, base + q_end + tile.k - 1, tile.k)
-                if lag is not None:
-                    # Later queries in the panel can reach steady state before
-                    # the panel's first query; subtract their valid K offset.
-                    active = max(0, _ceil_div(lag - base - q, step))
-                    if active < warm:
-                        visits -= _floor_sum(warm - active, step, base + active * step + q - lag, tile.k)
-                    if steady:
-                        visits += steady * (_ceil_div(q_end - panel_start + lag, tile.k)
-                                            - (q - panel_start) // tile.k)
-    return panels, kv_rows, visits
+    stride = tile.q * tile.reuse
+    per_block = _ceil_div(step, stride)
+    panels = full * per_block + _ceil_div(tail, stride)
+    lag = workload.tokens if workload.window is None else workload.window - 1
+    last_query = (step - 1) // tile.q * tile.q
+    covered = min(full, (lag + step - last_query) // step)
+    rows = visits = 0
+    if covered:
+        ends = stride * per_block * (per_block - 1) // 2 + step
+        rows = covered * ends + per_block * step * covered * (covered - 1) // 2
+        visits = _prefix_visits(covered, step, tile)
+    if covered < full and covered * step < lag:
+        cut_rows, cut_visits = _window_block(step, tile, lag, covered * step)
+        rows += cut_rows
+        visits += cut_visits
+        covered += 1
+    if covered < full:
+        steady_rows, steady_visits = _window_block(step, tile, lag, covered * step)
+        rows += (full - covered) * steady_rows
+        visits += (full - covered) * steady_visits
+    if tail:
+        tail_rows, tail_visits = _window_block(tail, tile, lag, full * step)
+        rows += tail_rows
+        visits += tail_visits
+    return panels, rows, visits
 
 
 def live_bytes(workload: Workload, tile: Tile, alignment: int) -> int:
     """Aligned simultaneous allocations, excluding the backend's scratch reserve."""
     d = workload.head_dim
     q_rows = tile.q * tile.reuse * workload.heads_per_group
-    allocations = (
-        q_rows * d * TENSOR_BYTES,  # resident Q
-        tile.k * d * TENSOR_BYTES,  # K tile
-        tile.k * d * TENSOR_BYTES,  # V tile
-        q_rows * d * ACCUM_BYTES,   # online numerator; final output streamed from it
-        q_rows * ACCUM_BYTES,       # running max
-        q_rows * ACCUM_BYTES,       # running normalizer
-        tile.q * tile.k * ACCUM_BYTES,  # score slab overwritten by probabilities
-    )
-    return sum(_ceil_div(size, alignment) * alignment for size in allocations)
+    q_units = _ceil_div(q_rows * d * TENSOR_BYTES, alignment)
+    kv_units = _ceil_div(tile.k * d * TENSOR_BYTES, alignment)
+    numerator = _ceil_div(q_rows * d * ACCUM_BYTES, alignment)
+    reduction = _ceil_div(q_rows * ACCUM_BYTES, alignment)
+    scores = _ceil_div(tile.q * tile.k * ACCUM_BYTES, alignment)
+    return alignment * (q_units + 2 * kv_units + numerator + 2 * reduction + scores)
 
 
 @dataclass(frozen=True)
@@ -239,7 +265,10 @@ def estimate(workload: Workload, tile: Tile, profile: DeviceProfile) -> Estimate
     peak = live_bytes(workload, tile, profile.alignment_bytes) + profile.reserve_bytes
     if peak > profile.sram_bytes:
         raise ValueError(f"tile {tile} requires {peak} SRAM bytes, budget is {profile.sram_bytes}")
+    return _describe(workload, profile, peak, _cost(workload, tile, profile))
 
+
+def _cost(workload: Workload, tile: Tile, profile: DeviceProfile):
     panels, kv_rows, visits = _schedule_counts(workload, tile)
 
     dispatches = panels * workload.kv_heads
@@ -250,10 +279,15 @@ def estimate(workload: Workload, tile: Tile, profile: DeviceProfile) -> Estimate
     q_output = 2 * workload.tokens * workload.query_heads * workload.head_dim * TENSOR_BYTES
     kv = 2 * kv_rows * workload.kv_heads * workload.head_dim * TENSOR_BYTES
     fused_dram = q_output + kv
-    staged_dram = fused_dram + 2 * cells * ACCUM_BYTES
     same_work = (flops / profile.gemm_flops_per_s + dispatches * profile.launch_s
                  + matrix_tiles * profile.tile_s)
     fused = same_work + fused_dram / profile.dram_bytes_per_s
+    return fused, fused_dram, same_work, cells, dispatches, matrix_tiles, flops, q_output, kv
+
+
+def _describe(workload: Workload, profile: DeviceProfile, peak: int, cost) -> Estimate:
+    fused, fused_dram, same_work, cells, dispatches, matrix_tiles, flops, q_output, kv = cost
+    staged_dram = fused_dram + 2 * cells * ACCUM_BYTES
     staged = same_work + staged_dram / profile.dram_bytes_per_s
     return Estimate(peak, dispatches, matrix_tiles, flops, q_output, kv, fused_dram, staged_dram,
                     fused, staged, workload.tokens / fused, workload.tokens / staged)
@@ -261,12 +295,19 @@ def estimate(workload: Workload, tile: Tile, profile: DeviceProfile) -> Estimate
 
 def plan_attention(workload: Workload, profile: DeviceProfile, tiles: Iterable[Tile]) -> dict:
     """Select the fastest modeled tile among the backend-provided legal families."""
-    candidates = [(tile, estimate(workload, tile, profile)) for tile in sorted(set(tiles))
-                  if live_bytes(workload, tile, profile.alignment_bytes) + profile.reserve_bytes <= profile.sram_bytes]
-    if not candidates:
+    best_score = best_cost = None
+    for tile in set(tiles):
+        peak = live_bytes(workload, tile, profile.alignment_bytes) + profile.reserve_bytes
+        if peak > profile.sram_bytes:
+            continue
+        cost = _cost(workload, tile, profile)
+        score = (cost[0], cost[1], peak, tile)
+        if best_score is None or score < best_score:
+            best_score, best_cost = score, cost
+    if best_score is None:
         raise ValueError("none of the backend's tile families fit the SRAM budget plus reserve")
-    tile, best = min(candidates, key=lambda row: (row[1].fused_seconds, row[1].fused_dram_bytes,
-                                                 row[1].sram_bytes, row[0]))
+    _, _, peak, tile = best_score
+    best = _describe(workload, profile, peak, best_cost)
     no_reuse = estimate(workload, Tile(tile.q, tile.k, 1), profile)
     return {"schema": PLAN_SCHEMA, "workload": asdict(workload), "profile": asdict(profile),
             "tile": asdict(tile), "estimate": asdict(best), "same_tile_no_panel_reuse": asdict(no_reuse)}

@@ -68,6 +68,15 @@ def test_aggregate_counts_match_explicit_schedule_on_cutoffs_and_partial_blocks(
             assert attn._schedule_counts(work, tile) == (len(panels), sum(p.keys.rows for p in panels), visits)
 
 
+@pytest.mark.parametrize("tokens,window", [(17, 64), (95, 78), (185, 38), (186, 37), (186, 19), (193, 1)])
+def test_costs_slide_through_full_blocks_cutoff_and_tail(tokens, window):
+    work = attn.Workload(tokens, 37, 8, 1, 256, window)
+    tile = attn.Tile(6, 11, 3)
+    panels = [p for start in range(0, tokens, 37) for p in attn.block_panels(work, tile, start)]
+    visits = sum(len(active) for p in panels for _, active in p.steps(tile))
+    assert attn._schedule_counts(work, tile) == (len(panels), sum(p.keys.rows for p in panels), visits)
+
+
 def test_planner_counts_long_context_without_expanding_dispatches(monkeypatch):
     def unexpected_expansion(*args):
         pytest.fail("costing must not enumerate the dispatch schedule")
