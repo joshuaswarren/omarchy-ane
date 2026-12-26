@@ -184,6 +184,57 @@ def test_call_multi_request_matches_uapi():
         assert not any(struct.unpack_from("<IIQ", buf, 24 + 8 * 16 + i * 16))
 
 
+def test_call_multi_nodigest_flag_marshals():
+    """CALL_F_NODIGEST rides the flags field; default stays 0."""
+    dev = FakeDev()
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    res.call_multi(handle, [(5, b"\x11" * 64)], [(4, 128)],
+                   flags=ane_chain.CALL_F_NODIGEST)
+    _ver, flags, _h, _ni, _no = struct.unpack_from("<IIQII",
+                                                 dev.ioctls[0][0], 0)
+    assert flags == ane_chain.CALL_F_NODIGEST
+
+
+def test_call_multi_nodigest_falls_back_on_old_kernel():
+    """A driver that predates the flag EINVALs it; the call retries
+    once with flags=0 so the same code runs on old and new kernels."""
+    dev = FakeDev()
+    real_ioctl = dev.ioctl
+    seen = []
+
+    def picky(fd, req, buf):
+        flags = struct.unpack_from("<I", buf, 4)[0]
+        seen.append(flags)
+        if flags:
+            raise OSError(errno.EINVAL, "EINVAL")
+        return real_ioctl(fd, req, buf)
+
+    dev.ioctl = picky
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    res.call_multi(handle, [(5, b"\x11" * 64)], [(4, 128)],
+                   flags=ane_chain.CALL_F_NODIGEST)
+    assert seen == [ane_chain.CALL_F_NODIGEST, 0]
+    # the retried request produced real output bytes
+    assert dev.ioctls
+
+
+def test_call_multi_nodigest_propagates_other_errors():
+    """Only EINVAL triggers the flags=0 retry; anything else surfaces."""
+    dev = FakeDev()
+
+    def broken(fd, req, buf):
+        raise OSError(errno.EIO, "EIO")
+
+    dev.ioctl = broken
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    with pytest.raises(OSError):
+        res.call_multi(handle, [(5, b"\x11" * 64)], [(4, 128)],
+                       flags=ane_chain.CALL_F_NODIGEST)
+
+
 def test_chain_hands_output_bytes_to_the_next_input(tmp_path):
     """Stage 0's output surface bytes land verbatim in stage 1's input."""
     runner, devs = _runner(

@@ -107,8 +107,11 @@ class Node:
 
     def call(self, handle, x, y_len):
         with self.lock:
+            # CALL_F_NODIGEST: the bench verifies output bytes itself;
+            # the kernel's whole-surface FNV pass is pure per-call tax.
             _lat, _dg, outs = self.s.call_multi(
-                handle, [(IN_ID, x.tobytes())], [(OUT_ID, y_len)])
+                handle, [(IN_ID, x.tobytes())], [(OUT_ID, y_len)],
+                flags=ane_chain.CALL_F_NODIGEST)
         return outs[0]
 
 
