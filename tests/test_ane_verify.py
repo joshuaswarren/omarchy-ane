@@ -60,6 +60,18 @@ def test_argmax_fp16_refuses_bad_rows():
             argmax_fp16(bad)
 
 
+def test_argmax_fp16_refuses_nan_logits():
+    # A leading NaN makes max() return NaN and index() raises a bare
+    # ValueError (NaN != NaN); a NaN anywhere else silently biases the
+    # pick. Corrupted engine output refuses by name either way.
+    for pos in (0, 3, 63):
+        vals = [0.0] * 64
+        vals[pos] = float("nan")
+        row = struct.pack("<64e", *vals)
+        with pytest.raises(ChainError, match="NaN"):
+            argmax_fp16(row)
+
+
 class VerifySession:
     """call_multi that returns one fp16 logit row per candidate, each
     row's winner pinned by the test."""
