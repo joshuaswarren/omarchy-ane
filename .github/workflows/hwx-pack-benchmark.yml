@@ -1,0 +1,43 @@
+name: HWX pack benchmark
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/hwx-pack-benchmark.yml
+      - tools/hwx2anep.py
+      - tools/hwx2anep_abba.py
+      - tests/test_hwx2anep.py
+      - tests/fixtures/h18-elu/**
+
+permissions:
+  contents: read
+
+jobs:
+  hwx-pack-abba:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare with the exact PR base
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git show "$PR_BASE_SHA:tools/hwx2anep.py" > "$RUNNER_TEMP/hwx2anep_before.py"
+          python tools/hwx2anep_abba.py --baseline "$RUNNER_TEMP/hwx2anep_before.py" | tee hwx-pack-abba.json
+          {
+            printf '### Matched HWX → ANEP host pack ABBA\n\n'
+            printf 'Base: `%s` · Tested tree: `%s`\n\n' "$PR_BASE_SHA" "$(git rev-parse HEAD)"
+            printf '```json\n'
+            cat hwx-pack-abba.json
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hwx-pack-abba
+          path: hwx-pack-abba.json
