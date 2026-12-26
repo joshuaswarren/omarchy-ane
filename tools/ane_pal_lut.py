@@ -96,11 +96,100 @@ def build_palette(weights, pal: int):
     return table, [seen[_fp16(w)] for w in weights]
 
 
+_UNPACK_LUTS = {}
+_PACK_CHUNK_BYTES = 1 << 16  # 64 KiB output chunks stay L2-resident
+_PAL2_SWAR_MUL = 0x01041040  # maps [c0, c1, c2, c3] bytes into bits 24..31
+
+
+def _get_unpack_lut(pal: int):
+    lut = _UNPACK_LUTS.get(pal)
+    if lut is None:
+        import numpy as np
+
+        bits = _TABLE_BITS[pal]
+        lanes = 8 // bits
+        mask = (1 << bits) - 1
+        byte_vals = np.arange(256, dtype=np.uint8)[:, None]
+        shifts = (np.arange(lanes, dtype=np.uint8) * bits)[None, :]
+        lut = ((byte_vals >> shifts) & mask).astype(np.uint8)
+        _UNPACK_LUTS[pal] = lut
+    return lut
+
+
+def _pack_u8_codes(codes_u8, pal: int) -> bytes:
+    """Bit-pack validated uint8 codes (values in 0..entries-1) little-endian."""
+    import numpy as np
+
+    bits = _TABLE_BITS[pal]
+    lanes = 8 // bits
+    n = codes_u8.size
+    n_bytes = (n * bits + 7) // 8
+    if n == 0:
+        return b""
+    full_bytes = n // lanes
+    full_n = full_bytes * lanes
+    if full_n == n:
+        if pal == PAL_1:
+            u16 = codes_u8.view("<u2")
+            return (u16 | (u16 >> np.uint16(4))).astype(np.uint8).tobytes()
+        u32 = codes_u8.view("<u4")
+        return ((u32 * np.uint32(_PAL2_SWAR_MUL)) >> np.uint32(24)).astype(np.uint8).tobytes()
+    out = np.empty(n_bytes, dtype=np.uint8)
+    if full_bytes:
+        head = codes_u8[:full_n]
+        if pal == PAL_1:
+            u16 = head.view("<u2")
+            out[:full_bytes] = (u16 | (u16 >> np.uint16(4))).astype(np.uint8)
+        else:
+            u32 = head.view("<u4")
+            out[:full_bytes] = ((u32 * np.uint32(_PAL2_SWAR_MUL)) >> np.uint32(24)).astype(np.uint8)
+    tail_byte = 0
+    for j in range(n - full_n):
+        tail_byte |= int(codes_u8[full_n + j]) << (j * bits)
+    out[full_bytes] = tail_byte
+    return out.tobytes()
+
+
+def _unpack_u8(data: bytes, count: int, pal: int):
+    """Unpack packed indices into a 1-D uint8 NumPy array of length `count`."""
+    import numpy as np
+
+    table_entries(pal)
+    bits = _TABLE_BITS[pal]
+    needed = (count * bits + 7) // 8
+    if len(data) < needed:
+        raise ValueError(
+            f"packed index buffer holds {len(data)} bytes, Pal={pal} needs "
+            f"{needed} for {count} indices")
+    if count == 0:
+        return np.empty(0, dtype=np.uint8)
+    raw = np.frombuffer(data, dtype=np.uint8, count=needed)
+    return _get_unpack_lut(pal)[raw].ravel()[:count]
+
+
 def pack_indices(codes, pal: int) -> bytes:
     """Pack palette indices little-endian: two nibbles (Pal=1) or four
     2-bit fields (Pal=2) per byte, the first index in the low bits."""
     entries = table_entries(pal)
     bits = _TABLE_BITS[pal]
+    if hasattr(codes, "dtype") and hasattr(codes, "ndim"):
+        import numpy as np
+
+        arr = np.asarray(codes)
+        if arr.dtype.kind not in ("i", "u"):
+            for c in arr.ravel().tolist():
+                if not isinstance(c, int) or isinstance(c, bool) or not 0 <= c < entries:
+                    raise ValueError(
+                        f"palette index {c!r} is outside the Pal={pal} table (0 to {entries - 1})")
+        flat = arr.ravel()
+        if flat.size:
+            lo = int(flat.min())
+            hi = int(flat.max())
+            if lo < 0 or hi >= entries:
+                bad = int(flat[int(np.argmax((flat < 0) | (flat >= entries)))])
+                raise ValueError(
+                    f"palette index {bad!r} is outside the Pal={pal} table (0 to {entries - 1})")
+        return _pack_u8_codes(np.ascontiguousarray(flat, dtype=np.uint8), pal)
     for c in codes:
         if not isinstance(c, int) or isinstance(c, bool) or not 0 <= c < entries:
             raise ValueError(
@@ -114,17 +203,7 @@ def pack_indices(codes, pal: int) -> bytes:
 
 def unpack_indices(data: bytes, count: int, pal: int):
     """The exact inverse of pack_indices."""
-    entries = table_entries(pal)
-    bits = _TABLE_BITS[pal]
-    if len(data) < (count * bits + 7) // 8:
-        raise ValueError(
-            f"packed index buffer holds {len(data)} bytes, Pal={pal} needs "
-            f"{(count * bits + 7) // 8} for {count} indices")
-    codes = []
-    for i in range(count):
-        bit = i * bits
-        codes.append((data[bit // 8] >> (bit % 8)) & (entries - 1))
-    return codes
+    return _unpack_u8(data, count, pal).tolist()
 
 
 def decode(table, codes, pal: int):
@@ -132,6 +211,21 @@ def decode(table, codes, pal: int):
     entries = table_entries(pal)
     if len(table) > entries:
         raise ValueError(f"table holds {len(table)} entries, Pal={pal} allows {entries}")
+    if hasattr(codes, "dtype") and hasattr(codes, "ndim"):
+        import numpy as np
+
+        arr = np.asarray(codes)
+        if arr.dtype.kind in ("i", "u"):
+            flat = arr.ravel()
+            if flat.size:
+                lo = int(flat.min())
+                hi = int(flat.max())
+                if lo < 0 or hi >= len(table):
+                    bad = int(flat[int(np.argmax((flat < 0) | (flat >= len(table))))])
+                    raise ValueError(f"palette index {bad!r} is outside the {len(table)}-entry table")
+                table_arr = np.asarray(table, dtype=np.float64)
+                return table_arr[flat].tolist()
+            return []
     for c in codes:
         if not isinstance(c, int) or isinstance(c, bool) or not 0 <= c < len(table):
             raise ValueError(f"palette index {c!r} is outside the {len(table)}-entry table")
@@ -155,41 +249,88 @@ class PalDescriptor:
     descriptor_id: str
 
 
+def _discover_keys_from_slice(words, entries: int, pal: int):
+    """Return (keys_u2, first_pos_dict, has_pos0, has_neg0) for `words`."""
+    import numpy as np
+
+    counts = np.bincount(words)
+    present = np.flatnonzero(counts)
+    if np.any((present & 0x7C00) == 0x7C00):
+        raise ValueError("palettized lowering refuses non-finite values")
+
+    has_pos0 = counts.size > 0 and counts[0] > 0
+    has_neg0 = counts.size > 0x8000 and counts[0x8000] > 0
+    distinct = len(present) - (1 if (has_pos0 and has_neg0) else 0)
+    if distinct > entries:
+        raise ValueError(
+            f"weights carry more distinct values than the Pal={pal} table holds "
+            f"({entries} entries): refusing to approximate a {distinct}-value palette")
+
+    remaining = set(present.tolist())
+    first_pos = {}
+    start = 0
+    step = 4096
+    n_words = len(words)
+    while remaining and start < n_words:
+        end = min(start + step, n_words)
+        chunk = words[start:end]
+        for key in tuple(remaining):
+            mask = chunk == key
+            idx = int(np.argmax(mask))
+            if mask[idx]:
+                first_pos[key] = start + idx
+                remaining.remove(key)
+        start = end
+        if step < 262144:
+            step *= 4
+
+    if has_pos0 and has_neg0:
+        if first_pos[0] < first_pos[0x8000]:
+            del first_pos[0x8000]
+        else:
+            del first_pos[0]
+
+    ordered = sorted(first_pos, key=first_pos.__getitem__)
+    keys = np.array(ordered, dtype="<u2")
+    return keys, first_pos, has_pos0, has_neg0
+
+
+def _build_code_lut(keys, first_pos, has_pos0: bool, has_neg0: bool):
+    """Build a 64 KiB uint8 LUT mapping fp16 bit patterns to palette codes (0xFF = unseen)."""
+    import numpy as np
+
+    codes = np.full(1 << 16, 0xFF, dtype=np.uint8)
+    codes[keys] = np.arange(len(keys), dtype=np.uint8)
+    if has_pos0 or has_neg0:
+        zcode = codes[0] if 0 in first_pos else codes[0x8000]
+        codes[0] = zcode
+        codes[0x8000] = zcode
+    return codes
+
+
 def _pack_fp16_plane(weights, pal):
     """Use the 16-bit storage pattern as a LUT key, without Python per weight."""
     import numpy as np
 
     entries = table_entries(pal)
     words = weights.ravel(order="C").view("<u2")
-    first = np.full(1 << 16, len(words), dtype=np.intp)
-    # Bound index scratch, even for a many-million-weight plane. Select
-    # the earliest occurrence of each half encoding in one indexed pass.
-    chunk_size = 1 << 16
-    for start in range(0, len(words), chunk_size):
-        chunk = words[start:start + chunk_size]
-        if np.any((chunk & 0x7C00) == 0x7C00):
-            raise ValueError("palettized lowering refuses non-finite values")
-        np.minimum.at(first, chunk, np.arange(start, start + len(chunk), dtype=np.intp))
+    n_words = len(words)
 
-    # Match the scalar palette's fp16 equality, including +0 == -0, and
-    # preserve the first representative's sign in the emitted table.
-    first[0] = min(first[0], first[0x8000])
-    first[0x8000] = len(words)
-    keys = words[np.sort(first[first < len(words)])]
-    if len(keys) > entries:
-        raise ValueError(f"weights carry more distinct values than the Pal={pal} table holds "
-                         f"({entries} entries): refusing to approximate a {len(keys)}-value palette")
-    codes = np.zeros(1 << 16, dtype=np.uint8)
-    codes[keys] = np.arange(len(keys), dtype=np.uint8)
-    codes[0] = codes[0x8000] = max(codes[0], codes[0x8000])
+    # Speculative single-pass path: discover the palette on a small L1-resident
+    # prefix, map the whole plane through a 64 KiB sentinel-filled LUT, and
+    # fall back to a full-plane scan only if an unseen pattern appears later.
+    prefix_len = min(n_words, 4096)
+    keys, first_pos, has_pos0, has_neg0 = _discover_keys_from_slice(
+        words[:prefix_len], entries, pal)
+    codes = _build_code_lut(keys, first_pos, has_pos0, has_neg0)
+    mapped = np.take(codes, words)
+    if prefix_len < n_words and int(mapped.max()) == 0xFF:
+        keys, first_pos, has_pos0, has_neg0 = _discover_keys_from_slice(
+            words, entries, pal)
+        codes = _build_code_lut(keys, first_pos, has_pos0, has_neg0)
+        mapped = np.take(codes, words)
 
-    bits = _TABLE_BITS[pal]
-    lanes = 8 // bits
-    packed = np.zeros((len(words) + lanes - 1) // lanes, dtype=np.uint8)
-    for lane in range(lanes):
-        fields = codes[words[lane::lanes]]
-        packed[:len(fields)] |= fields << (lane * bits)
-    return keys.view("<f2").tolist(), packed.tobytes()
+    return keys.view("<f2").tolist(), _pack_u8_codes(mapped, pal)
 
 
 def pal_descriptor(weights, pal: int, kdim: int, ndim: int) -> PalDescriptor:
@@ -209,16 +350,20 @@ def pal_descriptor(weights, pal: int, kdim: int, ndim: int) -> PalDescriptor:
         packed = pack_indices(codes, pal)
     # The descriptor carries the table as fp16 halves then the packed indices.
     table_bytes = b"".join(struct.pack("<e", v) for v in table)
-    payload = table_bytes + packed
-    span = (SURFACE_BYTES + len(payload) - 1) // SURFACE_BYTES * SURFACE_BYTES
-    body = struct.pack(
+    payload_len = len(table_bytes) + len(packed)
+    span = (SURFACE_BYTES + payload_len - 1) // SURFACE_BYTES * SURFACE_BYTES
+    header = struct.pack(
         DESC_HEADER,
         _DESCRIPTOR_MAGIC | (pal << 28), pal, len(table), _TABLE_BITS[pal],
-        len(table_bytes), len(packed), kdim, ndim) + payload
+        len(table_bytes), len(packed), kdim, ndim)
+    digest = hashlib.sha256()
+    digest.update(header)
+    digest.update(table_bytes)
+    digest.update(packed)
     return PalDescriptor(
         pal=pal, table=tuple(table), packed=packed, kdim=kdim, ndim=ndim,
         kern_span=span,
-        descriptor_id=hashlib.sha256(body).hexdigest())
+        descriptor_id=digest.hexdigest())
 
 
 def descriptor_bytes(desc: PalDescriptor) -> bytes:
@@ -255,10 +400,17 @@ def parse_descriptor(data: bytes) -> PalDescriptor:
         raise ValueError(
             f"descriptor table overruns the buffer: {len(data)} bytes, "
             f"header and table need {header + table_bytes}")
-    table = list(struct.unpack_from(f"<{count}e", data, header))
+    import numpy as np
+
+    table_f64 = np.frombuffer(data, dtype="<f2", count=count, offset=header).astype(np.float64)
+    table = tuple(table_f64.tolist())
     packed = data[header + table_bytes:header + table_bytes + packed_bytes]
-    codes = unpack_indices(packed, kdim * ndim, pal)
+    codes_u8 = _unpack_u8(packed, kdim * ndim, pal)
+    if codes_u8.size and int(codes_u8.max()) >= count:
+        bad = int(codes_u8[int(np.argmax(codes_u8 >= count))])
+        raise ValueError(f"palette index {bad!r} is outside the {count}-entry table")
+    decoded = table_f64[codes_u8].tolist()
     return PalDescriptor(
-        pal=pal, table=tuple(table), packed=packed, kdim=kdim, ndim=ndim,
+        pal=pal, table=table, packed=packed, kdim=kdim, ndim=ndim,
         kern_span=(SURFACE_BYTES + len(data) - 1) // SURFACE_BYTES * SURFACE_BYTES,
-        descriptor_id=hashlib.sha256(data).hexdigest()), decode(table, codes, pal)
+        descriptor_id=hashlib.sha256(data).hexdigest()), decoded
