@@ -104,3 +104,86 @@ def test_cli(tmp_path):
     got = out.read_bytes()
     v = struct.unpack_from("<f", got, 400 * 2)[0]
     assert v == w[0, 1]
+
+
+def test_vectorized_and_compiled_plan_match_scalar_bit_for_bit():
+    rng = np.random.RandomState(42)
+    for width, dtype in ((4, np.float32), (64, np.float32), (256, np.float64)):
+        base = blob(n_fp32=width * 40 + 64, seed=width)
+        w = rng.randn(32, width).astype(dtype)
+        w[0, 0] = -0.0
+        pos = kern_repack.stride2_map(lambda c: 80 * c, width)
+
+        k_ref = bytearray(base)
+        k_vec = bytearray(base)
+        k_plan = bytearray(base)
+        _, n_ref = kern_repack.repack_scalar(k_ref, w, pos)
+        _, n_vec = kern_repack.repack(k_vec, w, pos)
+        plan = kern_repack.compile_plan(pos, n_bytes=len(base), width=width)
+        _, n_plan = kern_repack.repack(k_plan, w, pos, plan=plan)
+
+        assert n_vec == n_ref == n_plan == 32 * width
+        assert bytes(k_vec) == bytes(k_ref)
+        assert bytes(k_plan) == bytes(k_ref)
+
+
+def test_unaligned_odd_fp16_positions_match_scalar_bit_for_bit():
+    # Direct callers (bypassing load_map) can pass odd fp16 offsets (byte off % 4 == 2).
+    rng = np.random.RandomState(7)
+    base = blob(n_fp32=512, seed=7)
+    w = rng.randn(32, 4).astype(np.float32)
+    pos = kern_repack.stride2_map(lambda c: 1 + 100 * c, 4)
+
+    k_ref = bytearray(base)
+    k_vec = bytearray(base)
+    _, n_ref = kern_repack.repack_scalar(k_ref, w, pos)
+    plan = kern_repack.compile_plan(pos)
+    assert plan.fp32_aligned is False
+    _, n_vec = plan.apply(k_vec, w)
+    assert n_vec == n_ref == 128
+    assert bytes(k_vec) == bytes(k_ref)
+
+
+def test_compiled_plan_reusable_and_detects_alias_conflicts_including_nan():
+    pos = {0: [100 + 2 * j for j in range(32)],
+           1: [100 + 2 * j for j in range(32)]}
+    plan = kern_repack.compile_plan(pos)
+    assert plan.has_aliases is True
+    assert plan.unique_count == 32
+
+    for scale in (1.0, -3.5):
+        w_ok = np.full((32, 2), scale, dtype=np.float32)
+        k_ref, n_ref = kern_repack.repack_scalar(blob(), w_ok, pos)
+        k_plan, n_plan = plan.apply(blob(), w_ok)
+        assert n_plan == n_ref == 32
+        assert bytes(k_plan) == bytes(k_ref)
+
+    w_nan = np.zeros((32, 2), dtype=np.float32)
+    w_nan[5, 0] = np.nan
+    w_nan[5, 1] = np.nan
+    with pytest.raises(ValueError, match="same fp16"):
+        plan.apply(blob(), w_nan)
+
+
+def test_bytearray_is_resizable_after_zero_copy_repack():
+    # Zero-copy np.frombuffer views must be released before return so the caller's
+    # bytearray has no lingering buffer export lock.
+    kern = blob(n_fp32=256)
+    w = np.ones((32, 2), dtype=np.float32)
+    pos = kern_repack.stride2_map(lambda c: 80 * c, 2)
+    kern_repack.repack(kern, w, pos)
+    kern.append(0xAA)
+    assert kern[-1] == 0xAA
+
+
+def test_kern_repack_bench_harness_verifies_parity_and_speedup():
+    import kern_repack_bench  # noqa: E402
+
+    report = kern_repack_bench.run_benchmark(widths=(256,), reps=2)
+    assert report["schema"] == "omarchy-ane/kern-repack-abba/v1"
+    assert report["parity_ok"] is True
+    row = report["rows"][0]
+    assert row["width"] == 256
+    assert row["words"] == 256 * 32
+    assert row["parity_ok"] is True
+    assert row["compiled_speedup"] > 1.0
