@@ -35,6 +35,45 @@ certifies ANE placement. If a linear INT4 shard prefers CPU, export INT8
 per-tensor and re-audit. Treat alternatives such as 4-bit palettization
 as separate candidates: also check placement and numerical quality.
 
+## Fused Q/K/V projection packs
+
+`ane_qkv_projection.py` lowers a bias-free grouped/multi-head projection to
+FP16 MIL and BLOBFILE weights. The fused arm packs logical Q, K and V output
+columns consecutively, then pads the final tile. The matched control uses
+the same row/K/N grid but aligns each Q/K/V projection separately. Every
+N tile is a multiple of 32 FP16 channels (64 bytes); K and token tails are
+zero-filled before the call. Shared input columns and K-slice accumulation
+order are identical between arms. The consumer sees logical
+`[tokens, heads, head_dim]` views without copying or reading padding at
+role seams.
+
+```sh
+python3 tools/ane_qkv_projection.py build --weights qkv.npz \
+  --query-heads Q --kv-heads KV --head-dim D --out qkv-packs \
+  --compiler /path/to/mil-hwxc
+python3 tools/ane_qkv_projection.py model qkv-packs/qkv.json \
+  --tokens 4096 --io-bytes-per-s IO_RATE --gemm-flops-per-s GEMM_RATE --call-s CALL_COST
+```
+
+Supply `q`, `k`, `v` arrays in `[out_channels,input_channels]` order (and
+`--value-dim` if V uses a different width). Omitting `--compiler` exports
+MIL sources for the specified backend grid; it does not certify H16/H17/H18
+execution. Native `--compiler` deliberately uses only the existing
+[device-verified H18G dense multi-row cell](https://github.com/joshuaswarren/mil-hwx-compiler/blob/8fe39edc62f3793bee55d56e6afc5c1c5dff72ed/receipts/2026-12-21-w82-h18g-fused-matvec/README.md)
+(m64/k1024/n512). `run qkv-packs/qkv.json --input x.npy --output qkv-out.npz
+--device /dev/accel/accel0 --arm fused` retains one bank at a time and runs
+the native packs with dynamic inputs. Follow the existing ANE lock and
+device ownership rules when taking a measurement. Neither tool rewrites
+the mandatory per-element 64-byte stride of legacy retargeted H18 packs.
+
+The model compares padded multiply-adds, call count, and dense call-interface
+I/O bytes under the same supplied effective rates. These are not DRAM
+counters. This projection-only model excludes compilation, retain/free,
+weight fetch, attention, and host accumulation; the runner reports call
+wall time separately from engine time. When Q/K/V already fill whole tiles
+there is no padding or call reduction, and the model reports no gain.
+Use both arms with identical weights/activations for a device comparison.
+
 ## Blocked attention tiles for ANE prefill
 
 `python3 tools/ane_blocked_attention.py config.json > attention-plan.json`
