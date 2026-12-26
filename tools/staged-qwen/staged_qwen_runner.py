@@ -28,6 +28,8 @@ import argparse, hashlib, importlib.util, json, os, statistics, sys, time
 
 import numpy as np
 
+from staged_gguf_weights import load_host_weights
+
 f16 = np.float16
 
 ap = argparse.ArgumentParser()
@@ -61,26 +63,10 @@ spec.loader.exec_module(BMOD)
 
 # --- GGUF: embed (fp16), final_norm (fp16, baked 1+w), lm_head (fp32, tied) ----
 
-def load_gguf_parts(path):
-    from gguf import GGUFReader
-    from gguf.quants import dequantize
-    r = GGUFReader(path)
-    tn = {t.name: t for t in r.tensors}
-    def dq(name, dtype):
-        t = tn[name]
-        d = np.asarray(t.data)
-        if t.tensor_type != 30:  # != GGMLQuantizationType.F32
-            d = dequantize(d, t.tensor_type)
-        return d.astype(dtype)
-    return dq("token_embd.weight", f16), dq("output_norm.weight", f16), dq("token_embd.weight", np.float32)
-
 print(f"loading GGUF ({a.gguf}) ...", flush=True)
 t0 = time.perf_counter()
-EMB, FINAL_NORM, LM_HEAD = load_gguf_parts(a.gguf)
-import gc
-gc.collect()
+EMB, FINAL_NORM, LM_T, GGUF_FIELDS = load_host_weights(a.gguf)
 EMB = EMB * f16(1.0 / a.resid_scale)
-LM_T = np.ascontiguousarray(LM_HEAD.T, np.float32)   # same precompute as ANEForge _logits
 print(f"host weights: {time.perf_counter()-t0:.1f}s (embed {EMB.shape}, lmT {LM_T.shape})", flush=True)
 
 # --- rope tables: verbatim ANEForge llm.rope_tables (rope_interleaved=False) ----
@@ -96,8 +82,7 @@ def rope_tables(seq, dh, base, rotary_dim):
         s = np.concatenate([s, np.zeros((seq, dh - rd))], 1)
     return c.astype(f16), s.astype(f16)
 
-from gguf import GGUFReader
-META = {f.name: f for f in GGUFReader(a.gguf).fields.values()}
+META = {f.name: f for f in GGUF_FIELDS.values()}
 def _sc(key, default):
     for k in META:
         if k.endswith("." + key):
