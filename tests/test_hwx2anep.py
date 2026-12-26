@@ -227,12 +227,13 @@ def test_a_missing_buffer_is_refused(tmp_path):
 
 def _build_synthetic_h18g_hwx(subtype=11, kern_seg="__KERN_0",
                               kern_sec="__kern_0", two_inputs=False,
-                              text_bytes=None):
+                              text_bytes=None, kern_bytes=None):
     """Build a minimal H18G HWX with __TEXT/__text, __TEXT/__const, weights, and two IO surfaces."""
     if text_bytes is None:
         text_bytes = bytes([0x42]) * 0x200
     const_bytes = bytes([0x11]) * CONST_BYTES
-    kern_bytes = bytes((i & 0xff) for i in range(0x4000))
+    if kern_bytes is None:
+        kern_bytes = bytes((i & 0xff) for i in range(0x4000))
 
     def seg_cmd(segname, sections, filesize):
         cmd_size = 72 + 80 * len(sections)
@@ -745,6 +746,43 @@ def _section(blob, sid):
     secs, _ = parse_anep(blob)
     size, off = next((s, o) for i, s, o in secs if i == sid)
     return blob[off:off + size]
+
+
+@pytest.mark.parametrize("iova_base", [None, 0x40000000])
+def test_chunked_kern_pack_keeps_section_and_input_bytes(iova_base):
+    sys.path.insert(0, str(ROOT / "tools"))
+    import hwx2anep
+
+    kern_addr = 0x30010000
+    # Weight words deliberately look like relocatable addresses, and the
+    # unaligned end requires padding between section 2 and the stream.
+    kern = struct.pack("<II", kern_addr, 0x01238000) * (64 * 1024) + b"\xF0\x0D"
+    text = bytearray(0x200)
+    struct.pack_into("<II", text, 0x10, hwx2anep.H18_SUBTARGET_WORD, kern_addr)
+    hwx, manifest, _, const, _ = _build_synthetic_h18g_hwx(text_bytes=text, kern_bytes=kern)
+    const = bytearray(const)
+    struct.pack_into("<I", const, 0, kern_addr)
+    _, sections, _ = hwx2anep.parse_hwx(hwx)
+    const_off = sections["__TEXT", "__const"][0]["offset"]
+    hwx = hwx[:const_off] + const + hwx[const_off + len(const):]
+
+    raw_input = bytes(range(256)) * 2
+    blob, plan = hwx2anep.build(hwx, manifest, raw_input, h18g=True, iova_base=iova_base)
+    struct.pack_into("<II", text, 0x10, hwx2anep.H18G_SUBTARGET_WORD, plan["kern_addr"])
+    struct.pack_into("<I", const, 0, plan["kern_addr"])
+    assert isinstance(blob, bytes)
+    assert _section(blob, 2) == const + kern
+    assert _section(blob, 3) == text
+    assert plan["rebased_words"] == (2 if iova_base is not None else 0)
+
+    secs, ios = parse_anep(blob)
+    assert plan["sections"] == [{"id": sid, "size": size} for sid, size, _ in secs]
+    for (_, size, offset), (_, _, next_offset) in zip(secs, secs[1:]):
+        assert blob[offset + size:next_offset] == b"\0" * ((-size) & 15)
+    _, _, _, offset, size = ios[0]
+    assert size == 0x4000
+    assert blob[offset:offset + size] == b"".join(
+        raw_input[i:i + 2] + b"\0" * 62 for i in range(0, len(raw_input), 2))
 
 
 def _sec4_pairs(blob):
