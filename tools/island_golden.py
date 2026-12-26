@@ -49,7 +49,7 @@ import numpy as np
 # in the same directory and is the source of truth for the
 # per-channel description; we re-import rather than duplicate.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from island_ref import ISLANDS, alloc_for_ch, write_fp16_surface, write_bool_surface, read_fp16_surface, read_bool_surface, pad_lanes_are_zero  # noqa: E402
+from island_ref import ISLANDS, alloc_for_ch, write_fp16_surface, write_bool_surface, read_fp16_surface, read_bool_surface, pad_lanes_are_zero, _pack_rows, _unpack_rows  # noqa: E402
 
 ANE_RUN_REMOTE = "/var/tmp/inst/tools/ane-run"
 M2_ALIAS = "jw14m2-linux"
@@ -130,13 +130,8 @@ def synth_surface(desc, recipe, role, seed):
             raw = probs.astype(np.float16)
         else:
             fail(f"unknown fp16 recipe {recipe}")
-        arr = np.zeros(alloc // 2, dtype=np.float16)
-        for n in range(N):
-            for c in range(C):
-                for h in range(H):
-                    base = ((n * C + c) * H + h) * (row_bytes // 2)
-                    arr[base : base + W] = raw[n, c, h]
-        return arr
+        return _pack_rows(raw.reshape(N * C * H, W), alloc // 2,
+                          row_bytes // 2, np.float16)
     elif desc["dtype"] == "bool":
         if recipe == "mask_broadcast":
             # [1,8,375,375]: True where the encoder_mask over the last
@@ -146,13 +141,7 @@ def synth_surface(desc, recipe, role, seed):
             raw = mask.astype(np.uint8)
         else:
             fail(f"unknown bool recipe {recipe}")
-        arr = np.zeros(alloc, dtype=np.uint8)
-        for n in range(N):
-            for c in range(C):
-                for h in range(H):
-                    base = ((n * C + c) * H + h) * row_bytes
-                    arr[base : base + W] = raw[n, c, h]
-        return arr
+        return _pack_rows(raw.reshape(N * C * H, W), alloc, row_bytes, np.uint8)
     else:
         fail(f"unsupported dtype {desc['dtype']}")
 
@@ -166,19 +155,11 @@ def bmm_reference_from_inputs(island, ch5_arr, ch6_arr, cd_o):
     if K != K_x:
         fail(f"k mismatch: ch5 K={K} ch6 K={K_x}")
     # ch5 surface layout (N, C, K, N_inner): (B,C,K,N)
-    w = np.zeros((N, C, K, W_w), dtype=np.float64)
-    for n in range(N):
-        for c in range(C):
-            for h in range(K):
-                base = ((n * C + c) * K + h) * (cd_w["row_bytes"] // 2)
-                w[n, c, h] = ch5_arr[base : base + W_w].astype(np.float64)
+    w = _unpack_rows(ch5_arr, N * C * K, cd_w["row_bytes"] // 2,
+                     W_w).reshape(N, C, K, W_w).astype(np.float64)
     # ch6 surface layout (N, C, M, K): (B,C,M,K)
-    x = np.zeros((N, C, M, K), dtype=np.float64)
-    for n in range(N):
-        for c in range(C):
-            for h in range(M):
-                base = ((n * C + c) * M + h) * (cd_x["row_bytes"] // 2)
-                x[n, c, h] = ch6_arr[base : base + K].astype(np.float64)
+    x = _unpack_rows(ch6_arr, N * C * M, cd_x["row_bytes"] // 2,
+                     K).reshape(N, C, M, K).astype(np.float64)
     # out[b,c,m,n] = sum_k x[b,c,m,k] * w[b,c,k,n]
     return np.einsum("bcmk,bckn->bcmn", x, w)
 
@@ -189,18 +170,12 @@ def select_reference_from_inputs(island, ch5_arr, ch6_arr, ch7_arr, cd_o):
     cd_b = island["channels"][5]
     cd_cond = island["channels"][7]
     N, C, H, W = cd_o["N"], cd_o["C"], cd_o["H"], cd_o["W"]
-    a = np.zeros((N, C, H, W), dtype=np.float64)
-    b = np.zeros((N, C, H, W), dtype=np.float64)
-    cond = np.zeros((N, C, H, W), dtype=np.uint8)
-    for n in range(N):
-        for c in range(C):
-            for h in range(H):
-                base_a = ((n * C + c) * H + h) * (cd_a["row_bytes"] // 2)
-                a[n, c, h] = ch6_arr[base_a : base_a + W].astype(np.float64)
-                base_b = ((n * C + c) * H + h) * (cd_b["row_bytes"] // 2)
-                b[n, c, h] = ch5_arr[base_b : base_b + W].astype(np.float64)
-                base_c = ((n * C + c) * H + h) * cd_cond["row_bytes"]
-                cond[n, c, h] = ch7_arr[base_c : base_c + W]
+    a = _unpack_rows(ch6_arr, N * C * H, cd_a["row_bytes"] // 2,
+                     W).reshape(N, C, H, W).astype(np.float64)
+    b = _unpack_rows(ch5_arr, N * C * H, cd_b["row_bytes"] // 2,
+                     W).reshape(N, C, H, W).astype(np.float64)
+    cond = _unpack_rows(ch7_arr, N * C * H, cd_cond["row_bytes"],
+                        W).reshape(N, C, H, W)
     out = np.where(cond.astype(bool), a, b)
     return out
 
@@ -208,14 +183,8 @@ def select_reference_from_inputs(island, ch5_arr, ch6_arr, ch7_arr, cd_o):
 def device_full_array(dev_arr_flat, cd_o):
     """Unpack device flat fp16 bytes into a [N, C, H, W] fp64 array."""
     N, C, H, W = cd_o["N"], cd_o["C"], cd_o["H"], cd_o["W"]
-    rb = cd_o["row_bytes"]
-    out = np.zeros((N, C, H, W), dtype=np.float64)
-    for n in range(N):
-        for c in range(C):
-            for h in range(H):
-                base = ((n * C + c) * H + h) * (rb // 2)
-                out[n, c, h] = dev_arr_flat[base : base + W].astype(np.float64)
-    return out
+    return _unpack_rows(dev_arr_flat, N * C * H, cd_o["row_bytes"] // 2,
+                        W).reshape(N, C, H, W).astype(np.float64)
 
 
 def bmm_verdict(metrics):
@@ -421,12 +390,8 @@ def main():
         # Build cond [N,C,H,W] uint8 for metrics.
         cd_c = island["channels"][7]
         N, C, H, W = cd_c["N"], cd_c["C"], cd_c["H"], cd_c["W"]
-        cond_u8 = np.zeros((N, C, H, W), dtype=np.uint8)
-        for n in range(N):
-            for c in range(C):
-                for hh in range(H):
-                    base = ((n * C + c) * H + hh) * cd_c["row_bytes"]
-                    cond_u8[n, c, hh] = ch7_arr[base : base + W]
+        cond_u8 = _unpack_rows(ch7_arr, N * C * H, cd_c["row_bytes"],
+                               W).reshape(N, C, H, W)
         m = metrics_select(dev_full, ref_full, cd_o, cond_u8, dev_flat=dev_arr_flat)
         # Plan-doc comparator for select: byte-exact on every valid lane.
         verdict_sel = "PASS" if (m["byte_exact"] == m["byte_total"] and m["pad_zero"]) else "FAIL"
