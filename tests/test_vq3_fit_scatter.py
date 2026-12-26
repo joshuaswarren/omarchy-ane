@@ -78,7 +78,7 @@ class TestFitScatter:
         monkeypatch.setattr(vq3, "_nearest_pairs", fixed)
         rng = np.random.default_rng(0)
         out = vq3.fit_codebook(rng.standard_normal((32, 2)), iters=40, seed=0)
-        assert seen["calls"] == 2  # assign, repeat, stop -- not 40 calls
+        assert seen["calls"] == 3  # fp32 round, fp64 round, fp64 repeat, stop
         x = seen["x"]
         # Sequential fp64 accumulation, the order bincount's weight path runs.
         total = np.zeros(2)

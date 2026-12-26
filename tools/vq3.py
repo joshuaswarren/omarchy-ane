@@ -127,8 +127,10 @@ def fit_codebook(pairs: np.ndarray, iters: int = 40, seed: int = 0,
         den = np.bincount(lab, minlength=ENTRIES).astype(np.float64)
         c = np.where(den[:, None] > 0, (num / np.maximum(den[:, None], 1e-30)), c)
         if prev_lab is not None and np.array_equal(lab, prev_lab):
-            break  # a repeated assignment reproduces c; later iterations are no-ops
-        prev_lab = lab
+            break  # a repeated fp64 assignment reproduces c; later iterations are no-ops
+        # round 0's fp32 num is not round 1's fp64 num, so a label repeated
+        # across that dtype transition does not prove convergence.
+        prev_lab = lab if num.dtype == np.float64 else None
     return c.astype(np.float16).astype(np.float32)
 
 
