@@ -1010,18 +1010,16 @@ class FakeAccelDev:
         raise AssertionError("accel nodes take binary ioctls, not ASCII")
 
     def pin(self, mem):
-        self.mem[id(mem)] = mem
-        import ctypes
-        return ctypes.addressof(ctypes.c_char.from_buffer(mem))
+        ptr = ane_chain.OsDev().pin(mem)
+        self.mem[ptr] = mem
+        return ptr
 
     def ioctl(self, fd, req, buf):
         self.ioctls.append((req, bytes(buf), fd))
         if req == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM:
             self.handle += 1
             ptr, size = struct.unpack_from("<QQ", buf, 48)
-            blob = next(m for m in self.mem.values()
-                        if ctypes.addressof(
-                            ctypes.c_char.from_buffer(m)) == ptr)
+            blob = self.mem[ptr]
             self.progs[self.handle] = bytes(blob[:size])
             struct.pack_into("<Q", buf, 32, self.handle)
         elif req == ane_chain.DRM_IOCTL_ACCEL_RETAIN:
@@ -1047,9 +1045,7 @@ class FakeAccelDev:
 
 
 def _pinned_blob(dev, ptr):
-    return dev.mem[next(k for k, m in dev.mem.items()
-                        if ctypes.addressof(
-                            ctypes.c_char.from_buffer(m)) == ptr)]
+    return dev.mem[ptr]
 
 
 def test_accel_resident_retain_mem_request_layout(tmp_path):
@@ -1699,17 +1695,110 @@ def test_call_multi_reuses_the_plan_across_calls():
     assert outs2[0][2] == 128
 
 
-def test_call_multi_pins_input_bytes_in_place():
-    """bytes and bytearray inputs are pinned directly -- no per-call copy."""
+@pytest.mark.parametrize("as_view", [False, True])
+def test_call_multi_pins_contiguous_writable_inputs_in_place(as_view):
+    """Bytearrays and C-contiguous writable views need no input copy."""
     dev = FakeDev()
     res = Resident("eng0", dev).open()
     handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
-    payload = bytearray(b"\x33" * 64)
+    data = bytearray(b"\x33" * 64)
+    payload = memoryview(data).cast("H") if as_view else data
     res.call_multi(handle, [(5, payload)], [(4, 128)])
     _buf, ins, _outs = dev.ioctls[0]
     assert ins == [(5, b"\x33" * 64)]
     sid, ln, ptr = struct.unpack_from("<IIQ", dev.ioctls[0][0], 24)
+    assert (sid, ln) == (5, 64)
     assert dev.mem[ptr] is payload
+
+
+def test_call_multi_packs_a_strided_writable_view_before_pinning():
+    class ContiguousDev(FakeDev):
+        def pin(self, mem):
+            if isinstance(mem, memoryview):
+                assert mem.c_contiguous
+            return super().pin(mem)
+
+    dev = ContiguousDev()
+    res = Resident("eng0", dev).open()
+    payload = memoryview(bytearray(b"AxBxCx"))[::2]
+
+    res.call_multi(1, [(5, payload)], [(4, 6)])
+    res.call_multi(1, [(5, payload)], [(4, 6)])
+
+    assert [ins for _, ins, _ in dev.ioctls] == [[(5, b"ABC")]] * 2
+    ptrs = [struct.unpack_from("<Q", buf, 32)[0] for buf, _, _ in dev.ioctls]
+    assert dev.mem[ptrs[0]] is dev.mem[ptrs[1]]
+    assert isinstance(dev.mem[ptrs[0]], bytearray)
+
+
+def test_call_multi_clears_the_abi_tail_and_unwritten_output_on_reuse():
+    class PartialDev(FakeDev):
+        def ioctl(self, fd, req, buf):
+            assert len(buf) == 304
+            assert buf[280:] == bytes(24)
+            if not self.ioctls:
+                super().ioctl(fd, req, buf)
+                # Simulate a backend changing the entire result tail.
+                struct.pack_into("<II", buf, 296, 0x55, 0xAA)
+                return
+            ptr = struct.unpack_from("<Q", buf, 160)[0]
+            self.mem[ptr][0] = 0x42
+            struct.pack_into("<Q", buf, 280, 9000)  # no digest copied back
+
+    dev = PartialDev()
+    res = Resident("eng0", dev).open()
+    assert res.call_multi(1, [(5, b"a")], [(4, 4)]) == (4242, 0xdeadbeef, [b"eeee"])
+    assert res.call_multi(1, [(5, b"b")], [(4, 4)]) == (9000, 0, [b"B\x00\x00\x00"])
+
+
+def test_call_multi_drops_a_plan_after_a_partial_ioctl_error():
+    class CopyErrorDev(FakeDev):
+        call_multi_full_output = True
+
+        def ioctl(self, fd, req, buf):
+            if len(self.ioctls) == 1:
+                ptr = struct.unpack_from("<Q", buf, 160)[0]
+                self.mem[ptr][0] = 0xff
+                self.ioctls.append(None)
+                raise OSError(errno.EFAULT, "partial output copy")
+            super().ioctl(fd, req, buf)
+
+    dev = CopyErrorDev()
+    res = Resident("eng0", dev).open()
+    res.call_multi(1, [(5, b"a")], [(4, 4)])
+    with pytest.raises(OSError, match="partial output copy"):
+        res.call_multi(1, [(5, b"b")], [(4, 4)])
+    assert not res._plans
+
+    assert res.call_multi(1, [(5, b"c")], [(4, 4)]) == (4242, 0xdeadbeef, [b"gggg"])
+    assert dev.ioctls[0][2][0][1] is not dev.ioctls[2][2][0][1]
+
+
+@pytest.mark.parametrize("resident", [Resident, ane_chain.AccelResident])
+def test_call_multi_and_free_hold_the_plan_lock_and_evict_only_the_freed_handle(resident):
+    class LockedDev(FakeDev):
+        def write(self, fd, data):
+            assert res._call_lock._is_owned()
+            super().write(fd, data)
+
+        def ioctl(self, fd, req, buf):
+            assert res._call_lock._is_owned()
+            if req != ane_chain.DRM_IOCTL_ACCEL_FREE:
+                super().ioctl(fd, ane_chain.ANE_H18_IOC_CALL_MULTI_IO, buf)
+
+    res = resident("eng0", LockedDev()).open()
+    for handle, nbytes in ((1, 4), (1, 8), (2, 4)):
+        res.call_multi(handle, [(5, b"a")], [(4, nbytes)])
+    old = next(plan for key, plan in res._plans.items() if key[0] == 1)
+    res.free(1)
+    assert {key[0] for key in res._plans} == {2}
+
+    # The kernel may reuse an ID. The new handle must get a new output buffer.
+    res.call_multi(1, [(5, b"b")], [(4, 4)])
+    new = next(plan for key, plan in res._plans.items() if key[0] == 1)
+    assert new[1][0] is not old[1][0]
+    res.close()
+    assert not res._plans
 
 
 def test_call_multi_returns_bytes_for_every_output():
