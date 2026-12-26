@@ -252,17 +252,33 @@ def build_plan(manifest, link):
 
 
 def main():
+    if len(sys.argv) < 4:
+        raise SystemExit(
+            "usage: session_block.py SESSION_BIN PACK_DIR X_NPY [--rounds N] "
+            "[--link|--no-link|--chain|--no-chain] [--no-reuse] [--verify] "
+            "[--stamps FILE] [--save-out PATH]")
     session_bin, pack_dir, x_path = sys.argv[1:4]
     rounds, verify = 30, False
     link, chain = transport_flags(sys.argv[4:])
     reuse = reuse_input(sys.argv[4:], chain)
     save_out = None
     stamps_file = os.path.join(pack_dir, "session_block_stamps.json")
+
+    def arg_value(flag):
+        try:
+            return sys.argv[i + 1]
+        except IndexError:
+            raise SystemExit(f"{flag} needs a value")
+
     i = 4
     while i < len(sys.argv):
         a = sys.argv[i]
         if a == "--rounds":
-            rounds = int(sys.argv[i + 1])
+            v = arg_value(a)
+            try:
+                rounds = int(v)
+            except ValueError:
+                raise SystemExit(f"{a} must be an integer, got {v!r}")
             i += 2
         elif a in TRANSPORT_FLAGS:
             i += 1
@@ -271,13 +287,15 @@ def main():
         elif a == "--verify":
             verify, i = True, i + 1
         elif a == "--save-out":
-            save_out = sys.argv[i + 1]
+            save_out = arg_value(a)
             i += 2
         elif a == "--stamps":
-            stamps_file = sys.argv[i + 1]
+            stamps_file = arg_value(a)
             i += 2
         else:
             raise SystemExit(f"bad arg {a}")
+    if rounds < 1:
+        raise SystemExit("--rounds must be >= 1")
 
     manifest = json.load(open(os.path.join(pack_dir, "out/manifest.json")))
     x = np.load(x_path).astype(np.float16)
