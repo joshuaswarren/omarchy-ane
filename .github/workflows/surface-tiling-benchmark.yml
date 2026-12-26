@@ -1,0 +1,58 @@
+name: Surface tiling benchmark
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/surface-tiling-benchmark.yml
+      - libane/ane.c
+      - tools/ane_tile_abba.c
+
+permissions:
+  contents: read
+
+jobs:
+  matched-abba:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y libdrm-dev
+      - name: Build libane at the PR base and at the tested tree
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir "$RUNNER_TEMP/base"
+          git archive "$PR_BASE_SHA" libane ane | tar -x -C "$RUNNER_TEMP/base"
+          make -C "$RUNNER_TEMP/base/libane" libane.so
+          make -C libane libane.so
+          cc -O2 -Wall -Wextra -Werror -Ilibane -o "$RUNNER_TEMP/ane_tile_abba" tools/ane_tile_abba.c -ldl
+        shell: bash
+      - name: Time the same transfers in both builds
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          before="$RUNNER_TEMP/base/libane/libane.so"
+          programs=(fixtures/h13-anec/{add,matvec}/program-0.anec
+            fixtures/h14-anec/{rms-c2048-gamma,island-a-attn-p1,island-a-kt,island-c-pv,matvec}/program-0.anec)
+          {
+            printf '### Surface tiling ABBA (host only), %s\n\n' "$(uname -m)"
+            printf 'Baseline: `%s` · Tested tree: `%s`\n\n' "$PR_BASE_SHA" "$(git rev-parse HEAD)"
+            lscpu | grep 'Model name' || true
+            cc --version | head -1
+            printf '\n'
+            "$RUNNER_TEMP/ane_tile_abba" "$before" "$PWD/libane/libane.so" "${programs[@]}"
+            printf '\nNoise: the baseline against itself\n\n'
+            "$RUNNER_TEMP/ane_tile_abba" "$before" "$before" "${programs[@]}"
+          } | tee surface-tiling-abba.md
+          cat surface-tiling-abba.md >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: surface-tiling-abba-${{ matrix.os }}
+          path: surface-tiling-abba.md
