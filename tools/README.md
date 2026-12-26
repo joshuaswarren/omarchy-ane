@@ -145,10 +145,15 @@ For a fresh comparison, make two packs from the same layer and tools:
 
 ```sh
 python3 tools/ane_shexp_build.py --rows 8 --npy "$NPY" \
-  --milc "$MILC" --hwx2anep "$HWX2ANEP" --out fused
+  --milc "$MILC" --out fused
 python3 tools/ane_shexp_build.py --rows 8 --npy "$NPY" \
-  --milc "$MILC" --hwx2anep "$HWX2ANEP" --out legacy --legacy-tiles
+  --milc "$MILC" --out legacy --legacy-tiles
 ```
+
+The bundled packer emits the ANEP and its retain addresses from one
+conversion per tile. To measure host build time and check exact ANEP and
+spec parity against the previous two-process path, run
+`python3 tools/ane_shexp_pack_abba.py --milc "$MILC"`.
 
 Stage the generated `.anep` files from both directories in `/lib/firmware`
 on the authorized dual-ANE bench host, then run:
