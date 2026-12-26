@@ -202,6 +202,11 @@ int ane_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
 int ane_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 		 uint32_t nborrows);
 
+/* Export the BO bound to (dir, pos) through DRM PRIME. Returns an owned
+ * CLOEXEC DMA-BUF fd or negative errno. Requires logical-port handles and
+ * kernel PRIME export. Finish producer writes before a GPU imports the BO. */
+int ane_io_export_fd(struct ane_nn *nn, uint32_t dir, uint32_t pos);
+
 /* A bare BO in nn's GEM handle namespace, no CPU mapping: for exec_map
  * borrows only -- a buffer the device reads/writes but the host never
  * touches. The caller owns the handle; destroy frees it. */

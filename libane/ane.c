@@ -1358,6 +1358,19 @@ int ane_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
 	return -EINVAL;
 }
 
+int ane_io_export_fd(struct ane_nn *nn, uint32_t dir, uint32_t pos)
+{
+	struct drm_prime_handle ph = { .flags = DRM_CLOEXEC, .fd = -1 };
+	int ret;
+
+	if (!nn)
+		return -EINVAL;
+	ret = ane_io_handle(nn, dir, pos, &ph.handle);
+	if (ret)
+		return ret;
+	return ioctl(nn->fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &ph) < 0 ? -errno : ph.fd;
+}
+
 /* Exec with per-call handle overrides: each borrow pair redirects
  * input dir-position `in_pos` to `bo_handle`, so the consumer reads
  * whatever that BO last held -- a producer's output, or a shared

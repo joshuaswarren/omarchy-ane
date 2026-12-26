@@ -10,6 +10,53 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import ane_int4_shard_audit as audit
 
 
+class FakeCompiledMLModel:
+    built = []
+
+    def __init__(self, path, *, compute_units):
+        self.path = Path(path)
+        self.compute_units = compute_units
+        FakeCompiledMLModel.built.append(self)
+
+
+@pytest.fixture(autouse=True)
+def _reset_fake_models():
+    FakeCompiledMLModel.built = []
+    yield
+    FakeCompiledMLModel.built = []
+
+
+def _install_coreml_bridge(monkeypatch, plan_factory, *, cpu_and_ne=None):
+    """Fake the Core ML bridge, recording every compile/plan/model construction."""
+    cpu_and_ne = cpu_and_ne or object()
+    events = []
+
+    def compile_model(path, *, destination_path):
+        events.append(("compile", Path(path), Path(destination_path)))
+        Path(destination_path).mkdir(parents=True)
+        return destination_path
+
+    def load_from_path(path, *, compute_units):
+        assert compute_units is cpu_and_ne
+        events.append(("plan", Path(path), None))
+        return plan_factory()
+
+    models = ModuleType("coremltools.models")
+    vars(models).update({"CompiledMLModel": FakeCompiledMLModel})
+    for module, attrs in {
+        "coremltools": {"ComputeUnit": NS(CPU_AND_NE=cpu_and_ne)},
+        "coremltools.models": vars(models),
+        "coremltools.models.utils": {"compile_model": compile_model},
+        "coremltools.models.compute_plan": {"MLComputePlan": NS(load_from_path=load_from_path)},
+    }.items():
+        fake = ModuleType(module)
+        vars(fake).update(attrs)
+        monkeypatch.setitem(sys.modules, module, fake)
+    monkeypatch.setattr(audit, "sys", NS(platform="darwin"))
+    return events, cpu_and_ne
+
+
+
 INT4, UINT4, INT8, FP16 = 25, 35, 21, 10
 FOUR_BIT = {INT4: "INT4", UINT4: "UINT4"}
 
@@ -231,3 +278,80 @@ def test_coreml_bridge_requests_cpu_and_ne_and_cleans_temporary_compile(tmp_path
         assert calls[0][1] == calls[1][1] and not calls[1][1].parent.exists()
     else:
         assert calls == [("plan", artifact)]
+def test_loader_fails_closed_without_constructing_any_model(tmp_path, monkeypatch, capsys):
+    shard = tmp_path / "fallback.mlpackage"
+    shard.mkdir()
+    plan = Plan(main=[_planop("conv", "projection", CPU)])
+    events, _ = _install_coreml_bridge(monkeypatch, lambda: plan)
+    with pytest.raises(audit.ShardLoadError, match="placement gate did not pass"):
+        with audit.load_ane_shards([shard]):
+            pass
+    assert not FakeCompiledMLModel.built  # never constructed under a failing gate
+    assert "REFUSED" in capsys.readouterr().out
+    assert [call for call, _, _ in events] == ["compile", "plan"]
+
+
+def test_loader_fails_closed_on_bridge_error_without_retry(tmp_path, monkeypatch):
+    shard = tmp_path / "bridge.mlpackage"
+    shard.mkdir()
+    attempts = []
+
+    def plan_factory():
+        attempts.append(1)
+        raise RuntimeError("compute plan unavailable")
+
+    events, _ = _install_coreml_bridge(monkeypatch, plan_factory)
+    with pytest.raises(RuntimeError):  # bridge failures are not masked or retried
+        with audit.load_ane_shards([shard]):
+            pass
+    assert not FakeCompiledMLModel.built
+    assert len(attempts) == 1  # one attempt, no retry
+
+
+def test_loader_fails_closed_on_unknown_preferred_device(tmp_path, monkeypatch, capsys):
+    shard = tmp_path / "unknown.mlmodelc"
+    shard.mkdir()
+    plan = Plan(main=[_planop("conv", "projection", None)])
+    events, _ = _install_coreml_bridge(monkeypatch, lambda: plan)
+    with pytest.raises(audit.ShardLoadError):
+        with audit.load_ane_shards([shard]):
+            pass
+    assert not FakeCompiledMLModel.built
+    assert events == [("plan", shard, None)]  # no compile of an already-compiled artifact
+    assert "UNVERIFIED" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("device", [CPU, None])
+def test_loader_never_opens_partial_and_cleans_temp_on_failure(tmp_path, monkeypatch, device):
+    shard = tmp_path / "partial.mlpackage"
+    shard.mkdir()
+    plan = Plan(main=[_planop("conv", "projection", device)])
+    events, _ = _install_coreml_bridge(monkeypatch, lambda: plan)
+    context = audit.load_ane_shards([shard])
+    with pytest.raises(audit.ShardLoadError):
+        context.__enter__()  # compilation, plan and gate all happen before any model opens
+    assert not FakeCompiledMLModel.built
+    assert not events[0][2].parent.exists()  # temp compiled package removed on failure
+
+
+def test_loader_yields_all_models_after_every_plan_passes(tmp_path, monkeypatch, capsys):
+    shards = [tmp_path / "first.mlpackage", tmp_path / "second.mlpackage"]
+    for shard in shards:
+        shard.mkdir()
+    first = Plan(main=[_planop("conv", "early", ANE), _planop("conv", "late", ANE)])
+    second = Plan(main=[_planop("conv", "only", ANE)])
+    plans = [first, second, first]
+    events, cpu_and_ne = _install_coreml_bridge(monkeypatch, lambda: plans.pop(0))
+    with audit.load_ane_shards([*shards, shards[0]]) as models:
+        assert len(models) == 3  # third entry reuses the first compiled artifact
+        assert all(isinstance(model, FakeCompiledMLModel) for model in models)
+        assert all(model.path.parent.parent.exists() for model in models)  # temp dirs alive through yield
+    compiles = [event for event in events if event[0] == "compile"]
+    plan_events = [event for event in events if event[0] == "plan"]
+    assert len(compiles) == 2  # each source compiled exactly once
+    assert len(plan_events) == 3
+    assert [event[1] for event in plan_events] == [compiles[0][2], compiles[1][2], compiles[0][2]]
+    assert all(model.path == plan_events[0][1] for model in (models[0], models[2]))
+    assert models[1].path == plan_events[1][1]
+    assert all(model.compute_units is cpu_and_ne for model in FakeCompiledMLModel.built)
+    assert "PASS: all 2 conv(s) prefer ANE" in capsys.readouterr().out
