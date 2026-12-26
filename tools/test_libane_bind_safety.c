@@ -417,6 +417,54 @@ static void test_tile_span_and_divzero(void)
 	      "tile: __ane_tile_read returns -EOPNOTSUPP on m2 handle");
 }
 
+/* Every byte of a surface that held something else, and the byte behind it. */
+static void test_tile_bytes(void)
+{
+	static const uint64_t geometries[][6] = {
+		{ 1, 512, 1, 1, 64, 64 },     { 2, 3, 2, 1, 200, 64 },
+		{ 1, 8, 3, 16, 192, 64 },     { 2, 2, 4, 100, 1088, 256 },
+		{ 1, 8, 5, 375, 3840, 768 },  { 2, 2, 5, 749, 8192, 1536 },
+		{ 1, 8, 3, 128, 768, 256 },
+	};
+	size_t k;
+
+	for (k = 0; k < sizeof(geometries) / sizeof(geometries[0]); k++) {
+		const uint64_t *g = geometries[k];
+		const uint64_t row = g[3] * 2, dense = g[0] * g[1] * g[2] * row;
+		const uint64_t total = g[0] * g[1] * g[4];
+		uint8_t *in = malloc(dense), *out = malloc(dense + 1);
+		uint8_t *want = calloc(1, total + 1), *got = malloc(total + 1);
+		char what[64];
+		uint64_t i;
+
+		check(in && out && want && got, "tile-bytes: alloc");
+		if (in && out && want && got) {
+			for (i = 0; i < dense; i++) {
+				in[i] = (uint8_t)(i * 31 + i / 251 + 1);
+				want[i / row / g[2] * g[4] +
+				     i / row % g[2] * g[5] + i % row] = in[i];
+			}
+			want[total] = 0xaa;
+			memset(got, 0xaa, total + 1);
+			memset(out, 0x55, dense + 1);
+			ane_tile(in, got, g[0], g[1], g[2], g[3], g[4], g[5]);
+			snprintf(what, sizeof(what),
+				 "tile-bytes: ane_tile, geometry %zu", k);
+			check(!memcmp(got, want, total + 1), what);
+			ane_untile(out, want, g[0], g[1], g[2], g[3], g[4],
+				   g[5]);
+			snprintf(what, sizeof(what),
+				 "tile-bytes: ane_untile, geometry %zu", k);
+			check(!memcmp(out, in, dense) && out[dense] == 0x55,
+			      what);
+		}
+		free(in);
+		free(out);
+		free(want);
+		free(got);
+	}
+}
+
 static void test_tile_trailing_padding_and_sync_fence(void)
 {
 	/* Plane with trailing padding (P=17, R=8, H=2, W=4 -> P/R == H and
@@ -611,6 +659,7 @@ int main(void)
 	test_truncated_header();
 	test_oob_surface_counts();
 	test_tile_span_and_divzero();
+	test_tile_bytes();
 	test_tile_trailing_padding_and_sync_fence();
 	test_import_size_check();
 	check(n_bo_inits == n_bo_frees, "bo: every BO_INIT matched by BO_FREE");
