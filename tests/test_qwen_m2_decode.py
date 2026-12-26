@@ -7,6 +7,7 @@ programs and steps, and the token comparison helpers. No device."""
 import argparse
 import hashlib
 import json
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -144,6 +145,43 @@ def test_token_comparison_helpers():
     assert first_divergence([1, 5, 3], [1, 2, 3]) == 1
     assert first_divergence([1, 2], [1, 2, 3]) == 2
     assert top2(np.array([3, 7, 7, 1], np.float32)) == (1, 7.0, 2, 7.0)
+
+
+def test_top2_block_reduction_matches_masked_reference_on_readonly_rows():
+    rng = np.random.default_rng(230)
+    vocab = 248320
+    rows = [
+        rng.standard_normal(vocab, dtype=np.float32),
+        rng.standard_normal(vocab + 1, dtype=np.float32),  # partial block
+        rng.standard_normal(vocab * 2, dtype=np.float32)[::2],
+        np.array([1.0], dtype=np.float32),
+    ]
+    cases = (
+        (0.0, {510: 8.0, 511: 9.0, 512: 8.0}),  # runner-up in winning block
+        (0.0, {510: 8.0, 511: 9.0, 512: 10.0}),  # runner-up in another block
+        (0.0, {0: 8.0, 512: 8.0, vocab - 1: 8.0}),  # ties between blocks
+        (-np.inf, {511: -0.0, 512: +0.0}),
+        (-np.inf, {0: 5.0}),  # masked winner ties all other locations
+        (-np.inf, {512: 5.0}),
+        (-np.inf, {}),
+        (0.0, {510: np.inf, 511: np.nan, 512: np.nan}),
+        (0.0, {vocab - 3: np.inf, vocab - 2: np.nan, vocab - 1: np.nan}),
+    )
+    for fill, values in cases:
+        row = np.full(vocab, fill, dtype=np.float32)
+        for i, value in values.items():
+            row[i] = value
+        rows.append(row)
+    for row in rows:
+        first = int(np.argmax(row))
+        masked = row.copy()
+        masked[first] = -np.inf
+        second = int(np.argmax(masked))
+        want = (first, float(row[first]), second, float(row[second]))
+        before = row.tobytes()
+        row.flags.writeable = False
+        assert struct.pack("<qdqd", *top2(row)) == struct.pack("<qdqd", *want)
+        assert row.tobytes() == before
 
 
 if __name__ == "__main__":
