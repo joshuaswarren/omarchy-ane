@@ -59,6 +59,8 @@ struct ane_h18res_dev {
 int ane_h18res_open(struct ane_nn *nn, const char *path);
 void ane_h18res_close(struct ane_nn *nn);
 int ane_h18res_exec(struct ane_nn *nn);
+int ane_h18res_exec_staged(struct ane_nn *nn, void *const *inputs,
+			   void *const *outputs);
 uint64_t ane_h18res_src_size(struct ane_nn *nn, uint32_t idx);
 uint64_t ane_h18res_dst_size(struct ane_nn *nn, uint32_t idx);
 void ane_h18res_send(struct ane_nn *nn, void *from, uint32_t idx);
