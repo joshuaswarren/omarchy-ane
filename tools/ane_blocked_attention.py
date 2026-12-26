@@ -125,12 +125,45 @@ def _floor_sum(count: int, step: int, offset: int, divisor: int) -> int:
     return total
 
 
+def _global_block_counts(blocks: int, base: int, width: int, step: int,
+                         tile: Tile) -> tuple[int, int, int]:
+    stride = tile.q * tile.reuse
+    panels = _ceil_div(width, stride)
+    # Every panel reads keys from zero to its end. Only the last panel
+    # can be short; the preceding ends are stride, 2*stride, ...
+    ends = stride * panels * (panels - 1) // 2 + width
+    rows = blocks * (panels * base + ends) + panels * step * blocks * (blocks - 1) // 2
+
+    # A query ending at e visits ceil(e / k) tiles regardless of panel reuse.
+    # Sum along the shorter axis of (block alignment phases, query endpoints).
+    queries = _ceil_div(width, tile.q)
+    period = tile.k // math.gcd(step, tile.k)
+    phases = min(blocks, period)
+    offset = base + tile.k - 1
+    if phases < queries:
+        # After one phase cycle the block starts an integral number of K
+        # tiles later, adding the same number of visits to every query.
+        advance = period * step // tile.k
+        visits = 0
+        for phase in range(phases):
+            count = _ceil_div(blocks - phase, period)
+            start = offset + phase * step
+            first = (_floor_sum(queries - 1, tile.q, start + tile.q, tile.k)
+                     + (start + width) // tile.k)
+            visits += count * first + queries * advance * count * (count - 1) // 2
+    else:
+        visits = _floor_sum(blocks, step, offset + width, tile.k)
+        visits += sum(_floor_sum(blocks, step, offset + end, tile.k)
+                      for end in range(tile.q, width, tile.q))
+    return blocks * panels, rows, visits
+
+
 def _schedule_counts(workload: Workload, tile: Tile) -> tuple[int, int, int]:
     """Count panels, key rows and Q/K tile visits without expanding the schedule.
 
-    All full prefill blocks have the same panel/query offsets. For global
-    attention, visit counts are sums of floors over block starts. With a
-    sliding window, the sum splits where the oldest key leaves position zero:
+    All full prefill blocks have the same panel/query offsets. Global
+    attention can cost visits independently of which panel owns each query.
+    With a sliding window, the sum splits where the oldest key leaves position zero:
     first it is clipped, then the whole K/V span translates with the block.
     The final partial prefill block is counted on its own.
     """
@@ -141,12 +174,18 @@ def _schedule_counts(workload: Workload, tile: Tile) -> tuple[int, int, int]:
     for blocks, base, width in ((full, 0, step), (int(bool(tail)), full * step, tail)):
         if not blocks:
             continue
+        if lag is None:
+            p, rows, qk_visits = _global_block_counts(blocks, base, width, step, tile)
+            panels += p
+            kv_rows += rows
+            visits += qk_visits
+            continue
         stride = tile.q * tile.reuse
         for panel_start in range(0, width, stride):
             panel_stop = min(panel_start + stride, width)
             # Key start is 0 before this index and b*step+base+panel_start-lag
             # afterwards. The equality boundary can belong to either segment.
-            warm = blocks if lag is None else min(blocks, max(0, _ceil_div(lag - base - panel_start, step)))
+            warm = min(blocks, max(0, _ceil_div(lag - base - panel_start, step)))
             steady = blocks - warm
             panels += blocks
             kv_rows += warm * (base + panel_stop) + step * warm * (warm - 1) // 2
@@ -157,15 +196,14 @@ def _schedule_counts(workload: Workload, tile: Tile) -> tuple[int, int, int]:
                 # While panel key start is zero, the last overlapping K tile
                 # advances with the query's absolute end.
                 visits += _floor_sum(warm, step, base + q_end + tile.k - 1, tile.k)
-                if lag is not None:
-                    # Later queries in the panel can reach steady state before
-                    # the panel's first query; subtract their valid K offset.
-                    active = max(0, _ceil_div(lag - base - q, step))
-                    if active < warm:
-                        visits -= _floor_sum(warm - active, step, base + active * step + q - lag, tile.k)
-                    if steady:
-                        visits += steady * (_ceil_div(q_end - panel_start + lag, tile.k)
-                                            - (q - panel_start) // tile.k)
+                # Later queries in the panel can reach steady state before
+                # the panel's first query; subtract their valid K offset.
+                active = max(0, _ceil_div(lag - base - q, step))
+                if active < warm:
+                    visits -= _floor_sum(warm - active, step, base + active * step + q - lag, tile.k)
+                if steady:
+                    visits += steady * (_ceil_div(q_end - panel_start + lag, tile.k)
+                                        - (q - panel_start) // tile.k)
     return panels, kv_rows, visits
 
 
@@ -239,7 +277,10 @@ def estimate(workload: Workload, tile: Tile, profile: DeviceProfile) -> Estimate
     peak = live_bytes(workload, tile, profile.alignment_bytes) + profile.reserve_bytes
     if peak > profile.sram_bytes:
         raise ValueError(f"tile {tile} requires {peak} SRAM bytes, budget is {profile.sram_bytes}")
+    return _estimate(workload, tile, profile, peak)
 
+
+def _estimate(workload: Workload, tile: Tile, profile: DeviceProfile, peak: int) -> Estimate:
     panels, kv_rows, visits = _schedule_counts(workload, tile)
 
     dispatches = panels * workload.kv_heads
@@ -261,8 +302,11 @@ def estimate(workload: Workload, tile: Tile, profile: DeviceProfile) -> Estimate
 
 def plan_attention(workload: Workload, profile: DeviceProfile, tiles: Iterable[Tile]) -> dict:
     """Select the fastest modeled tile among the backend-provided legal families."""
-    candidates = [(tile, estimate(workload, tile, profile)) for tile in sorted(set(tiles))
-                  if live_bytes(workload, tile, profile.alignment_bytes) + profile.reserve_bytes <= profile.sram_bytes]
+    candidates = []
+    for tile in sorted(set(tiles)):
+        peak = live_bytes(workload, tile, profile.alignment_bytes) + profile.reserve_bytes
+        if peak <= profile.sram_bytes:
+            candidates.append((tile, _estimate(workload, tile, profile, peak)))
     if not candidates:
         raise ValueError("none of the backend's tile families fit the SRAM budget plus reserve")
     tile, best = min(candidates, key=lambda row: (row[1].fused_seconds, row[1].fused_dram_bytes,
