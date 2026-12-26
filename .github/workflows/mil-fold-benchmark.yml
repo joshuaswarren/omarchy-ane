@@ -1,0 +1,46 @@
+name: MIL fold pre-pass benchmark
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mil-fold-benchmark.yml
+      - tools/mil_fold_prepass.py
+      - tools/mil_fold_abba.py
+      - tests/test_mil_fold_prepass.py
+
+permissions:
+  contents: read
+
+jobs:
+  matched-abba:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install verification dependencies
+        run: python -m pip install --only-binary=:all: numpy pytest
+      - name: Verify MIL fold pre-pass parity suite
+        run: python -m pytest -q tests/test_mil_fold_prepass.py tests/test_mil_crop_pad.py tests/test_mil_slice_concat.py
+      - name: Measure same inputs against the PR base
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git show "$PR_BASE_SHA:tools/mil_fold_prepass.py" > "$RUNNER_TEMP/mil_fold_before.py"
+          python tools/mil_fold_abba.py --baseline "$RUNNER_TEMP/mil_fold_before.py" | tee mil-fold-abba.json
+          {
+            printf '### MIL fold pre-pass ABBA (host only)\n\n'
+            printf 'Baseline: `%s` · Tested tree: `%s`\n\n' "$PR_BASE_SHA" "$(git rev-parse HEAD)"
+            printf '\n```json\n'
+            cat mil-fold-abba.json
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mil-fold-abba
+          path: mil-fold-abba.json
