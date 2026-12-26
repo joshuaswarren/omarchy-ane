@@ -158,6 +158,23 @@ def test_call_payload_reuses_the_buffer_and_keeps_pads_zero():
     assert bytes(s._payload("prog", ins, arrays2)) == _join_payload(ins, arrays2)
 
 
+def test_call_plan_rebuilds_when_strides_change_under_the_same_name_and_size():
+    import qwen_prog_run as qpr
+    if qpr._fast_pack() is None:
+        pytest.skip("surface_pack .so unavailable")
+    s, ins = _session(), _in_ports()
+    s._payload("prog", ins, _arrays())
+    # Same names, same tile sizes, same shapes, different valid strides: a
+    # reload with a transposed layout. The plan baked the old strides, so a
+    # cache key without them would reuse it and pack into the wrong lanes.
+    moved = [
+        ("t0", dict(ins[0][1], strides=[192, 64, 16, 2])),
+        ("t1", dict(ins[1][1], strides=[64, 32, 32, 2])),
+    ]
+    payload = s._payload("prog", moved, _arrays())
+    assert bytes(payload) == _join_payload(moved, _arrays())
+
+
 def test_call_plan_rebuilds_when_the_input_set_changes():
     import qwen_prog_run as qpr
     if qpr._fast_pack() is None:

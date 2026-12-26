@@ -299,6 +299,7 @@ class ResidentSession:
             raise Refuse(f"{name}: session refused FREE: {line}")
         self.names.remove(name)
         self.resident.pop(name, None)
+        self._plans.pop(name, None)
 
     def states(self, name, ports, pairs):
         """Keep the (in_port, out_port) state pairs of a LOADed program inside
@@ -380,7 +381,13 @@ class ResidentSession:
         of one bytearray: the C packer only writes the valid lanes, so the
         pads keep their zero-fill from the buffer's first allocation and the
         payload bytes are identical."""
-        sig = tuple((n, p["tile_bytes"]) for n, p in ins)
+        # The plan bakes each port's shape and strides into its pack job, so the
+        # signature must cover them: same name and size with a different layout
+        # (e.g. after a reload) would otherwise silently reuse a stale plan.
+        sig = tuple(
+            (n, p["tile_bytes"], tuple(p["shape"]), tuple(p["strides"]))
+            for n, p in ins
+        )
         cached = self._plans.get(name)
         if cached is None or cached[0] != sig:
             cached = (sig, self._build_plan(ins))
