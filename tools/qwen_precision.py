@@ -96,6 +96,12 @@ def chain(args):
                      "states": [{s["in_port"]: np.zeros(s["in_shape"]) for s in pr["states"]} for pr in progs]})
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Parse each program once, not once per step: parse_mil materializes the
+    # fp64 constants, and the steps share them read-only (run_mil never
+    # writes into a const or input array). Costs holding every program's
+    # constants resident instead of re-converting them per step.
+    parsed = [parse_mil(Path(args.mil_dir) / f"prog_{i:03d}" / "model.mil")
+              for i in range(len(progs))]
     start = time.monotonic()
     for step in range(max(r["last"] for r in runs) + 1):
         live = [r for r in runs if step <= r["last"]]
@@ -104,7 +110,7 @@ def chain(args):
             r["hidden"] = fp16(dequantize(emb.data[r["ids"][step]:r["ids"][step] + 1], emb.tensor_type))
             r["lanes"] = {}
         for i, pr in enumerate(progs):
-            program = parse_mil(Path(args.mil_dir) / f"prog_{i:03d}" / "model.mil")
+            program = parsed[i]
             for r in live:
                 lanes, states = r["lanes"], r["states"][i]
                 if pr["group_start"]:

@@ -55,6 +55,7 @@ UNARY = {
 BINARY = {"add": np.add, "sub": np.subtract, "mul": np.multiply, "real_div": np.divide,
           "maximum": np.maximum, "minimum": np.minimum}
 LINE = re.compile(r"^\s*\S.*?\s(\w+)\s*=\s*(\w+)\((.*)\)\[(.*)\];\s*$")
+_NAME = re.compile(r"\w+")
 
 
 def split_top(text):
@@ -73,7 +74,7 @@ def split_top(text):
 
 
 def literal(text, env, weights):
-    if re.fullmatch(r"\w+", text):
+    if _NAME.fullmatch(text):
         return env[text]
     if text.startswith("("):
         return [literal(t, env, weights) for t in split_top(text[1:-1])]
@@ -222,9 +223,32 @@ def run_op(op, a):
     raise ValueError(f"unsupported MIL op {op}")
 
 
+def _arg_spec(text):
+    """Compile one op argument to a resolver tuple for run_mil: (0, name)
+    reads env at run time, (1, value) is an already-parsed literal, and
+    (2, specs) is a tuple of resolvers — exactly literal()'s three cases,
+    decided once at parse instead of per call."""
+    if _NAME.fullmatch(text):
+        return (0, text)
+    if text.startswith("("):
+        return (2, tuple(_arg_spec(t) for t in split_top(text[1:-1])))
+    return (1, literal(text, {}, None))
+
+
+def _resolve(spec, env):
+    kind = spec[0]
+    if kind == 0:
+        return env[spec[1]]
+    if kind == 1:
+        return spec[1]
+    return [_resolve(s, env) for s in spec[1]]
+
+
 def parse_mil(mil_path):
     """One MIL program as (input shapes, float64 constants, ops, returned
-    names), for run_mil. weights.bin is memory-mapped."""
+    names), for run_mil. weights.bin is memory-mapped. Each op's argument
+    strings are compiled once into _arg_spec resolvers, so run_mil pays a
+    dict lookup per argument, not a literal() parse."""
     mil_path = Path(mil_path)
     weights = np.memmap(mil_path.parent / "weights.bin", np.uint8, "r")
     text = mil_path.read_text()
@@ -233,7 +257,7 @@ def parse_mil(mil_path):
     for decl in split_top(sig):
         m = re.fullmatch(r"tensor<\w+,\s*\[([^\]]*)\]>\s+(\w+)", decl)
         shapes[m.group(2)] = [int(d) for d in m.group(1).split(",")]
-    consts, ops = {}, []
+    consts, raw_ops = {}, []
     for line in text.splitlines():
         m = LINE.match(line)
         if not m:
@@ -242,8 +266,17 @@ def parse_mil(mil_path):
         if op == "const":
             consts[name] = literal(re.search(r"\bval\s*=\s*(.*)$", attrs).group(1), consts, weights)
         else:
-            ops.append((name, op, {k.strip(): v.strip() for k, v in (p.split("=", 1) for p in split_top(args))}))
+            raw_ops.append((name, op, args))
     returns = re.search(r"\}\s*->\s*\(([^)]*)\)", text).group(1)
+    # consts is complete only after the whole body is scanned, so compile
+    # op arguments in a second pass: const_args must see consts defined
+    # after the op that names them, matching run_mil's env = dict(consts).
+    ops = []
+    for name, op, args in raw_ops:
+        raw = {k.strip(): v.strip() for k, v in (p.split("=", 1) for p in split_top(args))}
+        spec = tuple((k, _arg_spec(v)) for k, v in raw.items())
+        cargs = frozenset(k for k, s in spec if s[0] == 0 and s[1] in consts)
+        ops.append((name, op, spec, cargs))
     return shapes, consts, ops, [n.strip() for n in returns.split(",")]
 
 
@@ -255,9 +288,9 @@ def run_mil(program, inputs, post=None):
     shapes, consts, ops, returns = program
     env = dict(consts)
     env.update({n: np.asarray(inputs[n], dtype=np.float64).reshape(s) for n, s in shapes.items()})
-    for name, op, raw in ops:
-        out = run_op(op, {k: literal(v, env, None) for k, v in raw.items()})
-        env[name] = post(op, out, {k for k, v in raw.items() if v in consts}) if post else out
+    for name, op, spec, cargs in ops:
+        out = run_op(op, {k: _resolve(s, env) for k, s in spec})
+        env[name] = post(op, out, cargs) if post else out
     return {n: env[n] for n in returns}
 
 
