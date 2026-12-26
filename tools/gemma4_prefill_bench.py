@@ -8,6 +8,9 @@ Example (external adapter and local model/capture files required):
 
 Adapter contract:
   load(config: Path, *, block_size: int) loads/compiles/wires the model once.
+  With --attention-plan, the factory must additionally accept attention_plans
+  (a tuple of ane_blocked_attention plan dicts, one per attention geometry).
+  It must lower the requested schedules or refuse; no implicit fallback.
   The returned object's metadata is a JSON-serializable dict with model
   (google/gemma-4-E2B-it), checkpoint (immutable upstream weights revision),
   runtime/build, hardware and candidate weights/precision identifiers.
@@ -56,6 +59,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+from ane_blocked_attention import PLAN_SCHEMA
 
 MODEL = "google/gemma-4-E2B-it"
 VOCAB_SIZE = 262_144
@@ -189,6 +194,21 @@ def benchmark(adapter, reference, *, block_size, warmup, rounds, atol, rtol, clo
     }
 
 
+def load_attention_plans(paths, *, tokens, block_size):
+    plans, digests = [], []
+    for path in paths:
+        raw = path.read_bytes()
+        plan = json.loads(raw)
+        if plan.get("schema") != PLAN_SCHEMA:
+            raise ValueError(f"{path}: expected {PLAN_SCHEMA}")
+        work = plan["workload"]
+        if (work["tokens"], work["prefill_block"]) != (tokens, block_size):
+            raise ValueError(f"{path}: planner prompt length and block size must match the benchmark")
+        plans.append(plan)
+        digests.append(hashlib.sha256(raw).hexdigest())
+    return tuple(plans), digests
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -196,6 +216,8 @@ def main(argv=None):
     parser.add_argument("--config", required=True, type=Path, help="local adapter configuration")
     parser.add_argument("--reference", required=True, type=Path, help="Core AI logit capture (.npz)")
     parser.add_argument("--block-size", required=True, type=int)
+    parser.add_argument("--attention-plan", action="append", default=[], type=Path,
+                        help="pass a compiled tile schedule request to a capable adapter (repeat per geometry)")
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--atol", required=True, type=float)
@@ -210,9 +232,14 @@ def main(argv=None):
     reference.validate(args.block_size)
     module, _, factory = args.adapter.partition(":")
     load = getattr(importlib.import_module(module), factory)
-    with closing(load(args.config, block_size=args.block_size)) as adapter:
+    plans, digests = load_attention_plans(args.attention_plan, tokens=reference.token_ids.size,
+                                          block_size=args.block_size)
+    options = {"attention_plans": plans} if plans else {}
+    with closing(load(args.config, block_size=args.block_size, **options)) as adapter:
         result = benchmark(adapter, reference, block_size=args.block_size,
                            warmup=args.warmup, rounds=args.rounds, atol=args.atol, rtol=args.rtol)
+    if plans:
+        result["requested_attention_plan_sha256"] = digests
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0 if result["parity"]["passed"] else 1
 
