@@ -4,6 +4,37 @@ Host-side helpers: `ane-run`, `ane-session` and `ane-selfcheck`, with their test
 
 The check builds an AddressSanitizer binary; on hosts with `vm.mmap_rnd_bits` above 28 (every Proxmox node in this fleet sets 32) ASan crashes at startup with exit 139 before any test runs - intermittent, so one green run proves little. The check runs the ASan binary under `setarch -R` (no ASLR, no root needed, also in a container), so it does not flake there. Other ASan binaries you build by hand need the same prefix, or lower the sysctl to 28.
 
+## Core ML shard placement: `ane_int4_shard_audit.py`
+
+Run this gate **before** benchmarking or deploying convolution-based Core ML
+shards. [ane-book's INT4 shard investigation](https://github.com/videlalvaro/ane-book/blob/5daca989f8272e6c37860c69bdb4e61b74bd7768/research/INT4_SHARD_ANE_BUG.md)
+found that, on a two-layer Qwen shard, linear blockwise INT4 put all eight
+convs on CPU while INT8 per-tensor put all eight on ANE. Both compiled. That
+finding does not apply to every INT4 layout or to palettization.
+
+```sh
+# On the deployment Apple-silicon Mac (macOS 14.4+, coremltools 9):
+python3 tools/ane_int4_shard_audit.py shard-01.mlpackage shard-02.mlmodelc
+# Optional source-only MIL triage; can also run without the macOS compute-plan API:
+python3 tools/ane_int4_shard_audit.py --static-only shard-01.mlpackage
+```
+
+For a `.mlpackage`, the tool names conv weight edges fed by linear
+`constexpr_blockwise_shift_scale` with INT4/UINT4 data, then checks a plan
+from a temporary compile. It can check an existing `.mlmodelc` directly;
+its plan does not expose the source MIL tensor dtypes. The gate uses
+`CPU_AND_NE` and requires **every conv's preferred device** to be ANE, not
+merely that ANE appears in the supported-device list. It returns 1 for a
+non-ANE placement, or 2 for missing placement evidence or an unreadable
+plan. Use the same OS, hardware, artifact and compute units for the actual
+run. This is Core ML's anticipated placement, not an execution trace or
+a check of non-conv operators.
+
+`--static-only` returns 1 for a detected risk and 0 for no match; it never
+certifies ANE placement. If a linear INT4 shard prefers CPU, export INT8
+per-tensor and re-audit. Treat alternatives such as 4-bit palettization
+as separate candidates: also check placement and numerical quality.
+
 ## `ANE_CPU_FLOOR` -- the opt-in CPU clock floor
 
 With `ANE_CPU_FLOOR=<kHz>` set, `ane-run` holds the t6021 P cluster's minimum
