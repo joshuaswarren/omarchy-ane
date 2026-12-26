@@ -85,7 +85,8 @@ def main():
                                  16 << 10, 64, 32e9, 10e12, 3e-6, 2e-8)
     tiles = [attn.Tile(*t) for t in product((8, 16, 24, 32, 48, 64), (32, 64, 96, 128, 256), (1, 2, 3, 4, 8))]
     workloads = [attn.Workload(n, block, 8, 2, 256, window) for n, block, window in (
-        (4085, 128, 512), (32768, 128, None), (32751, 117, 1024),
+        (4085, 128, 512), (4085, 128, None), (32768, 128, None),
+        (32751, 117, None), (32751, 117, 1024),
     )]
     cases = [compare(base, work, profile, tiles, args.blocks) for work in workloads]
     report = {"platform": platform.platform(), "base": args.base_sha, "head": args.head_sha,

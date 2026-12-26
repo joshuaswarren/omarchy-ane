@@ -77,6 +77,18 @@ def test_costs_slide_through_full_blocks_cutoff_and_tail(tokens, window):
     assert attn._schedule_counts(work, tile) == (len(panels), sum(p.keys.rows for p in panels), visits)
 
 
+@pytest.mark.parametrize(("block", "q", "k"), [(128, 12, 64), (120, 8, 64), (117, 16, 64)])
+def test_global_counts_match_explicit_schedule_across_k_phases(block, q, k):
+    # Aligned starts, a repeating 8-phase alignment, and more phases than
+    # query endpoints. The tail ends mid-query and mid-panel in each case.
+    work = attn.Workload(11 * block + 37, block, 8, 2, 256)
+    for reuse in (1, 3, 8):
+        tile = attn.Tile(q, k, reuse)
+        panels = [p for start in range(0, work.tokens, block) for p in attn.block_panels(work, tile, start)]
+        visits = sum(len(active) for p in panels for _, active in p.steps(tile))
+        assert attn._schedule_counts(work, tile) == (len(panels), sum(p.keys.rows for p in panels), visits)
+
+
 def test_planner_counts_long_context_without_expanding_dispatches(monkeypatch):
     def unexpected_expansion(*args):
         pytest.fail("costing must not enumerate the dispatch schedule")
