@@ -35,6 +35,97 @@ certifies ANE placement. If a linear INT4 shard prefers CPU, export INT8
 per-tensor and re-audit. Treat alternatives such as 4-bit palettization
 as separate candidates: also check placement and numerical quality.
 
+## Fused Q/K/V projection packs
+
+`ane_qkv_projection.py` lowers a bias-free grouped/multi-head projection to
+FP16 MIL and BLOBFILE weights. The fused arm packs logical Q, K and V output
+columns consecutively, then pads the final tile. The matched control uses
+the same row/K/N grid but aligns each Q/K/V projection separately. Every
+N tile is a multiple of 32 FP16 channels (64 bytes); K and token tails are
+zero-filled before the call. Shared input columns and K-slice accumulation
+order are identical between arms. The consumer sees logical
+`[tokens, heads, head_dim]` views without copying or reading padding at
+role seams.
+
+```sh
+python3 tools/ane_qkv_projection.py build --weights qkv.npz \
+  --query-heads Q --kv-heads KV --head-dim D --out qkv-packs \
+  --compiler /path/to/mil-hwxc
+python3 tools/ane_qkv_projection.py model qkv-packs/qkv.json \
+  --tokens 4096 --io-bytes-per-s IO_RATE --gemm-flops-per-s GEMM_RATE --call-s CALL_COST
+```
+
+Supply `q`, `k`, `v` arrays in `[out_channels,input_channels]` order (and
+`--value-dim` if V uses a different width). Omitting `--compiler` exports
+MIL sources for the specified backend grid; it does not certify H16/H17/H18
+execution. Native `--compiler` deliberately uses only the existing
+[device-verified H18G dense multi-row cell](https://github.com/joshuaswarren/mil-hwx-compiler/blob/8fe39edc62f3793bee55d56e6afc5c1c5dff72ed/receipts/2026-12-21-w82-h18g-fused-matvec/README.md)
+(m64/k1024/n512). `run qkv-packs/qkv.json --input x.npy --output qkv-out.npz
+--device /dev/accel/accel0 --arm fused` retains one bank at a time and runs
+the native packs with dynamic inputs. Follow the existing ANE lock and
+device ownership rules when taking a measurement. Neither tool rewrites
+the mandatory per-element 64-byte stride of legacy retargeted H18 packs.
+
+The model compares padded multiply-adds, call count, and dense call-interface
+I/O bytes under the same supplied effective rates. These are not DRAM
+counters. This projection-only model excludes compilation, retain/free,
+weight fetch, attention, and host accumulation; the runner reports call
+wall time separately from engine time. When Q/K/V already fill whole tiles
+there is no padding or call reduction, and the model reports no gain.
+Use both arms with identical weights/activations for a device comparison.
+
+## Blocked attention tiles for ANE prefill
+
+`python3 tools/ane_blocked_attention.py config.json > attention-plan.json`
+chooses Q rows, K/V rows and the number of Q tiles sharing a K/V load for
+one attention layer and prompt. Use separate plans for distinct geometries,
+for example Gemma's global and sliding-window layers. Qwen attention layers
+can consume the same schedule format; it does not apply to recurrent or MLP
+layers.
+
+The JSON config has three fields:
+
+- `workload`: `tokens`, `prefill_block`, `query_heads`, `kv_heads`,
+  `head_dim`, `window` (`null` for global causal; otherwise the window
+  length including self). Use the checkpoint's actual dimensions.
+- `profile`: `target` (`H16`, `H17`, `H18` or `H18G`), `source` (calibration
+  provenance), `sram_bytes`, `reserve_bytes`, `alignment_bytes`,
+  `dram_bytes_per_s`, `gemm_flops_per_s`, `launch_s`, and `tile_s`. The
+  profile must describe the backend's usable allocations and effective
+  rates, not system-RAM bandwidth or an assumed per-chip SRAM capacity.
+- `tiles`: backend-supported objects with integer `q`, `k`, `reuse`.
+  The solver rejects combinations whose aligned live buffers plus reserve
+  do not fit, then minimizes estimated attention time. Equal scores prefer
+  lower traffic and smaller peak SRAM.
+
+The lowering contract is one **fused region** per Q panel and KV-head group:
+keep Q, FP32 running max/denominator/numerator and one reusable score tile
+resident; stream one K/V tile at a time. For each Q row, update the three
+online-softmax states using the old contribution rescaled to the new max,
+then normalize only at the end. A wholly masked row leaves its state
+unchanged. Apply the model's score transform and the absolute-position mask
+before the update. `block_panels()` and `Panel.steps()` give real query and
+key ranges; a backend must mask padded lanes and keep the oldest sliding
+keys alive until their last use. This implements the IO schedule behind
+[FlashAttention](https://arxiv.org/abs/2205.14135), without exposing a
+score or softmax-state surface across dispatches.
+
+The model counts real FP16 Q/output and K/V bytes, padded QK/PV work,
+and calibrated launch/tile overhead. Its matched staged comparison adds
+one padded FP32 score write plus read per executed tile and changes
+nothing else. Its second comparison keeps the selected Q/K tile but
+removes cross-Q-tile K/V reuse. These are **one-layer attention estimates**,
+not measured end-to-end prefill rates. No engine SRAM limits or residency
+measurements are shipped with the planner.
+
+Pass the generated files to `gemma4_prefill_bench.py --attention-plan`
+(repeat for each geometry) with an adapter that lowers them. A successful
+benchmark still requires all attention layers to dispatch on ANE and
+the captured logits to pass parity. The harness records the requested
+plan digests; proving spill freedom requires checking the lowered
+program or device traffic on the target. Existing adapters without such
+lowering continue to run unchanged when the option is omitted.
+
 ## `ANE_CPU_FLOOR` -- the opt-in CPU clock floor
 
 With `ANE_CPU_FLOOR=<kHz>` set, `ane-run` holds the t6021 P cluster's minimum

@@ -1314,6 +1314,16 @@ int ane_exec(struct ane_nn *nn)
 	return ret;
 }
 
+int ane_exec_staged(struct ane_nn *nn, void *const *inputs,
+		    void *const *outputs)
+{
+	if (nn->v3)
+		return ane_v3_exec_staged(nn, inputs, outputs);
+	if (nn->h18)
+		return ane_h18res_exec_staged(nn, inputs, outputs);
+	return -EOPNOTSUPP;
+}
+
 /* The BO handle bound to nn's port at direction `dir`, dir-position
  * `pos` -- the same positions send/read take. Handles are what exec
  * binds per call, so a handle taken here can be borrowed into another

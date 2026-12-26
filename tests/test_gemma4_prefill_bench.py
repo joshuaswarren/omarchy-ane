@@ -1,5 +1,6 @@
 """Exercise Gemma prefill orchestration without a device or model artifacts."""
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from ane_blocked_attention import DeviceProfile, Tile, Workload, plan_attention
 import gemma4_prefill_bench as bench
 
 
@@ -122,3 +124,33 @@ def test_cli_uses_local_capture_and_returns_failing_parity_receipt(tmp_path, mon
     assert result["coreai_capture_source"] == ref.source
     assert not result["parity"]["passed"]
     assert result["parity"]["rows"][-1]["max_abs"] == 0.25
+
+
+def test_cli_passes_attention_plans_to_adapter_and_records_requested_digests(tmp_path, monkeypatch, capsys):
+    capture = tmp_path / "coreai.npz"
+    ref = reference()
+    np.savez(capture, token_ids=ref.token_ids, positions=ref.positions, logits=ref.logits,
+             checkpoint=ref.checkpoint, source=ref.source)
+    profile = DeviceProfile("H18", "synthetic", 4096, 64, 16, 1e9, 1e12, 0, 0)
+    plans = [plan_attention(Workload(5, 2, 4, 2, 8, window), profile, [Tile(2, 4, 1)])
+             for window in (None, 4)]
+    paths = [tmp_path / f"plan-{i}.json" for i in range(len(plans))]
+    for path, plan in zip(paths, plans, strict=True):
+        path.write_text(json.dumps(plan))
+    events = []
+
+    def load(config, *, block_size, attention_plans):
+        assert block_size == 2
+        assert attention_plans == tuple(plans)
+        return FakeAdapter(events)
+
+    monkeypatch.setitem(sys.modules, "test_gemma_attention_adapter", SimpleNamespace(load=load))
+    argv = ["--adapter", "test_gemma_attention_adapter:load", "--config", "unused.json",
+            "--reference", str(capture), "--block-size", "2", "--atol", "0", "--rtol", "0"]
+    for path in paths:
+        argv.extend(("--attention-plan", str(path)))
+    assert bench.main(argv) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["parity"]["passed"]
+    assert result["requested_attention_plan_sha256"] == [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
+    assert events[-1] == "close"
