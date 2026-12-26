@@ -134,6 +134,23 @@ def to_half_away(d: float) -> np.float16:
     return h
 
 
+def half_away(d64: np.ndarray) -> np.ndarray:
+    """to_half_away for a whole fp64 lane vector; identical bits per lane.
+
+    Every branch of the scalar helper is one elementwise op on the same
+    fp64/fp16 values: the RN-even cast, the exact hit, the bracketing
+    neighbours, the midpoint probe, and the away-from-zero tie pick.
+    """
+    d64 = np.asarray(d64, dtype=np.float64)
+    h = d64.astype("<f2")
+    h64 = h.astype(np.float64)
+    below = h64 < d64
+    lo = np.where(below, h, np.nextafter(h, np.float16(-np.inf)))
+    hi = np.where(below, np.nextafter(h, np.float16(np.inf)), h)
+    tie = (lo.astype(np.float64) + hi.astype(np.float64)) / 2 == d64
+    return np.where(tie & (h64 != d64), np.where(d64 > 0, hi, lo), h)
+
+
 def _check_oracle_shapes(x: np.ndarray, w: np.ndarray):
     if w.shape[:1] == (0,):
         # a laneless weight surface verifies nothing: refuse by name ahead
@@ -154,7 +171,7 @@ def compare(got: np.ndarray, x: np.ndarray, w: np.ndarray):
     exact, sumabs = terms.sum(axis=1), np.abs(terms).sum(axis=1)
     # _check_oracle_shapes already refused a laneless surface, so exact here
     # always carries at least one lane.
-    want = np.array([to_half_away(float(v)) for v in exact], dtype="<f2")
+    want = half_away(exact)
     # a golden that is not finite (the fp64 exact product overflows fp16, or
     # a weight/input is nan) has no ulp band: np.frexp(inf) returns exponent
     # 0, so the band silently degenerated to 2**-11 around an infinite value
