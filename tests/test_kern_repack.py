@@ -69,6 +69,23 @@ def test_repack_bounds():
         kern_repack.repack(blob(), np.zeros((16, 1)), {0: [0] * 32})
 
 
+def test_repack_refuses_a_weight_outside_fp32_range_like_the_scalar_path():
+    """w70: np.asarray(dtype='<f4') silently cast 1e300 to inf where the
+    scalar struct.pack_into path raised OverflowError - a corrupt kern blob
+    with no error. The vectorized path keeps the scalar contract."""
+    positions = {0: [0]}
+    plan = kern_repack.RepackPlan(positions, n_bytes=64, widths={0: 4})
+    weights = np.zeros((1, 4), dtype=np.float64)
+    weights[0, 0] = 1e300
+    kern = bytearray(64)
+    with pytest.raises(OverflowError):
+        kern_repack.repack_scalar(kern, weights, positions)
+    with pytest.raises(OverflowError):
+        plan.apply(bytearray(64), weights)
+    with pytest.raises(OverflowError):
+        kern_repack.repack(bytearray(64), weights, positions)
+
+
 def test_repack_duplicate_position():
     w = np.zeros((32, 2), dtype=np.float32)
     # same slot, different weight: conflicting writes must error, not

@@ -108,6 +108,11 @@ class RepackPlan:
             write_vals = raw_vals
 
         vals_f32 = np.asarray(write_vals, dtype="<f4")
+        # w70: the scalar struct.pack_into path raised OverflowError on a
+        # weight outside fp32 range; the vectorized cast would silently write
+        # inf and ship a corrupt kern blob. Same contract: finite in, or raise.
+        if not np.isfinite(vals_f32).all():
+            raise OverflowError("weight outside fp32 range: %r" % (write_vals[np.argmax(~np.isfinite(vals_f32))],))
         if self.fp32_aligned:
             view = np.frombuffer(kern, dtype="<f4", count=n_bytes // 4)
             view[self.uniq_word_idx] = vals_f32
