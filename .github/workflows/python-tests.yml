@@ -17,6 +17,9 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The matched lowering step diffs the PR checkout against its base SHA.
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -26,3 +29,20 @@ jobs:
           .venv/bin/pip install -q pytest numpy
       - name: whole tests/ suite
         run: .venv/bin/python -m pytest -q tests
+      - name: Measure matched H18G host lowering
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -o pipefail
+          if git diff --quiet "$PR_BASE_SHA" HEAD -- \
+            tools/ane_pal_lut.py tools/ane_h18g_recurrent_ab.py; then
+            exit 0
+          fi
+          .venv/bin/python tools/ane_h18g_recurrent_ab.py pack \
+            --kdim 256 --ndim 1024 | tee h18g-host-lowering.json
+          {
+            printf '### H18G compiler host A/B (not device throughput)\n\n```json\n'
+            cat h18g-host-lowering.json
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"

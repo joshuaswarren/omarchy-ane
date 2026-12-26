@@ -155,16 +155,58 @@ class PalDescriptor:
     descriptor_id: str
 
 
+def _pack_fp16_plane(weights, pal):
+    """Use the 16-bit storage pattern as a LUT key, without Python per weight."""
+    import numpy as np
+
+    entries = table_entries(pal)
+    words = weights.ravel(order="C").view("<u2")
+    first = np.full(1 << 16, len(words), dtype=np.intp)
+    # Bound index scratch, even for a many-million-weight plane. Select
+    # the earliest occurrence of each half encoding in one indexed pass.
+    chunk_size = 1 << 16
+    for start in range(0, len(words), chunk_size):
+        chunk = words[start:start + chunk_size]
+        if np.any((chunk & 0x7C00) == 0x7C00):
+            raise ValueError("palettized lowering refuses non-finite values")
+        np.minimum.at(first, chunk, np.arange(start, start + len(chunk), dtype=np.intp))
+
+    # Match the scalar palette's fp16 equality, including +0 == -0, and
+    # preserve the first representative's sign in the emitted table.
+    first[0] = min(first[0], first[0x8000])
+    first[0x8000] = len(words)
+    keys = words[np.sort(first[first < len(words)])]
+    if len(keys) > entries:
+        raise ValueError(f"weights carry more distinct values than the Pal={pal} table holds "
+                         f"({entries} entries): refusing to approximate a {len(keys)}-value palette")
+    codes = np.zeros(1 << 16, dtype=np.uint8)
+    codes[keys] = np.arange(len(keys), dtype=np.uint8)
+    codes[0] = codes[0x8000] = max(codes[0], codes[0x8000])
+
+    bits = _TABLE_BITS[pal]
+    lanes = 8 // bits
+    packed = np.zeros((len(words) + lanes - 1) // lanes, dtype=np.uint8)
+    for lane in range(lanes):
+        fields = codes[words[lane::lanes]]
+        packed[:len(fields)] |= fields << (lane * bits)
+    return keys.view("<f2").tolist(), packed.tobytes()
+
+
 def pal_descriptor(weights, pal: int, kdim: int, ndim: int) -> PalDescriptor:
-    """Lower a (kdim, ndim) fp16 weight plane into a H18G palette descriptor."""
+    """Lower an fp16 ndarray in C order, or a flat iterable, to a Pal descriptor."""
     if kdim <= 0 or ndim <= 0:
         raise ValueError(f"weight plane geometry must be positive, got kdim={kdim!r} ndim={ndim!r}")
-    weights = list(weights)
-    if len(weights) != kdim * ndim:
-        raise ValueError(
-            f"weight count {len(weights)} does not fill the {kdim}x{ndim} plane ({kdim * ndim} weights)")
-    table, codes = build_palette(weights, pal)
-    packed = pack_indices(codes, pal)
+    count = kdim * ndim
+    fp16_plane = getattr(weights, "dtype", None) == "<f2"
+    weights = weights if fp16_plane else list(weights)
+    size = weights.size if fp16_plane else len(weights)
+    if size != count:
+        raise ValueError(f"weight count {size} does not fill the {kdim}x{ndim} plane ({count} weights)")
+    if fp16_plane:
+        table, packed = _pack_fp16_plane(weights, pal)
+    else:
+        table, codes = build_palette(weights, pal)
+        packed = pack_indices(codes, pal)
     # The descriptor carries the table as fp16 halves then the packed indices.
     table_bytes = b"".join(struct.pack("<e", v) for v in table)
     payload = table_bytes + packed
