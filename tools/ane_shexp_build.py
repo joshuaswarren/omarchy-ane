@@ -105,22 +105,50 @@ RETAIN_RE = re.compile(
     r"\s+iova_kern=(0x[0-9a-f]+)\s+kern_slot=(\d+)")
 
 
+class LayerWeights:
+    """Open each source plane once; keep tiles as views until the BLOBFILE write."""
+
+    def __init__(self, npy, layer):
+        self.paths = weight_paths(npy, layer)
+        self._planes = {}
+
+    def plane(self, role):
+        if role not in self._planes:
+            self._planes[role] = np.load(self.paths[role], mmap_mode="r", allow_pickle=False)
+        return self._planes[role]
+
+    def shapes(self):
+        return {role: self.plane(role).shape for role in self.paths}
+
+    def tile(self, name, tiles):
+        role, n_block, k_block = name.split("-")
+        nb, kb = int(n_block[1:]), int(k_block[1:])
+        _, _, n_t, k_t = tiles[role]
+        n0, n1 = nb * n_t, (nb + 1) * n_t
+        cols = slice(kb * k_t, (kb + 1) * k_t)
+        if role != "gu":
+            return self.plane(role)[n0:n1, cols]
+
+        # Slice the projection width before stitching the gate/up row bands.
+        # Tiles in one band borrow that map; crossing tiles allocate only
+        # their own rows and columns, never the whole fused weight plane.
+        gate, up = self.plane("gate"), self.plane("up")
+        if gate.ndim != 2 or up.ndim != 2 or gate.shape[1] != up.shape[1]:
+            return np.concatenate((gate, up), axis=0)[n0:n1, cols]
+        cut = gate.shape[0]
+        if gate.dtype != up.dtype:
+            # Preserve NumPy's old concat promotion even for one-band tiles.
+            return np.concatenate((gate[:, cols], up[:, cols]), axis=0)[n0:n1]
+        if n1 <= cut:
+            return gate[n0:n1, cols]
+        if n0 >= cut:
+            return up[n0 - cut:n1 - cut, cols]
+        return np.concatenate((gate[n0:cut, cols], up[:n1 - cut, cols]), axis=0)
+
+
 def tile_weights(npy, layer, name, tiles):
-    m = name.split("-")[0]
-    if m == "gu":
-        # fused gate+up: one [2G, K] weight = concat(W_gate, W_up);
-        # the runner halves the [S, 2G] output back into gate and up
-        wg = np.load(pathlib.Path(npy)
-                     / ("blk.%d.ffn_gate_shexp.weight.npy" % layer))
-        wu = np.load(pathlib.Path(npy)
-                     / ("blk.%d.ffn_up_shexp.weight.npy" % layer))
-        w = np.concatenate([wg, wu], axis=0)
-    else:
-        w = np.load(pathlib.Path(npy)
-                    / ("blk.%d.ffn_%s_shexp.weight.npy" % (layer, m)))
-    nb, kb = (int(x[1:]) for x in name.split("-")[1:])
-    _nblocks, _kblocks, n_t, k_t = tiles[m]
-    return w[nb * n_t:(nb + 1) * n_t, kb * k_t:(kb + 1) * k_t]
+    """Return one tile; repeated emission uses a shared LayerWeights instead."""
+    return LayerWeights(npy, layer).tile(name, tiles)
 
 
 def plan_opts(hwx2anep, d, base):
@@ -141,8 +169,12 @@ def build_one(milc, d, wt, rows):
     head = bytearray(128)
     # weights.bin BLOBFILE header (tests/h13_first_run/first_run.py:50)
     struct.pack_into("<IIQQ", head, 64, 0xDEADBEEF, 1, wt.nbytes, 128)
-    (d / "weights.bin").write_bytes(
-        bytes(head) + np.ascontiguousarray(wt, np.float16).tobytes())
+    # A contiguous FP16 tile writes straight from its buffer. A strided
+    # tile materializes once, without a second bytes() or header+body copy.
+    payload = np.ascontiguousarray(wt, np.float16)
+    with (d / "weights.bin").open("wb") as f:
+        f.write(head)
+        f.write(memoryview(payload).cast("B"))
     n, k = wt.shape
     (d / "model.mil").write_text(MIL.format(rows=rows, n=n, k=k))
     subprocess.run([str(milc), "--target", "H18", "--format", "hwx",
@@ -174,8 +206,8 @@ def main():
 
     custom = ({m: tuple(t) for m, t in json.loads(args.tiles).items()}
               if args.tiles is not None and not args.fused else None)
-    shapes = ({m: np.load(p, mmap_mode="r", allow_pickle=False).shape
-               for m, p in weight_paths(args.npy, args.layer).items()}
+    weights = LayerWeights(args.npy, args.layer)
+    shapes = (weights.shapes()
               if args.rows == 8 and not (args.fused or args.legacy_tiles or custom is not None) else {})
     tiles = select_tiles(args.rows, shapes, fused=args.fused, legacy=args.legacy_tiles, custom=custom)
     provenance = {
@@ -192,7 +224,7 @@ def main():
     for i, name in enumerate(names_of(tiles)):
         pack = out / ("%s-l%02d-%s.anep" % (prefix, args.layer, name))
         d = out / ("work-%s" % name)
-        wt = tile_weights(args.npy, args.layer, name, tiles)
+        wt = weights.tile(name, tiles)
         base = args.iova + i * WINDOW
         build_one(args.milc, d, wt, args.rows)
         bufs, text, kern, slot = plan_opts(args.hwx2anep, d, base)

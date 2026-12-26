@@ -1,0 +1,45 @@
+name: Shared-expert MIL staging
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/shexp-build-benchmark.yml'
+      - 'tools/ane_shexp_build.py'
+      - 'tools/ane_shexp_build_abba.py'
+      - 'tests/test_ane_shexp_weight_staging.py'
+
+permissions:
+  contents: read
+
+jobs:
+  mil-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy>=1.26' 'pytest>=8,<9'
+      - name: Bit-exact emission and tile parity
+        run: |
+          python -m pytest -q tests/test_ane_shexp_weight_staging.py tests/test_ane_shexp_layout.py \
+            tools/test_ane_shexp_layer.py
+      - name: Compare matched base and head compiler input emission
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git show "$BASE_SHA:tools/ane_shexp_build.py" > "$RUNNER_TEMP/baseline_shexp.py"
+          python tools/ane_shexp_build_abba.py --baseline "$RUNNER_TEMP/baseline_shexp.py" \
+            --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --output "$RUNNER_TEMP/shexp-build-abba.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shexp-build-abba
+          path: ${{ runner.temp }}/shexp-build-abba.json
+          if-no-files-found: error
