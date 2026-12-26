@@ -109,10 +109,16 @@ def _receipt_cycles(doc, key):
         raise RetainError("malformed receipt: %s is not a list" % key)
     out = []
     for i, row in enumerate(rows):
-        if (not isinstance(row, (list, tuple)) or len(row) != 2
-                or not isinstance(row[0], str)
-                or isinstance(row[1], bool) or not isinstance(row[1], (int, float))
-                or not math.isfinite(row[1]) or row[1] <= 0):
+        try:
+            ok = (isinstance(row, (list, tuple)) and len(row) == 2
+                  and isinstance(row[0], str)
+                  and not isinstance(row[1], bool) and isinstance(row[1], (int, float))
+                  and math.isfinite(row[1]) and row[1] > 0)
+        except OverflowError:
+            # a JSON whole number past the float range overflows isfinite
+            # itself (#1031's _finite): refused, not a traceback
+            ok = False
+        if not ok:
             raise RetainError("malformed receipt: %s[%d] is not [arm, positive finite wall_ns]" % (key, i))
         out.append((row[0], float(row[1])))
     return out

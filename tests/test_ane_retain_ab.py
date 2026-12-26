@@ -327,3 +327,14 @@ def test_summarize_refuses_malformed_free_cycles(tmp_path):
 def test_summarize_refuses_a_receipt_that_is_not_json(tmp_path):
     r = cli_summarize(tmp_path, "{not json")
     assert r.returncode == 2 and "refused" in r.stderr
+
+def test_summarize_refuses_a_wall_time_past_the_float_range(tmp_path):
+    """w71: math.isfinite(10**400) raises OverflowError, which main's
+    OSError/ValueError/RetainError catch missed - a traceback instead of
+    the named refusal. JSON allows whole numbers of any size."""
+    import json
+    for wall in (10 ** 400, -(10 ** 400)):
+        r = cli_summarize(tmp_path, json.dumps(
+            {"cycles": [["S", 1000.0], ["D", 500.0], ["D", 500.0], ["S", wall]],
+             "free_cycles": "all"}))
+        assert r.returncode == 2 and "refused" in r.stderr
