@@ -73,6 +73,7 @@ ANEP_MAX_SECS = 9
 ANEP_MAX_IO = 8
 ANEP_MAX_BUF = 0x4000000     # 64 MiB
 CONST_BYTES = 0x4000         # the loader's const window (prog_text_const)
+FIXED_IOVA_LIMIT = 0xE0000000  # ane/h18/ane_h18_progtab.h ANE_H18_FIXED_IOVA_LIMIT
 
 
 def cstring(raw):
@@ -389,19 +390,22 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         # opts.iova_bufs and refuses a retain whose ranges overlap a
         # live slot, so the emitted plan below is what the caller
         # passes back (ane/h18/ane_h18_progtab.h ane_h18_res_opts).
-        if iova_base & 0x3FFF or iova_base >= 0xE0000000:
-            raise ValueError("--iova-base must be 16 KiB aligned and "
-                             "below 0xe0000000")
+        if (isinstance(iova_base, bool) or not isinstance(iova_base, int)
+                or iova_base <= 0 or (iova_base & 0x3FFF)
+                or iova_base >= FIXED_IOVA_LIMIT):
+            raise ValueError("--iova-base must be a positive 16 KiB aligned "
+                             "address below 0xe0000000")
         if not ios:
             raise ValueError("--iova-base needs a program with io buffers")
         anchor = ios[0]["addr"]
         rebased = 0
         addr_map = {}
+        rebased_addrs = []
         for entry in ios:
-            addr_map[entry.get("compiled_addr", entry["addr"])] = \
-                entry["addr"] + (iova_base - anchor)
-            entry["addr"] += iova_base - anchor
-        ladder_end = ios[-1]["addr"] + \
+            new_addr = entry["addr"] + (iova_base - anchor)
+            rebased_addrs.append(new_addr)
+            addr_map[entry.get("compiled_addr", entry["addr"])] = new_addr
+        ladder_end = rebased_addrs[-1] + \
             ((ios[-1]["size"] + 0x3FFF) & ~0x3FFF)
         # Sections move above the rebased ladder end; the const copy
         # keeps its offset inside the text window, and baked section
@@ -412,9 +416,20 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         # (ane_h18_main.c hs_alloc_at under iova_text), so kern goes
         # above that whole span, not a fixed 32 KiB step.
         text_span = (len(sec3) + 0x7FFF) & ~0x7FFF
+        const_addr = text_addr + (const["addr"] - text["addr"])
         kern_addr = text_addr + text_span if kern is not None else None
+        kern_span = ((kern["size"] + 0x3FFF) & ~0x3FFF) if kern is not None else 0
+        window_end = (kern_addr + kern_span) if kern is not None else (text_addr + text_span)
+        hi_end = max(window_end, const_addr + CONST_BYTES)
+        if (const_addr < 0 or hi_end > FIXED_IOVA_LIMIT
+                or (kern is not None and kern_addr >= FIXED_IOVA_LIMIT)):
+            raise ValueError(
+                "rebased fixed-IOVA window [0x%x, 0x%x) exceeds the 0x%x limit"
+                % (iova_base, hi_end, FIXED_IOVA_LIMIT))
+        for entry, new_addr in zip(ios, rebased_addrs):
+            entry["addr"] = new_addr
         addr_map[text["addr"]] = text_addr
-        addr_map[const["addr"]] = text_addr + (const["addr"] - text["addr"])
+        addr_map[const["addr"]] = const_addr
         if kern is not None:
             addr_map[kern["addr"]] = kern_addr
         # Only the task stream and the const window may carry baked

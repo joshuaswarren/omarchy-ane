@@ -921,5 +921,47 @@ def test_parse_hwx_refuses_a_truncated_command_header():
         hwx2anep.parse_hwx(data)
 
 
+def test_iova_base_refuses_non_positive_unaligned_and_window_overflow(tmp_path):
+    """Fixed-IOVA rebasing must match ane_h18_res_plan_ranges: positive 16 KiB-aligned
+    base and the entire rebased window (buffers + text + const + kern) <= 0xe0000000."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import hwx2anep
+
+    text = bytearray(bytes([0x00]) * 0x200)
+    text[0x10:0x14] = struct.pack("<I", 0x30000000)   # input0's compiled addr
+    text[0x40:0x44] = struct.pack("<I", 0x30010000)   # __kern_0's compiled addr
+    hwx, manifest, _, _, _ = _build_synthetic_h18g_hwx(
+        subtype=10, text_bytes=bytes(text))
+
+    for bad_base in (0, -0x4000, 0x40001000, 0xE0000000, False, True):
+        with pytest.raises(ValueError, match="--iova-base"):
+            hwx2anep.build(hwx, manifest, iova_base=bad_base)
+
+    # Synthetic H18 layout: 2 x 0x4000 buffers (0x8000), text_span 0x8000, kern 0x4000.
+    # At 0xdffec000: ladder ends 0xdfff4000 -> text_addr 0xdfff8000 -> kern_addr 0xe0000000
+    # -> window_end 0xe0004000 > 0xe0000000 (the kernel rejects with -EINVAL).
+    with pytest.raises(ValueError, match="exceeds the 0xe0000000 limit"):
+        hwx2anep.build(hwx, manifest, iova_base=0xDFFEC000)
+
+    # One granule lower (0xdffe8000): ladder 0xdffe8000..0xdfff0000, text 0xdfff0000..0xdfff8000,
+    # kern 0xdfff8000..0xdfffc000 <= 0xe0000000 -> valid.
+    blob, plan = hwx2anep.build(hwx, manifest, iova_base=0xDFFE8000)
+    parse_anep(blob)
+    assert plan["buffers"][0]["addr"] == 0xDFFE8000
+    assert plan["text_addr"] == 0xDFFF0000
+    assert plan["kern_addr"] == 0xDFFF8000
+
+    # Exact-limit boundary on kern-free h18-mul (3 x 0x8000 buffers = 0x18000, text_span 0x8000):
+    # At 0xdffe0000: ladder ends 0xdfff8000 -> text_addr 0xdfff8000 -> text_end == 0xe0000000 (valid).
+    # At 0xdffe4000: ladder ends 0xdfffc000 -> text_addr 0xe0000000 -> text_end == 0xe0008000 (refused).
+    mul_hwx = (FIXTURE / "program-0.hwx").read_bytes()
+    mul_man = json.loads((FIXTURE / "manifest.json").read_text())
+    blob_exact, plan_exact = hwx2anep.build(mul_hwx, mul_man, iova_base=0xDFFE0000)
+    parse_anep(blob_exact)
+    assert plan_exact["text_addr"] == 0xDFFF8000
+    with pytest.raises(ValueError, match="exceeds the 0xe0000000 limit"):
+        hwx2anep.build(mul_hwx, mul_man, iova_base=0xDFFE4000)
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
