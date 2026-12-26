@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import struct
 import sys
 from dataclasses import dataclass
@@ -107,10 +108,15 @@ class RepackPlan:
         else:
             write_vals = raw_vals
 
-        vals_f32 = np.asarray(write_vals, dtype="<f4")
-        # w70: the scalar struct.pack_into path raised OverflowError on a
+        # w70/w82: the scalar struct.pack_into path raised OverflowError on a
         # weight outside fp32 range; the vectorized cast would silently write
-        # inf and ship a corrupt kern blob. Same contract: finite in, or raise.
+        # inf and ship a corrupt kern blob. Both paths now share one contract:
+        # a non-finite input is refused as such, and a finite input that falls
+        # outside fp32 range is refused as out-of-range.
+        if not np.isfinite(write_vals).all():
+            raise OverflowError("non-finite weight: %r"
+                                % (write_vals[np.argmax(~np.isfinite(write_vals))],))
+        vals_f32 = np.asarray(write_vals, dtype="<f4")
         if not np.isfinite(vals_f32).all():
             raise OverflowError("weight outside fp32 range: %r" % (write_vals[np.argmax(~np.isfinite(vals_f32))],))
         if self.fp32_aligned:
@@ -204,6 +210,19 @@ def compile_plan(positions: dict[int, list[int]], *,
     inv = inv.ravel()
     unique_count = int(uniq_pos.size)
     has_aliases = unique_count < int(fp16_pos.size)
+
+    # w82: distinct positions one fp16 slot apart write overlapping 4-byte
+    # spans. The scalar path's dict-order writes and the vectorized scatter
+    # leave different bytes in the shared half-word, so a caller-built map
+    # that overlaps is refused instead of diverging silently.
+    adjacent = np.flatnonzero(np.diff(uniq_pos) == 1)
+    if adjacent.size:
+        i = int(adjacent[0])
+        raise ValueError(
+            "fp16 positions %d and %d overlap: each read writes 4 bytes, so"
+            " adjacent slots share 2 bytes and the paths write them in"
+            " different orders"
+            % (int(uniq_pos[i]), int(uniq_pos[i + 1])))
     if has_aliases:
         uniq_fp16_pos = uniq_pos
         dup_mask = np.arange(fp16_pos.size, dtype=np.intp) != first_idx[inv]
@@ -284,6 +303,11 @@ def repack_scalar(kern, weights, positions):
                 continue
             writes[off] = (c, j, val)
     for off, (_, _, val) in writes.items():
+        # w82 parity: plan.apply refuses a non-finite input; the scalar arm
+        # must too (struct.pack writes inf/nan silently), so both raise the
+        # same OverflowError family.
+        if not math.isfinite(val):
+            raise OverflowError("non-finite weight: %r" % (val,))
         struct.pack_into("<f", kern, off, val)
     return kern, len(writes)
 

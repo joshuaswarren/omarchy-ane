@@ -85,6 +85,33 @@ def test_repack_refuses_a_weight_outside_fp32_range_like_the_scalar_path():
         kern_repack.repack(bytearray(128), weights, positions)
 
 
+def test_both_paths_refuse_non_finite_weights_identically():
+    """w82: scalar struct.pack_into wrote inf/nan bits silently where the
+    vectorized arm raised. Both arms now refuse with OverflowError naming
+    the actual cause."""
+    positions = {0: [2 * j for j in range(32)]}
+    plan = kern_repack.compile_plan(positions, n_bytes=128, width=4)
+    for bad in (float("inf"), float("-inf"), float("nan"), -float("inf")):
+        weights = np.zeros((32, 4), dtype=np.float64)
+        weights[3, 0] = bad
+        with pytest.raises(OverflowError, match="non-finite"):
+            kern_repack.repack_scalar(bytearray(128), weights, positions)
+        with pytest.raises(OverflowError, match="non-finite"):
+            plan.apply(bytearray(128), weights)
+
+
+def test_compile_plan_refuses_half_word_overlapping_positions():
+    """w82: positions one fp16 slot apart write overlapping 4-byte spans;
+    the paths left different bytes in the shared half-word with no error."""
+    overlapping = {0: [1, 2] + [10 + 2 * j for j in range(30)]}
+    with pytest.raises(ValueError, match="overlap"):
+        kern_repack.compile_plan(overlapping)
+    with pytest.raises(ValueError, match="overlap"):
+        kern_repack.repack(blob(), np.zeros((32, 1)), overlapping)
+    # Adjacent-but-not-overlapping odd positions stay legal (stride 2).
+    kern_repack.compile_plan({0: [1 + 2 * j for j in range(32)]})
+
+
 def test_repack_duplicate_position():
     w = np.zeros((32, 2), dtype=np.float32)
     # same slot, different weight: conflicting writes must error, not
