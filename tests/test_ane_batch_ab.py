@@ -125,6 +125,31 @@ def test_refuses_a_nonzero_rc(tmp_path):
         ba.summarize_dir(d)
 
 
+def test_refuses_a_zero_batch_field(tmp_path):
+    # batch=0 reaches `rep % k` and `rep // k` unguarded -- ZeroDivisionError, not a refusal
+    d = make_dir(tmp_path, runs_of())
+    rewrite(d, "batch=8", "batch=0")
+    with pytest.raises(ba.BatchError, match="batch"):
+        ba.summarize_dir(d)
+
+
+def test_refuses_a_zero_repeat_field(tmp_path):
+    # repeat=0 with jobs=0 passes the jobs delta check, then `busy / rep` divides by zero
+    d = make_dir(tmp_path, runs_of())
+    rewrite(d, "arm=B rc=0 repeat=4000 batch=8 jobs=500", "arm=B rc=0 repeat=0 batch=8 jobs=0")
+    with pytest.raises(ba.BatchError, match="repeat"):
+        ba.summarize_dir(d)
+
+
+def test_refuses_a_run_with_a_zero_mean(tmp_path):
+    # `mean 0.0000` is not evidence: the zero wall skews the run-paired saving mean,
+    # and a zero arm median divides the host share by zero
+    d = make_dir(tmp_path, runs_of())
+    (d / "run-1.txt").write_text(ane_run_text(0.0))
+    with pytest.raises(ba.BatchError, match="wall time"):
+        ba.summarize_dir(d)
+
+
 def test_cli_prints_the_saving_and_refuses_bad_input(tmp_path):
     gdir = tmp_path / "good"
     gdir.mkdir()

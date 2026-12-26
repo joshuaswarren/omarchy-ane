@@ -48,6 +48,10 @@ def summarize_dir(directory):
     for n, arm, rc, rep, k, jobs, busy, sha in recs:
         if rc != 0:
             raise BatchError(f"run {n} rc={rc}")
+        if k < 1:
+            raise BatchError(f"run {n}: batch={k} is not a positive divisor")
+        if rep < 1:
+            raise BatchError(f"run {n}: repeat={rep} is not a positive call count")
         if rep % k:
             raise BatchError(f"run {n}: {rep} calls not divisible by batch {k}")
         if arm == "S" and jobs != rep:
@@ -60,6 +64,8 @@ def summarize_dir(directory):
             else:
                 raise BatchError(f"run {n}: batched jobs delta {jobs} is neither calls/K {rep // k} nor calls {rep}")
         wall = mean_us((d / f"run-{n}.txt").read_text())
+        if wall <= 0:
+            raise BatchError(f"run {n}: mean {wall / 1000.0} ms is not a positive wall time")
         runs.append((arm, wall, sha))
         busy_by[arm].append(busy / 1000.0 / rep)
         wall_by[arm].append(wall)
