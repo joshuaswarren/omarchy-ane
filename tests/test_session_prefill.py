@@ -242,6 +242,11 @@ def test_envelope_partition_wall_aware():
     assert part(1024, [512]) == [512, 512]     # single available fam
     assert part(300, [512]) == [512]           # padded, not chained
     assert part(600, []) == []
+    # These tails start between reachable prefix sizes, including a
+    # non-power-of-two stride when only 96- and 144-row packs exist.
+    assert part(145, [144, 96]) == [96, 96]
+    assert part(240, [96, 144]) == [144, 96]
+    assert part(129, [64]) == [64, 64, 64]
     # A lone 2048 wins: the 2026-12-21 re-sweep showed a prefix
     # block hides little of a big trailer's host tail, so [144,2048]
     # just pays for an extra block.
