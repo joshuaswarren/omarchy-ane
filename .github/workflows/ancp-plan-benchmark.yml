@@ -1,0 +1,49 @@
+name: H18 ANCP planner benchmark
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ancp-plan-benchmark.yml'
+      - 'tools/ane_chain_plan.py'
+      - 'tools/ane_chain_plan_abba.py'
+      - 'tests/test_ane_chain_plan_cost.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ancp-plan-abba:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'pytest>=8,<9' 'numpy==2.2.6'
+      - name: Check exact arena and ANCP parity
+        run: |
+          python -m pytest -q tests/test_ane_chain_plan_cost.py tests/test_ane_chain_plan.py \
+            tests/test_ane_chain_plan_program_names.py
+      - name: Measure exact base and head in matched ABBA order
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git show "$BASE_SHA:tools/ane_chain_plan.py" > "$RUNNER_TEMP/ane_chain_plan_base.py"
+          python tools/ane_chain_plan_abba.py --baseline "$RUNNER_TEMP/ane_chain_plan_base.py" \
+            --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --output "$RUNNER_TEMP/ancp-plan-abba.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ancp-plan-abba
+          path: ${{ runner.temp }}/ancp-plan-abba.json
+          if-no-files-found: error
