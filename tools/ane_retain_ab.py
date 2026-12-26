@@ -14,6 +14,7 @@ alone; the calls are in neither.
 import argparse
 import glob
 import json
+import math
 import statistics as st
 import sys
 import time
@@ -98,6 +99,31 @@ def render(s, free=None, what="retain"):
     return text if free is None else text + "\n" + render(free, what="free")
 
 
+def _receipt_cycles(doc, key):
+    """Receipt rows -> [(arm, wall_ns)]: every row is [arm, positive finite ns];
+    anything else is refused, not crashed on or averaged in as nan."""
+    rows = doc.get(key)
+    if rows is None:
+        return None
+    if not isinstance(rows, list):
+        raise RetainError("malformed receipt: %s is not a list" % key)
+    out = []
+    for i, row in enumerate(rows):
+        try:
+            ok = (isinstance(row, (list, tuple)) and len(row) == 2
+                  and isinstance(row[0], str)
+                  and not isinstance(row[1], bool) and isinstance(row[1], (int, float))
+                  and math.isfinite(row[1]) and row[1] > 0)
+        except OverflowError:
+            # a JSON whole number past the float range overflows isfinite
+            # itself (#1031's _finite): refused, not a traceback
+            ok = False
+        if not ok:
+            raise RetainError("malformed receipt: %s[%d] is not [arm, positive finite wall_ns]" % (key, i))
+        out.append((row[0], float(row[1])))
+    return out
+
+
 def live(args):
     import ane_chain
     from ane_wavefront_bench import _iv
@@ -129,10 +155,18 @@ def main(argv=None):
     ap.add_argument("--summarize")
     a = ap.parse_args(argv)
     if a.summarize:
-        with open(a.summarize) as fh:
-            doc = json.load(fh)
-        free = doc.get("free_cycles")
-        print(render(summarize([(x, w) for x, w in doc["cycles"]]), summarize([(x, w) for x, w in free]) if free else None))
+        try:
+            with open(a.summarize) as fh:
+                doc = json.load(fh)
+            if not isinstance(doc, dict):
+                raise RetainError("malformed receipt: top level is not an object")
+            cycles, free = _receipt_cycles(doc, "cycles"), _receipt_cycles(doc, "free_cycles")
+            if cycles is None:
+                raise RetainError("malformed receipt: no cycles")
+            print(render(summarize(cycles), summarize(free) if free else None))
+        except (OSError, ValueError, RetainError) as e:
+            print("refused: %s" % e, file=sys.stderr)
+            return 2
         return 0
     if not (a.spec and a.json) or a.cycles % 4:
         ap.error("--spec and --json are required, and --cycles must be a multiple of 4")
