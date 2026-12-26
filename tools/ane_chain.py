@@ -103,6 +103,7 @@ ANE_H18_RES_ABI_VERSION = 1
 ANE_H18_IOC_CALL_IO = 0xC0504801
 ANE_H18_IOC_CALL_MULTI_IO = 0xC1304802
 ANE_H18_RES_MAX_USER_IO = 8
+_PLANS_MAX = 64
 
 # Measured bound: an engine's resident IOVA window repeats every 16
 # retained programs, so residency is capped at 16 slots per engine.
@@ -631,12 +632,20 @@ def _call_multi_io(dev, fd, nr, handle, inputs, outputs, plans=None):
             and 1 <= len(outputs) <= ANE_H18_RES_MAX_USER_IO):
         raise ChainError("call_multi needs 1..%d io surfaces each"
                          % ANE_H18_RES_MAX_USER_IO)
+    # Any other buffer (np.ndarray, array.array) becomes a bytearray: len()
+    # is then the real byte count and the scratch copy accepts it.
+    inputs = [(sid, d if isinstance(d, (bytes, bytearray, memoryview))
+               else bytearray(d)) for sid, d in inputs]
     key = (handle, tuple((sid, _input_nbytes(d)) for sid, d in inputs),
            tuple(outputs)) if plans is not None else None
     plan = plans.get(key) if plans is not None else None
     if plan is None:
         plan = _call_multi_plan(dev, outputs)
         if plans is not None:
+            # A bound on pinned output storage: sweeping io signatures must
+            # not pin a fresh out_bufs set per signature forever.
+            while len(plans) >= _PLANS_MAX:
+                plans.pop(next(iter(plans)))
             plans[key] = plan
     elif not getattr(dev, "call_multi_full_output", False):
         # A backend without the native ioctl's full-write guarantee can
