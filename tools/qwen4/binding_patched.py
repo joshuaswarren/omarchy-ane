@@ -54,6 +54,11 @@ class SparseChannelModel(_AneModel):
         self._in_ptrs = [buf.ctypes.data for buf in self._in_bufs]
 
     def predict(self, inarrs):
+        # The ring keeps every slot's pointer: a short (or long) input list
+        # must raise before dispatch, as the old fixed-arity call did.
+        if len(inarrs) != len(self._in_meta):
+            raise ValueError(f"predict needs {len(self._in_meta)} inputs, "
+                             f"got {len(inarrs)}")
         for arr, buf, (logical, _nbytes) in zip(
                 inarrs, self._in_bufs, self._in_meta):
             vals = np.asarray(arr, dtype="<f2").reshape(-1)
