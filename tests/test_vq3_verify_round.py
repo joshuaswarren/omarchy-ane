@@ -54,6 +54,16 @@ def test_edge_values_bit_for_bit():
     _assert_same_bits(d64)
 
 
+def test_exact_fp16_max_lanes_take_no_step():
+    # A masked step, not np.where: exact fp16-max lanes must not evaluate
+    # nextafter past 65504, or over='raise' turns them into FloatingPointError.
+    d64 = np.array([65504.0, -65504.0, 65472.0, -65472.0, 1.0, -2.0, 0.0])
+    with np.errstate(over="raise"):
+        got = vv.half_away(d64)
+    want = _scalar_oracle(d64)
+    assert np.array_equal(_bits(want), _bits(got))
+
+
 def test_perturbed_midpoints():
     # a midpoint +/- one fp64 ulp must not take the tie branch
     mids = np.array([1.00048828125, -1.00048828125, 2.0 ** -25, -(2.0 ** -25),

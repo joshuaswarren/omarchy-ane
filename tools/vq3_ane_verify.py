@@ -145,8 +145,13 @@ def half_away(d64: np.ndarray) -> np.ndarray:
     h = d64.astype("<f2")
     h64 = h.astype(np.float64)
     below = h64 < d64
-    lo = np.where(below, h, np.nextafter(h, np.float16(-np.inf)))
-    hi = np.where(below, np.nextafter(h, np.float16(np.inf)), h)
+    # Step each lane only in the direction the scalar helper would step it,
+    # and only on non-exact lanes: np.where would evaluate nextafter on every
+    # element, stepping past fp16 max on lanes that never needed a neighbour.
+    lo = h.copy()
+    hi = h.copy()
+    lo[~below & (h64 != d64)] = np.nextafter(h[~below & (h64 != d64)], np.float16(-np.inf))
+    hi[below] = np.nextafter(h[below], np.float16(np.inf))
     tie = (lo.astype(np.float64) + hi.astype(np.float64)) / 2 == d64
     return np.where(tie & (h64 != d64), np.where(d64 > 0, hi, lo), h)
 
