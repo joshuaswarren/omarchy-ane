@@ -126,6 +126,43 @@ plan digests; proving spill freedom requires checking the lowered
 program or device traffic on the target. Existing adapters without such
 lowering continue to run unchanged when the option is omitted.
 
+## Four-call S=8 shared-expert packs (H18G)
+
+`ane_shexp_build.py --rows 8` now selects the four-program layout for
+gate/up `[512,2048]` and down `[2048,512]`. It splits the fused gate/up
+projection across the two ANE engines, then gives each engine half of
+the down output. That takes two submissions per engine per layer,
+instead of 24. The [same-boot M6 layer measurement](../receipts/2026-12-21-w70-m6-fused-4call/README.md)
+reported 1.42 ms vs 7.4–7.7 ms for identical layer-0 weights (5.3×),
+with fused relative L2 error 0.002507 against FP64. This is single-layer
+latency, not full-model throughput.
+
+For a fresh comparison, make two packs from the same layer and tools:
+
+```sh
+python3 tools/ane_shexp_build.py --rows 8 --npy "$NPY" \
+  --milc "$MILC" --hwx2anep "$HWX2ANEP" --out fused
+python3 tools/ane_shexp_build.py --rows 8 --npy "$NPY" \
+  --milc "$MILC" --hwx2anep "$HWX2ANEP" --out legacy --legacy-tiles
+```
+
+Stage the generated `.anep` files from both directories in `/lib/firmware`
+on the authorized dual-ANE bench host, then run:
+
+```sh
+python3 tools/ane_shexp_layout_abba.py --npy "$NPY" \
+  --legacy legacy/spec-q4sx8.json --fused fused/spec-q4sx8-fused.json \
+  --engines 0,1
+```
+
+The harness checks the recorded weights and build tools match, checks
+both arms against the FP64 reference, and then runs warmup plus timed
+passes in ABBA order. It reports each leg and the ratio of the median
+leg latencies without including pack retain. Existing specs remain
+usable as-is; `--legacy-tiles` mints the old layout explicitly. If
+retaining multiple layers concurrently instead, allocate disjoint
+IOVA ranges and use distinct firmware basenames for every layer.
+
 ## `ANE_CPU_FLOOR` -- the opt-in CPU clock floor
 
 With `ANE_CPU_FLOOR=<kHz>` set, `ane-run` holds the t6021 P cluster's minimum

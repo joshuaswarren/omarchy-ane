@@ -10,8 +10,8 @@ layer (2 K-tiles each for gate/up, 2 disjoint N-tiles for down)
 against 48 for the 256x256 tiles.
 
     tools/ane_shexp_layer.py --spec spec-s8.json [more specs ...]
-        [--rounds 20]
-        [--engines /sys/kernel/debug/ane/resident,/sys/kernel/debug/ane1/resident]
+        [--rounds 20] [--warmup 0] [--json]
+        [--engines 0,1]
         [--npy NPY_DIR --layer 0 --verify] [--model-layers 41]
 
 Multiple --spec files run a real multi-layer pass: one Layer per spec,
@@ -215,6 +215,8 @@ def main():
     ap.add_argument("--engines", default="0,1",
                     help="debugfs resident index list, e.g. 0,1 or 0")
     ap.add_argument("--rounds", type=int, default=20)
+    ap.add_argument("--warmup", type=int, default=0, help="untimed passes after retain")
+    ap.add_argument("--json", action="store_true", help="emit one JSON result")
     ap.add_argument("--npy", help="npy weight dir for --verify")
     ap.add_argument("--layer", type=int, default=0,
                     help="npy blk index for a single-spec --verify")
@@ -224,6 +226,8 @@ def main():
     ap.add_argument("--model-layers", type=int, default=41)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
+    if args.rounds < 1 or args.warmup < 0:
+        ap.error("--rounds must be positive and --warmup nonnegative")
 
     specs = [json.loads(Path(p).read_text()) for p in args.spec]
     s = specs[0]["rows"]
@@ -238,6 +242,8 @@ def main():
     rng = np.random.default_rng(11)
     x8 = (rng.standard_normal((s, 2048)) * 0.5).astype(np.float16)
 
+    result = {"engines": picked, "rows": s, "layers": len(layers),
+              "programs": sum(len(layer.h) for layer in layers)}
     if args.verify:
         got = x8
         ref = x8.astype(np.float64)
@@ -246,19 +252,32 @@ def main():
             ref = reference(args.npy, args.layer + i, ref)
         rel = np.linalg.norm(got.astype(np.float64) - ref) \
             / np.linalg.norm(ref)
-        print("verify %d-layer chain: rel_l2=%.6f" % (len(layers), rel))
+        if args.json:
+            print(json.dumps({**result, "rel_l2": float(rel) if np.isfinite(rel) else None}))
+        else:
+            print("verify %d-layer chain: rel_l2=%.6f" % (len(layers), rel))
         return
 
-    ts = []
-    for _ in range(args.rounds):
+    def run_pass():
         x = x8
-        t0 = time.perf_counter()
         for layer in layers:
             x = layer.run(x)
+
+    for _ in range(args.warmup):
+        run_pass()
+    ts = []
+    for _ in range(args.rounds):
+        t0 = time.perf_counter()
+        run_pass()
         ts.append(time.perf_counter() - t0)
     ts = sorted(ts)
     p50 = ts[len(ts) // 2]
     per_layer = p50 / len(layers)
+    if args.json:
+        print(json.dumps({**result, "rounds": args.rounds, "warmup": args.warmup,
+                          "retain_s": retain_s, "p50_ms_per_layer": per_layer * 1e3,
+                          "min_ms": ts[0] * 1e3, "max_ms": ts[-1] * 1e3}))
+        return
     if not args.quiet:
         print("engines=%s rows=%d rounds=%d layers=%d programs=%d "
               "retained_in=%.1fs"
