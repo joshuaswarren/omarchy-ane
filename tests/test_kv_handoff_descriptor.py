@@ -39,12 +39,13 @@ def test_offset_alignment_is_the_surface_rule():
 
 def test_extent_overrun_refuses_by_name():
     try:
-        region(tokens=8192, head_dim=64, surface_bytes=1 << 20)  # 8192*64*2 = 1 MiB > surface
+        region(tokens=8192, head_dim=64, surface_bytes=(1 << 20) - 64)
+        # 8192*64*2 = 1048576 extent > 1048512 surface
     except kh.HandoffError as e:
         assert "overruns" in str(e) and "1048576" in str(e)
     else:
         raise AssertionError("an overrunning extent must refuse")
-    region(tokens=8192, head_dim=64, surface_bytes=1 << 20 + 64)  # exactly fits
+    region(tokens=8192, head_dim=64, surface_bytes=(1 << 20) + 64)  # exactly fits
 
 
 def test_field_refusals_name_the_field():
