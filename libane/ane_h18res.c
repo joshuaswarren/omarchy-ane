@@ -243,7 +243,8 @@ static int res_retain_mem(int fd, const void *blob, uint64_t size,
 	return 0;
 }
 
-static int res_callm_io(struct ane_nn *nn, struct ane_h18res_dev *dev)
+static int res_callm_io(struct ane_nn *nn, struct ane_h18res_dev *dev,
+			void *const *inputs, void *const *outputs)
 {
 	struct ane_h18_res_call_multi_io req;
 	uint32_t n_in = 0, n_out = 0, i;
@@ -252,17 +253,17 @@ static int res_callm_io(struct ane_nn *nn, struct ane_h18res_dev *dev)
 	req.version = ANE_H18_RES_ABI_VERSION;
 	req.handle = dev->handle;
 	for (i = 0; i < dev->nsrc; i++) {
-		if (dev->src[i].embedded || !dev->in_stage[i])
+		if (dev->src[i].embedded || !inputs[i])
 			continue;
 		req.inputs[n_in].surface_id = dev->src[i].id;
 		req.inputs[n_in].len = dev->src[i].size;
-		req.inputs[n_in].ptr = (uintptr_t)dev->in_stage[i];
+		req.inputs[n_in].ptr = (uintptr_t)inputs[i];
 		n_in++;
 	}
 	for (i = 0; i < dev->ndst; i++) {
 		req.outputs[n_out].surface_id = dev->dst[i].id;
 		req.outputs[n_out].len = dev->dst[i].size;
-		req.outputs[n_out].ptr = (uintptr_t)dev->out_stage[i];
+		req.outputs[n_out].ptr = (uintptr_t)outputs[i];
 		n_out++;
 	}
 	req.in_count = n_in;
@@ -502,7 +503,20 @@ int ane_h18res_exec(struct ane_nn *nn)
 	 * CALL_ONE (digest only; reads stay zeroed). */
 	if (!n_in || !dev->ndst)
 		return res_call_one(nn, dev);
-	return res_callm_io(nn, dev);
+	return res_callm_io(nn, dev, dev->in_stage, dev->out_stage);
+}
+
+int ane_h18res_exec_staged(struct ane_nn *nn, void *const *inputs,
+			   void *const *outputs)
+{
+	struct ane_h18res_dev *dev = nn->h18;
+
+	if (!dev->nsrc || !dev->ndst)
+		return -EOPNOTSUPP;
+	for (uint32_t i = 0; i < dev->nsrc; i++)
+		if (dev->src[i].embedded)
+			return -EOPNOTSUPP;
+	return res_callm_io(nn, dev, inputs, outputs);
 }
 
 uint64_t ane_h18res_src_size(struct ane_nn *nn, uint32_t idx)

@@ -175,6 +175,16 @@ void __ane_free(struct ane_nn *nn);
 #define ane_free(nn) (__ane_free(nn))
 
 int ane_exec(struct ane_nn *nn);
+/* Synchronous exec using caller-owned host staging buffers on ABI 3
+ * (H15-H17 copy submit) and H18 resident CALL_MULTI_IO. Arrays contain one
+ * buffer per source/destination in __ane_send/__ane_read order and each
+ * buffer spans its full surface. They must stay live until return.
+ * One caller may stage the next request in disjoint buffers while this
+ * thread runs the current request; do not concurrently execute on nn.
+ * This does not change the default mmap/in-place or send/read modes.
+ * Returns -EOPNOTSUPP for backends/packs without bidirectional staged IO. */
+int ane_exec_staged(struct ane_nn *nn, void *const *inputs,
+		    void *const *outputs);
 /* A borrow pair for ane_exec_map: redirect the program's port at
  * direction `dir` (0 = input, 1 = output), dir-position `pos`, to a
  * foreign BO handle (taken through ane_io_handle or ane_bo_create).

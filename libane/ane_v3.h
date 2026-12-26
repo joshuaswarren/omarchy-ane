@@ -47,6 +47,8 @@ void ane_v3_sections_free(struct ane_v3_sections *secs);
 int ane_v3_open(struct ane_nn *nn, const char *path, int abi_minor);
 void ane_v3_close(struct ane_nn *nn);
 int ane_v3_exec(struct ane_nn *nn);
+int ane_v3_exec_staged(struct ane_nn *nn, void *const *inputs,
+		       void *const *outputs);
 uint64_t ane_v3_src_size(struct ane_nn *nn, uint32_t idx);
 uint64_t ane_v3_dst_size(struct ane_nn *nn, uint32_t idx);
 void ane_v3_send(struct ane_nn *nn, const void *from, uint32_t idx);
