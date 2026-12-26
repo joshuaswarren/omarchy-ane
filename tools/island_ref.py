@@ -231,66 +231,57 @@ def alloc_for_ch(desc):
     return ((desc["C"] * desc["H"] * desc["row_bytes"]) + 0x3fff) & ~0x3fff
 
 
+def _pack_rows(rows2d, alloc_elems, width, dtype):
+    """(n_rows, W) lanes -> packed surface: every width-lane row carries W valid
+    lanes then pad. Byte-identical to the per-row base = r*width slice loop."""
+    buf = np.zeros(alloc_elems, dtype=dtype)
+    span = rows2d.shape[0] * width
+    buf[:span].reshape(rows2d.shape[0], width)[:, : rows2d.shape[1]] = rows2d
+    return buf
+
+
+def _unpack_rows(flat, n_rows, width, W):
+    """The read side of _pack_rows: (n_rows, W) valid lanes from the packed rows."""
+    return flat[: n_rows * width].reshape(n_rows, width)[:, :W].copy()
+
+
 def write_fp16_surface(path, desc, seed):
     """fp16 surface: valid lanes filled, padding zero."""
     rng = np.random.default_rng(seed)
     N, C, H, W = desc["N"], desc["C"], desc["H"], desc["W"]
-    row_bytes = desc["row_bytes"]
     elem = N * C * H * W
     alloc = alloc_for_ch(desc)
-    arr = np.zeros(alloc // 2, dtype=np.float16)
     flat = rng.uniform(-1.0, 1.0, elem).astype(np.float16)
-    idx = 0
-    for n in range(N):
-        for c in range(C):
-            for h in range(H):
-                base = ((n * C + c) * H + h) * (row_bytes // 2)
-                arr[base : base + W] = flat[idx : idx + W]
-                idx += W
-    arr.tofile(path)
+    _pack_rows(flat.reshape(N * C * H, W), alloc // 2, desc["row_bytes"] // 2,
+               np.float16).tofile(path)
 
 
 def write_bool_surface(path, desc, seed):
     rng = np.random.default_rng(seed)
     N, C, H, W = desc["N"], desc["C"], desc["H"], desc["W"]
     row_bytes = desc["row_bytes"]
-    elem = N * C * H * W
     alloc = alloc_for_ch(desc)
-    arr = np.zeros(alloc, dtype=np.uint8)
-    for n in range(N):
-        for c in range(C):
-            for h in range(H):
-                base = ((n * C + c) * H + h) * row_bytes
-                arr[base : base + W] = rng.integers(0, 2, W).astype(np.uint8)
-    arr.tofile(path)
+    # Same one-draw-per-row Generator calls in the same order as the old
+    # loop -- a single bulk integers() call advances a PCG64 stream
+    # differently, and the seeded bytes are load-bearing fixtures.
+    rows = np.empty((N * C * H, W), dtype=np.uint8)
+    for r in range(N * C * H):
+        rows[r] = rng.integers(0, 2, W).astype(np.uint8)
+    _pack_rows(rows, alloc, row_bytes, np.uint8).tofile(path)
 
 
 
 def read_fp16_surface(path, desc):
     """Return a [N, C, H, W] array with valid lanes from the surface layout."""
     N, C, H, W = desc["N"], desc["C"], desc["H"], desc["W"]
-    row_bytes = desc["row_bytes"]
     flat = np.fromfile(path, dtype=np.float16)
-    out = np.zeros((N, C, H, W), dtype=np.float16)
-    for n in range(N):
-        for c in range(C):
-            for h in range(H):
-                base = ((n * C + c) * H + h) * (row_bytes // 2)
-                out[n, c, h] = flat[base : base + W]
-    return out
+    return _unpack_rows(flat, N * C * H, desc["row_bytes"] // 2, W).reshape(N, C, H, W)
 
 
 def read_bool_surface(path, desc):
     N, C, H, W = desc["N"], desc["C"], desc["H"], desc["W"]
-    row_bytes = desc["row_bytes"]
     flat = np.fromfile(path, dtype=np.uint8)
-    out = np.zeros((N, C, H, W), dtype=np.uint8)
-    for n in range(N):
-        for c in range(C):
-            for h in range(H):
-                base = ((n * C + c) * H + h) * row_bytes
-                out[n, c, h] = flat[base : base + W]
-    return out
+    return _unpack_rows(flat, N * C * H, desc["row_bytes"], W).reshape(N, C, H, W)
 
 
 def pad_lanes_are_zero(dev_flat, desc):
@@ -300,14 +291,14 @@ def pad_lanes_are_zero(dev_flat, desc):
     the packed surface as written: fp16 elements for "fp16", bytes for "bool"."""
     N, C, H, W = desc["N"], desc["C"], desc["H"], desc["W"]
     width = desc["row_bytes"] // 2 if desc["dtype"] == "fp16" else desc["row_bytes"]
-    for n in range(N):
-        for c in range(C):
-            for h in range(H):
-                base = ((n * C + c) * H + h) * width
-                pads = dev_flat[base + W : base + width]
-                if pads.size and (pads != 0).any():
-                    return False
-    return True
+    span = N * C * H * width
+    rows = dev_flat[:span]
+    if rows.size < span:
+        # A short read pads no lane: the per-row loop saw empty pads for the
+        # missing rows and stayed True; zero-fill keeps that verdict.
+        rows = np.concatenate([rows, np.zeros(span - rows.size, dtype=dev_flat.dtype)])
+    pads = rows.reshape(N, C, H, width)[:, :, :, W:]
+    return not bool((pads != 0).any())
 
 
 # --------------------------------------------------------------------------
@@ -333,13 +324,8 @@ def bmm_reference(island, ch5_path, ch6_path, out_path):
     #   out[b,c,m,n] = sum_k x[b,c,m,k] * w[b,c,k,n]
     out = np.einsum("bcmk,bckn->bcmn", x, w)
 
-    arr = np.zeros(alloc_for_ch(cd_o) // 2, dtype=np.float16)
-    row_bytes_o = cd_o["row_bytes"]
-    for n in range(B):
-        for c in range(C):
-            for h in range(M):
-                base = ((n * C + c) * M + h) * (row_bytes_o // 2)
-                arr[base : base + N] = out[n, c, h].astype(np.float16)
+    arr = _pack_rows(out.astype(np.float16).reshape(B * C * M, N),
+                     alloc_for_ch(cd_o) // 2, cd_o["row_bytes"] // 2, np.float16)
     arr.tofile(out_path)
     return arr, out
 
@@ -415,14 +401,9 @@ def select_reference(island, in_files, out_path):
     cond = get_bool("cond")
 
     out = np.where(cond.astype(bool), a, b)
-    arr = np.zeros(alloc_for_ch(cd_o) // 2, dtype=np.float16)
-    row_bytes_o = cd_o["row_bytes"]
     N, C, H, W = out.shape
-    for n in range(N):
-        for c in range(C):
-            for h in range(H):
-                base = ((n * C + c) * H + h) * (row_bytes_o // 2)
-                arr[base : base + W] = out[n, c, h]
+    arr = _pack_rows(out.reshape(N * C * H, W), alloc_for_ch(cd_o) // 2,
+                     cd_o["row_bytes"] // 2, np.float16)
     arr.tofile(out_path)
     return arr
 
@@ -532,11 +513,7 @@ def main():
         N, C, H, W = cd["N"], cd["C"], cd["H"], cd["W"]
         valid = np.zeros(alloc_for_ch(cd) // 2, dtype=bool)
         rb = cd["row_bytes"]
-        for n in range(N):
-            for c in range(C):
-                for h in range(H):
-                    base = ((n * C + c) * H + h) * (rb // 2)
-                    valid[base : base + W] = True
+        valid[: N * C * H * (rb // 2)].reshape(N * C * H, rb // 2)[:, :W] = True
         # Verdict: condition-normalized error against the exact fp64 product,
         # |dev - exact| / (2^-11 * sum_k |x_k w_k|), over every valid lane
         # (sum|terms| > 0 everywhere for the random inputs). Rounding the
@@ -550,12 +527,7 @@ def main():
         exact_full = np.einsum("bcmk,bckn->bcmn", x64, w64)
         sumabs_full = np.einsum("bcmk,bckn->bcmn", np.abs(x64), np.abs(w64))
         dev_arr = np.fromfile(out_dev, dtype=np.float16)
-        dev_full = np.zeros_like(exact_full)
-        for n in range(N):
-            for c in range(C):
-                for h in range(H):
-                    base = ((n * C + c) * H + h) * (rb // 2)
-                    dev_full[n, c, h] = dev_arr[base : base + W].astype(np.float64)
+        dev_full = _unpack_rows(dev_arr, N * C * H, rb // 2, W).reshape(N, C, H, W).astype(np.float64)
         err_full = np.abs(dev_full - exact_full)
         live = sumabs_full > 0
         nerr_all = np.where(live, err_full / np.where(live, sumabs_full * 2.0 ** -11, 1.0), 0.0)
@@ -576,11 +548,7 @@ def main():
         N, C, H, W = cd["N"], cd["C"], cd["H"], cd["W"]
         valid = np.zeros(alloc_for_ch(cd) // 2, dtype=bool)
         rb = cd["row_bytes"]
-        for n in range(N):
-            for c in range(C):
-                for h in range(H):
-                    base = ((n * C + c) * H + h) * (rb // 2)
-                    valid[base : base + W] = True
+        valid[: N * C * H * (rb // 2)].reshape(N * C * H, rb // 2)[:, :W] = True
         dev = np.fromfile(out_dev, dtype=np.uint16)
         ref = np.fromfile(out_ref, dtype=np.uint16)
         eq = int(((dev == ref) & valid).sum())
