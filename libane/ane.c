@@ -1853,7 +1853,7 @@ int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
 /* Rows this long are not worth writing twice: ane_tile clears only the gap
  * behind each one. Below it, one memset of the surface beats a call per row.
  * Measured with tools/ane_tile_abba.c. */
-#define TILE_LONG_ROW 4
+#define TILE_LONG_ROW 256
 
 /* The rows of a [N, C, 1, 1] surface are 2 bytes. A constant length makes that
  * a load and a store in place of a call. */
