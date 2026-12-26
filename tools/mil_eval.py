@@ -281,15 +281,24 @@ def parse_mil(mil_path):
 
 
 def run_mil(program, inputs, post=None):
-    """program: parse_mil() output. inputs: name -> array (any float dtype).
-    Returns name -> float64 array for every returned tensor. post(op, value,
-    const_args), if given, replaces each op result (a rounding model);
-    const_args holds the names of the op's arguments that are constants."""
+    """Run a parsed program or one with raw (name, op, args) entries.
+    inputs: name -> array (any float dtype). Returns name -> float64 array
+    for every returned tensor. post(op, value, const_args), if given,
+    replaces each op result (a rounding model); const_args holds the names
+    of the op's arguments that are constants."""
     shapes, consts, ops, returns = program
     env = dict(consts)
     env.update({n: np.asarray(inputs[n], dtype=np.float64).reshape(s) for n, s in shapes.items()})
-    for name, op, spec, cargs in ops:
-        out = run_op(op, {k: _resolve(s, env) for k, s in spec})
+    for entry in ops:
+        if len(entry) == 4:
+            name, op, spec, cargs = entry
+            args = {k: _resolve(s, env) for k, s in spec}
+        else:
+            # Rewrite parity tools assemble raw op dictionaries without parse_mil.
+            name, op, raw = entry
+            args = {k: literal(v, env, None) for k, v in raw.items()}
+            cargs = {k for k, v in raw.items() if v in consts} if post else None
+        out = run_op(op, args)
         env[name] = post(op, out, cargs) if post else out
     return {n: env[n] for n in returns}
 

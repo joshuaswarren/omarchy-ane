@@ -345,6 +345,26 @@ class TestCompiledArgs:
         assert seen[0][1] == frozenset()
         assert seen[3][1] == frozenset({"y"})
 
+    def test_raw_and_compiled_ops_share_env_and_post_hook(self, tmp_path):
+        prog = self.stage(tmp_path)
+        shapes, consts, ops, returns = me.parse_mil(prog / "model.mil")
+        # Keep parsed concat/transpose, but use the form emitted by rewrite tools
+        # for reshape and mul. Both formats read prior results from the same env.
+        ops[1] = ("r", "reshape", {"x": "c", "shape": "(int32(2), int32(2))"})
+        ops[3] = ("z", "mul", {"x": "t", "y": "k"})
+        inputs = {"a": np.array([1, 2]), "b": np.zeros(2)}
+        seen = []
+
+        def post(op, value, const_args):
+            seen.append((op, const_args))
+            return value + 1 if op == "reshape" else value
+
+        program = shapes, consts, ops, returns
+        np.testing.assert_array_equal(me.run_mil(program, inputs)["z"], [[1, 2], [2, 4]])
+        np.testing.assert_array_equal(me.run_mil(program, inputs, post=post)["z"], [[2, 4], [3, 6]])
+        assert seen == [("concat", set()), ("reshape", set()),
+                        ("transpose", set()), ("mul", {"y"})]
+
     def test_sequential_calls_do_not_share_env(self, tmp_path):
         prog = self.stage(tmp_path)
         program = me.parse_mil(prog / "model.mil")
