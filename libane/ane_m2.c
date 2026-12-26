@@ -2778,6 +2778,8 @@ int ane_m2_exec_map(struct ane_nn *nn, const struct ane_borrow *borrows,
 	return 0;
 }
 
+#define ANE_M2_EXEC_LIST_INLINE_IOS ANE_M2_MAX_BINDS
+
 /* EXEC_LIST: n independent calls in one ioctl (uapi drm_ane_exec_list).
  * Every nn must be an m2 program opened on the same fd - the borrow
  * pairs of each element resolve handles in that one namespace, so an
@@ -2791,31 +2793,38 @@ int ane_m2_exec_list(struct ane_nn **nns,
 		     const uint32_t *nborrows, uint32_t n)
 {
 	struct drm_ane_exec_list list;
-	struct drm_ane_exec *execs;
-	struct drm_ane_exec_io *ios;
+	struct drm_ane_exec execs[ANE_M2_EXEC_LIST_MAX];
+	struct drm_ane_exec_io inline_ios[ANE_M2_EXEC_LIST_INLINE_IOS], *ios = inline_ios;
+	struct drm_ane_exec_io *io;
+	size_t io_count = 0;
 	uint32_t k;
 	int fd = -1, ret = 0;
 
 	if (!nns || n < 1 || n > ANE_M2_EXEC_LIST_MAX) {
 		return -EINVAL;
 	}
-	execs = calloc(n, sizeof(*execs));
-	ios = calloc((size_t)n * ANE_M2_MAX_BINDS, sizeof(*ios));
-	if (!execs || !ios) {
-		free(execs);
-		free(ios);
-		return -ENOMEM;
-	}
 	for (k = 0; k < n; k++) {
-		struct ane_m2_ctx *ctx = nns[k] ? nns[k]->m2 : NULL;
-		struct drm_ane_exec_io *io =
-			ios + (size_t)k * ANE_M2_MAX_BINDS;
+		const struct ane_m2_ctx *ctx = nns[k] ? nns[k]->m2 : NULL;
 
 		if (!ctx || (fd >= 0 && nns[k]->fd != fd)) {
-			ret = -EINVAL;
-			goto out;
+			return -EINVAL;
 		}
 		fd = nns[k]->fd;
+		io_count += ctx->model.io_count;
+	}
+	/* The ioctl takes each IO slice by pointer and count, so no per-call
+	 * stride or padding is needed. A batch with up to 64 total ports uses
+	 * only 2 KiB of inline IO scratch; larger batches allocate just the
+	 * live descriptors. The fill below writes all ABI fields. */
+	if (io_count > ANE_M2_EXEC_LIST_INLINE_IOS) {
+		ios = malloc(io_count * sizeof(*ios));
+		if (!ios)
+			return -ENOMEM;
+	}
+	io = ios;
+	for (k = 0; k < n; k++) {
+		struct ane_m2_ctx *ctx = nns[k]->m2;
+
 		ane_m2_fill_ios(ctx, borrows ? borrows[k] : NULL,
 				nborrows ? nborrows[k] : 0, io);
 		execs[k].prog_id = ctx->prog_id;
@@ -2825,6 +2834,7 @@ int ane_m2_exec_list(struct ane_nn **nns,
 		execs[k].count = ctx->model.io_count;
 		execs[k].pad = 0;
 		execs[k].io_ptr = (uint64_t)(uintptr_t)io;
+		io += ctx->model.io_count;
 	}
 	ane_latency_touch();
 	list.execs_ptr = (uint64_t)(uintptr_t)execs;
@@ -2837,9 +2847,8 @@ int ane_m2_exec_list(struct ane_nn **nns,
 				   strerror(errno));
 		}
 	}
-out:
-	free(execs);
-	free(ios);
+	if (ios != inline_ios)
+		free(ios);
 	return ret;
 }
 
