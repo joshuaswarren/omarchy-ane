@@ -25,6 +25,7 @@ import numpy as np
 
 from ane_chain import AccelResident, parse_anep
 from ane_shexp_build import MIL  # Same FP16 matmul/BLOBFILE lowering as the shared-expert compiler.
+from ane_wavefront import run_paired
 
 SCHEMA = "ane-qkv-projection-v1"
 ROLES = ("q", "k", "v")
@@ -131,7 +132,7 @@ def _write_source(directory, matrix, rows):
         matrix.tofile(file)
 
 
-def _native_entries(directory, grid, width):
+def _native_entries(directory, grid, width, indices=None):
     """Accept only dense multi-row tiles; refuse per-row/sector emit fallback."""
     out = directory / "out"
     manifest = json.loads((out / "manifest.json").read_text())
@@ -142,6 +143,8 @@ def _native_entries(directory, grid, width):
     for i, program in enumerate(sorted(programs, key=lambda item: item["outputColumns"][0])):
         if program.get("fusedRows") != grid.rows or program["outputColumns"] != [i * grid.n, (i + 1) * grid.n]:
             raise ValueError(f"{out}: unexpected fused tile order or extent")
+        if indices is not None and i not in indices:
+            continue
         blob = (out / program["file"]).read_bytes()
         _, ios = parse_anep(blob)
         inputs = [(bid, size) for bid, direction, size, _, _ in ios if direction == 0]
@@ -191,8 +194,8 @@ def _live_tile_slices(start, width, grid, intervals):
         yield copies
 
 
-def _run_tiles(x, geometry, grid, arm, open_bank):
-    """Execute output banks in K-slice order; FP32 accumulation across slices."""
+def _run_tiles(x, geometry, grid, arm, open_bank, *, lanes=1):
+    """Shard physical N tiles, keeping each column's K reduction on one lane."""
     layout = layout_for(geometry, grid, arm)
     dense_layout = layout_for(geometry, grid, "fused")
     widths = tuple(heads * dim for heads, dim in geometry.heads())
@@ -203,57 +206,86 @@ def _run_tiles(x, geometry, grid, arm, open_bank):
     intervals = ((0, 0, logical),) if layout.starts == dense_layout.starts else tuple(
         zip(layout.starts, dense_layout.starts, widths, strict=True))
     projected = np.zeros((len(x), logical), dtype=np.float32)
-    scratch = np.zeros((grid.rows, grid.k), dtype="<f2")
-    wall_ns = engine_ns = calls = 0
-    for k, n, width in _bundles(geometry, grid, layout):
-        live_slices = tuple(_live_tile_slices(n, width, grid, intervals))
-        with open_bank(k, n, width) as invoke:
-            k_stop = min(k + grid.k, geometry.inputs)
-            for row in range(0, len(x), grid.rows):
-                stop = min(row + grid.rows, len(x))
-                scratch.fill(0)
-                scratch[:stop - row, :k_stop - k] = x[row:stop, k:k_stop]
-                payload = scratch.tobytes()
-                for i, copies in enumerate(live_slices):
-                    start_ns = time.monotonic_ns()
-                    ns, output = invoke(i, payload)
-                    wall_ns += time.monotonic_ns() - start_ns
-                    engine_ns += ns
-                    calls += 1
-                    tile = np.frombuffer(output, dtype="<f2").reshape(grid.rows, grid.n)
-                    for src, dst in copies:
-                        projected[row:stop, dst] += tile[:stop - row, src]
-    return split_projection(projected, geometry, dense_layout), {"calls": calls, "call_wall_ns": wall_ns, "engine_ns": engine_ns}
+    timings = [(0, 0, 0)] * lanes
+
+    def run_lane(lane):
+        scratch = np.empty((grid.rows, grid.k), dtype="<f2")
+        calls = wall_ns = engine_ns = 0
+        for k, n, width in _bundles(geometry, grid, layout):
+            # Global column parity keeps ownership stable across banks
+            # (including one-tile banks) and K slices.
+            first = (lane - n // grid.n) % lanes
+            indices = range(first, width // grid.n, lanes)
+            if not indices:
+                continue
+            live_slices = tuple(_live_tile_slices(n, width, grid, intervals))
+            k_len = min(grid.k, geometry.inputs - k)
+            with open_bank(lane, k, n, width, indices) as invoke:
+                for row in range(0, len(x), grid.rows):
+                    size = min(grid.rows, len(x) - row)
+                    stop = row + size
+                    if size < grid.rows or k_len < grid.k:
+                        scratch.fill(0)
+                    scratch[:size, :k_len] = x[row:stop, k:k + k_len]
+                    payload = scratch.tobytes()
+                    for i in indices:
+                        start_ns = time.monotonic_ns()
+                        ns, output = invoke(i, payload)
+                        wall_ns += time.monotonic_ns() - start_ns
+                        engine_ns += ns
+                        calls += 1
+                        tile = np.frombuffer(output, dtype="<f2").reshape(grid.rows, grid.n)
+                        # The other lane never touches these output columns.
+                        for src, dst in live_slices[i]:
+                            projected[row:stop, dst] += tile[:size, src]
+        timings[lane] = (calls, wall_ns, engine_ns)
+
+    if lanes == 2:
+        # Each lane retains, executes and frees its own banks without a
+        # rendezvous until the complete projection is ready.
+        run_paired([(run_lane, (1,)), (run_lane, (0,))])
+    else:
+        run_lane(0)
+    calls, walls, engines = zip(*timings)
+    return split_projection(projected, geometry, dense_layout), {
+        "calls": sum(calls), "calls_per_engine": list(calls),
+        "call_wall_ns": sum(walls), "engine_ns": sum(engines),
+    }
 
 
-def run_native(session, root, spec, arm, x):
-    """Run a compiled projection using the existing AccelResident ABI."""
+def run_native(session, root, spec, arm, x, *, peer=None):
+    """Run a compiled projection on one or two independent AccelResident sessions."""
     if spec.get("schema") != SCHEMA or not spec["native_h18g"]:
         raise ValueError("run requires native H18G projection packs, not MIL-only sources")
     geometry, grid = Geometry(**spec["geometry"]), Grid(**spec["grid"])
     if x.ndim != 2 or x.shape[1] != geometry.inputs:
         raise ValueError(f"activations must have shape [tokens,{geometry.inputs}]")
+    if peer is session or (peer is not None and getattr(peer, "path", None)
+                           and os.path.samefile(peer.path, session.path)):
+        raise ValueError("dual QKV dispatch needs distinct engines")
+    sessions = (session,) if peer is None else (session, peer)
 
     @contextmanager
-    def open_bank(k, n, width):
-        entries = _native_entries(root / arm / f"k{k}-n{n}", grid, width)
-        handles = []
+    def open_bank(lane, k, n, width, indices):
+        engine = sessions[lane]
+        entries = _native_entries(root / arm / f"k{k}-n{n}", grid, width, indices)
+        handles = {}
         with ExitStack() as stack:
-            for blob, opts, in_id, out_id in entries:
-                handle = session.retain_mem(blob, opts["bufs"], opts["text"], opts["text_const"],
-                                            opts["kern"], opts["kern_slot"])
-                stack.callback(session.free, handle)
-                handles.append((handle, in_id, out_id))
+            for i, (blob, opts, in_id, out_id) in zip(indices, entries, strict=True):
+                handle = engine.retain_mem(blob, opts["bufs"], opts["text"], opts["text_const"],
+                                           opts["kern"], opts["kern_slot"])
+                stack.callback(engine.free, handle)
+                handles[i] = handle, in_id, out_id
 
             def invoke(i, payload):
                 handle, in_id, out_id = handles[i]
-                ns, _, outputs = session.call_multi(handle, [(in_id, payload)],
-                                                    [(out_id, grid.rows * grid.n * ITEM_BYTES)])
+                ns, _, outputs = engine.call_multi(handle, [(in_id, payload)],
+                                                   [(out_id, grid.rows * grid.n * ITEM_BYTES)])
                 return ns, outputs[0]
 
             yield invoke
 
-    return _run_tiles(x, geometry, grid, arm, open_bank)
+    return _run_tiles(x, geometry, grid, arm, open_bank, lanes=len(sessions))
 
 
 def estimate(geometry: Geometry, grid: Grid, tokens: int, *, io_bytes_per_s: float,
@@ -298,7 +330,8 @@ def main(argv=None):
     run.add_argument("spec", type=Path)
     run.add_argument("--input", required=True, type=Path, help="NPY [tokens,input_channels]")
     run.add_argument("--output", required=True, type=Path, help="output NPZ with logical q,k,v heads")
-    run.add_argument("--device", required=True, help="an ANE /dev/accel node")
+    run.add_argument("--device", required=True, action="append",
+                     help="an ANE /dev/accel node; repeat for dual-engine dispatch")
     run.add_argument("--arm", choices=ARMS, required=True)
 
     model = sub.add_parser("model", help="compare matching projection costs, without opening a device")
@@ -321,8 +354,13 @@ def main(argv=None):
     spec = json.loads(args.spec.read_text())
     if args.cmd == "run":
         x = np.load(args.input, allow_pickle=False)
-        with closing(AccelResident(args.device).open()) as session:
-            output, report = run_native(session, args.spec.parent, spec, args.arm, x)
+        if len(args.device) > 2:
+            parser.error("run accepts at most two --device nodes")
+        with ExitStack() as stack:
+            session, *peers = [stack.enter_context(closing(AccelResident(path).open()))
+                               for path in args.device]
+            output, report = run_native(session, args.spec.parent, spec, args.arm, x,
+                                        peer=peers[0] if peers else None)
         np.savez(args.output, **output)
         print(json.dumps({"arm": args.arm, "tokens": len(x), **report}, indent=2))
     else:

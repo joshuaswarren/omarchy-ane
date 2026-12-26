@@ -3,6 +3,7 @@
 import json
 import struct
 import sys
+import threading
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -60,23 +61,35 @@ def test_written_mil_and_weight_banks_match_exact_packed_weights(tmp_path):
 
 
 @pytest.mark.parametrize("arm", qkv.ARMS)
-def test_k_splits_and_bank_and_token_tails_match_independent_head_projections(arm):
+@pytest.mark.parametrize("bundle_tiles", [1, 2, 3])
+def test_k_splits_and_bank_and_token_tails_match_independent_head_projections(arm, bundle_tiles):
+    grid = qkv.Grid(rows=GRID.rows, k=GRID.k, n=GRID.n, bundle_tiles=bundle_tiles)
     weights = _weights(GEOMETRY)
     x = np.arange(5 * 7).reshape(5, 7) % 7 - 3
     layout = qkv.layout_for(GEOMETRY, GRID, arm)
 
-    @contextmanager
-    def open_bank(k, n, width):
-        w = qkv.pack_weights(weights, GEOMETRY, GRID, layout, k, n, width)
+    def run(lanes):
+        @contextmanager
+        def open_bank(lane, k, n, width, indices):
+            assert all((n // grid.n + i) % lanes == lane for i in indices)
+            w = qkv.pack_weights(weights, GEOMETRY, grid, layout, k, n, width)
 
-        def invoke(i, payload):
-            act = np.frombuffer(payload, dtype="<f2").reshape(GRID.rows, GRID.k)
-            y = act.astype(np.float32) @ w[i * GRID.n:(i + 1) * GRID.n].astype(np.float32).T
-            return 10, y.astype("<f2").tobytes()
+            def invoke(i, payload):
+                assert i in indices
+                act = np.frombuffer(payload, dtype="<f2").reshape(grid.rows, grid.k)
+                y = act.astype(np.float32) @ w[i * grid.n:(i + 1) * grid.n].astype(np.float32).T
+                return 10, y.astype("<f2").tobytes()
 
-        yield invoke
+            yield invoke
 
-    output, stats = qkv._run_tiles(x, GEOMETRY, GRID, arm, open_bank)
+        return qkv._run_tiles(x, GEOMETRY, grid, arm, open_bank, lanes=lanes)
+
+    output, stats = run(1)
+    dual, dual_stats = run(2)
+    assert dual_stats["calls_per_engine"] == ([8, 4] if arm == "fused" else [8, 8])
+    assert dual_stats["calls"] == stats["calls"]
+    for role in qkv.ROLES:
+        assert output[role].tobytes() == dual[role].tobytes()
     for role, (heads, dim) in zip(qkv.ROLES, GEOMETRY.heads(), strict=True):
         dense = x @ weights[role].astype(np.float32).T
         np.testing.assert_array_equal(output[role], dense.reshape(5, heads, dim))
@@ -159,8 +172,9 @@ def test_native_compiler_and_resident_binding_follow_real_dense_grid(tmp_path, m
     matrix = np.concatenate([weights[role] for role in qkv.ROLES], axis=0).astype(np.float32)
 
     class FakeSession:
-        def __init__(self):
+        def __init__(self, barrier=None):
             self.handles = []
+            self.barrier = barrier
 
         def retain_mem(self, blob, bufs, text, text_const, kern, kern_slot):
             assert text_const == 0x280 and kern_slot == 1 and blob[:4] == b"ANEP"
@@ -169,6 +183,9 @@ def test_native_compiler_and_resident_binding_follow_real_dense_grid(tmp_path, m
             return bufs
 
         def call_multi(self, handle, inputs, outputs):
+            if self.barrier is not None:
+                self.barrier.wait(timeout=3)
+            assert handle in self.handles
             assert inputs[0][0] == 5 and outputs == [(4, 64 * 512 * 2)]
             act = np.frombuffer(inputs[0][1], dtype="<f2").reshape(64, 1024)
             np.testing.assert_array_equal(act[:2, :3], x)
@@ -185,6 +202,13 @@ def test_native_compiler_and_resident_binding_follow_real_dense_grid(tmp_path, m
     session = FakeSession()
     output, stats = qkv.run_native(session, root, spec, "fused", x)
     assert stats["calls"] == 2 and stats["engine_ns"] == 200 and not session.handles
+    barrier = threading.Barrier(2)
+    a, b = FakeSession(barrier), FakeSession(barrier)
+    dual, dual_stats = qkv.run_native(a, root, spec, "fused", x, peer=b)
+    assert not a.handles and not b.handles
+    assert dual_stats["calls_per_engine"] == [1, 1]
+    for role in qkv.ROLES:
+        assert dual[role].tobytes() == output[role].tobytes()
     for role, (heads, dim) in zip(qkv.ROLES, geometry.heads(), strict=True):
         dense = x.astype(np.float32) @ weights[role].astype(np.float32).T
         np.testing.assert_array_equal(output[role], dense.reshape(2, heads, dim))

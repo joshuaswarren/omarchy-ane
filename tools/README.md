@@ -61,10 +61,11 @@ MIL sources for the specified backend grid; it does not certify H16/H17/H18
 execution. Native `--compiler` deliberately uses only the existing
 [device-verified H18G dense multi-row cell](https://github.com/joshuaswarren/mil-hwx-compiler/blob/8fe39edc62f3793bee55d56e6afc5c1c5dff72ed/receipts/2026-12-21-w82-h18g-fused-matvec/README.md)
 (m64/k1024/n512). `run qkv-packs/qkv.json --input x.npy --output qkv-out.npz
---device /dev/accel/accel0 --arm fused` retains one bank at a time and runs
-the native packs with dynamic inputs. Follow the existing ANE lock and
-device ownership rules when taking a measurement. Neither tool rewrites
-the mandatory per-element 64-byte stride of legacy retargeted H18 packs.
+--device /dev/accel/accel0 --arm fused` runs the native packs with dynamic
+inputs. Add `--device /dev/accel/accel1` to dispatch alternate output tiles
+in parallel. Each engine retains its own tiles one bank at a time and
+reduces each of its output columns in the original K-slice order.
+Neither mode rewrites legacy retargeted H18 packs.
 
 The model compares padded multiply-adds, call count, and dense call-interface
 I/O bytes under the same supplied effective rates. These are not DRAM
@@ -72,7 +73,12 @@ counters. This projection-only model excludes compilation, retain/free,
 weight fetch, attention, and host accumulation; the runner reports call
 wall time separately from engine time. When Q/K/V already fill whole tiles
 there is no padding or call reduction, and the model reports no gain.
-Use both arms with identical weights/activations for a device comparison.
+To measure dual-engine dispatch (not fused-vs-separate packing), prepare the
+synthetic Qwen2.5-7B projection with
+`python3 tools/ane_qkv_dispatch_abba.py fixture --prepare /path/to/mil-hwxc`.
+Run `python3 tools/ane_qkv_dispatch_abba.py fixture` on M6 with exclusive ANE
+access and `RETAIN_MEM` privileges. It times both modes end to end, including
+retain/free, and requires byte-identical Q, K and V outputs.
 
 ## Blocked attention tiles for ANE prefill
 
