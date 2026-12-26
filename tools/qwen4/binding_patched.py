@@ -43,14 +43,27 @@ class SparseChannelModel(_AneModel):
             logical = int(t[1])
             self._out_meta.append((logical, logical * 64))
         self.outputs = [ctypes.create_string_buffer(nbytes) for _n, nbytes in self._out_meta]
+        # Persistent pack ring: one packed surface per src slot. Each
+        # predict rewrites only the dense value region -- the channel
+        # pad stays at the zero fill from allocation, so the bytes on
+        # the wire are identical to a fresh _sparse_pack. pyane_send's
+        # c_void_p slots take the buffers' addresses instead of a
+        # 32x-inflated pack + tobytes() per call.
+        self._in_bufs = [np.zeros(nbytes // 2, dtype="<f2")
+                         for _logical, nbytes in self._in_meta]
+        self._in_ptrs = [buf.ctypes.data for buf in self._in_bufs]
 
     def predict(self, inarrs):
-        packed = []
-        for arr, (logical, nbytes) in zip(inarrs, self._in_meta):
+        for arr, buf, (logical, _nbytes) in zip(
+                inarrs, self._in_bufs, self._in_meta):
             vals = np.asarray(arr, dtype="<f2").reshape(-1)
             assert vals.shape[0] == logical
-            packed.append(_sparse_pack(vals))
-        self.driver.lib.pyane_send(self.handle, *packed, *self.inputs_pad)
+            buf[:logical] = vals
+        self.driver.lib.pyane_send(self.handle, *self._in_ptrs, *self.inputs_pad)
         self.driver.lib.pyane_exec(self.handle)
         self.driver.lib.pyane_read(self.handle, *self.outputs, *self.outputs_pad)
-        return [_dense_unpack(bytes(buf), logical) for (logical, _b), buf in zip(self._out_meta, self.outputs)]
+        # frombuffer views the surface and [:logical] materializes the
+        # dense region -- one copy, not bytes(buf)'s whole-surface copy
+        # plus the dense copy.
+        return [np.frombuffer(buf, dtype="<f2")[:logical].copy()
+                for (logical, _b), buf in zip(self._out_meta, self.outputs)]
