@@ -54,7 +54,11 @@ sim/sim_dt_boot_profile: sim/test_dt_boot_profile.c ane_h18_dt.c ane_h18_dt.h an
 sim-dt-boot-profile: sim/sim_dt_boot_profile
 	@timeout 30s ./sim/sim_dt_boot_profile
 
-sim-test: sim/sim_h18
+.PHONY: sim-resident-streams
+sim-resident-streams: sim/sim_h18
+	./sim/sim_h18 pos-resident-streams
+
+sim-test: sim-resident-streams
 	./sim/sim_h18 pos
 
 sim-negative-psd-never: sim/sim_h18

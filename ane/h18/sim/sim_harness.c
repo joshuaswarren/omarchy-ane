@@ -3355,6 +3355,88 @@ static int res_live_dma(void)
 	return live;
 }
 
+/* Run from ane/h18. Use the real descriptor bytes, not the firmware
+ * basename: RETAIN_MEM and a repacked program must get the same answer. */
+static void pos_resident_streams(void)
+{
+	static const struct {
+		const char *path;
+		bool stall;
+	} cases[] = {
+		{ "../../fixtures/h14-anec/relu/descriptor.bin", true },
+		{ "../../fixtures/h14-anec/matvec/descriptor.bin", true },
+		{ "../../tests/fixtures/h18-clip-low/pack-plain.anep", true },
+		{ "../../tests/fixtures/h18-clip-high/pack-plain.anep", true },
+		{ "../../fixtures/h14-anec/add/descriptor.bin", false },
+		{ "../../tests/fixtures/h18-relu/pack-plain.anep", false },
+	};
+	struct file f;
+	char reply[96], cmd[128];
+	unsigned int i;
+	int dma_before;
+
+	res_boot_live();
+	if (probe_now() || res_open(&f)) {
+		chk(false, "resident stream admission: open");
+		return;
+	}
+	dma_before = sim_n_dma;
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		FILE *fp = fopen(cases[i].path, "rb");
+		u8 buf[0x8000];
+		size_t n;
+		ssize_t ret;
+
+		if (!fp) {
+			chk(false, cases[i].path);
+			continue;
+		}
+		n = fread(buf, 1, sizeof(buf), fp);
+		fclose(fp);
+		if (n >= 4 && !memcmp(buf, "ANEP", 4)) {
+			memcpy(sim_blob_plain, buf, n);
+			sim_blob_plain_len = n;
+		} else {
+			/* Wrap a raw H14 descriptor in the sim's section 3. */
+			u64 len = n;
+
+			if (!n || n > 0x300) {
+				chk(false, cases[i].path);
+				continue;
+			}
+			make_blob();
+			memcpy(sim_blob_plain, sim_blob, sim_blob_len);
+			sim_blob_plain_len = sim_blob_len;
+			memcpy(sim_blob_plain + 0x68, &len, 8);
+			memcpy(sim_blob_plain + 0x1300, buf, n);
+		}
+		if (cases[i].stall) {
+			ret = res_cmd(&f, "retain renamed.bin 0 0 0 0 0\n", reply, sizeof(reply));
+			chk(ret == -EOPNOTSUPP && !sim_prog_n && sim_n_dma == dma_before &&
+			    !sim_owner_module.refs, cases[i].path);
+		} else {
+			/* The mock LOAD_PROGRAM requires synthetic section markers. */
+			struct ane_h18_pdesc pd;
+			const char *why;
+
+			chk(!ane_h18_prog_parse(sim_blob_plain, sim_blob_plain_len, &pd, &why) &&
+			    !ane_h18_res_stalling_stream(sim_blob_plain, &pd), cases[i].path);
+		}
+	}
+	make_blob();
+	memcpy(sim_blob_plain, sim_blob, sim_blob_len);
+	sim_blob_plain_len = sim_blob_len;
+	if (res_cmd(&f, "retain renamed.bin 0 0 0 0 0\n", reply, sizeof(reply)) == 17) {
+		snprintf(cmd, sizeof(cmd), "free %.16s\n", reply);
+		chk(res_cmd(&f, cmd, reply, sizeof(reply)) > 0, "same session retains and frees a different stream");
+	} else {
+		chk(false, "same session retains a different stream");
+	}
+	res_close(&f);
+	ane_h18_remove(&pdev);
+	chk(!res_live_dma() && !sim_owner_module.refs, "resident stream admission: clean teardown");
+}
+
 static void pos_residency(void)
 {
 	/* RP1: exact non-LIFO wire order (two LOAD/CREATEs, four calls without reload, free A — first loaded — before B,
@@ -5073,13 +5155,15 @@ int main(int argc, char **argv)
 		fails = pos_reads();
 	} else if (!strcmp(mode, "neg-reads")) {
 		fails = neg_reads();
+	} else if (!strcmp(mode, "pos-resident-streams")) {
+		pos_resident_streams();
 	} else if (!strcmp(mode, "pos-progparse")) {
 		/* the program file validator alone: its own gate, independent of the residency checks */
 		printf("sim-h18 program file parser controls:\n");
 		pos_prog_parse();
 		pos_prog_bounds();
 	} else {
-		fprintf(stderr, "usage: sim_h18 [pos|resident-spec|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads|pos-progparse]\n");
+		fprintf(stderr, "usage: sim_h18 [pos|resident-spec|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads|pos-progparse|pos-resident-streams]\n");
 		return 2;
 	}
 	return fails ? 1 : 0;
