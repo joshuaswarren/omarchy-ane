@@ -395,6 +395,10 @@ def main():
             i += 2
         else:
             raise SystemExit(f"bad arg {a}")
+    if blocks < 1:
+        raise SystemExit(f"bad --blocks {blocks}")
+    if rounds < 1:
+        raise SystemExit(f"bad --rounds {rounds}")
 
     link, chain = transport_flags(sys.argv[4:], link_skip)
     reuse = reuse_input(sys.argv[4:], chain)
