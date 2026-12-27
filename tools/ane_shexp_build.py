@@ -255,7 +255,8 @@ def main():
         build_one(args.milc, d, wt, args.rows)
         bufs, text, kern, slot = pack_tile(args.hwx2anep, d, base, pack)
         programs[name] = {"file": pack.name, "bufs": bufs, "text": text,
-                          "kern": kern, "kern_slot": slot}
+                          "text_const": "0x280", "kern": kern,
+                          "kern_slot": slot}
         print("built", i, name, flush=True)
     spec = out / ("spec-%s.json" % prefix)
     spec.write_text(json.dumps({"rows": args.rows, "tiles": tiles,

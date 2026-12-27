@@ -86,6 +86,7 @@ def test_minted_packs_match_dense_fp64_on_both_engines(packs, npy):
             self.calls = []
 
         def retain(self, entry):
+            assert entry["text_const"] == "0x280"
             name = entry["file"].split("-l00-", 1)[1].removesuffix(".anep")
             return name, (self.root / f"work-{name}" / "weights.bin").read_bytes()[128:]
 
