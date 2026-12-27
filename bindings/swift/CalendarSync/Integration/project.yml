@@ -1,0 +1,39 @@
+name: CalendarIntegration
+packages:
+  CalendarSync:
+    path: ..
+options:
+  deploymentTarget:
+    iOS: '17.0'
+settings:
+  SWIFT_VERSION: '5.0'
+targets:
+  CalendarTestHost:
+    platform: iOS
+    type: application
+    sources: [CalendarTestHost.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.omarchy.CalendarTestHost
+    info:
+      path: Host-Info.plist
+      properties:
+        NSCalendarsFullAccessUsageDescription: Verify Calendar sync in an isolated simulator calendar.
+        UILaunchScreen: {}
+  CalendarTests:
+    platform: iOS
+    type: bundle.unit-test
+    sources: [../Tests/CalendarSyncTests, EventKitRoundTripTests.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.omarchy.CalendarTests
+      GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: CalendarTestHost
+      - package: CalendarSync
+schemes:
+  CalendarIntegration:
+    build:
+      targets:
+        CalendarTestHost: all
+        CalendarTests: [test]
+    test:
+      targets: [CalendarTests]

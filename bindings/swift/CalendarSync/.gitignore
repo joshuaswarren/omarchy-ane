@@ -1,0 +1,5 @@
+.build/
+.swiftpm/
+Integration/CalendarIntegration.xcodeproj/
+Integration/DerivedData/
+Integration/Host-Info.plist
