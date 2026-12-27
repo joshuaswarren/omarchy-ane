@@ -1242,6 +1242,7 @@ def test_end_to_end_sync_evolution_profile(caldav_calendar, radicale_server, tmp
                                            capsys):
     client, url = caldav_calendar
     path = urllib.parse.urlsplit(url).path
+    port = urllib.parse.urlsplit(radicale_server["url"]).port
     home = tmp_path / "home"
     sources = home / ".config/evolution/sources"
     sources.mkdir(parents=True)
@@ -1250,7 +1251,7 @@ def test_end_to_end_sync_evolution_profile(caldav_calendar, radicale_server, tmp
         "[Authentication]\nMethod=plain/password\nHost=127.0.0.1\nPort=%d\nUser=\n"
         "Protocol=http\n\n[Security]\nSecure=false\n\n"
         "[CalDAV]\nRelativeUri=%s\nBackendName=caldav\n\n"
-        "[Calendar]\nBackendName=caldav\n" % (radicale_server["port"], path))
+        "[Calendar]\nBackendName=caldav\n" % (port, path))
     client.create_event(make_ics("ev1@test", "Evolution calendar event"))
 
     assert cs.main(["profiles", "--home", str(home), "--json"]) == 0
