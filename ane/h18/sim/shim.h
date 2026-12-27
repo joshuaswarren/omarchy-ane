@@ -198,7 +198,7 @@ struct platform_driver {
 #define MODULE_AUTHOR(x)
 #define MODULE_LICENSE(x)
 #define MODULE_DESCRIPTION(x)
-#define module_platform_driver(x) extern char __sim_kmod_noop
+#define module_driver(...) extern char __sim_kmod_noop
 
 #define GFP_KERNEL 0
 #define __GFP_NOWARN 0

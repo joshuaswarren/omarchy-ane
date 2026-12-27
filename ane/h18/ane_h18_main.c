@@ -158,6 +158,12 @@ static unsigned int hs_wait_ms = 1000;
 module_param(hs_wait_ms, uint, 0444);
 MODULE_PARM_DESC(hs_wait_ms, "Stage=boot with handshake=1: how long to wait for the firmware's table address, ms, 10 to 5000. Default 1000.");
 
+/* Each retry holds the resident lock for another hs_wait_ms budget. */
+#define ANE_H18_CMD_RETRIES_MAX 2U
+static unsigned int cmd_retries;
+module_param(cmd_retries, uint, 0444);
+MODULE_PARM_DESC(cmd_retries, "keep_alive=1: extra doorbell rings for an unanswered resident TERMINATE_PROCESS or DESTROY_PROGRAM, 0 to 2, each with another hs_wait_ms budget. Default 0: the M6 firmware answered none of nine rings after a wedged call (#1085).");
+
 static bool hs_chan;
 module_param(hs_chan, bool, 0444);
 MODULE_PARM_DESC(hs_chan, "Stage=boot with handshake=1: after the firmware published its channel table, check the table, set the host-to-firmware ring slots to host owned, write READY to SCRATCH3 and wait for the firmware to clear it (macOS does this after it created its channels). Writes ring memory and SCRATCH3. Default off.");
@@ -1938,6 +1944,39 @@ static int ane_h18_cmd_body(struct ane_h18 *ane, struct ane_h18_ring *io, u16 op
 static int ane_h18_cmd(struct ane_h18 *ane, struct ane_h18_ring *io, u16 op, u32 len, bool arg_set, u32 arg, u8 **blk)
 {
 	return ane_h18_cmd_body(ane, io, op, len, arg_set, arg, NULL, 0, blk);
+}
+
+/* The command ane_h18_cmd_body left unanswered at the IO cursor is still the firmware's (header without bit 0). Ring the
+ * doorbell again and wait as long: a firmware that missed the wake or was busy with a hung program takes the slot and answers
+ * it. Returns what ane_h18_cmd_body returns for that command: 0 answered, -EREMOTEIO answered with a refusal, -EPROTO not the
+ * answer to this command, -ETIMEDOUT still unanswered. The cursor advances only on an answer. */
+static int ane_h18_cmd_retry(struct ane_h18 *ane, struct ane_h18_ring *io, u16 op, u32 len)
+{
+	u64 *slot = io->base + io->cursor * 8, hdr, digest = 0;
+	u8 *cmd = ane->hs_cmd.va;
+	unsigned int waited;
+	u32 last_pend = 0;
+	u16 id, ack;
+
+	if (!(READ_ONCE(slot[0]) & 1)) {
+		writel(BIT(io->bit), ane->doorbell);
+		for (waited = 0; waited < hs_wait_ms; waited++) {
+			ane_h18_chan_poll(ane, waited, &digest, &last_pend);
+			if (READ_ONCE(slot[0]) & 1)
+				break;
+			usleep_range(500, 1000);
+		}
+	}
+	hdr = READ_ONCE(slot[0]);
+	if (!(hdr & 1))
+		return -ETIMEDOUT;
+	dma_rmb();
+	memcpy(&id, cmd + 4, 2);
+	memcpy(&ack, cmd + 6, 2);
+	io->cursor = (io->cursor + 1) % io->slots;
+	if (!(hdr == (ane->hs_cmd.iova | 1) && READ_ONCE(slot[1]) == len && READ_ONCE(slot[2]) == 0 && id == op))
+		return -EPROTO;	/* not the answer to this command */
+	return ack ? -EREMOTEIO : 0;
 }
 
 /* Answer the entry of the SHAREDMALLOC ring at the cursor, if the firmware posted one. 1 = answered, 0 = nothing, negative = refused (the firmware then waits). */
@@ -3910,6 +3949,10 @@ static int ane_h18_probe(struct platform_device *pdev)
 			ane_t8152_soc.name, ane_t8132_soc.name);
 		return -EPERM;
 	}
+	if (cmd_retries > ANE_H18_CMD_RETRIES_MAX) {
+		dev_err(&pdev->dev, "ane_h18: cmd_retries=%u exceeds %u\n", cmd_retries, ANE_H18_CMD_RETRIES_MAX);
+		return -EINVAL;
+	}
 	if (soc_sel == &ane_t8152_soc || soc_sel == &ane_t8152_ane1_soc) {
 		if (engine_mask & ~0x3u) {
 			dev_err(&pdev->dev, "ane_h18 %s: engine_mask=%#x has invalid bits (valid: 0..3)\n",
@@ -4317,27 +4360,45 @@ static bool ane_h18_res_free_slot_surfaces(struct ane_h18 *ane, struct ane_h18_r
 	return clean;
 }
 
+/* One command of a resident slot's unload, with the retry of issue #1085: a TERMINATE_PROCESS or DESTROY_PROGRAM the
+ * firmware does not answer within hs_wait_ms is rung again cmd_retries times before it counts as unanswered. On the M6
+ * (#731, #905, #1085) the TERMINATE after a hung call went unanswered for the whole wait and cost the engine until
+ * reboot; measured there on 2026-12-27, the firmware took none of nine rings spread over three minutes, which is why
+ * cmd_retries defaults to 0. The mechanism stays for a firmware that does answer a second ring. */
+static int ane_h18_res_unload_cmd(struct ane_h18 *ane, u16 op, u32 len, const u8 *body, u32 body_len)
+{
+	u8 *blk;
+	unsigned int r;
+	int ret;
+
+	ret = ane_h18_cmd_body(ane, &ane->io_ring, op, len, false, 0, body, body_len, &blk);
+	for (r = 0; ret == -ETIMEDOUT && r < cmd_retries; r++) {
+		dev_err(ane->dev, "ane_h18 resident recovery: cmd %#x unanswered after %ums, doorbell rung again (%u of %u)\n",
+			op, hs_wait_ms, r + 1, cmd_retries);
+		ret = ane_h18_cmd_retry(ane, &ane->io_ring, op, len);
+	}
+	return ret;
+}
+
 /* Ask the firmware to tear down a resident slot: TERMINATE_PROCESS then DESTROY_PROGRAM, with the settle
  * window after each answered step. *t_ret and *d_ret get the mailbox result of each command — 0 answered,
  * -EREMOTEIO answered with a refusal, anything else unanswered — and *d_ret stays 0 when the terminate was
  * not answered and the destroy is not sent. */
 static void ane_h18_res_unload(struct ane_h18 *ane, struct ane_h18_res_slot *slot, int *t_ret, int *d_ret)
 {
-	u8 cmd[ANE_H18_PROG_BLOCK], *blk;
+	u8 cmd[ANE_H18_PROG_BLOCK];
 
 	*d_ret = 0;
 	memset(cmd, 0, ANE_H18_PROG_BLOCK);
 	memcpy(cmd + 8, &slot->prog_id, 4);
 	memcpy(cmd + 0xc, &slot->proc_id, 4);
-	*t_ret = ane_h18_cmd_body(ane, &ane->io_ring, ANE_H18_CSNE_TERMINATE_PROCESS, 0x10,
-				  false, 0, cmd + 8, 8, &blk);
+	*t_ret = ane_h18_res_unload_cmd(ane, ANE_H18_CSNE_TERMINATE_PROCESS, 0x10, cmd + 8, 8);
 	if (*t_ret)
 		return;
 	ane_h18_prog_settle(ane, hs_settle_ms, &ane->t2h_cursor);
 	memset(cmd, 0, ANE_H18_PROG_BLOCK);
 	memcpy(cmd + 8, &slot->prog_id, 4);
-	*d_ret = ane_h18_cmd_body(ane, &ane->io_ring, ANE_H18_CSNE_DESTROY_PROGRAM, 0x0c,
-				  false, 0, cmd + 8, 4, &blk);
+	*d_ret = ane_h18_res_unload_cmd(ane, ANE_H18_CSNE_DESTROY_PROGRAM, 0x0c, cmd + 8, 4);
 	if (!*d_ret)
 		ane_h18_prog_settle(ane, hs_settle_ms, &ane->t2h_cursor);
 }
@@ -4367,6 +4428,48 @@ static void ane_h18_note_break_ids(struct ane_h18 *ane, u32 prog, u32 proc)
 	ane->call_proc_id = proc;
 }
 
+/*
+ * These task streams retained successfully on T8152, but the first call
+ * and then TERMINATE_PROCESS went unanswered. The same stream can arrive
+ * under different names, via RETAIN_MEM, or with embedded inputs stripped.
+ * Match section 3, not the wrapper or a single instruction: H14 add works
+ * here, and H18G ReLU is not the H14 ReLU that took both engines down.
+ * This is a quirk list, not validation of arbitrary task code.
+ */
+static const char *ane_h18_res_stalling_stream(const u8 *data, const struct ane_h18_pdesc *pd)
+{
+	static const struct {
+		u32 size;
+		u64 fnv1a;
+		const char *name;
+	} stalls[] = {
+		{ 204, 0x36e3057b5effd782ULL, "H14 ReLU" },
+		{ 516, 0xeafffb90155f038cULL, "H14 matvec" },
+		{ 296, 0x8a946c966c0c6349ULL, "H18 clip-low/high" },
+	};
+	unsigned int i, j;
+
+	/* The parser already bounded every section and checked ID uniqueness. */
+	for (i = 0; i < pd->nsec; i++) {
+		if (pd->sec[i].id != 3)
+			continue;
+		for (j = 0; j < ARRAY_SIZE(stalls); j++) {
+			const u8 *stream = data + pd->sec[i].off;
+			u64 hash = 0xcbf29ce484222325ULL;
+			unsigned int k;
+
+			if (pd->sec[i].size != stalls[j].size)
+				continue;
+			for (k = 0; k < stalls[j].size; k++)
+				hash = (hash ^ stream[k]) * 0x100000001b3ULL;
+			if (hash == stalls[j].fnv1a)
+				return stalls[j].name;
+		}
+		break;
+	}
+	return NULL;
+}
+
 static int ane_h18_res_retain_buf(struct ane_h18 *ane, const char *tag,
 				  const u8 *data, size_t size,
 				  const struct ane_h18_res_opts *opts, u64 *handle_out)
@@ -4391,6 +4494,16 @@ static int ane_h18_res_retain_buf(struct ane_h18 *ane, const char *tag,
 	if (ret) {
 		dev_err(ane->dev, "ane_h18 resident retain %s: %s\n", tag, why);
 		return -EINVAL;
+	}
+	if (ane->soc->ane_type == ane_t8152_soc.ane_type) {
+		const char *stream = ane_h18_res_stalling_stream(data, &pd);
+
+		if (stream) {
+			dev_err_ratelimited(ane->dev,
+				"ane_h18 resident retain %s refused: %s task stream stalls T8152; use a qualified H18G pack\n",
+				tag, stream);
+			return -EOPNOTSUPP;
+		}
 	}
 	ret = ane_h18_res_plan_ranges(&pd, opts, ranges, &nranges);
 	if (ret)

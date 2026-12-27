@@ -125,12 +125,16 @@ struct sim_fw_prog {
 	u64 sec_size[9];
 	u64 sec2_iova;
 	u64 sec2_size;
+	bool embedded;		/* the file embeds an input (dsize > 0): the host loads its bytes into the surface at retain */
 };
 static struct sim_fw_prog sim_fw_progs[32];
+static int sim_res_fw_embedded;	/* the last program file the hook served embeds an input */
 static u32 sim_fw_next_prog, sim_fw_next_proc;
 static u16 sim_res_fail_op;		/* nonzero: return sim_res_fail_ack on this op (filtered by sim_res_fail_prog if nonzero) */
 static u32 sim_res_fail_prog;
 static u16 sim_res_fail_ack;
+static int sim_res_fail_n;		/* with sim_res_fail_op set: the fail applies this many times, then the firmware answers the next ring (0 = every time) */
+static enum { SIM_TERM_OK, SIM_TERM_REFUSED, SIM_TERM_WRONG_ID } sim_term_reply;
 static u32 sim_res_spoof_prog, sim_res_spoof_proc;	/* nonzero: stamp wrong resident prog/proc into IO_T2H events */
 static u32 sim_res_dup_prog;				/* nonzero: force next LOAD_PROGRAM to return this duplicate prog_id */
 static int sim_res_malformed_create;			/* nonzero: next CREATE_PROCESS leaves proc_id at 0xffffffff */
@@ -316,8 +320,20 @@ static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 	memcpy(&proc, blk + 0xc, 4);
 	if (sim_prog_n <= (int)ARRAY_SIZE(sim_prog_ids))
 		sim_prog_ids[sim_prog_n - 1] = prog;
-	if (sim_res_fail_op == op && (!sim_res_fail_prog || sim_res_fail_prog == prog))
+	if (sim_res_fail_op == op && (!sim_res_fail_prog || sim_res_fail_prog == prog)) {
+		if (sim_res_fail_n > 0 && --sim_res_fail_n == 0)
+			sim_res_fail_op = 0;	/* unanswered this many rings; the next one is answered */
 		return sim_res_fail_ack ? sim_res_fail_ack : 3;
+	}
+	/* After any dropped rings, model a reply that does not release the process. */
+	if (op == 0x203 && sim_term_reply != SIM_TERM_OK) {
+		u16 wrong = 0x201;
+
+		if (sim_term_reply == SIM_TERM_REFUSED)
+			return 3;
+		memcpy(blk + 4, &wrong, sizeof(wrong));
+		return 0;
+	}
 	switch (op) {
 	case 0x20d: {
 		u32 a1, ty, f54, f58, f60;
@@ -400,6 +416,7 @@ static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 		v = 0x5a + sim_fw_next_prog++;
 		fp->prog_id = v;
 		fp->out_tag = 0x11223344u + slot;
+		fp->embedded = sim_res_fw_embedded;
 		fp->live = true;
 		if (sim_prog_mode != 4) {
 			memcpy(blk + 0x1b8, &v, 4);
@@ -515,7 +532,9 @@ static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 						sim_out_written = 1;
 					}
 				} else {
-					if ((bid == 5 && sim_buf_va(a)[0] != 0xaa) || (bid == 6 && sim_buf_va(a)[0] != 0xbb) || (bid != 4 && bid != 5 && bid != 6))	/* the input data of the file is in the surface */
+					/* the input data of the file is in the surface, for a file that embeds it (#780 refuses a resident call on such a program) */
+					if ((fp->embedded && ((bid == 5 && sim_buf_va(a)[0] != 0xaa) || (bid == 6 && sim_buf_va(a)[0] != 0xbb))) ||
+					    (bid != 4 && bid != 5 && bid != 6))
 						return 7;
 					if (type == 1 && (o = sim_buf_va(a)) && (sim_prog_mode != 12 || !sim_out_written)) {	/* mode 12: only the first call writes the output */
 						v = fp->out_tag;
@@ -980,6 +999,8 @@ static void reset_all(void)
 	memset(sim_fw_progs, 0, sizeof(sim_fw_progs));
 	sim_fw_next_prog = sim_fw_next_proc = 0;
 	sim_res_fail_op = 0;
+	sim_res_fail_n = 0;
+	sim_term_reply = SIM_TERM_OK;
 	sim_res_fail_prog = 0;
 	sim_res_fail_ack = 0;
 	sim_res_spoof_prog = 0;
@@ -3225,6 +3246,8 @@ static u8 sim_blob_bad_doff[0x10000];
 static size_t sim_blob_bad_doff_len;
 static u8 sim_blob_weighted[0x10000];
 static size_t sim_blob_weighted_len;
+static u8 sim_blob_embedded[0x10000];	/* the program with its two inputs embedded: a resident `call` refuses it (#780) */
+static size_t sim_blob_embedded_len;
 static u8 sim_blob_bad[32];
 
 static int sim_res_fw_hook(const char *name, const u8 **data, size_t *size)
@@ -3247,6 +3270,11 @@ static int sim_res_fw_hook(const char *name, const u8 **data, size_t *size)
 		*size = sim_blob_weighted_len;
 		return 0;
 	}
+	if (!strcmp(name, "embedded.bin")) {
+		*data = sim_blob_embedded;
+		*size = sim_blob_embedded_len;
+		return 0;
+	}
 	if (!strcmp(name, "plain_io.bin")) {
 		*data = sim_blob_plain_io;
 		*size = sim_blob_plain_io_len;
@@ -3262,6 +3290,39 @@ static int sim_res_fw_hook(const char *name, const u8 **data, size_t *size)
 	return 0;
 }
 
+/* True when the program file embeds an input: an io record (after the nsec section records, 0x20 bytes each) with dir 0 and dsize > 0. */
+static int sim_prog_embeds_input(const u8 *b, size_t size)
+{
+	u32 nsec, nio, i;
+
+	if (size < 0x14)
+		return 0;
+	memcpy(&nsec, b + 8, 4);
+	memcpy(&nio, b + 12, 4);
+	if (nsec > ANE_H18_PROG_MAX_SECS || nio > ANE_H18_PROG_MAX_IO)
+		return 0;	/* the parser refuses the file before any load */
+	for (i = 0; i < nio && 0x20 + ((size_t)nsec + i + 1) * 0x20 <= size; i++) {
+		const u8 *r = b + 0x20 + (nsec + i) * 0x20;
+		u32 dir;
+		u64 dsz;
+
+		memcpy(&dir, r + 4, 4);
+		memcpy(&dsz, r + 24, 8);
+		if (dir == 0 && dsz)
+			return 1;
+	}
+	return 0;
+}
+
+static int sim_res_fw_hook_named(const char *name, const u8 **data, size_t *size)
+{
+	int ret = sim_res_fw_hook(name, data, size);
+
+	if (!ret)
+		sim_res_fw_embedded = sim_prog_embeds_input(*data, *size);
+	return ret;
+}
+
 /* records whether res_lock was held while the firmware was fetched, and breaks the engine meanwhile */
 static int sim_hook_mutex_depth = -1;
 static struct ane_h18 *sim_hook_break;
@@ -3271,7 +3332,7 @@ static int sim_res_fw_hook_break(const char *name, const u8 **data, size_t *size
 	sim_hook_mutex_depth = sim_mutex_depth;
 	if (sim_hook_break)
 		sim_hook_break->live_broken = true;
-	return sim_res_fw_hook(name, data, size);
+	return sim_res_fw_hook_named(name, data, size);
 }
 
 static void res_boot_live(void)
@@ -3281,15 +3342,18 @@ static void res_boot_live(void)
 
 	kboot_setup();
 	make_blob();
+	/* io[0] and io[1] (the two inputs): clear doff and dsize. Since #780 a resident `call` refuses
+	 * embedded-input programs with -EOPNOTSUPP, so every resident program a test calls (sim.bin,
+	 * plain_io.bin, weighted.bin) carries no embedded data; embedded.bin keeps the file's inputs
+	 * for the refusal tests. */
+	memcpy(sim_blob_embedded, sim_blob, sim_blob_len);
+	sim_blob_embedded_len = sim_blob_len;
 	memcpy(sim_blob_plain, sim_blob, sim_blob_len);
 	sim_blob_plain_len = sim_blob_len;
-	memcpy(sim_blob_plain_io, sim_blob, sim_blob_len);
-	sim_blob_plain_io_len = sim_blob_len;
-	/* io[0] (id=5) and io[1] (id=6): clear doff and dsize so the program
-	 * carries no embedded input data — the resident-call guard refuses
-	 * any dir-0 io with dsize (issue #731). */
-	memset(sim_blob_plain_io + 0x20 + 6 * 0x20 + 16, 0, 16);
-	memset(sim_blob_plain_io + 0x20 + 7 * 0x20 + 16, 0, 16);
+	memset(sim_blob_plain + 0x20 + 6 * 0x20 + 16, 0, 16);
+	memset(sim_blob_plain + 0x20 + 7 * 0x20 + 16, 0, 16);
+	memcpy(sim_blob_plain_io, sim_blob_plain, sim_blob_plain_len);
+	sim_blob_plain_io_len = sim_blob_plain_len;
 	memcpy(sim_blob_bad_doff, sim_blob_plain_io, sim_blob_plain_io_len);
 	sim_blob_bad_doff_len = sim_blob_plain_io_len;
 	/* io[0] (id=5): nonzero doff with dsize=0 must still be refused by CALL_IO. */
@@ -3297,8 +3361,10 @@ static void res_boot_live(void)
 	make_blob_kern_weights();
 	memcpy(sim_blob_weighted, sim_blob, sim_blob_len);
 	sim_blob_weighted_len = sim_blob_len;
+	memset(sim_blob_weighted + 0x20 + 6 * 0x20 + 16, 0, 16);
+	memset(sim_blob_weighted + 0x20 + 7 * 0x20 + 16, 0, 16);
 	memset(sim_blob_bad, 0xff, sizeof(sim_blob_bad));
-	sim_fw_hook = sim_res_fw_hook;
+	sim_fw_hook = sim_res_fw_hook_named;
 
 	alias_mbox = rtkit_hello = rtkit_start = read_scratch = true;
 	handshake = hs_chan = hs_cmds = hs_start = true;
@@ -3356,6 +3422,88 @@ static int res_live_dma(void)
 	for (i = 0; i < sim_n_dma; i++)
 		live += sim_dma[i].live;
 	return live;
+}
+
+/* Run from ane/h18. Use the real descriptor bytes, not the firmware
+ * basename: RETAIN_MEM and a repacked program must get the same answer. */
+static void pos_resident_streams(void)
+{
+	static const struct {
+		const char *path;
+		bool stall;
+	} cases[] = {
+		{ "../../fixtures/h14-anec/relu/descriptor.bin", true },
+		{ "../../fixtures/h14-anec/matvec/descriptor.bin", true },
+		{ "../../tests/fixtures/h18-clip-low/pack-plain.anep", true },
+		{ "../../tests/fixtures/h18-clip-high/pack-plain.anep", true },
+		{ "../../fixtures/h14-anec/add/descriptor.bin", false },
+		{ "../../tests/fixtures/h18-relu/pack-plain.anep", false },
+	};
+	struct file f;
+	char reply[96], cmd[128];
+	unsigned int i;
+	int dma_before;
+
+	res_boot_live();
+	if (probe_now() || res_open(&f)) {
+		chk(false, "resident stream admission: open");
+		return;
+	}
+	dma_before = sim_n_dma;
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		FILE *fp = fopen(cases[i].path, "rb");
+		u8 buf[0x8000];
+		size_t n;
+		ssize_t ret;
+
+		if (!fp) {
+			chk(false, cases[i].path);
+			continue;
+		}
+		n = fread(buf, 1, sizeof(buf), fp);
+		fclose(fp);
+		if (n >= 4 && !memcmp(buf, "ANEP", 4)) {
+			memcpy(sim_blob_plain, buf, n);
+			sim_blob_plain_len = n;
+		} else {
+			/* Wrap a raw H14 descriptor in the sim's section 3. */
+			u64 len = n;
+
+			if (!n || n > 0x300) {
+				chk(false, cases[i].path);
+				continue;
+			}
+			make_blob();
+			memcpy(sim_blob_plain, sim_blob, sim_blob_len);
+			sim_blob_plain_len = sim_blob_len;
+			memcpy(sim_blob_plain + 0x68, &len, 8);
+			memcpy(sim_blob_plain + 0x1300, buf, n);
+		}
+		if (cases[i].stall) {
+			ret = res_cmd(&f, "retain renamed.bin 0 0 0 0 0\n", reply, sizeof(reply));
+			chk(ret == -EOPNOTSUPP && !sim_prog_n && sim_n_dma == dma_before &&
+			    !sim_owner_module.refs, cases[i].path);
+		} else {
+			/* The mock LOAD_PROGRAM requires synthetic section markers. */
+			struct ane_h18_pdesc pd;
+			const char *why;
+
+			chk(!ane_h18_prog_parse(sim_blob_plain, sim_blob_plain_len, &pd, &why) &&
+			    !ane_h18_res_stalling_stream(sim_blob_plain, &pd), cases[i].path);
+		}
+	}
+	make_blob();
+	memcpy(sim_blob_plain, sim_blob, sim_blob_len);
+	sim_blob_plain_len = sim_blob_len;
+	if (res_cmd(&f, "retain renamed.bin 0 0 0 0 0\n", reply, sizeof(reply)) == 17) {
+		snprintf(cmd, sizeof(cmd), "free %.16s\n", reply);
+		chk(res_cmd(&f, cmd, reply, sizeof(reply)) > 0, "same session retains and frees a different stream");
+	} else {
+		chk(false, "same session retains a different stream");
+	}
+	res_close(&f);
+	ane_h18_remove(&pdev);
+	chk(!res_live_dma() && !sim_owner_module.refs, "resident stream admission: clean teardown");
 }
 
 static void pos_residency(void)
@@ -3941,12 +4089,14 @@ static void pos_residency(void)
 			/* NODIGEST is the one defined flag bit: the call runs, the
 			 * output copies back, and digest reports 0 instead of the
 			 * FNV-1a pass over the surface. */
+			memset(out_part, 0xdd, sizeof(out_part));
 			bad.handle = hA;
 			bad.flags = ANE_H18_RES_CALL_F_NODIGEST;
+			bad.digest = expect_digest;
 			r_nd = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&bad);
-			chk(r_nd == 0 && bad.digest == 0 && bad.output_bytes == 512,
-			    "RP11d2 CALL_IO NODIGEST runs the call and returns digest 0");
-			bad.flags = 0;
+			chk(r_nd == 0 && bad.digest == 0 && bad.output_bytes == 512 &&
+			    !memcmp(out_part, out_16k, 512),
+			    "RP11d2 CALL_IO NODIGEST copies identical output and returns digest 0");
 		}
 
 		/* RP11e/f: user-copy faults (including partial copies returning 0 < rem < n) and kvmalloc failure (-ENOMEM). */
@@ -4087,33 +4237,32 @@ static void pos_residency(void)
 		    "RP11i unmatched finish on CALL_IO returns -EIO without copying output, quarantines engine (-ESHUTDOWN)");
 	}
 
-	/* RP11j: CALL_IO refuses embedded-input control programs (doff != 0 or dsize != 0) with -EINVAL
-	 * before touching DMA or issuing PROCEDURE_CALL, so legacy ASCII call still sees embedded input intact. */
+	/* RP11j: CALL_IO refuses an embedded-input program (doff != 0 or dsize != 0; the parser only allows doff with
+	 * dsize) with -EINVAL before touching DMA or issuing PROCEDURE_CALL; since #780 the legacy ASCII call refuses
+	 * such a program too (-EOPNOTSUPP, no command), so the embedded input stays as the file loaded it. */
 	{
 		struct file f;
-		char hCtrl_str[32], hDoff_str[32], rep[96], cmd[128];
-		u64 hCtrl = 0, hDoff = 0;
+		char h_str[32], rep[96], cmd[128];
+		u64 h = 0;
 		u8 overwrite[512], out_buf[512];
 		struct ane_h18_res_call_io creq;
 		int prog_before;
-		long r_embed, r_doff;
+		long r_embed;
 		ssize_t r_legacy;
 
 		res_boot_live();
 		probe_now();
 		res_open(&f);
-		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", hCtrl_str, sizeof(hCtrl_str));
-		hCtrl_str[16] = '\0';
-		sscanf(hCtrl_str, "%llx", (unsigned long long *)&hCtrl);
-		res_cmd(&f, "retain bad_doff.bin 0 0 0 0 0\n", hDoff_str, sizeof(hDoff_str));
-		hDoff_str[16] = '\0';
-		sscanf(hDoff_str, "%llx", (unsigned long long *)&hDoff);
+		chk(res_cmd(&f, "retain embedded.bin 0 0 0 0 0\n", h_str, sizeof(h_str)) == 17,
+		    "RP11j0 an embedded-input program retains (the refusal is at the call)");
+		h_str[16] = '\0';
+		sscanf(h_str, "%llx", (unsigned long long *)&h);
 
 		memset(overwrite, 0x33, sizeof(overwrite));
 		memset(out_buf, 0x88, sizeof(out_buf));
 		memset(&creq, 0, sizeof(creq));
 		creq.version = ANE_H18_RES_ABI_VERSION;
-		creq.handle = hCtrl;
+		creq.handle = h;
 		creq.in_surface_id = 5;
 		creq.out_surface_id = 4;
 		creq.in_len = sizeof(overwrite);
@@ -4123,18 +4272,19 @@ static void pos_residency(void)
 
 		prog_before = sim_prog_n;
 		r_embed = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&creq);
-		creq.handle = hDoff;
-		r_doff = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&creq);
-		/* Legacy ASCII call on hCtrl checks sim_buf_va(id5)[0] == 0xaa in fake FW; must still succeed. */
-		snprintf(cmd, sizeof(cmd), "call %s\n", hCtrl_str);
+		chk(r_embed == -EINVAL && sim_prog_n == prog_before && overwrite[0] == 0x33,
+		    "RP11j CALL_IO refuses an embedded input (-EINVAL) with no command and no overwrite of the file's bytes");
+		/* Legacy ASCII call on the same handle: refused by #780 before any command. */
+		snprintf(cmd, sizeof(cmd), "call %s\n", h_str);
 		r_legacy = res_cmd(&f, cmd, rep, sizeof(rep));
-		snprintf(cmd, sizeof(cmd), "free %s\n", hCtrl_str); res_cmd(&f, cmd, rep, sizeof(rep));
-		snprintf(cmd, sizeof(cmd), "free %s\n", hDoff_str); res_cmd(&f, cmd, rep, sizeof(rep));
+		chk(r_legacy == -EOPNOTSUPP && sim_prog_n == prog_before,
+		    "RP11j2 legacy call refuses an embedded-input program with -EOPNOTSUPP and no PROCEDURE_CALL (#780)");
+		snprintf(cmd, sizeof(cmd), "free %s\n", h_str);
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == 3,
+		    "RP11j3 the refused program frees cleanly (ok)");
 		res_close(&f);
 		ane_h18_remove(&pdev);
-		chk(r_embed == -EINVAL && r_doff == -EINVAL && sim_prog_n == prog_before + 5 &&
-		    r_legacy > 0 && res_live_dma() == 0 && sim_kv_live == 0,
-		    "RP11j CALL_IO refuses embedded/nonzero-doff input (-EINVAL) with no call/overwrite; legacy call preserves 0xaa input");
+		chk(res_live_dma() == 0 && sim_kv_live == 0, "RP11j4 remove after the refusals leaves zero DMA and kv leaks");
 	}
 
 	/* RP12: noncontiguous SG surfaces (> 1 MiB) + ANE_H18_IOC_CALL_MULTI_IO (2 in + 2 out + >1M scratch + preloaded const). */
@@ -4149,8 +4299,9 @@ static void pos_residency(void)
 		struct { u32 id; u64 sz; } secs[6] = {
 			{ 1, 0x40 }, { 2, 0x40 }, { 3, 0x40 }, { 4, 0x40 }, { 5, 0x40 }, { 7, 0x40 }
 		};
+		/* The const (11) carries no file data: since #780 a resident call refuses any embedded input, so the test preloads the surface itself. */
 		struct { u32 id, dir; u64 sz, dsz; } ios[6] = {
-			{ 11, 0, 0x4000, 0x40 },        /* preloaded const */
+			{ 11, 0, 0x4000, 0 },           /* preloaded const */
 			{ 64, 2, 0x200000, 0 },         /* 2 MiB scratch -> exercises noncontiguous SG path */
 			{ 5,  0, 0x4000, 0 },           /* writable input 0 */
 			{ 6,  0, 0x4000, 0 },           /* writable input 1 */
@@ -4158,7 +4309,7 @@ static void pos_residency(void)
 			{ 7,  1, 0x4000, 0 },           /* output 1 */
 		};
 		u32 i, ver = 1;
-		u64 sec_off[6], pre_off = 0;
+		u64 sec_off[6];
 
 		memset(mblob, 0, sizeof(mblob));
 		for (i = 0; i < nsec; i++) {
@@ -4166,9 +4317,6 @@ static void pos_residency(void)
 			memset(mblob + cur, (int)(0x10 + i), secs[i].sz);
 			cur += secs[i].sz;
 		}
-		pre_off = cur;
-		memset(mblob + pre_off, 0x77, 0x40);
-		cur += 0x40;
 		fsz = cur;
 		memcpy(mblob, "ANEP", 4);
 		memcpy(mblob + 4, &ver, 4);
@@ -4183,11 +4331,11 @@ static void pos_residency(void)
 		}
 		for (i = 0; i < nio; i++) {
 			u8 *r = mblob + 0x20 + (nsec + i) * 0x20;
-			u64 doff = ios[i].dsz ? pre_off : 0;
+			u64 zero = 0;
 			memcpy(r, &ios[i].id, 4);
 			memcpy(r + 4, &ios[i].dir, 4);
 			memcpy(r + 8, &ios[i].sz, 8);
-			memcpy(r + 16, &doff, 8);
+			memcpy(r + 16, &zero, 8);	/* doff */
 			memcpy(r + 24, &ios[i].dsz, 8);
 		}
 
@@ -4208,10 +4356,11 @@ static void pos_residency(void)
 			struct ane_h18_res_slot *sl = &ane_p->res_tab.slots[0];
 			u8 in0[128], in1[256], out0[512], out1[256];
 			struct ane_h18_res_call_multi_io mreq;
-			long r_ok, r_dup, r_emb, r_tail, r_cnt, r_pad;
+			long r_ok, r_dup, r_tail, r_cnt, r_pad;
 
 			chk(sl->pg_io[1].sgt != NULL && sl->pg_io[0].sgt == NULL,
 			    "RP12a2 2 MiB scratch allocated via dma_alloc_noncontiguous, <=1 MiB via coherent");
+			memset(sl->pg_io[0].va, 0x77, 64);	/* the preloaded const CALL_MULTI_IO must leave alone */
 			memset(sl->pg_io[1].va, 0x55, 64);
 			memset((u8 *)sl->pg_io[2].va + sizeof(in0), 0xee, 64);
 			memset((u8 *)sl->pg_io[3].va + sizeof(in1), 0xee, 64);
@@ -4247,8 +4396,6 @@ static void pos_residency(void)
 
 			mreq.inputs[1].surface_id = 5;
 			r_dup = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_MULTI_IO, (unsigned long)(uintptr_t)&mreq);
-			mreq.inputs[1].surface_id = 11;
-			r_emb = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_MULTI_IO, (unsigned long)(uintptr_t)&mreq);
 			mreq.inputs[1].surface_id = 6;
 			mreq.inputs[2].surface_id = 99;
 			r_tail = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_MULTI_IO, (unsigned long)(uintptr_t)&mreq);
@@ -4257,9 +4404,9 @@ static void pos_residency(void)
 			r_cnt = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_MULTI_IO, (unsigned long)(uintptr_t)&mreq);
 			mreq.in_count = 2; mreq.pad = 1;
 			r_pad = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_MULTI_IO, (unsigned long)(uintptr_t)&mreq);
-			chk(r_dup == -EINVAL && r_emb == -EINVAL && r_tail == -EINVAL &&
-			    r_cnt == -EINVAL && r_pad == -EINVAL && sim_kv_live == 0,
-			    "RP12c CALL_MULTI_IO rejects duplicate/embedded/nonzero-unused/zero-count/nonzero-pad with -EINVAL");
+			/* an embedded input is refused for the whole program before CALL_MULTI_IO's own checks (#780, RP11j2) */
+			chk(r_dup == -EINVAL && r_tail == -EINVAL && r_cnt == -EINVAL && r_pad == -EINVAL && sim_kv_live == 0,
+			    "RP12c CALL_MULTI_IO rejects duplicate/nonzero-unused/zero-count/nonzero-pad with -EINVAL");
 		}
 
 		snprintf(cmd, sizeof(cmd), "free %s\n", hA_str);
@@ -4955,8 +5102,11 @@ static void pos_quiet_and_pmc_bypass(void)
 			sim_prog_mode = 3;
 			sim_res_fail_op = 0x203;
 			sim_res_fail_ack = 0xffff;
-			chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs >= 1,
-			    "QC6a unanswered recovery terminate: -EIO, slot HELD, module pinned, engine broken");
+			cmd_retries = 2;	/* the default is 0 (the M6 firmware answers no second ring): the retries are asked for */
+			chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs >= 1 &&
+			    log_count("doorbell rung again") == 2,
+			    "QC6a unanswered recovery terminate: -EIO after both retries, slot HELD, module pinned, engine broken");
+			cmd_retries = 0;
 			sim_prog_mode = 0;
 			sim_res_fail_op = 0;
 			sim_res_fail_ack = 0;
@@ -4965,6 +5115,127 @@ static void pos_quiet_and_pmc_bypass(void)
 			    "QC6b broken engine refuses every later call and retain with -ESHUTDOWN");
 		}
 
+		res_close(&f);
+		ane_h18_remove(&pdev);
+	}
+
+	/* QC8 (issue #1085): the recovery terminate is not answered on the first ring but on the second. The
+	 * retry rings the doorbell again, the unload completes, the slot tears down, nothing is pinned and the
+	 * engine stays live: the session reopens and a new program runs. Its own probe: QC6 left that engine broken. */
+	{
+		struct file f;
+		char h4[32], rep[128], cmd[96];
+		struct ane_h18 *ane;
+		unsigned int cursor;
+		int db_before;
+
+		res_boot_live();
+		cmd_retries = 3;
+		chk(probe_now() == -EINVAL && !sim_db_writes, "QC8 probe refuses more than two retries before ringing");
+		res_boot_live();
+		cmd_retries = 2;
+		if (probe_now() || res_open(&f)) {
+			cmd_retries = 0;
+			chk(false, "QC8 probe and open with two retries");
+			return;
+		}
+		ane = platform_get_drvdata(&pdev);
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h4, sizeof(h4)); h4[16] = '\0';
+		cursor = ane->io_ring.cursor;
+		snprintf(cmd, sizeof(cmd), "call %s\n", h4);
+		sim_prog_mode = 3;
+		sim_res_fail_op = 0x203;
+		sim_res_fail_ack = 0xffff;
+		sim_res_fail_n = 1;
+		db_before = sim_db_writes;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs == 0 &&
+		    log_count("doorbell rung again") == 1 && log_count("engine stays live") == 1 &&
+		    sim_db_writes == db_before + 4 && sim_prog_ops[sim_prog_n - 1] == 0x201,	/* call, terminate, the ring again, destroy */
+		    "QC8a a terminate answered on the second ring: one retry, TERMINATE then DESTROY answered, slot torn down, no pin, engine live");
+		chk(ane->io_ring.cursor == (cursor + 3) % ane->io_ring.slots,
+		    "QC8a2 CALL, retried TERMINATE and DESTROY consume exactly three ring slots");
+		sim_prog_mode = 0;
+		sim_res_fail_op = 0;
+		sim_res_fail_ack = 0;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -ENOENT,
+		    "QC8b the recovered slot's handle is gone");
+		res_close(&f);
+		chk(res_open(&f) == 0, "QC8c the resident session reopens after the recovered timeout (#1085)");
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h4, sizeof(h4)); h4[16] = '\0';
+		snprintf(cmd, sizeof(cmd), "call %s\n", h4);
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="),
+		    "QC8d a new program retains and calls cleanly after the recovered timeout");
+		snprintf(cmd, sizeof(cmd), "free %s\n", h4);
+		res_cmd(&f, cmd, rep, sizeof(rep));
+		/* the destroy is the unanswered one this time: the same retry, and the slot is torn down the same way */
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h4, sizeof(h4)); h4[16] = '\0';
+		snprintf(cmd, sizeof(cmd), "call %s\n", h4);
+		sim_prog_mode = 3;
+		sim_res_fail_op = 0x201;
+		sim_res_fail_ack = 0xffff;
+		sim_res_fail_n = 1;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs == 0 &&
+		    log_count("doorbell rung again") == 2 && log_count("engine stays live") == 2,
+		    "QC8e a destroy answered on the second ring: one retry, the slot torn down, no pin, engine live");
+		sim_prog_mode = 0;
+		sim_res_fail_op = 0;
+		sim_res_fail_ack = 0;
+		/* cmd_retries=0 is the behaviour before #1085: one unanswered wait costs the engine, nothing is rung again */
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h4, sizeof(h4)); h4[16] = '\0';
+		snprintf(cmd, sizeof(cmd), "call %s\n", h4);
+		sim_prog_mode = 3;
+		sim_res_fail_op = 0x203;
+		sim_res_fail_ack = 0xffff;
+		cmd_retries = 0;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs >= 1 &&
+		    log_count("doorbell rung again") == 2 && log_count("engine broken until reboot") == 1,
+		    "QC8f cmd_retries=0: the unanswered terminate is not rung again, slot HELD, module pinned, engine broken");
+		cmd_retries = 0;
+		sim_prog_mode = 0;
+		sim_res_fail_op = 0;
+		sim_res_fail_ack = 0;
+		chk(res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", rep, sizeof(rep)) == -ESHUTDOWN,
+		    "QC8g after cmd_retries=0 the broken engine still refuses with -ESHUTDOWN");
+		res_close(&f);
+		ane_h18_remove(&pdev);
+	}
+
+	/* A refused TERMINATE leaves the channel live but cannot release the slot.
+	 * An unrelated reply cannot even establish that the channel is usable. */
+	for (int wrong = 0; wrong <= 1; wrong++) {
+		struct file f;
+		struct ane_h18 *ane;
+		char rep[128], cmd[96];
+		int db_before;
+
+		res_boot_live();
+		cmd_retries = 1;
+		if (probe_now() || res_open(&f)) {
+			cmd_retries = 0;
+			chk(false, "QC8 probe and open with one retry");
+			return;
+		}
+		ane = platform_get_drvdata(&pdev);
+		if (res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", rep, sizeof(rep)) != 17) {
+			chk(false, "QC8 retain before failed retry");
+		} else {
+			snprintf(cmd, sizeof(cmd), "call %.16s\n", rep);
+			sim_prog_mode = 3;
+			sim_res_fail_op = 0x203;
+			sim_res_fail_ack = 0xffff;
+			sim_res_fail_n = 1;
+			sim_term_reply = wrong ? SIM_TERM_WRONG_ID : SIM_TERM_REFUSED;
+			db_before = sim_db_writes;
+			chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO &&
+			    sim_db_writes == db_before + 3 && sim_prog_ops[sim_prog_n - 1] == 0x203 &&
+			    ane->res_tab.slots[0].state == ANE_H18_SLOT_HELD && sim_owner_module.refs >= 1 &&
+			    ane->live_broken == wrong,
+			    wrong ? "QC8i wrong reply on retry: no destroy, slot HELD, engine broken" :
+				    "QC8h refusal on retry: no destroy, slot HELD, engine live");
+		}
+		cmd_retries = 0;
+		sim_prog_mode = 0;
+		sim_term_reply = SIM_TERM_OK;
 		res_close(&f);
 		ane_h18_remove(&pdev);
 	}
@@ -5086,13 +5357,15 @@ int main(int argc, char **argv)
 		fails = pos_reads();
 	} else if (!strcmp(mode, "neg-reads")) {
 		fails = neg_reads();
+	} else if (!strcmp(mode, "pos-resident-streams")) {
+		pos_resident_streams();
 	} else if (!strcmp(mode, "pos-progparse")) {
 		/* the program file validator alone: its own gate, independent of the residency checks */
 		printf("sim-h18 program file parser controls:\n");
 		pos_prog_parse();
 		pos_prog_bounds();
 	} else {
-		fprintf(stderr, "usage: sim_h18 [pos|resident-spec|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads|pos-progparse]\n");
+		fprintf(stderr, "usage: sim_h18 [pos|resident-spec|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads|pos-progparse|pos-resident-streams]\n");
 		return 2;
 	}
 	return fails ? 1 : 0;

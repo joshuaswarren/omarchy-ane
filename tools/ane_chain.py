@@ -384,8 +384,8 @@ def _anep_unembed(blob, surfaces=None):
     return patched
 
 
-class Resident:
-    """One resident debugfs session (one ANE engine)."""
+class _ResidentSession:
+    _multi_ioctl: int
 
     def __init__(self, path, dev=None):
         self.path = path
@@ -410,13 +410,19 @@ class Resident:
                 self.fd = None
             self._plans.clear()
 
-    def _cmd(self, text):
+    def call_multi(self, handle, inputs, outputs, flags=0, *, bucket_bytes=None):
+        """Optionally round cached surface sizes to bucket_bytes, not wire lengths."""
         with self._call_lock:
-            self.dev.write(self.fd, text.encode() + b"\n")
-            reply = self.dev.read(self.fd, 256)
-            if not reply or not reply.endswith(b"\n"):
-                raise ChainError("malformed resident reply %r" % reply)
-            return reply[:-1].decode()
+            args = (self.dev, self.fd, self._multi_ioctl, handle, inputs, outputs, self._plans)
+            try:
+                out = _call_multi_io(*args, flags=flags, bucket_bytes=bucket_bytes)
+            except OSError as exc:
+                if exc.errno != errno.EINVAL or flags != CALL_F_NODIGEST:
+                    raise
+                # Older drivers reject NODIGEST. Retry once with a fresh plan.
+                out = _call_multi_io(*args, bucket_bytes=bucket_bytes)
+            self._last_call_ns = time.monotonic_ns()
+            return out
 
     def arm_keepalive(self, handle, period_s):
         """Re-issue call(handle) whenever the session idles past
@@ -430,6 +436,20 @@ class Resident:
     @property
     def keepalive(self):
         return self._keepalive
+
+
+class Resident(_ResidentSession):
+    """One resident debugfs session (one ANE engine)."""
+
+    _multi_ioctl = ANE_H18_IOC_CALL_MULTI_IO
+
+    def _cmd(self, text):
+        with self._call_lock:
+            self.dev.write(self.fd, text.encode() + b"\n")
+            reply = self.dev.read(self.fd, 256)
+            if not reply or not reply.endswith(b"\n"):
+                raise ChainError("malformed resident reply %r" % reply)
+            return reply[:-1].decode()
 
     def _keepalive_ping(self, handle):
         self.call(handle)
@@ -473,54 +493,15 @@ class Resident:
                 raise ChainError("free: %r" % reply)
             _evict_call_multi_plans(self._plans, handle)
 
-    def call_multi(self, handle, inputs, outputs, flags=0):
-        with self._call_lock:
-            out = _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
-                                 handle, inputs, outputs, flags, self._plans)
-            self._last_call_ns = time.monotonic_ns()
-            return out
 
-
-class AccelResident:
+class AccelResident(_ResidentSession):
     """One resident session on a /dev/accel/accelN node - the same
     retain/call/free/call_multi protocol as the debugfs session but over
     binary DRM ioctls. Per-engine: accel0 and accel1 are independent
     sessions, which is what makes dual-ANE sharding possible on hosts
     where the debugfs resident node is globally exclusive."""
 
-    def __init__(self, path, dev=None):
-        self.path = path
-        self.dev = dev or OsDev()
-        self.fd = None
-        self._call_lock = threading.RLock()
-        self._last_call_ns = 0
-        self._keepalive = _SessionKeepAlive(self)
-        self._plans = {}
-
-    def open(self):
-        self.fd = self.dev.open(self.path, os.O_RDWR)
-        return self
-
-    def close(self):
-        self._keepalive.close()
-        with self._call_lock:
-            if self.fd is not None:
-                self.dev.close(self.fd)
-                self.fd = None
-            self._plans.clear()
-
-    def arm_keepalive(self, handle, period_s):
-        """Re-issue call(handle) whenever the session idles past
-        period_s, so the engine never reaches its post-idle slow first
-        call. Opt-in: the pings are real device work."""
-        self._keepalive.arm(handle, period_s)
-
-    def disarm_keepalive(self):
-        self._keepalive.disarm()
-
-    @property
-    def keepalive(self):
-        return self._keepalive
+    _multi_ioctl = DRM_IOCTL_ACCEL_CALL_MULTI_IO
 
     def _keepalive_ping(self, handle):
         self.call(handle)
@@ -608,14 +589,6 @@ class AccelResident:
             self._one(DRM_IOCTL_ACCEL_FREE, handle)
             _evict_call_multi_plans(self._plans, handle)
 
-    def call_multi(self, handle, inputs, outputs, flags=0):
-        with self._call_lock:
-            out = _call_multi_io(self.dev, self.fd,
-                                 DRM_IOCTL_ACCEL_CALL_MULTI_IO,
-                                 handle, inputs, outputs, flags, self._plans)
-            self._last_call_ns = time.monotonic_ns()
-            return out
-
 
 def _evict_call_multi_plans(plans, handle):
     for key in tuple(plans):
@@ -625,6 +598,25 @@ def _evict_call_multi_plans(plans, handle):
 
 def _input_nbytes(data):
     return data.nbytes if isinstance(data, memoryview) else len(data)
+
+
+def bucket_sequence_length(length, multiple):
+    """Round a positive sequence length up to a multiple, without padding data."""
+    if (type(length) is not int or type(multiple) is not int
+            or min(length, multiple) < 1):
+        raise ChainError("length and bucket multiple must be positive integers")
+    return (length + multiple - 1) // multiple * multiple
+
+
+def _call_multi_shape(handle, inputs, outputs, bucket_bytes):
+    ins = tuple((sid, _input_nbytes(d)) for sid, d in inputs)
+    if bucket_bytes is None:
+        return handle, ins, tuple(outputs)
+    # Keep exact plans separate: their output descriptors never need repacking.
+    def rounded(surfaces):
+        return tuple((sid, bucket_sequence_length(n, bucket_bytes))
+                     for sid, n in surfaces)
+    return handle, rounded(ins), rounded(outputs), bucket_bytes
 
 
 def _call_multi_plan(dev, outputs):
@@ -640,17 +632,41 @@ def _call_multi_plan(dev, outputs):
     return [req, out_bufs, [None] * ANE_H18_RES_MAX_USER_IO]
 
 
-def _call_multi_io(dev, fd, nr, handle, inputs, outputs, flags=0, plans=None):
-    """inputs [(surface_id, bytes)]; outputs [(surface_id, len)] ->
-    (latency_ns, digest, [bytes]). flags=CALL_F_NODIGEST asks the kernel
-    to skip the output-surface hash; a driver that predates the flag
-    EINVALs it and the call retries with flags=0.
+def _take_call_multi_plan(dev, plans, key):
+    # Reinsert only after a successful ioctl: hits become MRU and a failed
+    # partial copy cannot leave dirty request or output buffers in the cache.
+    plan = plans.pop(key, None) if plans is not None else None
+    if plan is None:
+        return _call_multi_plan(dev, key[2])
+    if not getattr(dev, "call_multi_full_output", False):
+        # Partial writers must see the same zero-filled buffers as a fresh plan.
+        for mem in plan[1]:
+            mem[:] = bytes(len(mem))
+    return plan
 
-    With `plans` (a per-session dict) the request buffer, the output
-    buffers and their pins are built once per (handle, io signature)
-    and reused, so a call repacks only the header and the input
-    descriptors. Bytes, bytearrays and writable C-contiguous views
-    pin in place; other inputs copy into the plan's scratch slots."""
+
+def _pack_multi_descriptors(dev, req, inputs, scratch, variable_outputs):
+    for i, (sid, d) in enumerate(inputs):
+        mem = d
+        nbytes = _input_nbytes(d)
+        if isinstance(d, memoryview) and (d.readonly or not d.c_contiguous):
+            mem = scratch[i]
+            if mem is None:
+                mem = scratch[i] = bytearray(nbytes)
+            mem[:] = d.tobytes()
+        struct.pack_into("<IIQ", req, 24 + i * 16, sid, nbytes, dev.pin(mem))
+    for i, (_, n) in enumerate(variable_outputs):
+        struct.pack_into("<I", req, 24 + 8 * 16 + i * 16 + 4, n)
+
+
+def _call_multi_io(dev, fd, nr, handle, inputs, outputs, plans=None, *,
+                   flags=0, bucket_bytes=None):
+    """inputs [(surface_id, bytes)]; outputs [(surface_id, len)] ->
+    (latency_ns, digest, [bytes]).
+
+    `plans` is a per-session LRU of requests, pinned outputs and input
+    scratch. Optional bucket_bytes rounds the cached surface sizes up
+    to a common stride, never the ioctl lengths or returned bytes."""
     if not (1 <= len(inputs) <= ANE_H18_RES_MAX_USER_IO
             and 1 <= len(outputs) <= ANE_H18_RES_MAX_USER_IO):
         raise ChainError("call_multi needs 1..%d io surfaces each"
@@ -659,23 +675,8 @@ def _call_multi_io(dev, fd, nr, handle, inputs, outputs, flags=0, plans=None):
     # is then the real byte count and the scratch copy accepts it.
     inputs = [(sid, d if isinstance(d, (bytes, bytearray, memoryview))
                else bytearray(d)) for sid, d in inputs]
-    key = (handle, tuple((sid, _input_nbytes(d)) for sid, d in inputs),
-           tuple(outputs)) if plans is not None else None
-    plan = plans.get(key) if plans is not None else None
-    if plan is None:
-        plan = _call_multi_plan(dev, outputs)
-        if plans is not None:
-            # A bound on pinned output storage: sweeping io signatures must
-            # not pin a fresh out_bufs set per signature forever.
-            while len(plans) >= _PLANS_MAX:
-                plans.pop(next(iter(plans)))
-            plans[key] = plan
-    elif not getattr(dev, "call_multi_full_output", False):
-        # A backend without the native ioctl's full-write guarantee can
-        # succeed after copying less than the whole output. Unwritten bytes
-        # must match the zero-filled outputs of a fresh plan.
-        for mem in plan[1]:
-            mem[:] = bytes(len(mem))
+    key = _call_multi_shape(handle, inputs, outputs, bucket_bytes)
+    plan = _take_call_multi_plan(dev, plans, key)
 
     req, out_bufs, scratch = plan
     struct.pack_into("<IIQII", req, 0, ANE_H18_RES_ABI_VERSION, flags,
@@ -683,31 +684,17 @@ def _call_multi_io(dev, fd, nr, handle, inputs, outputs, flags=0, plans=None):
     # The 304-byte ABI tail is two u64 results and two u32 reserved words.
     # Pack every field without growing the ioctl argument on reuse.
     struct.pack_into("<QQII", req, 280, 0, 0, 0, 0)
-    for i, (sid, d) in enumerate(inputs):
-        mem = d
-        nbytes = _input_nbytes(d)
-        if not isinstance(d, (bytes, bytearray, memoryview)) or \
-                (isinstance(d, memoryview) and (d.readonly or not d.c_contiguous)):
-            mem = scratch[i]
-            if mem is None:
-                mem = scratch[i] = bytearray(nbytes)
-            mem[:] = d.tobytes() if isinstance(d, memoryview) else d
-        struct.pack_into("<IIQ", req, 24 + i * 16,
-                         sid, nbytes, dev.pin(mem))
-    try:
-        dev.ioctl(fd, nr, req)
-    except OSError as e:
-        # A failed copy to userspace can leave the request or a subset of
-        # output buffers dirty. A retry must get fresh storage and pins.
-        if plans is not None:
-            plans.pop(key, None)
-        if e.errno == errno.EINVAL and flags:
-            # A driver that predates the flag EINVALs it; retry once
-            # with flags=0 so the same code path runs on old kernels.
-            return _call_multi_io(dev, fd, nr, handle, inputs, outputs,
-                                  0, plans)
-        raise
+    _pack_multi_descriptors(dev, req, inputs, scratch,
+                            outputs if bucket_bytes is not None else ())
+    dev.ioctl(fd, nr, req)
+    if plans is not None:
+        if len(plans) >= _PLANS_MAX:
+            plans.pop(next(iter(plans)))
+        plans[key] = plan
     latency, digest = struct.unpack_from("<QQ", req, 280)
+    if bucket_bytes is not None:
+        return latency, digest, [bytes(memoryview(m)[:n])
+                                 for m, (_, n) in zip(out_bufs, outputs)]
     return latency, digest, [bytes(m) for m in out_bufs]
 
 
