@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/ane-staged.yml
+      - tools/ci/native-build.sh
+      - tools/ci/darkhorse_build.py
       - libane/**
       - tools/Makefile
       - tools/ane-staged-ab.c
@@ -17,6 +19,8 @@ on:
     branches: [main]
     paths:
       - .github/workflows/ane-staged.yml
+      - tools/ci/native-build.sh
+      - tools/ci/darkhorse_build.py
       - libane/**
       - tools/ane-staged-ab.c
       - tools/ane_staged_pipeline.h
@@ -33,7 +37,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libdrm-dev
       - name: Build and verify the scheduler and both staged ABI adapters
-        working-directory: tools
-        run: |
-          make ane-staged-ab test_ane_staged_pipeline test_ane_h18res test_libane_v3
-          ./test_libane_v3 ../fixtures/h15-hwx/add/model.hwx ../fixtures/h15-hwx/add/load/base
+        run: bash tools/ci/native-build.sh
