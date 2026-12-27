@@ -76,11 +76,14 @@ public final class EventKitCalendarAdapter {
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task { @MainActor in
                 do {
-                    let notifications = NotificationCenter.default.notifications(
-                        named: .EKEventStoreChanged, object: store)
+                    // Neither Notification nor EKEventStore is Sendable. Only
+                    // carry the sender's identity across the async boundary.
+                    let storeID = ObjectIdentifier(store)
+                    let senders = NotificationCenter.default.notifications(named: .EKEventStoreChanged)
+                        .compactMap { ($0.object as? EKEventStore).map(ObjectIdentifier.init) }
                     var current = try snapshot(in: window)
                     continuation.yield(current)
-                    for await _ in notifications {
+                    for await sender in senders where sender == storeID {
                         if Task.isCancelled { break }
                         let next = try snapshot(in: window)
                         if next != current {
