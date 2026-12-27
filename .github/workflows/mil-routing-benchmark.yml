@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install reference evaluator dependency
-        run: python -m pip install --only-binary=:all: numpy
+        run: "python -m pip install --only-binary=:all: numpy"
       - name: Measure same inputs against the PR base
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
