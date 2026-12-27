@@ -158,6 +158,10 @@ static unsigned int hs_wait_ms = 1000;
 module_param(hs_wait_ms, uint, 0444);
 MODULE_PARM_DESC(hs_wait_ms, "Stage=boot with handshake=1: how long to wait for the firmware's table address, ms, 10 to 5000. Default 1000.");
 
+static unsigned int cmd_retries;
+module_param(cmd_retries, uint, 0444);
+MODULE_PARM_DESC(cmd_retries, "keep_alive=1: when the firmware does not answer a resident slot's TERMINATE_PROCESS or DESTROY_PROGRAM within hs_wait_ms, ring the doorbell again and wait as long, this many times, before the slot is HELD and the engine broken. Default 0: on the M6 (T8152) the firmware behind a wedged resident call answered none of nine rings spread over three minutes (issue #1085, 2026-12-27), so rings at the failure only add their wait.");
+
 static bool hs_chan;
 module_param(hs_chan, bool, 0444);
 MODULE_PARM_DESC(hs_chan, "Stage=boot with handshake=1: after the firmware published its channel table, check the table, set the host-to-firmware ring slots to host owned, write READY to SCRATCH3 and wait for the firmware to clear it (macOS does this after it created its channels). Writes ring memory and SCRATCH3. Default off.");
@@ -1938,6 +1942,39 @@ static int ane_h18_cmd_body(struct ane_h18 *ane, struct ane_h18_ring *io, u16 op
 static int ane_h18_cmd(struct ane_h18 *ane, struct ane_h18_ring *io, u16 op, u32 len, bool arg_set, u32 arg, u8 **blk)
 {
 	return ane_h18_cmd_body(ane, io, op, len, arg_set, arg, NULL, 0, blk);
+}
+
+/* The command ane_h18_cmd_body left unanswered at the IO cursor is still the firmware's (header without bit 0). Ring the
+ * doorbell again and wait as long: a firmware that missed the wake or was busy with a hung program takes the slot and answers
+ * it. Returns what ane_h18_cmd_body returns for that command: 0 answered, -EREMOTEIO answered with a refusal, -EPROTO not the
+ * answer to this command, -ETIMEDOUT still unanswered. The cursor advances only on an answer. */
+static int ane_h18_cmd_retry(struct ane_h18 *ane, struct ane_h18_ring *io, u16 op, u32 len)
+{
+	u64 *slot = io->base + io->cursor * 8, hdr, digest = 0;
+	u8 *cmd = ane->hs_cmd.va;
+	unsigned int waited;
+	u32 last_pend = 0;
+	u16 id, ack;
+
+	if (!(READ_ONCE(slot[0]) & 1)) {
+		writel(BIT(io->bit), ane->doorbell);
+		for (waited = 0; waited < hs_wait_ms; waited++) {
+			ane_h18_chan_poll(ane, waited, &digest, &last_pend);
+			if (READ_ONCE(slot[0]) & 1)
+				break;
+			usleep_range(500, 1000);
+		}
+	}
+	hdr = READ_ONCE(slot[0]);
+	if (!(hdr & 1))
+		return -ETIMEDOUT;
+	dma_rmb();
+	memcpy(&id, cmd + 4, 2);
+	memcpy(&ack, cmd + 6, 2);
+	io->cursor = (io->cursor + 1) % io->slots;
+	if (!(hdr == (ane->hs_cmd.iova | 1) && READ_ONCE(slot[1]) == len && READ_ONCE(slot[2]) == 0 && id == op))
+		return -EPROTO;	/* not the answer to this command */
+	return ack ? -EREMOTEIO : 0;
 }
 
 /* Answer the entry of the SHAREDMALLOC ring at the cursor, if the firmware posted one. 1 = answered, 0 = nothing, negative = refused (the firmware then waits). */
@@ -4317,27 +4354,45 @@ static bool ane_h18_res_free_slot_surfaces(struct ane_h18 *ane, struct ane_h18_r
 	return clean;
 }
 
+/* One command of a resident slot's unload, with the retry of issue #1085: a TERMINATE_PROCESS or DESTROY_PROGRAM the
+ * firmware does not answer within hs_wait_ms is rung again cmd_retries times before it counts as unanswered. On the M6
+ * (#731, #905, #1085) the TERMINATE after a hung call went unanswered for the whole wait and cost the engine until
+ * reboot; measured there on 2026-12-27, the firmware took none of nine rings spread over three minutes, which is why
+ * cmd_retries defaults to 0. The mechanism stays for a firmware that does answer a second ring. */
+static int ane_h18_res_unload_cmd(struct ane_h18 *ane, u16 op, u32 len, const u8 *body, u32 body_len)
+{
+	u8 *blk;
+	unsigned int r;
+	int ret;
+
+	ret = ane_h18_cmd_body(ane, &ane->io_ring, op, len, false, 0, body, body_len, &blk);
+	for (r = 0; ret == -ETIMEDOUT && r < cmd_retries; r++) {
+		dev_err(ane->dev, "ane_h18 resident recovery: cmd %#x unanswered after %ums, doorbell rung again (%u of %u)\n",
+			op, hs_wait_ms, r + 1, cmd_retries);
+		ret = ane_h18_cmd_retry(ane, &ane->io_ring, op, len);
+	}
+	return ret;
+}
+
 /* Ask the firmware to tear down a resident slot: TERMINATE_PROCESS then DESTROY_PROGRAM, with the settle
  * window after each answered step. *t_ret and *d_ret get the mailbox result of each command — 0 answered,
  * -EREMOTEIO answered with a refusal, anything else unanswered — and *d_ret stays 0 when the terminate was
  * not answered and the destroy is not sent. */
 static void ane_h18_res_unload(struct ane_h18 *ane, struct ane_h18_res_slot *slot, int *t_ret, int *d_ret)
 {
-	u8 cmd[ANE_H18_PROG_BLOCK], *blk;
+	u8 cmd[ANE_H18_PROG_BLOCK];
 
 	*d_ret = 0;
 	memset(cmd, 0, ANE_H18_PROG_BLOCK);
 	memcpy(cmd + 8, &slot->prog_id, 4);
 	memcpy(cmd + 0xc, &slot->proc_id, 4);
-	*t_ret = ane_h18_cmd_body(ane, &ane->io_ring, ANE_H18_CSNE_TERMINATE_PROCESS, 0x10,
-				  false, 0, cmd + 8, 8, &blk);
+	*t_ret = ane_h18_res_unload_cmd(ane, ANE_H18_CSNE_TERMINATE_PROCESS, 0x10, cmd + 8, 8);
 	if (*t_ret)
 		return;
 	ane_h18_prog_settle(ane, hs_settle_ms, &ane->t2h_cursor);
 	memset(cmd, 0, ANE_H18_PROG_BLOCK);
 	memcpy(cmd + 8, &slot->prog_id, 4);
-	*d_ret = ane_h18_cmd_body(ane, &ane->io_ring, ANE_H18_CSNE_DESTROY_PROGRAM, 0x0c,
-				  false, 0, cmd + 8, 4, &blk);
+	*d_ret = ane_h18_res_unload_cmd(ane, ANE_H18_CSNE_DESTROY_PROGRAM, 0x0c, cmd + 8, 4);
 	if (!*d_ret)
 		ane_h18_prog_settle(ane, hs_settle_ms, &ane->t2h_cursor);
 }
