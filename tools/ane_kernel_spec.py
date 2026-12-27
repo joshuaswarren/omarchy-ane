@@ -54,18 +54,37 @@ def workspace(suffix: str, data: bytes) -> tuple[int, int]:
                     spill += tiles
     elif suffix == '.anep':
         magic, version, nsec, nio, length = struct.unpack_from('<IIIIQ', data)
+        table_end = (1 + nsec + nio) * 32
         if ((magic, version, length) != (ANEP_MAGIC, ANEP_VERSION, len(data))
                 or not 1 <= nsec <= ANEP_MAX_SECS or not 1 <= nio <= 16
-                or (1 + nsec + nio) * 32 > length):
+                or table_end > length):
             raise ValueError('invalid ANEP header or record count')
+        # Like ane_h18_prog_parse, require disjoint payloads after the tables.
+        # Otherwise a repinned but unreadable program could look in budget.
+        spans = []
+        for i in range(nsec):
+            size, offset = struct.unpack_from('<QQ', data, (1 + i) * 32 + 8)
+            if not size or offset % 16:
+                raise ValueError('invalid ANEP section')
+            spans.append((offset, offset + size))
+        ids = set()
         for i in range(nio):
-            _, direction, size = struct.unpack_from('<IIQ', data, (1 + nsec + i) * 32)
-            if direction > 2 or not 0 < size <= ANEP_MAX_BUF:
+            bid, direction, size, offset, initial = struct.unpack_from('<IIQQQ', data, (1 + nsec + i) * 32)
+            if (bid in ids or direction > 2 or not 0 < size <= ANEP_MAX_BUF
+                    or initial > size or (not initial and offset)):
                 raise ValueError('invalid ANEP buffer')
+            ids.add(bid)
+            if initial:
+                spans.append((offset, offset + initial))
             tiles = round_up(size) // TILE_BYTES
             occupied += tiles
             if direction == 2:
                 spill += tiles
+        previous_end = table_end
+        for start, end in sorted(spans):
+            if start < previous_end or end > length:
+                raise ValueError('overlapping or out-of-range ANEP payload')
+            previous_end = end
     else:
         raise ValueError(f'unsupported kernel type {suffix}')
     if occupied <= spill:

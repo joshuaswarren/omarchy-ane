@@ -63,6 +63,16 @@ class KernelSpec(unittest.TestCase):
         # 32 KiB scratch + 32, 8, 8 KiB I/O; each small surface gets a tile.
         self.assertEqual(workspace('.hwx', data), (2, 6))
 
+    def test_anep_embedded_data_must_fit_and_not_overlap(self):
+        data = bytearray((ROOT / 'tests/fixtures/h18-relu/pack.anep').read_bytes())
+        self.assertEqual(workspace('.anep', data), (0, 4))
+        first_payload = struct.unpack_from('<Q', data, 32 + 16)[0]
+        for offset, length in [(16, 1), (first_payload, 1), (len(data), 1),
+                               (first_payload, 0), (first_payload, 32769)]:
+            with self.subTest(offset=offset, length=length), self.assertRaises(ValueError):
+                struct.pack_into('<QQ', data, 32 * (1 + 6) + 16, offset, length)
+                workspace('.anep', data)
+
     def test_anep_scratch_and_unknown_direction(self):
         data = bytearray((ROOT / 'tests/fixtures/h18-relu/pack-plain.anep').read_bytes())
         self.assertEqual(workspace('.anep', data), (0, 4))
