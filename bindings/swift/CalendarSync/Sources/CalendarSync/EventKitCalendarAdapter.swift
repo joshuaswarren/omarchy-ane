@@ -76,14 +76,19 @@ public final class EventKitCalendarAdapter {
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task { @MainActor in
                 do {
-                    // Neither Notification nor EKEventStore is Sendable. Only
-                    // carry the sender's identity across the async boundary.
-                    let storeID = ObjectIdentifier(store)
-                    let senders = NotificationCenter.default.notifications(named: .EKEventStoreChanged)
-                        .compactMap { ($0.object as? EKEventStore).map(ObjectIdentifier.init) }
+                    // Register synchronously. Even a change during the initial
+                    // fetch leaves a buffered invalidation, not a stale view.
+                    let (changes, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+                    let center = NotificationCenter.default
+                    let token = center.addObserver(forName: .EKEventStoreChanged, object: store,
+                                                   queue: nil) { _ in signal.yield(()) }
+                    defer {
+                        center.removeObserver(token)
+                        signal.finish()
+                    }
                     var current = try snapshot(in: window)
                     continuation.yield(current)
-                    for await sender in senders where sender == storeID {
+                    for await _ in changes {
                         if Task.isCancelled { break }
                         let next = try snapshot(in: window)
                         if next != current {
