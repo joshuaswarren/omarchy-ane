@@ -133,6 +133,8 @@ static u32 sim_fw_next_prog, sim_fw_next_proc;
 static u16 sim_res_fail_op;		/* nonzero: return sim_res_fail_ack on this op (filtered by sim_res_fail_prog if nonzero) */
 static u32 sim_res_fail_prog;
 static u16 sim_res_fail_ack;
+static int sim_res_fail_n;		/* with sim_res_fail_op set: the fail applies this many times, then the firmware answers the next ring (0 = every time) */
+static enum { SIM_TERM_OK, SIM_TERM_REFUSED, SIM_TERM_WRONG_ID } sim_term_reply;
 static u32 sim_res_spoof_prog, sim_res_spoof_proc;	/* nonzero: stamp wrong resident prog/proc into IO_T2H events */
 static u32 sim_res_dup_prog;				/* nonzero: force next LOAD_PROGRAM to return this duplicate prog_id */
 static int sim_res_malformed_create;			/* nonzero: next CREATE_PROCESS leaves proc_id at 0xffffffff */
@@ -318,8 +320,20 @@ static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 	memcpy(&proc, blk + 0xc, 4);
 	if (sim_prog_n <= (int)ARRAY_SIZE(sim_prog_ids))
 		sim_prog_ids[sim_prog_n - 1] = prog;
-	if (sim_res_fail_op == op && (!sim_res_fail_prog || sim_res_fail_prog == prog))
+	if (sim_res_fail_op == op && (!sim_res_fail_prog || sim_res_fail_prog == prog)) {
+		if (sim_res_fail_n > 0 && --sim_res_fail_n == 0)
+			sim_res_fail_op = 0;	/* unanswered this many rings; the next one is answered */
 		return sim_res_fail_ack ? sim_res_fail_ack : 3;
+	}
+	/* After any dropped rings, model a reply that does not release the process. */
+	if (op == 0x203 && sim_term_reply != SIM_TERM_OK) {
+		u16 wrong = 0x201;
+
+		if (sim_term_reply == SIM_TERM_REFUSED)
+			return 3;
+		memcpy(blk + 4, &wrong, sizeof(wrong));
+		return 0;
+	}
 	switch (op) {
 	case 0x20d: {
 		u32 a1, ty, f54, f58, f60;
@@ -985,6 +999,8 @@ static void reset_all(void)
 	memset(sim_fw_progs, 0, sizeof(sim_fw_progs));
 	sim_fw_next_prog = sim_fw_next_proc = 0;
 	sim_res_fail_op = 0;
+	sim_res_fail_n = 0;
+	sim_term_reply = SIM_TERM_OK;
 	sim_res_fail_prog = 0;
 	sim_res_fail_ack = 0;
 	sim_res_spoof_prog = 0;
@@ -5074,8 +5090,11 @@ static void pos_quiet_and_pmc_bypass(void)
 			sim_prog_mode = 3;
 			sim_res_fail_op = 0x203;
 			sim_res_fail_ack = 0xffff;
-			chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs >= 1,
-			    "QC6a unanswered recovery terminate: -EIO, slot HELD, module pinned, engine broken");
+			cmd_retries = 2;	/* the default is 0 (the M6 firmware answers no second ring): the retries are asked for */
+			chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs >= 1 &&
+			    log_count("doorbell rung again") == 2,
+			    "QC6a unanswered recovery terminate: -EIO after both retries, slot HELD, module pinned, engine broken");
+			cmd_retries = 0;
 			sim_prog_mode = 0;
 			sim_res_fail_op = 0;
 			sim_res_fail_ack = 0;
@@ -5084,6 +5103,127 @@ static void pos_quiet_and_pmc_bypass(void)
 			    "QC6b broken engine refuses every later call and retain with -ESHUTDOWN");
 		}
 
+		res_close(&f);
+		ane_h18_remove(&pdev);
+	}
+
+	/* QC8 (issue #1085): the recovery terminate is not answered on the first ring but on the second. The
+	 * retry rings the doorbell again, the unload completes, the slot tears down, nothing is pinned and the
+	 * engine stays live: the session reopens and a new program runs. Its own probe: QC6 left that engine broken. */
+	{
+		struct file f;
+		char h4[32], rep[128], cmd[96];
+		struct ane_h18 *ane;
+		unsigned int cursor;
+		int db_before;
+
+		res_boot_live();
+		cmd_retries = 3;
+		chk(probe_now() == -EINVAL && !sim_db_writes, "QC8 probe refuses more than two retries before ringing");
+		res_boot_live();
+		cmd_retries = 2;
+		if (probe_now() || res_open(&f)) {
+			cmd_retries = 0;
+			chk(false, "QC8 probe and open with two retries");
+			return;
+		}
+		ane = platform_get_drvdata(&pdev);
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h4, sizeof(h4)); h4[16] = '\0';
+		cursor = ane->io_ring.cursor;
+		snprintf(cmd, sizeof(cmd), "call %s\n", h4);
+		sim_prog_mode = 3;
+		sim_res_fail_op = 0x203;
+		sim_res_fail_ack = 0xffff;
+		sim_res_fail_n = 1;
+		db_before = sim_db_writes;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs == 0 &&
+		    log_count("doorbell rung again") == 1 && log_count("engine stays live") == 1 &&
+		    sim_db_writes == db_before + 4 && sim_prog_ops[sim_prog_n - 1] == 0x201,	/* call, terminate, the ring again, destroy */
+		    "QC8a a terminate answered on the second ring: one retry, TERMINATE then DESTROY answered, slot torn down, no pin, engine live");
+		chk(ane->io_ring.cursor == (cursor + 3) % ane->io_ring.slots,
+		    "QC8a2 CALL, retried TERMINATE and DESTROY consume exactly three ring slots");
+		sim_prog_mode = 0;
+		sim_res_fail_op = 0;
+		sim_res_fail_ack = 0;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -ENOENT,
+		    "QC8b the recovered slot's handle is gone");
+		res_close(&f);
+		chk(res_open(&f) == 0, "QC8c the resident session reopens after the recovered timeout (#1085)");
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h4, sizeof(h4)); h4[16] = '\0';
+		snprintf(cmd, sizeof(cmd), "call %s\n", h4);
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="),
+		    "QC8d a new program retains and calls cleanly after the recovered timeout");
+		snprintf(cmd, sizeof(cmd), "free %s\n", h4);
+		res_cmd(&f, cmd, rep, sizeof(rep));
+		/* the destroy is the unanswered one this time: the same retry, and the slot is torn down the same way */
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h4, sizeof(h4)); h4[16] = '\0';
+		snprintf(cmd, sizeof(cmd), "call %s\n", h4);
+		sim_prog_mode = 3;
+		sim_res_fail_op = 0x201;
+		sim_res_fail_ack = 0xffff;
+		sim_res_fail_n = 1;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs == 0 &&
+		    log_count("doorbell rung again") == 2 && log_count("engine stays live") == 2,
+		    "QC8e a destroy answered on the second ring: one retry, the slot torn down, no pin, engine live");
+		sim_prog_mode = 0;
+		sim_res_fail_op = 0;
+		sim_res_fail_ack = 0;
+		/* cmd_retries=0 is the behaviour before #1085: one unanswered wait costs the engine, nothing is rung again */
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h4, sizeof(h4)); h4[16] = '\0';
+		snprintf(cmd, sizeof(cmd), "call %s\n", h4);
+		sim_prog_mode = 3;
+		sim_res_fail_op = 0x203;
+		sim_res_fail_ack = 0xffff;
+		cmd_retries = 0;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs >= 1 &&
+		    log_count("doorbell rung again") == 2 && log_count("engine broken until reboot") == 1,
+		    "QC8f cmd_retries=0: the unanswered terminate is not rung again, slot HELD, module pinned, engine broken");
+		cmd_retries = 0;
+		sim_prog_mode = 0;
+		sim_res_fail_op = 0;
+		sim_res_fail_ack = 0;
+		chk(res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", rep, sizeof(rep)) == -ESHUTDOWN,
+		    "QC8g after cmd_retries=0 the broken engine still refuses with -ESHUTDOWN");
+		res_close(&f);
+		ane_h18_remove(&pdev);
+	}
+
+	/* A refused TERMINATE leaves the channel live but cannot release the slot.
+	 * An unrelated reply cannot even establish that the channel is usable. */
+	for (int wrong = 0; wrong <= 1; wrong++) {
+		struct file f;
+		struct ane_h18 *ane;
+		char rep[128], cmd[96];
+		int db_before;
+
+		res_boot_live();
+		cmd_retries = 1;
+		if (probe_now() || res_open(&f)) {
+			cmd_retries = 0;
+			chk(false, "QC8 probe and open with one retry");
+			return;
+		}
+		ane = platform_get_drvdata(&pdev);
+		if (res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", rep, sizeof(rep)) != 17) {
+			chk(false, "QC8 retain before failed retry");
+		} else {
+			snprintf(cmd, sizeof(cmd), "call %.16s\n", rep);
+			sim_prog_mode = 3;
+			sim_res_fail_op = 0x203;
+			sim_res_fail_ack = 0xffff;
+			sim_res_fail_n = 1;
+			sim_term_reply = wrong ? SIM_TERM_WRONG_ID : SIM_TERM_REFUSED;
+			db_before = sim_db_writes;
+			chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO &&
+			    sim_db_writes == db_before + 3 && sim_prog_ops[sim_prog_n - 1] == 0x203 &&
+			    ane->res_tab.slots[0].state == ANE_H18_SLOT_HELD && sim_owner_module.refs >= 1 &&
+			    ane->live_broken == wrong,
+			    wrong ? "QC8i wrong reply on retry: no destroy, slot HELD, engine broken" :
+				    "QC8h refusal on retry: no destroy, slot HELD, engine live");
+		}
+		cmd_retries = 0;
+		sim_prog_mode = 0;
+		sim_term_reply = SIM_TERM_OK;
 		res_close(&f);
 		ane_h18_remove(&pdev);
 	}
