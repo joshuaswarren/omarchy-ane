@@ -49,10 +49,19 @@ def load_input(path: Path, shape, transpose=False):
 
 
 def check_strides(shape, strides, nbytes):
-    """Refuse strides that overlap or run past a buffer of nbytes."""
+    """Refuse strides that overlap or run past a buffer of nbytes.
+
+    A stride only has to clear the extent it indexes: with c == 1 the plane
+    stride is never dereferenced past plane 0, so requiring it to hold a
+    whole plane refused valid padded layouts. Padding itself is fine; only
+    overlap (an inner extent spilling past its own stride) and running past
+    the buffer are refused.
+    """
     n, c, h, w = shape
-    if strides[3] != 2 or strides[2] < 2 * w or strides[1] < strides[2] * h or \
-            strides[0] < strides[1] * c or any(s % 2 for s in strides) or \
+    if strides[3] != 2 or any(s % 2 for s in strides) or \
+            (h > 1 and strides[2] < 2 * w) or \
+            (c > 1 and strides[1] < strides[2] * h) or \
+            (n > 1 and strides[0] < strides[1] * c) or \
             (n - 1) * strides[0] + (c - 1) * strides[1] + (h - 1) * strides[2] + 2 * w > nbytes:
         raise Refuse(f"strides {strides} do not hold shape {list(shape)} in {nbytes} B")
 
