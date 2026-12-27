@@ -1,0 +1,27 @@
+h13: 1681 files, 1534 with task descriptors, 16058 task descriptors, 2174136 register values, 16058 writing an NE word, 0 addresses outside the block table, 0 differing
+h14: 1545 files, 1429 with task descriptors, 4998 task descriptors, 258461 register values, 3616 writing an NE word, 0 addresses outside the block table, 0 differing
+h15: 316 files, 259 with task descriptors, 325 task descriptors, 14621 register values, 147 writing an NE word, 0 addresses outside the block table, 0 differing
+h16: 323 files, 264 with task descriptors, 330 task descriptors, 15442 register values, 149 writing an NE word, 0 addresses outside the block table, 0 differing
+h17: 459 files, 402 with task descriptors, 600 task descriptors, 29179 register values, 409 writing an NE word, 0 addresses outside the block table, 0 differing
+h18: 459 files, 402 with task descriptors, 600 task descriptors, 29845 register values, 398 writing an NE word, 0 addresses outside the block table, 0 differing
+total: 22911 task descriptors, 0 differing
+fixtures/h13-anec/add/program-0.anec: 1 task descriptors, 1 writing an NE word, same
+fixtures/h13-anec/matvec/program-0.anec: 1 task descriptors, 1 writing an NE word, same
+fixtures/h14-anec/add/program-0.anec: 1 task descriptors, 0 writing an NE word, same
+fixtures/h14-anec/add-scalar/program-0.anec: 1 task descriptors, 0 writing an NE word, same
+fixtures/h14-anec/clip-high/program-0.anec: 1 task descriptors, 1 writing an NE word, same
+fixtures/h14-anec/clip-low/program-0.anec: 1 task descriptors, 1 writing an NE word, same
+fixtures/h14-anec/island-a-attn-p1/program-0.anec: 2 task descriptors, 1 writing an NE word, same
+fixtures/h14-anec/island-a-kt/program-0.anec: 2 task descriptors, 1 writing an NE word, same
+fixtures/h14-anec/island-b-select-runtime/program-0.anec: 5 task descriptors, 2 writing an NE word, same
+fixtures/h14-anec/island-c-pv/program-0.anec: 5 task descriptors, 5 writing an NE word, same
+fixtures/h14-anec/matvec/program-0.anec: 2 task descriptors, 2 writing an NE word, same
+fixtures/h14-anec/mul/program-0.anec: 1 task descriptors, 0 writing an NE word, same
+fixtures/h14-anec/mul-scalar/program-0.anec: 1 task descriptors, 0 writing an NE word, same
+fixtures/h14-anec/real-div-scalar/program-0.anec: 2 task descriptors, 1 writing an NE word, same
+fixtures/h14-anec/relu/program-0.anec: 1 task descriptors, 1 writing an NE word, same
+fixtures/h14-anec/rms-c2048-gamma/program-0.anec: 8 task descriptors, 2 writing an NE word, same
+fixtures/h15-hwx/add/model.hwx: 1 task descriptors, 0 writing an NE word, same
+fixtures/h15-hwx/matvec/model.hwx: 2 task descriptors, 1 writing an NE word, same
+fixtures/h15-hwx/mul/model.hwx: 1 task descriptors, 0 writing an NE word, same
+fixtures: 19 programs, 0 differing in all

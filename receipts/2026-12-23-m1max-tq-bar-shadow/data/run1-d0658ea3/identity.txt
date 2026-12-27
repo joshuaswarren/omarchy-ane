@@ -1,0 +1,14 @@
+orig /lib/modules/7.3.0-6-2-egpu-ARCH/updates/ane.ko build-id f6797638b173faee1b73c9af1f1210ec76251faf sha256 d61689c22b076c671d1e782f6775ac8912fd140efd14abb1c18e29cde81c6094
+new /home/joshuawarren/scratch/g3-bar/kbuild/ane/ane.ko build-id d980648dfc5fc1043f6079ad4289115d6b2d13a4 sha256 944e9af468c3957b0cf78a594a2503e75b2542539f5a60bf405cc47ca02586a2 version g3bar.d0658ea3
+/home/joshuawarren/scratch/g3-bar/src/tools/ane-session sha256 8078b5ff91b55c0ca0c90c224b2b2d35f1e64335454ee50219cde2b092fb105a
+/home/joshuawarren/scratch/g3-bar/src/tools/ane-run sha256 86023f770d8ec65a08d6fea8658bf12e4fde0adc4e75cbdec03fa176e947731d
+/home/joshuawarren/scratch/g3-bar/src/tools/qwen4/session_mlp.py sha256 8ba05e6bf4d958281db9bccd4eac373219b51cad770221ca7760c9949065c909
+/home/joshuawarren/.local/share/apple-silicon-lab/artifacts/g3-ane-profile/20261223-mlp-groups/input/x.npy sha256 cb88168be4c9dd5e9a4a537de811890ee590cf5eb5ac5ef66ac8912cb943360a
+/home/joshuawarren/scratch/g3-bar/g3bar-run.sh sha256 896ead3ee0effd69d844cb5eee26d887b8431be4735732c3723bee3463a6cf5f
+/home/joshuawarren/scratch/g3-bar/g3bar-verdict.py sha256 8b6844b61a6ebf210d0fe00b14c5ddea55b954e8c874dcfaace983deba2641e4
+/home/joshuawarren/scratch/g3-bar/g3pair.py sha256 201cb538d255f9761c50117b3392fc8adb275e7eb4d408279ad8dafc2194cd06
+/home/joshuawarren/scratch/g3-bar/bar-src.tgz sha256 dbd89e7872d440d1464360d1768127eb9112b9d2954ef95fa69972e845aa11cb
+anec bytes 458018816
+cc: cc (GCC) 16.1.1 20260430
+busiest processes:  4 28.0 9313536 llama-server; 7 4.6 3536 bash; 0 2.3 1207072 python; 6 1.3 173056 darkhorse-daemo; 2 0.4 15488 systemd; 2 0.4 71472 tailscaled;
+ 14:06:09 up  8:05, 14 users,  load average: 2.22, 1.91, 1.90

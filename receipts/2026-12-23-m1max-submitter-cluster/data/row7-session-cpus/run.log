@@ -1,0 +1,13 @@
+2026-12-23T17:50:25Z start boot=2a3d20c7 kernel=7.3.0-6-2-egpu-ARCH host=jw16-linux
+2026-12-23T17:50:25Z negative control ANE_SESSION_CPUS=2,11: rc=1 jobs=0 ANE_SESSION_CPUS: CPUs [11] are outside this process's mask [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+2026-12-23T17:50:26Z leg 01N arm=N ANE_SESSION_CPUS=2-5 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=184608408 loadavg: 2.29 2.46 2.38
+2026-12-23T17:50:28Z leg 02O arm=O ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=194557166 loadavg: 2.29 2.46 2.38
+2026-12-23T17:50:29Z leg 03O arm=O ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=193375617 loadavg: 2.29 2.46 2.38
+2026-12-23T17:50:30Z leg 04N arm=N ANE_SESSION_CPUS=2-5 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=181984536 loadavg: 2.27 2.45 2.37
+2026-12-23T17:50:32Z leg 05N arm=N ANE_SESSION_CPUS=2-5 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=183613532 loadavg: 2.27 2.45 2.37
+2026-12-23T17:50:33Z leg 06O arm=O ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=185225460 loadavg: 2.27 2.45 2.37
+2026-12-23T17:50:34Z leg 07O arm=O ANE_SESSION_CPUS=unset rc=0 digest=715b3244779915ac jobs=4000 busy_ns=189475858 loadavg: 2.17 2.43 2.37
+2026-12-23T17:50:36Z leg 08N arm=N ANE_SESSION_CPUS=2-5 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=187648857 loadavg: 2.17 2.43 2.37
+2026-12-23T17:50:37Z leg 09F arm=F ANE_SESSION_CPUS=6-9 rc=0 digest=715b3244779915ac jobs=4000 busy_ns=197854903 loadavg: 2.17 2.43 2.37
+2026-12-23T17:50:37Z done
+2026-12-23T17:50:38Z finish: bad_lines=0

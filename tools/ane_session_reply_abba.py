@@ -58,8 +58,9 @@ def _libdrm_cflags():
 
 
 SUPPORT = ["ane-run.c", "ane_chain_plan.c", "ane_chain_plan.h",
-           "ane_cpu_floor.h", "ane_f16_add.h", "ane_check_band.h",
-           "ane_timing.h", "ane_input_magic.h"]
+           "ane_cpu_floor.h", "ane_cpu_affinity.h", "ane_f16_add.h",
+           "ane_check_band.h", "ane_timing.h", "ane_input_magic.h",
+           "ane_content_key.h"]
 
 
 def _stage(workdir: Path, session_c: bytes):
@@ -127,35 +128,61 @@ def run_once(binary: Path, cmds: bytes, labels, in_tile: int,
             raise RuntimeError("session closed early: %r" % bytes(out[-80:]))
         return line
 
-    send(b"LOADIDX a %s 0 0\n" % str(ANEC).encode())
-    out += readline()
-    send(b"LOADIDX b %s 0 0\n" % str(ANEC).encode())
-    out += readline()
-    send(b"STATE a 0 0 512 1\n" + (0).to_bytes(8, "little"))
-    out += readline()
-    for _ in range(n_state):
+    def reply(sent, *want):
+        line = readline()
+        if line.split()[:len(want)] != [w.encode() for w in want]:
+            raise RuntimeError("%s: reply %r" % (sent, line))
+        return line
+
+    def read_payload(sent, n):
+        data = proc.stdout.read(n)
+        if len(data) != n:
+            raise RuntimeError("%s: reply payload closed at %d of %d bytes"
+                               % (sent, len(data), n))
+        return data
+
+    try:
+        send(b"LOADIDX a %s 0 0\n" % str(ANEC).encode())
+        out += reply("LOADIDX a", "OK", "LOADIDX", "a")
+        send(b"LOADIDX b %s 0 0\n" % str(ANEC).encode())
+        out += reply("LOADIDX b", "OK", "LOADIDX", "b")
+        send(b"STATE a 0 0 512 1\n" + (0).to_bytes(8, "little"))
+        out += reply("STATE a", "OK", "STATE", "a")
+        for _ in range(n_state):
+            t0 = time.perf_counter()
+            send(b"CALL a\n")
+            out += reply("CALL a", "OK", "CALL", "a")
+            walls["call-state"].append((time.perf_counter() - t0) * 1e6)
+        for k in range(n_wire):
+            payload = bytes(((k * 131 + i * 7) & 0xff) for i in range(in_tile))
+            t0 = time.perf_counter()
+            send(b"CALL b\n" + payload)
+            out += reply("CALL b", "OK", "CALL", "b")
+            out += read_payload("CALL b", out_tile)
+            walls["call-wire"].append((time.perf_counter() - t0) * 1e6)
         t0 = time.perf_counter()
-        send(b"CALL a\n")
-        out += readline()
-        walls["call-state"].append((time.perf_counter() - t0) * 1e6)
-    for k in range(n_wire):
-        payload = bytes(((k * 131 + i * 7) & 0xff) for i in range(in_tile))
-        t0 = time.perf_counter()
-        send(b"CALL b\n" + payload)
-        out += readline()
-        out += proc.stdout.read(out_tile)
-        walls["call-wire"].append((time.perf_counter() - t0) * 1e6)
-    t0 = time.perf_counter()
-    send(b"CHAIN a b\n" + bytes((i * 7) & 0xff for i in range(in_tile)))
-    hdr = readline()
-    out += hdr
-    m = re.match(rb"OK CHAIN (\d+) (\d+)", hdr)
-    out += proc.stdout.read(int(m.group(2)))
-    walls["chain"].append((time.perf_counter() - t0) * 1e6)
-    send(b"QUIT\n")
-    out += readline()
-    proc.stdin.close()
-    proc.wait(timeout=10)
+        send(b"CHAIN a b\n" + bytes((i * 7) & 0xff for i in range(in_tile)))
+        hdr = readline()
+        m = re.match(rb"OK CHAIN (\d+) (\d+)", hdr)
+        if not m or int(m.group(2)) != out_tile:
+            raise RuntimeError("CHAIN a b: reply %r" % hdr)
+        out += hdr
+        out += read_payload("CHAIN a b", out_tile)
+        walls["chain"].append((time.perf_counter() - t0) * 1e6)
+        send(b"QUIT\n")
+        out += reply("QUIT", "OK", "QUIT")
+    finally:
+        # refuse paths above can fire while the session is still alive and
+        # waiting on stdin; close our end and reap it either way
+        try:
+            proc.stdin.close()
+        except (BrokenPipeError, ValueError):
+            pass
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
     if proc.returncode != 0:
         raise RuntimeError("session exit %d" % proc.returncode)
     return walls, bytes(out)
@@ -200,6 +227,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--calls", type=int, default=400)
     args = ap.parse_args()
+    if args.calls < 1:
+        ap.error("--calls must be >= 1: each CALL wall needs a sample")
 
     tmp = Path(tempfile.mkdtemp(prefix="ane-reply-abba-"))
     (tmp / "base").mkdir(parents=True)

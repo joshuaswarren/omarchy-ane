@@ -139,3 +139,40 @@ def test_bench_records_fast_cluster_pin_when_applied(tmp_path, monkeypatch):
                         lambda: [0, 7, 8, 9, 10, 11])
     res = _run(tmp_path, monkeypatch, [FakeEngine(0x1000), FakeEngine(0x2000)])
     assert res["cpu_pin"] == [0, 7, 8, 9, 10, 11]
+
+
+def _refuse(tmp_path, monkeypatch, *extra):
+    """main() must refuse the arg shape with SystemExit(2) before any
+    engine is opened."""
+    spec = _spec(tmp_path, 8)
+    monkeypatch.setattr(sys, "argv",
+                        ["ane_wavefront_bench.py", "--spec", str(spec),
+                         *extra])
+    with pytest.raises(SystemExit) as ei:
+        bench.main()
+    assert ei.value.code == 2
+
+
+@pytest.mark.parametrize("engines", ["-1", "abc", "0,0", "0,1,2", ""])
+def test_bad_engines_list_refuses_at_parse(tmp_path, monkeypatch, engines):
+    # -1 used to silently time paths[-1] (the last node, fail-open);
+    # 0,0 opened the same engine twice; 0,1,2 leaked a third session;
+    # abc/"" crashed on ValueError.
+    _refuse(tmp_path, monkeypatch, "--engines", engines)
+
+
+@pytest.mark.parametrize("flag", ["--n", "--pairs"])
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_zero_or_negative_counts_refuse(tmp_path, monkeypatch, flag, value):
+    # --n 0 left h0 empty (h0[0] IndexError under keepalive); --pairs 0
+    # skipped the pair loop so results["pairs"] KeyError'd, then the
+    # medians StatisticsError'd on [].
+    _refuse(tmp_path, monkeypatch, flag, value)
+
+
+def test_engine_index_beyond_resident_nodes_refuses(tmp_path, monkeypatch):
+    monkeypatch.setattr(bench.glob, "glob",
+                        lambda pattern: ["/sys/kernel/debug/ane0/resident"])
+    # --n defaults to 16 but the spec carries 8 programs; main() checks
+    # that mismatch before the engine index, so pin --n to reach the new check.
+    _refuse(tmp_path, monkeypatch, "--engines", "0,1", "--n", "8")

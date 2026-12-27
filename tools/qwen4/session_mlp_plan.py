@@ -168,15 +168,37 @@ def oracle(wdir, x, blocks):
 
 
 def main():
+    if len(sys.argv) < 4:
+        raise SystemExit(
+            "usage: session_mlp_plan.py SESSION_BIN BASE_DIR X.npy "
+            "[--rounds N] [--chain|--link|--no-link] [--verify] "
+            "[--blocks N] [--save-out F] [--ref-out F] [--oracle DIR] "
+            "[--stamps F] [--plan-dir DIR] [--max-progs N]")
     session_bin, base, x_path = sys.argv[1:4]
     rounds, mode, verify, blocks = 30, "chain", False, 1
     save_out = ref_out = oracle_dir = stamps_file = plan_dir = None
     max_progs = None
     i = 4
+
+    def int_opt(name):
+        if i + 1 >= len(sys.argv):
+            raise SystemExit(f"{name} needs a value")
+        try:
+            return int(sys.argv[i + 1])
+        except ValueError:
+            raise SystemExit(
+                f"{name} needs an integer, got {sys.argv[i + 1]!r}"
+            ) from None
+
+    def str_opt(name):
+        if i + 1 >= len(sys.argv):
+            raise SystemExit(f"{name} needs a value")
+        return sys.argv[i + 1]
+
     while i < len(sys.argv):
         a = sys.argv[i]
         if a == "--rounds":
-            rounds, i = int(sys.argv[i + 1]), i + 2
+            rounds, i = int_opt("--rounds"), i + 2
         elif a == "--chain":
             mode, i = "chain", i + 1
         elif a == "--link":
@@ -186,21 +208,27 @@ def main():
         elif a == "--verify":
             verify, i = True, i + 1
         elif a == "--blocks":
-            blocks, i = int(sys.argv[i + 1]), i + 2
+            blocks, i = int_opt("--blocks"), i + 2
         elif a == "--save-out":
-            save_out, i = sys.argv[i + 1], i + 2
+            save_out, i = str_opt("--save-out"), i + 2
         elif a == "--ref-out":
-            ref_out, i = sys.argv[i + 1], i + 2
+            ref_out, i = str_opt("--ref-out"), i + 2
         elif a == "--oracle":
-            oracle_dir, i = sys.argv[i + 1], i + 2
+            oracle_dir, i = str_opt("--oracle"), i + 2
         elif a == "--stamps":
-            stamps_file, i = sys.argv[i + 1], i + 2
+            stamps_file, i = str_opt("--stamps"), i + 2
         elif a == "--plan-dir":
-            plan_dir, i = sys.argv[i + 1], i + 2
+            plan_dir, i = str_opt("--plan-dir"), i + 2
         elif a == "--max-progs":
-            max_progs, i = int(sys.argv[i + 1]), i + 2
+            max_progs, i = int_opt("--max-progs"), i + 2
         else:
             raise SystemExit(f"bad arg {a}")
+    if rounds < 1:
+        raise SystemExit("--rounds must be >= 1: no passes means no output")
+    if blocks < 1:
+        raise SystemExit("--blocks must be >= 1: per-block wall divides by it")
+    if max_progs is not None and max_progs < 1:
+        raise SystemExit("--max-progs must be >= 1")
     if stamps_file is None:
         stamps_file = os.path.join(
             base if os.path.isdir(base) else ".",

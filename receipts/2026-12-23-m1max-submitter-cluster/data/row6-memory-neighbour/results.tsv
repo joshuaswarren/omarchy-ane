@@ -1,0 +1,14 @@
+01-c45-none	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=181882281	spin=mem:none	loads_alive=0	load=2.52 2.44 2.28
+02-c45-mem23	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=199545626	spin=mem:2,3	loads_alive=2	load=2.52 2.44 2.28
+03-c45-mem67	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=186332548	spin=mem:6,7	loads_alive=2	load=2.64 2.47 2.29
+04-c45-mem2	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=204019674	spin=mem:2	loads_alive=1	load=2.75 2.49 2.30
+05-c89-none	8,9	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=197147176	spin=mem:none	loads_alive=0	load=2.75 2.49 2.30
+06-c89-mem23	8,9	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=197883325	spin=mem:2,3	loads_alive=2	load=2.75 2.49 2.30
+07-c89-mem67	8,9	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=212129716	spin=mem:6,7	loads_alive=2	load=3.01 2.55 2.32
+08-c89-mem67	8,9	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=211186252	spin=mem:6,7	loads_alive=2	load=3.09 2.58 2.33
+09-c89-mem23	8,9	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=198106405	spin=mem:2,3	loads_alive=2	load=3.09 2.58 2.33
+10-c89-none	8,9	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=197195889	spin=mem:none	loads_alive=0	load=3.08 2.58 2.33
+11-c45-mem2	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=204233869	spin=mem:2	loads_alive=1	load=3.08 2.58 2.33
+12-c45-mem67	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=188943671	spin=mem:6,7	loads_alive=2	load=3.16 2.61 2.34
+13-c45-mem23	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=200179897	spin=mem:2,3	loads_alive=2	load=3.16 2.61 2.34
+14-c45-none	4,5	sampler=1	rc=0	715b3244779915ac	jobs=4000	busy_ns=183256395	spin=mem:none	loads_alive=0	load=3.14 2.62 2.34

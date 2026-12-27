@@ -1251,6 +1251,7 @@ int ane_chan_export_fd(struct ane_nn *nn, int bdx)
 int ane_chan_import_fd(struct ane_nn *nn, int bdx, int dmabuf_fd)
 {
 	struct drm_prime_handle ph;
+	uint64_t surface;
 	uint32_t saved;
 	off_t dsize;
 
@@ -1262,13 +1263,23 @@ int ane_chan_import_fd(struct ane_nn *nn, int bdx, int dmabuf_fd)
 	}
 	/* Gemini/Kilo review on the dmabuf PR: the imported buffer must be
 	 * at least as large as the surface this channel feeds, or the ANE
-	 * DMAs past the end. dmabuf fds answer lseek(SEEK_END). */
+	 * DMAs past the end. dmabuf fds answer lseek(SEEK_END). The size is
+	 * the one the program declares: an import sets chans[bdx].size to 0,
+	 * so that field would let any buffer replace an imported one. */
+	surface = tile_size(nn, bdx);
+	if (!surface) {
+		fprintf(stderr,
+			"ane_chan_import: channel %d has no surface; refused\n",
+			bdx);
+		errno = EINVAL;
+		return -1;
+	}
 	dsize = lseek(dmabuf_fd, 0, SEEK_END);
-	if (dsize < 0 || (uint64_t)dsize < nn->chans[bdx].size) {
+	if (dsize < 0 || (uint64_t)dsize < surface) {
 		fprintf(stderr,
 			"ane_chan_import: dmabuf %lld B < surface %llu B refused\n",
 			(long long)(dsize < 0 ? -1 : dsize),
-			(unsigned long long)nn->chans[bdx].size);
+			(unsigned long long)surface);
 		return -1;
 	}
 	if (lseek(dmabuf_fd, 0, SEEK_SET) < 0)
@@ -1303,6 +1314,16 @@ int ane_exec(struct ane_nn *nn)
 	return ret;
 }
 
+int ane_exec_staged(struct ane_nn *nn, void *const *inputs,
+		    void *const *outputs)
+{
+	if (nn->v3)
+		return ane_v3_exec_staged(nn, inputs, outputs);
+	if (nn->h18)
+		return ane_h18res_exec_staged(nn, inputs, outputs);
+	return -EOPNOTSUPP;
+}
+
 /* The BO handle bound to nn's port at direction `dir`, dir-position
  * `pos` -- the same positions send/read take. Handles are what exec
  * binds per call, so a handle taken here can be borrowed into another
@@ -1335,6 +1356,19 @@ int ane_io_handle(struct ane_nn *nn, uint32_t dir, uint32_t pos,
 		return 0;
 	}
 	return -EINVAL;
+}
+
+int ane_io_export_fd(struct ane_nn *nn, uint32_t dir, uint32_t pos)
+{
+	struct drm_prime_handle ph = { .flags = DRM_CLOEXEC, .fd = -1 };
+	int ret;
+
+	if (!nn)
+		return -EINVAL;
+	ret = ane_io_handle(nn, dir, pos, &ph.handle);
+	if (ret)
+		return ret;
+	return ioctl(nn->fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &ph) < 0 ? -errno : ph.fd;
 }
 
 /* Exec with per-call handle overrides: each borrow pair redirects
@@ -1829,6 +1863,22 @@ int ane_chan_map(struct ane_nn *nn, int dir, uint32_t idx, void **out_ptr,
 	return 0;
 }
 
+/* Rows this long are not worth writing twice: ane_tile clears only the gap
+ * behind each one. Below it, one memset of the surface beats a call per row.
+ * Measured with tools/ane_tile_abba.c. */
+#define TILE_LONG_ROW 256
+
+/* The rows of a [N, C, 1, 1] surface are 2 bytes. A constant length makes that
+ * a load and a store in place of a call. */
+static inline void copy_row(uint8_t *dst, const uint8_t *src,
+			    const uint64_t bytes)
+{
+	if (bytes == sizeof(uint16_t))
+		memcpy(dst, src, sizeof(uint16_t));
+	else
+		memcpy(dst, src, bytes);
+}
+
 // clang-format off
 void ane_tile(void *data, void *tile, const uint64_t N, const uint64_t C,
 	      const uint64_t H, const uint64_t W, const uint64_t P,
@@ -1857,7 +1907,8 @@ void ane_tile(void *data, void *tile, const uint64_t N, const uint64_t C,
 		return;
 	}
 
-	memset(tile, 0, total_tile);
+	if (row_bytes < TILE_LONG_ROW)
+		memset(tile, 0, total_tile);
 	src_base = (const uint8_t *)data;
 	dst_base = (uint8_t *)tile;
 
@@ -1869,7 +1920,11 @@ void ane_tile(void *data, void *tile, const uint64_t N, const uint64_t C,
 					(plane_idx * H + h) * row_bytes;
 				uint8_t *dst = dst_base +
 					plane_idx * P + h * R;
-				memcpy(dst, src, row_bytes);
+				copy_row(dst, src, row_bytes);
+				if (row_bytes >= TILE_LONG_ROW)
+					memset(dst + row_bytes, 0,
+					       (h + 1 < H ? R : P - h * R) -
+						       row_bytes);
 			}
 		}
 	}
@@ -1903,7 +1958,6 @@ void ane_untile(void *data, void *tile, const uint64_t N, const uint64_t C,
 		return;
 	}
 
-	memset(data, 0, total_dense);
 	src_base = (const uint8_t *)tile;
 	dst_base = (uint8_t *)data;
 
@@ -1915,7 +1969,7 @@ void ane_untile(void *data, void *tile, const uint64_t N, const uint64_t C,
 					plane_idx * P + h * R;
 				uint8_t *dst = dst_base +
 					(plane_idx * H + h) * row_bytes;
-				memcpy(dst, src, row_bytes);
+				copy_row(dst, src, row_bytes);
 			}
 		}
 	}

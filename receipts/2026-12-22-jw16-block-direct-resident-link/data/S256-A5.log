@@ -1,0 +1,2 @@
+S=256: median block 1.07 ms (4.2 us/token, 239621 tok/s) device-sum 0.948 ms/block
+block vs fp64 oracle maxdiff: 0.009158 PARITY-OK

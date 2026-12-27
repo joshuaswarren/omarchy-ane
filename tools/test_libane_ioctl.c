@@ -484,6 +484,31 @@ static int fake_exec(const struct drm_ane_exec *a)
 	return 0;
 }
 
+static int fake_prime_unsupported;
+static unsigned fake_prime_calls;
+static uint32_t fake_last_prime_handle;
+static uint32_t fake_last_prime_flags;
+
+static int fake_prime_handle_to_fd(struct drm_prime_handle *a)
+{
+	if (fake_prime_unsupported) {
+		errno = ENOSYS;
+		return -1;
+	}
+	if (a->flags & ~(uint32_t)DRM_CLOEXEC) {
+		return refuse("drm_prime_handle.flags", a->flags);
+	}
+	if (!a->handle || a->handle > next_handle || !live[a->handle]) {
+		return refuse("drm_prime_handle.handle (not live)",
+			      a->handle);
+	}
+	fake_prime_calls++;
+	fake_last_prime_handle = a->handle;
+	fake_last_prime_flags = a->flags;
+	a->fd = __real_open("/dev/null", O_RDWR | O_CLOEXEC);
+	return a->fd < 0 ? -1 : 0;
+}
+
 int __wrap_ioctl(int fd, unsigned long request, ...)
 {
 	va_list ap;
@@ -525,6 +550,8 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 		return abi_major == ANE_ABI_M2_MAJOR ?
 			fake_prog_lookup(arg) :
 			refuse("PROG_LOOKUP on ABI 1", request);
+	case DRM_IOCTL_PRIME_HANDLE_TO_FD:
+		return fake_prime_handle_to_fd(arg);
 	case DRM_IOCTL_ANE_PROG_RELEASE:
 		fake_release_calls++;
 		fake_last_release_id =
@@ -2261,6 +2288,45 @@ static void run_m2_bo_sizing_stderr_and_counts(const char *path)
 	       failures == before ? "ok" : "FAIL");
 }
 
+static void run_io_export_fd(const char *path)
+{
+	const int before = failures;
+	const int abis[] = { ANE_ABI_MAJOR, ANE_ABI_M2_MAJOR };
+	struct ane_nn *nn;
+	uint32_t want;
+	int fd, flags;
+
+	for (unsigned i = 0; i < sizeof(abis) / sizeof(abis[0]); i++) {
+		abi_major = abis[i];
+		mmap_countdown = 0;
+		fake_prime_calls = 0;
+		nn = ane_init(path);
+		check(nn != NULL, "io export fixture init");
+		if (!nn)
+			continue;
+		for (uint32_t dir = 0; dir < 2; dir++) {
+			check(ane_io_handle(nn, dir, 0, &want) == 0, "resolve port handle");
+			fd = ane_io_export_fd(nn, dir, 0);
+			check(fd >= 0, "export logical port");
+			if (fd < 0)
+				continue;
+			flags = fcntl(fd, F_GETFD);
+			check(flags >= 0 && (flags & FD_CLOEXEC), "own a CLOEXEC fd");
+			check(fake_last_prime_handle == want && fake_last_prime_flags == DRM_CLOEXEC,
+			      "PRIME exports the logical port with CLOEXEC");
+			close(fd);
+		}
+		check(ane_io_export_fd(nn, 2, 0) == -EINVAL && fake_prime_calls == 2,
+		      "invalid port does not reach PRIME");
+		fake_prime_unsupported = 1;
+		check(ane_io_export_fd(nn, 1, 0) == -ENOSYS, "preserve kernel export error");
+		fake_prime_unsupported = 0;
+		ane_free(nn);
+	}
+	printf("  [%s] ane_io_export_fd logical-port DMA-BUF export\n",
+	       failures == before ? "ok" : "FAIL");
+}
+
 int main(int argc, char **argv)
 {
 	const char *dir = argc > 1 ? argv[1] : "../fixtures/h14-anec";
@@ -2298,6 +2364,7 @@ int main(int argc, char **argv)
 	run_m2_chan_map(path);
 	run_open_error_prog_release(path);
 	run_m2_bo_sizing_stderr_and_counts(path);
+	run_io_export_fd(path);
 	printf(failures ? "IOCTL-CHECK FAIL\n" : "IOCTL-CHECK PASS\n");
 	return failures != 0;
 }

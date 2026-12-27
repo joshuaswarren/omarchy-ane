@@ -50,6 +50,10 @@ import time
 
 import numpy as np
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from ane_run_lock import held_lock_fd
+from ane_session_cpus import spawn_mask
+
 STRIDE = 32
 
 # (prefix, pack dir)
@@ -111,11 +115,14 @@ def pack(v):
 
 class Session:
     def __init__(self, binary, lock="/var/tmp/ane-run.lock"):
-        self.proc = subprocess.Popen(
-            [binary, "--lock", lock],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-        )
+        held = held_lock_fd(lock)
+        with spawn_mask():  # ANE_SESSION_CPUS: the session's CPUs, see tools/ane_session_cpus.py
+            self.proc = subprocess.Popen(
+                [binary, "--lock", lock],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                pass_fds=() if held is None else (held,),
+            )
 
     def _line(self):
         line = self.proc.stdout.readline()
@@ -388,6 +395,10 @@ def main():
             i += 2
         else:
             raise SystemExit(f"bad arg {a}")
+    if blocks < 1:
+        raise SystemExit(f"bad --blocks {blocks}")
+    if rounds < 1:
+        raise SystemExit(f"bad --rounds {rounds}")
 
     link, chain = transport_flags(sys.argv[4:], link_skip)
     reuse = reuse_input(sys.argv[4:], chain)

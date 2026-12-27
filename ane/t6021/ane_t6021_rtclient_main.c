@@ -1244,7 +1244,7 @@ static int ane_rtclient_command(struct ane_rtclient *ane,
 		stats_submit_ns = ktime_get_ns();
 		stats_ticket = ane_stats_begin(&ane->fw->stats_ctrs,
 					       &ane->fw->stats_ring,
-					       stats_submit_ns, 1u);
+					       stats_submit_ns, 1u, 0u);
 	}
 	ret = ane_rtclient_legacy_exchange(ane, command, length, opcode,
 					   channel, timeout_ms);
@@ -1860,7 +1860,7 @@ static int ane_rtclient_procedure_call_multi(struct ane_rtclient *ane,
 			submits[k] = ktime_get_ns();
 			tickets[k] = ane_stats_begin(&ane->fw->stats_ctrs,
 						     &ane->fw->stats_ring,
-						     submits[k], 1u);
+						     submits[k], 1u, 0u);
 			begun = k + 1;
 		}
 		if (tracing) {

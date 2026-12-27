@@ -1,0 +1,7 @@
+modinfo -n ane: /lib/modules/7.3.0-6-2-egpu-ARCH/updates/ane.ko
+loaded version: 0.5.15.be0e5dc
+loaded build id: f6797638b173faee1b73c9af1f1210ec76251faf
+parameters: allow_unqualified=N autosuspend_ms=1500 boost_idle_ms=100 dart_contain=Y dvfs_level=5 map_batch=Y map_mode=3 stats=Y tm_timeout_ms=1000 
+wedged: 0
+ane_stats: busy_ns 193028596 jobs 4000 dvfs_level 5 boost_held 0 
+leftover ane-session processes: 0

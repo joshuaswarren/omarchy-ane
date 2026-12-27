@@ -67,6 +67,9 @@ static int ane_tm_collect_events(struct ane_device *ane, struct ane_request *req
 }
 static void ane_dart_mask(struct ane_device *a) { (void)a; }
 static void ane_dart_unmask(struct ane_device *a) { (void)a; }
+/* The TQ base-address copy (tq_bar_cache): a job that did not complete cleanly must drop it. */
+static int forgets;
+static void ane_tq_bar_forget(struct ane_device *a) { (void)a; forgets++; }
 static void ane_tm_push_tq(struct ane_device *a, struct ane_request *r) { (void)a; (void)r; }
 static int ane_dart_drain_fault(struct ane_device *a, u64 i, struct ane_dart_scratch *s, int *p) {
     (void)a; (void)i; (void)s;
@@ -92,18 +95,21 @@ int main(void) {
     scenario = 0; reads = 0; recovery = 0;
     result = ane_tm_execute(&dev, &req, NULL);
     if (result != 0 || recovery != 0) { fprintf(stderr, "normal completion failed: %d\n", result); return 1; }
+    if (forgets) { fprintf(stderr, "a clean completion dropped the TQ base-address copy\n"); return 1; }
     scenario = 1; reads = 0; recovery = 0;
     result = ane_tm_execute(&dev, &req, NULL);
     if (result == 0 || recovery != 1) {
         fprintf(stderr, "transient DART fault returned %d; recovery=%d\n", result, recovery);
         return 1;
     }
+    if (forgets != 1) { fprintf(stderr, "the wedge exit kept the TQ base-address copy (forgets=%d)\n", forgets); return 1; }
     scenario = 3; reads = 0; recovery = 0; pages_released = 0;
     result = ane_tm_execute(&dev, &req, NULL);
     if (result != -EIO || pages_released != 1 || recovery || dev.scratch_retained) {
         fprintf(stderr, "completed drain: rc=%d released=%d recovery=%d\n", result, pages_released, recovery);
         return 1;
     }
+    if (forgets != 2) { fprintf(stderr, "the contained-fault exit kept the TQ base-address copy (forgets=%d)\n", forgets); return 1; }
     scenario = 2; reads = 0; recovery = 0; pages_released = 0; released_before_recovery = 0;
     result = ane_tm_execute(&dev, &req, NULL);
     if (result != -EIO || pages_released || recovery || !dev.scratch_retained) {

@@ -33,6 +33,35 @@ Agreement across three independent runs on this boot, median ratio:
 
 `argmin_n=8` in all three.
 
+## Correction (added 2026-12-21, after this receipt merged)
+
+The shape in the Result section does not reproduce on a later boot of the same host. Boot `8a74c7bf`
+ran the same design (same script sha6 `86f844`, same bench sha6 `53d395`, same spec sha6 `1c6f4e`,
+same module sha256 `95c5f3bd…`, same `pmc_floor=1`) with 35 runs, all measured: the per-n median
+ratio is 2.054–2.181 across n=4 to 16, `argmin_n=4`, and there is no collapse at n=8.
+
+The single arm is the same on both boots, within 2.1% at every n. The dual arm on boot `35cbef7c` is
+1% slower at n=4 and 34–84% slower at every n from 6 to 16. So the collapse at n=8, and the
+efficiency profile this receipt reports across the usable range, are properties of boot `35cbef7c`
+rather than of programs per engine. The data here stands as a record of that boot; the
+interpretation does not generalise.
+
+The batched A/B below does not reproduce either, and that is now measured directly rather than
+inferred. Repeating this A/B unchanged on boot `8a74c7bf` (same script sha6 `16f88d`, same spec
+sha6s, same 6 pairs and 5 reps) gives a median per-rep one/four ratio of 0.975 with spread 0.109,
+where this receipt's run gave 1.058 with spread 0.296: one 16-program batch is 2.5% faster than four
+4-program batches, the reverse of the 6–8% reported here. Both arms got faster on the healthy boot,
+the one-batch arm by 29.8% and the four-batch arm by 17.1%, so the degraded state penalised the
+large batch more.
+
+The slow-batch observation does not reproduce either: on that boot the four n=4 subsets have medians
+of 1267–1287 us and max/min spreads of 1.104–1.119, where here subsets B and D were slow in 5 of
+their 10 batches with spreads of 1.796 and 1.816. The slow batches were a property of that boot, not
+of those program subsets.
+
+Measurements: `receipts/2026-12-21-m6-dual-ane-mix-sweep`, and the direct repeat in
+`receipts/2026-12-22-m6-dual-ane-batchab-rerun`.
+
 ## What ran
 
 - `scripts/ane-n-sweep.sh ROOT 4 6 8 10 12 14 16`, 5 reps per point, sha6 `86f844`.
@@ -76,9 +105,17 @@ is not a driver fault. n=8 therefore has 3 measured reps, not 5.
 An earlier direct run also failed at n=32, with `EBUSY` raised by a **write** in `ane_chain.py`
 (line 561) while the single-engine arm retained 32 programs on one engine. Two things follow. The
 dual arm at n=32 would need 64 programs in the spec and the spec holds 32, so that size is out of
-range for this spec whatever the write error means. And the write `EBUSY` alone still does not
-distinguish a residency limit from a transient busy condition, so my earlier "capacity limit"
-description was too strong.
+range for this spec whatever the write error means. And the write `EBUSY` alone does not
+distinguish a residency limit from a transient busy condition.
+
+Settled after this receipt merged: `receipts/2026-12-21-w82-m6-dual-ane-abba` (#907) reproduces the
+ceiling on a clean boot and identifies it. Above 16 resident programs per engine the bench cannot
+retain the working set at all: n = 17, 18, 20, 24 and 32 all fail `EBUSY` inside `retain_all` on
+engine 0's first arm, so the resident table is the binding resource. That makes this receipt's n=32
+failure a residency limit rather than a transient busy condition, and means the "capacity limit"
+description I had retracted was closer to right than the retraction implied. The two failures are
+not shown to be the same call site: that receipt's are in `retain_all`, this one is a write at
+`ane_chain.py` line 561.
 
 ## Batched A/B: four 4-program batches against one 16-program batch
 

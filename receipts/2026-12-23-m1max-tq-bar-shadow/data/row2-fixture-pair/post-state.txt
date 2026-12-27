@@ -1,0 +1,4 @@
+loaded version: 0.5.15.be0e5dc
+parameters: dvfs_level=5 boost_idle_ms=100
+ane_stats: busy_ns 88125526950 jobs 373039 dvfs_level 5 boost_held 0 
+leftover ane-session processes: 0

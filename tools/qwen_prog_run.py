@@ -26,6 +26,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ane_run_lock import flock_argv  # noqa: E402
+from ane_session_cpus import spawn_mask  # noqa: E402
 
 
 class Refuse(Exception):
@@ -220,10 +221,15 @@ class ResidentSession:
         self.log = open(self.log_path, "ab")
         held = os.environ.get("ANE_LOCK_HELD_FD", "")
         keep = (int(held),) if held.isascii() and held.isdigit() and int(held) > 2 and os.path.exists(f"/proc/self/fd/{held}") else ()
-        self.proc = subprocess.Popen(
-            [str(session_bin), "--dev", str(dev), "--lock", str(lock_path)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
-            bufsize=0, pass_fds=keep)
+        try:
+            with spawn_mask():  # ANE_SESSION_CPUS: the session's CPUs, see tools/ane_session_cpus.py
+                self.proc = subprocess.Popen(
+                    [str(session_bin), "--dev", str(dev), "--lock", str(lock_path)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
+                    bufsize=0, pass_fds=keep)
+        except BaseException:
+            self.log.close()   # no session: nothing will ever close the log
+            raise
         self.timeout = timeout
         self.names = []
         self.resident = {}   # name -> {"in": {port names}, "out": {port names}}

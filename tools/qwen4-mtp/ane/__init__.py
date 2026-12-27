@@ -40,12 +40,15 @@ class model:
 		self.src_count, self.dst_count = res.src_count, res.dst_count
 		self.dst_nchw, self.src_nchw = [tuple([tuple(x for x in res.nchw[(base+n)*6:(base+n+1)*6]) for n in range(count)]) for (base, count) in ((4, res.dst_count), (4 + res.dst_count, res.src_count))]
 		self.outputs = [ctypes.create_string_buffer(nchw[0]*nchw[1]*nchw[2]*nchw[3]*2) for nchw in self.dst_nchw]
-		self.inputs_pad, self.outputs_pad = [b''] * (0x20 - res.src_count), [b''] * (0x20 - res.dst_count)
+		self.inputs_pad, self.outputs_pad = [None] * (0x20 - res.src_count), [None] * (0x20 - res.dst_count)
+		self.read_args = [c_void_p(self.handle), *[c_void_p(ctypes.addressof(out)) for out in self.outputs], *self.outputs_pad]
+		self.views = [np.frombuffer(out, dtype=np.float16).reshape(*nchw[:4]) for out, nchw in zip(self.outputs, self.dst_nchw)]
 
 	def predict(self, inarrs):  # list of numpy arrays
 		assert(len(inarrs) == self.src_count)
 		assert(all(((arr.dtype == np.float16) and (arr.shape == self.src_nchw[idx][:4])) for idx,arr in enumerate(inarrs)))
-		self.driver.lib.pyane_send(self.handle, *[arr.tobytes(order='C') for arr in inarrs], *self.inputs_pad)
+		inarrs = [np.ascontiguousarray(arr) for arr in inarrs]  # keeps the memory alive while the library reads it
+		self.driver.lib.pyane_send(self.handle, *[arr.ctypes.data for arr in inarrs], *self.inputs_pad)
 		self.driver.lib.pyane_exec(self.handle)
-		self.driver.lib.pyane_read(self.handle, *self.outputs, *self.outputs_pad)
-		return [np.frombuffer(self.outputs[idx], dtype=np.float16).reshape(*self.dst_nchw[idx][:4]) for idx in range(self.dst_count)]
+		self.driver.lib.pyane_read(*self.read_args)
+		return [view.view() for view in self.views]

@@ -34,6 +34,7 @@ static int retained_embedded; /* dir==0 && dsize records in the blob seen */
 static uint32_t multi_in_id[8], multi_out_id[8];
 static uint32_t multi_in_count, multi_out_count;
 static uint64_t freed_handle;
+static uint64_t first_input_ptr, first_output_ptr;
 
 static uint32_t blob_u32(const void *b, uint64_t off)
 {
@@ -102,6 +103,8 @@ static int fake_ioctl(int fd, unsigned long req, ...)
 		call_multi_seen++;
 		multi_in_count = r->in_count;
 		multi_out_count = r->out_count;
+		first_input_ptr = r->inputs[0].ptr;
+		first_output_ptr = r->outputs[0].ptr;
 		for (i = 0; i < r->in_count; i++)
 			multi_in_id[i] = r->inputs[i].surface_id;
 		for (i = 0; i < r->out_count; i++) {
@@ -152,6 +155,8 @@ int main(void)
 {
 	struct ane_nn *nn;
 	uint8_t in[32768], out[32768];
+	void *inputs[] = { in };
+	void *outputs[] = { out };
 	uint32_t i;
 
 	fake_version = 0; /* ane_h18 @ ABI 0 */
@@ -184,6 +189,14 @@ int main(void)
 	/* --- a second exec without send still ships the staged input */
 	assert(ane_exec(nn) == 0);
 	assert(call_multi_seen == 2);
+
+	/* No send/read copies for externally staged requests. */
+	memset(out, 0, sizeof(out));
+	assert(ane_exec_staged(nn, inputs, outputs) == 0);
+	assert(call_multi_seen == 3 && call_one_seen == 0);
+	assert(first_input_ptr == (uintptr_t)in && first_output_ptr == (uintptr_t)out);
+	for (i = 0; i < sizeof(out); i++)
+		assert(out[i] == fake_out_byte);
 
 	__ane_free(nn);
 	assert(free_seen == 1 && freed_handle == fake_handle);

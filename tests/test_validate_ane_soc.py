@@ -59,6 +59,10 @@ class TestValidate:
         with pytest.raises(vas.Violation, match="lowercase T-number"):
             vas.validate(write(tmp_path, doc(soc="T9999"), "T9999.json"))
 
+    def test_soc_letters_refused(self, tmp_path):
+        with pytest.raises(vas.Violation, match="lowercase T-number"):
+            vas.validate(write(tmp_path, doc(soc="test"), "test.json"))
+
     def test_state_must_be_data_only(self, tmp_path):
         with pytest.raises(vas.Violation, match="data-only"):
             vas.validate(write(tmp_path, doc(state="live")))
@@ -123,6 +127,24 @@ class TestValidate:
         with pytest.raises(vas.Violation, match="invalid JSON"):
             vas.validate(p)
 
+    def test_non_strict_json_constant_refused(self, tmp_path):
+        # NaN/Infinity are not JSON: a strict parser (jq, Apple tools)
+        # rejects the file, so this validator must too rather than admit
+        # a leaf whose float cannot be represented downstream.
+        p = tmp_path / "t9999.json"
+        p.write_text(json.dumps(doc()).replace('"h99"', "NaN"))
+        with pytest.raises(vas.Violation, match="non-strict JSON"):
+            vas.validate(p)
+
+    def test_deep_nesting_is_a_violation_not_a_crash(self, tmp_path):
+        # Deeper than the json parser's recursion limit: must surface as
+        # Violation, not an uncaught RecursionError traceback out of
+        # validate() and main()'s error handling.
+        p = tmp_path / "t9999.json"
+        p.write_text('{"a":' * 20000 + "0" + "}" * 20000)
+        with pytest.raises(vas.Violation, match="nested"):
+            vas.validate(p)
+
 
 class TestMain:
     def test_ok_and_fail_counts(self, tmp_path, capsys):
@@ -135,5 +157,34 @@ class TestMain:
         assert "ok    t9999" in out and "FAIL" in out
 
     def test_unmatched_glob_skipped(self, tmp_path, capsys):
-        assert vas.main([str(tmp_path / "*.json")]) == 0
-        assert capsys.readouterr().out == ""
+        # an unmatched glob validates nothing, and a run that validates
+        # nothing must fail closed rather than read as success
+        assert vas.main([str(tmp_path / "*.json")]) == 1
+        cap = capsys.readouterr()
+        assert cap.out == ""
+        assert "no files validated" in cap.err
+
+    def test_deep_nesting_refused_by_name(self, tmp_path):
+        # A 500-deep value is malformed input like any other: walk must raise
+        # the explicit nesting Violation, not die with a RecursionError.
+        deep = doc()
+        node = {"v": "h99", "src": "s1"}
+        for _ in range(500):
+            node = [node]
+        deep["generation"] = node
+        with pytest.raises(vas.Violation, match="nesting exceeds 64"):
+            vas.validate(write(tmp_path, deep))
+
+    def test_absurd_depth_refused_not_crashed(self, tmp_path, capsys):
+        # A ~1200-deep value under a key only walk() reads: on main it dies
+        # with a RecursionError traceback out of walk(); with the depth
+        # guard it must be a named refusal, not a traceback.
+        deep = "[" * 1200 + "]" * 1200
+        p = tmp_path / "t9999.json"
+        p.write_text('{"soc":"t9999","x":' + deep +
+                     ',"boards":[],"sources":[{"id":"s1","kind":"hw-adt",'
+                     '"ref":"r","sha256":"' + "a" * 64 + '"}],'
+                     '"state":"data-only"}')
+        rc = vas.main([str(p)])
+        out = capsys.readouterr().out
+        assert rc == 1 and "FAIL" in out

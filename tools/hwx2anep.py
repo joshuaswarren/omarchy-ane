@@ -73,6 +73,7 @@ ANEP_MAX_SECS = 9
 ANEP_MAX_IO = 8
 ANEP_MAX_BUF = 0x4000000     # 64 MiB
 CONST_BYTES = 0x4000         # the loader's const window (prog_text_const)
+FIXED_IOVA_LIMIT = 0xE0000000  # ane/h18/ane_h18_progtab.h ANE_H18_FIXED_IOVA_LIMIT
 
 
 def cstring(raw):
@@ -97,6 +98,8 @@ def parse_hwx(data):
     refs = []
     cursor = 32
     for _ in range(command_count):
+        if cursor + 8 > 32 + command_bytes:
+            raise ValueError("load command at 0x%x is out of range" % cursor)
         command, command_size = struct.unpack_from("<2I", data, cursor)
         if command_size < 8 or cursor + command_size > 32 + command_bytes:
             raise ValueError("load command at 0x%x is out of range" % cursor)
@@ -282,15 +285,17 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
     if const["size"] < CONST_BYTES:
         raise ValueError("__TEXT/__const is %d bytes, the loader's const "
                          "window is %d" % (const["size"], CONST_BYTES))
-    # Section 2: the const window first, the weights (if any) behind it.
-    sec2 = hwx[const["offset"]:const["offset"] + CONST_BYTES]
+    # Section 2 has one record but two spans. Keep the unmodified kernel
+    # weights as a view until assembling the final ANEP image.
+    image = memoryview(hwx)
+    sec2_const = image[const["offset"]:const["offset"] + CONST_BYTES]
     kern = one(sections, ("__KERN_0", "__kern_0")) or \
         one(sections, ("__FVMLIB", "__KERN_0")) or \
         one(sections, ("__KERN", "__KERN_0"))
-    if kern is not None:
-        sec2 += hwx[kern["offset"]:kern["offset"] + kern["size"]]
-    # Section 3: the task stream.
-    sec3 = bytearray(hwx[text["offset"]:text["offset"] + text["size"]])
+    sec2_kern = (image[kern["offset"]:kern["offset"] + kern["size"]]
+                 if kern is not None else b"")
+    # Section 3: the task stream, patched in place.
+    sec3 = bytearray(image[text["offset"]:text["offset"] + text["size"]])
     retargeted = 0
     retarget = h18g or subtype == H18G_SUBTYPE
     multitask = len(sec3) >= 48 and \
@@ -334,7 +339,6 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
     # sites (0x24430, 0x24588) are 0x4904-class, so the aligned pass covers
     # them. An unaligned byte scan could only hit coincidental data bytes,
     # so there is deliberately no residual sweep.
-    sec3 = bytes(sec3)
 
     inputs = sorted(manifest["inputs"], key=lambda i: i["index"])
     outputs = sorted(manifest["outputs"], key=lambda o: o["index"])
@@ -387,19 +391,22 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         # opts.iova_bufs and refuses a retain whose ranges overlap a
         # live slot, so the emitted plan below is what the caller
         # passes back (ane/h18/ane_h18_progtab.h ane_h18_res_opts).
-        if iova_base & 0x3FFF or iova_base >= 0xE0000000:
-            raise ValueError("--iova-base must be 16 KiB aligned and "
-                             "below 0xe0000000")
+        if (isinstance(iova_base, bool) or not isinstance(iova_base, int)
+                or iova_base <= 0 or (iova_base & 0x3FFF)
+                or iova_base >= FIXED_IOVA_LIMIT):
+            raise ValueError("--iova-base must be a positive 16 KiB aligned "
+                             "address below 0xe0000000")
         if not ios:
             raise ValueError("--iova-base needs a program with io buffers")
         anchor = ios[0]["addr"]
         rebased = 0
         addr_map = {}
+        rebased_addrs = []
         for entry in ios:
-            addr_map[entry.get("compiled_addr", entry["addr"])] = \
-                entry["addr"] + (iova_base - anchor)
-            entry["addr"] += iova_base - anchor
-        ladder_end = ios[-1]["addr"] + \
+            new_addr = entry["addr"] + (iova_base - anchor)
+            rebased_addrs.append(new_addr)
+            addr_map[entry.get("compiled_addr", entry["addr"])] = new_addr
+        ladder_end = rebased_addrs[-1] + \
             ((ios[-1]["size"] + 0x3FFF) & ~0x3FFF)
         # Sections move above the rebased ladder end; the const copy
         # keeps its offset inside the text window, and baked section
@@ -410,9 +417,20 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         # (ane_h18_main.c hs_alloc_at under iova_text), so kern goes
         # above that whole span, not a fixed 32 KiB step.
         text_span = (len(sec3) + 0x7FFF) & ~0x7FFF
+        const_addr = text_addr + (const["addr"] - text["addr"])
         kern_addr = text_addr + text_span if kern is not None else None
+        kern_span = ((kern["size"] + 0x3FFF) & ~0x3FFF) if kern is not None else 0
+        window_end = (kern_addr + kern_span) if kern is not None else (text_addr + text_span)
+        hi_end = max(window_end, const_addr + CONST_BYTES)
+        if (const_addr < 0 or hi_end > FIXED_IOVA_LIMIT
+                or (kern is not None and kern_addr >= FIXED_IOVA_LIMIT)):
+            raise ValueError(
+                "rebased fixed-IOVA window [0x%x, 0x%x) exceeds the 0x%x limit"
+                % (iova_base, hi_end, FIXED_IOVA_LIMIT))
+        for entry, new_addr in zip(ios, rebased_addrs):
+            entry["addr"] = new_addr
         addr_map[text["addr"]] = text_addr
-        addr_map[const["addr"]] = text_addr + (const["addr"] - text["addr"])
+        addr_map[const["addr"]] = const_addr
         if kern is not None:
             addr_map[kern["addr"]] = kern_addr
         # Only the task stream and the const window may carry baked
@@ -421,15 +439,14 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         # ((0x0000, 0x3001) is 0x30010000 == the kern section's own
         # address in the measured Qwen4 packs), and "relocating" it
         # silently corrupts one output column.
-        s3b, s2c = bytearray(sec3), bytearray(sec2[:CONST_BYTES])
-        for blob in (s3b, s2c):
+        sec2_const = bytearray(sec2_const)
+        for blob in (sec3, sec2_const):
             for off in range(0, len(blob) - 3, 4):
                 word, = struct.unpack_from("<I", blob, off)
                 moved = addr_map.get(word)
                 if moved is not None:
                     struct.pack_into("<I", blob, off, moved)
                     rebased += 1
-        sec3, sec2 = bytes(s3b), bytes(s2c) + sec2[CONST_BYTES:]
 
     # The firmware's program parser walks the LOAD_PROGRAM section table and
     # asserts pbuf->size != 0 on a record the task stream expects but that was
@@ -508,8 +525,8 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
     struct.pack_into("<9I", sec7, 0, 1, 0, 0, task_count,
                      0, 0, 0, 0, len(sec3))
 
-    payload = [(1, bytes(sec1)), (2, sec2), (3, sec3),
-               (4, bytes(sec4)), (5, bytes(sec5)), (7, bytes(sec7))]
+    payload = [(1, (sec1,)), (2, (sec2_const, sec2_kern)), (3, (sec3,)),
+               (4, (sec4,)), (5, (sec5,)), (7, (sec7,))]
 
     # Embedded input payload: the driver copies a buffer record's data region
     # into the buffer surface before the call, which is how the proven packs
@@ -559,46 +576,43 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         if entry["size"] > ANEP_MAX_BUF:
             raise ValueError("buffer %d is larger than the loader allows"
                              % entry["id"])
-    pos = 0x20 + (nsec + nio) * 0x20
-    total = pos
-    for _, blob in payload:
-        total += (len(blob) + 15) & ~15
-    data_pos = total
-    for blob in embedded.values():
-        data_pos += (len(blob) + 15) & ~15
-    total = (data_pos + 15) & ~15
-    out = bytearray(total)
-    struct.pack_into("<IIII", out, 0, ANEP_MAGIC, ANEP_VERSION, nsec, nio)
-    struct.pack_into("<Q", out, 16, total)
+    # Lay out the small record table first, then join it and the payload
+    # spans directly into the immutable result. In particular, the kern
+    # span is copied once, without a section-2 or whole-image staging copy.
+    records = bytearray(0x20 + (nsec + nio) * 0x20)
+    chunks = [records]
+    cur = len(records)
     r = 0x20
-    cur = pos
-    for sid, blob in payload:
-        struct.pack_into("<I", out, r, sid)
-        struct.pack_into("<Q", out, r + 8, len(blob))
-        struct.pack_into("<Q", out, r + 16, cur)
-        out[cur:cur + len(blob)] = blob
-        cur += (len(blob) + 15) & ~15
+
+    def append(parts, size):
+        nonlocal cur
+        pad = (-size) & 15
+        chunks.extend(parts)
+        if pad:
+            chunks.append(b"\0" * pad)
+        cur += size + pad
+
+    section_sizes = []
+    for sid, parts in payload:
+        size = sum(map(len, parts))
+        struct.pack_into("<I4xQQ", records, r, sid, size, cur)
+        section_sizes.append({"id": sid, "size": size})
+        append(parts, size)
         r += 0x20
     for entry in ios:
         blob = embedded.get(entry["id"])
-        struct.pack_into("<I", out, r, entry["id"])
-        struct.pack_into("<I", out, r + 4, entry["dir"])
-        struct.pack_into("<Q", out, r + 8, entry["size"])
-        if blob is None:
-            struct.pack_into("<Q", out, r + 16, 0)
-            struct.pack_into("<Q", out, r + 24, 0)
-        else:
-            struct.pack_into("<Q", out, r + 16, cur)
-            struct.pack_into("<Q", out, r + 24, len(blob))
-            out[cur:cur + len(blob)] = blob
-            cur += (len(blob) + 15) & ~15
+        offset, size = (cur, len(blob)) if blob is not None else (0, 0)
+        struct.pack_into("<IIQQQ", records, r, entry["id"], entry["dir"],
+                         entry["size"], offset, size)
+        if blob is not None:
+            append((blob,), size)
         r += 0x20
-    return bytes(out), {
+    struct.pack_into("<IIIIQ", records, 0, ANEP_MAGIC, ANEP_VERSION, nsec, nio, cur)
+    return b"".join(chunks), {
         "subtype": subtype,
         "retargeted_words": retargeted,
         "rebased_words": rebased if iova_base is not None else 0,
-        "sections": [{"id": sid, "size": len(blob)}
-                     for sid, blob in payload],
+        "sections": section_sizes,
         "buffers": ios,
         "text_addr": text_addr if iova_base is not None else text["addr"],
         "const_addr": (text_addr + (const["addr"] - text["addr"])

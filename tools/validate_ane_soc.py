@@ -13,6 +13,7 @@ RESERVED = {"blob", "raw", "payload", "bytes"}
 MAX_FILE_BYTES = 256 * 1024
 MAX_LEAF_STR = 4096
 MAX_ARRAY_ITEMS = 256
+MAX_DEPTH = 64
 KINDS = {"hw-adt", "hw-behaviour", "hw-chip-map", "aurora-dts", "aurora-src", "community-row", "hw-firmware", "compiler-oracle"}
 
 
@@ -20,8 +21,12 @@ class Violation(Exception):
     """A schema violation with a readable location."""
 
 
-def walk(node: Any, path: str, refs: set[str]) -> None:
+def walk(node: Any, path: str, refs: set[str], depth: int = 0) -> None:
     """Validate every non-metadata branch and collect its source references."""
+    if depth > MAX_DEPTH:
+        # A pathological nesting depth is malformed input like any other:
+        # refuse it by name instead of dying with a RecursionError traceback.
+        raise Violation(f"{path}: nesting exceeds {MAX_DEPTH} levels")
     if isinstance(node, dict):
         keys = set(node)
         if keys == {"v", "src"}:
@@ -30,8 +35,13 @@ def walk(node: Any, path: str, refs: set[str]) -> None:
                 raise Violation(f"{path}.src: expected a non-empty source id")
             if isinstance(value, str) and len(value) > MAX_LEAF_STR:
                 raise Violation(f"{path}.v: string value exceeds {MAX_LEAF_STR} characters")
-            if isinstance(value, (dict, list)) and len(json.dumps(value)) > MAX_LEAF_STR:
-                raise Violation(f"{path}.v: structured value exceeds {MAX_LEAF_STR} bytes")
+            if isinstance(value, (dict, list)):
+                try:
+                    encoded = json.dumps(value)
+                except RecursionError:
+                    raise Violation(f"{path}.v: leaf value nested too deeply to serialize") from None
+                if len(encoded) > MAX_LEAF_STR:
+                    raise Violation(f"{path}.v: structured value exceeds {MAX_LEAF_STR} bytes")
             refs.add(src)
             return
         if keys == {"v", "reason"} and node["v"] is None:
@@ -47,13 +57,13 @@ def walk(node: Any, path: str, refs: set[str]) -> None:
                 raise Violation(f"{path}: object keys must be non-empty strings")
             if key.lower() in RESERVED:
                 raise Violation(f"{path}.{key}: raw Apple payload content is forbidden")
-            walk(value, f"{path}.{key}", refs)
+            walk(value, f"{path}.{key}", refs, depth + 1)
         return
     if isinstance(node, list):
         if len(node) > MAX_ARRAY_ITEMS:
             raise Violation(f"{path}: array exceeds {MAX_ARRAY_ITEMS} items")
         for i, value in enumerate(node):
-            walk(value, f"{path}[{i}]", refs)
+            walk(value, f"{path}[{i}]", refs, depth + 1)
         return
     if isinstance(node, (str, int, float, bool)) or node is None:
         raise Violation(f"{path}: bare value {node!r}; every data leaf needs a source envelope")
@@ -64,16 +74,21 @@ def validate(path: Path) -> dict:
     raw = path.read_bytes()
     if len(raw) > MAX_FILE_BYTES:
         raise Violation(f"{path}: file exceeds {MAX_FILE_BYTES} bytes; store hashes, not payloads")
+    def _constant(token):
+        raise Violation(
+            f"{path}: non-strict JSON constant {token!r}; the data files must be strict JSON")
     try:
-        doc = json.loads(raw)
+        doc = json.loads(raw, parse_constant=_constant)
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         raise Violation(f"{path}: invalid JSON: {e}") from None
+    except RecursionError:
+        raise Violation(f"{path}: JSON nested too deeply for the parser") from None
     if not isinstance(doc, dict):
         raise Violation(f"{path}: top-level value must be an object")
     for key in ("soc", "generation", "boards", "sources", "state"):
         if key not in doc:
             raise Violation(f"{path}: required top-level key {key!r} is missing")
-    if not isinstance(doc["soc"], str) or not re.fullmatch(r"t[0-9a-z]+", doc["soc"]):
+    if not isinstance(doc["soc"], str) or not re.fullmatch(r"t[0-9]+", doc["soc"]):
         raise Violation(f"{path}: soc must be a lowercase T-number such as t8122")
     if path.stem != doc["soc"]:
         raise Violation(f"{path}: filename {path.name!r} does not match soc {doc['soc']!r}")
@@ -126,7 +141,8 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     ok = failed = 0
     for path in args.paths:
-        # An unmatched shell glob (data/ane-soc/*.json before any data lands).
+        # An unmatched shell glob (data/ane-soc/*.json before any data lands)
+        # is skipped, but skipping every path must not read as success.
         if not path.exists() and any(c in str(path) for c in "*?["):
             continue
         try:
@@ -140,6 +156,13 @@ def main(argv=None) -> int:
         ok += 1
     if failed:
         print(f"validate_ane_soc: {failed} failed, {ok} ok", file=sys.stderr)
+        return 1
+    if ok == 0:
+        # A glob that matched nothing (empty data directory, a renamed
+        # fixture directory, a typo'd pattern) validated no evidence at
+        # all: exiting 0 here would let an empty run pass CI.
+        print("validate_ane_soc: no files validated; a glob matched nothing "
+              "or no path was given", file=sys.stderr)
         return 1
     return 0
 

@@ -93,7 +93,7 @@ def probe_edges(session_argv, cwd=None):
             except (BrokenPipeError, ValueError):
                 pass
             p.wait(timeout=10)
-    ok = [e for e in EDGES if replies[e].startswith("OK LINK")]
+    ok = [e for e in EDGES if replies[e].split()[:2] == ["OK", "LINK"]]
     return (ok[0] if ok else None), replies
 
 
@@ -114,7 +114,17 @@ def run_arm(session_argv, cfg, serial, repeats, cwd=None, hang_s=60, edge="out 0
         hdr = p.stdout.readline().decode().strip()
         w = hdr.split()
         # only a chain reply carries a payload: OK LOADIDX <name> <n_in> <n_out> has a 4th field that is not a length
-        data = p.stdout.read(int(w[3])) if w[:1] == ["OK"] and len(w) > 3 and w[1] in ("CHAIN", "CHAINR") else b""
+        if not (w[:1] == ["OK"] and len(w) > 3 and w[1] in ("CHAIN", "CHAINR")):
+            return hdr, b"", (time.perf_counter() - t0) * 1e6
+        try:
+            n = int(w[3])
+        except ValueError:
+            raise RuntimeError(f"{line}: malformed reply {hdr!r}: payload length is not an integer")
+        if n < 0:
+            raise RuntimeError(f"{line}: malformed reply {hdr!r}: negative payload length {n}")
+        data = p.stdout.read(n)
+        if len(data) != n:
+            raise RuntimeError(f"{line}: session sent {len(data)} of the {n} payload bytes it promised")
         return hdr, data, (time.perf_counter() - t0) * 1e6
 
     try:
@@ -128,12 +138,16 @@ def run_arm(session_argv, cfg, serial, repeats, cwd=None, hang_s=60, edge="out 0
         for i, verb in enumerate(arm_order(cfg, repeats)):
             line = "CHAIN a b" if verb == "CHAIN" else "CHAINR a b"
             hdr, data, us = cmd(line, PAYLOAD if verb == "CHAIN" else b"")
-            if not hdr.startswith("OK " + verb):
+            w = hdr.split()
+            if w[:2] != ["OK", verb]:
                 raise RuntimeError(f"{line}: {hdr}")
             if i == 0:
                 continue  # the arming call carries first-use costs; every arm discards its first
             wall.append(us)
-            ex.append(int(hdr.split()[2]))
+            try:
+                ex.append(int(w[2]))
+            except (IndexError, ValueError):
+                raise RuntimeError(f"{line}: malformed reply {hdr!r}: exec_us is not an integer")
             sha.append(hashlib.sha256(data).hexdigest()[:16])
     finally:
         dog.cancel()
@@ -153,6 +167,8 @@ def run_arm(session_argv, cfg, serial, repeats, cwd=None, hang_s=60, edge="out 0
 def analyze(results):
     out = {}
     for cfg, arms in results.items():
+        if not arms["serial"]["wall_us"] or not arms["list"]["wall_us"]:
+            raise ValueError(f"{cfg.name}: an arm recorded no timed calls; a median of nothing is not a ratio")
         shas = set(arms["serial"]["sha"]) | set(arms["list"]["sha"])
         if len(shas) != 1:
             raise ValueError(f"{cfg.name}: serial and list payload digests differ ({sorted(shas)}); not timing a wrong result")
@@ -160,6 +176,11 @@ def analyze(results):
         lw = statistics.median(arms["list"]["wall_us"])
         se = statistics.median(arms["serial"]["exec_us"])
         le = statistics.median(arms["list"]["exec_us"])
+        for name, med in (("serial wall", sw), ("list wall", lw),
+                          ("serial exec", se), ("list exec", le)):
+            if med <= 0:
+                raise ValueError(f"{cfg.name}: {name} median {med} us is not positive;"
+                                 " the speedup and host-share ratios are not measurable")
         out[cfg.name] = {
             "n_serial": len(arms["serial"]["wall_us"]), "n_list": len(arms["list"]["wall_us"]),
             "serial_wall_median": sw, "list_wall_median": lw, "wall_speedup": sw / lw,
@@ -186,6 +207,10 @@ def main(argv=None):
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--out")
     a = ap.parse_args(argv)
+    if a.repeats < 1:
+        ap.error("--repeats must be at least 1: the arming call is discarded, so nothing would be timed")
+    if a.rounds < 1:
+        ap.error("--rounds must be at least 1: a zero-round ABBA has no samples to analyze")
     edge, probe = probe_edges([a.session])
     for e, r in probe.items():
         print(f"LINK probe {e}: {r}", flush=True)

@@ -31,6 +31,7 @@ anything to enable (tools/promote_from_verdict.py aurora-plan).
 Exit 0 always: the output is a report, not a gate.
 """
 import argparse
+import datetime
 import json
 import re
 import sys
@@ -252,6 +253,26 @@ def failures(row):
     return out
 
 
+def received_ms(row):
+    """Order key for the 'latest' judged row: a strict ISO-8601 parse.
+
+    received_at is row-carried text: a numeric epoch used to crash max() on a
+    str/int compare, and a stamp that cannot parse ('9999-99-99', free text)
+    lexically outranks every real ISO stamp — an unverifiable row then WAS
+    'latest', and a clean such row suppressed the revert the true latest row
+    carried. Whatever cannot be parsed is oldest evidence, never the latest.
+    """
+    raw = row.get("received_at")
+    if not isinstance(raw, str):
+        return float("-inf")
+    try:
+        return datetime.datetime.fromisoformat(
+            raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+        ).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return float("-inf")
+
+
 def verdict(rows):
     """{(soc, die): judged/passing/failing ids, promote/conflict, latest,
     revert}. The die-1 key of a chip is its own verdict; a chip is fully
@@ -266,7 +287,7 @@ def verdict(rows):
         s = key[0]
         ok = [r for r in judged_rows if not failures(r)]
         bad = [r for r in judged_rows if failures(r)]
-        latest = max(judged_rows, key=lambda r: r.get("received_at") or "")
+        latest = max(judged_rows, key=received_ms)
         out[key] = {"judged": len(judged_rows), "passing": [r["content_sha256"][:12] for r in ok],
                     "failing": {r["content_sha256"][:12]: failures(r) for r in bad},
                     "promote": bool(ok) and not bad, "conflict": bool(ok) and bool(bad),

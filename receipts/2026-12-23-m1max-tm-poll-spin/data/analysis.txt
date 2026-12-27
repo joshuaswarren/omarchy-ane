@@ -1,0 +1,27 @@
+chain B spin0 rc=0 == serial: n=40 median=123.0us p10=119 p90=123 == list: n=40 median=122.0us p10=120 p90=125 
+chain B spin256 rc=0 == serial: n=40 median=118.0us p10=117 p90=124 == list: n=40 median=117.0us p10=116 p90=119 
+chain B spin256 rc=0 == serial: n=40 median=106.5us p10=105 p90=121 == list: n=40 median=105.0us p10=105 p90=109 
+chain B spin0 rc=0 == serial: n=40 median=119.0us p10=118 p90=123 == list: n=40 median=121.0us p10=118 p90=125 
+enc spin0 199.036 ms perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active
+enc spin256 198.989 ms perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active
+enc spin256 199.012 ms perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active
+enc spin0 199.002 ms perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active
+enc level0-spin0 438.372 ms perf_state=level-0-by-parameter,performance_level=none,dvfs_level=-1,boost_held=1,runtime=active
+FAILED LEG mlp A intree 1
+FAILED LEG mlp A intree 2
+FAILED LEG enc A intree 1
+FAILED LEG mlp C intree-after 1
+
+arm              legs  mean of leg medians ms          range ms  busy/job us  vs spin0
+spin0               4                  1.3712   1.2400-1.4350           48.5      0.0%
+spin32              4                  1.3725   1.3100-1.4300           48.0      0.1%
+spin64              4                  1.2875   1.2500-1.3800           45.7     -6.1%
+spin128             4                  1.3200   1.2500-1.3900           46.4     -3.7%
+spin256             4                  1.3225   1.2500-1.3900           46.4     -3.6%
+spin512             4                  1.3900   1.3900-1.3900           47.5      1.4%
+level0-spin0        2                  1.5400   1.5400-1.5400           55.1     12.3%
+
+criterion 2: spin256 is 3.6% below spin0 (need >= 3), slowest 256 leg 1.3900 vs fastest 0 leg 1.2400: FAIL
+default rule: smallest value within 1% of the best (1.2875 ms): poll_spin_us=64
+criterion 3: encoder spin256 199.000 ms vs spin0 199.019 ms (-0.009%, need within 0.5): PASS
+criterion 1: MLP digests ['715b3244779915ac'], encoder digests ['5fdcffd63b7127fb-c05bc26754851723']: PASS

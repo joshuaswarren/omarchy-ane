@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -69,8 +70,19 @@ def emit(case_dir: Path, w: np.ndarray) -> None:
 
 def pack_surface(values: np.ndarray, alloc: int) -> np.ndarray:
     """Strided fp16 input surface: one value per 64-byte channel."""
+    values = np.asarray(values, dtype="<f2")
+    if alloc % 2:
+        # an odd allocation drops its last byte in the // 2 below, silently
+        # shrinking the surface the program was told to expect
+        raise ValueError(f"allocation must be a whole number of fp16 words, got {alloc} bytes")
     out = np.zeros(alloc // 2, dtype="<f2")
-    out[: len(values) * STRIDE:STRIDE] = values.astype("<f2")
+    end = len(values) * STRIDE
+    if end > out.size:
+        # numpy would refuse the strided assignment with a shape-mismatch
+        # traceback; name the two sizes instead
+        raise ValueError(
+            f"{len(values)} values need {end} fp16 words but the surface allocates {out.size}")
+    out[:end:STRIDE] = values
     return out
 
 
@@ -83,7 +95,6 @@ def read_surface(raw, n: int) -> np.ndarray:
 
 
 def run_case(case: Path, x: np.ndarray, libane: Path | None):
-    import os
     if libane:
         os.environ["ANE_LIBANE"] = str(libane)
     sys.path.insert(0, str(Path(__file__).resolve().parent / "qwen4"))
@@ -123,10 +134,62 @@ def to_half_away(d: float) -> np.float16:
     return h
 
 
+def half_away(d64: np.ndarray) -> np.ndarray:
+    """to_half_away for a whole fp64 lane vector; identical bits per lane.
+
+    Every branch of the scalar helper is one elementwise op on the same
+    fp64/fp16 values: the RN-even cast, the exact hit, the bracketing
+    neighbours, the midpoint probe, and the away-from-zero tie pick.
+    """
+    d64 = np.asarray(d64, dtype=np.float64)
+    h = d64.astype("<f2")
+    h64 = h.astype(np.float64)
+    below = h64 < d64
+    # Step each lane only in the direction the scalar helper would step it,
+    # and only on non-exact lanes: np.where would evaluate nextafter on every
+    # element, stepping past fp16 max on lanes that never needed a neighbour.
+    lo = h.copy()
+    hi = h.copy()
+    lo[~below & (h64 != d64)] = np.nextafter(h[~below & (h64 != d64)], np.float16(-np.inf))
+    hi[below] = np.nextafter(h[below], np.float16(np.inf))
+    tie = (lo.astype(np.float64) + hi.astype(np.float64)) / 2 == d64
+    return np.where(tie & (h64 != d64), np.where(d64 > 0, hi, lo), h)
+
+
+def _check_oracle_shapes(x: np.ndarray, w: np.ndarray):
+    if w.shape[:1] == (0,):
+        # a laneless weight surface verifies nothing: refuse by name ahead
+        # of the generic shape refusal (a (0, K) w would fail "nonempty")
+        raise ValueError("the output surface carries no lanes to compare")
+    if w.ndim != 2 or 0 in w.shape:
+        raise ValueError(f"oracle weight matrix must be nonempty and 2-D, got {w.shape}")
+    if x.shape != (w.shape[1],):
+        raise ValueError(f"activation shape must be ({w.shape[1]},), got {x.shape}")
+
+
 def compare(got: np.ndarray, x: np.ndarray, w: np.ndarray):
+    """Compare exactly one output lane to each row of the oracle."""
+    _check_oracle_shapes(x, w)
+    if got.shape != (w.shape[0],):
+        raise ValueError(f"ANE output shape must be ({w.shape[0]},), got {got.shape}")
     terms = w.astype(np.float64) * x.astype(np.float64)
     exact, sumabs = terms.sum(axis=1), np.abs(terms).sum(axis=1)
-    want = np.array([to_half_away(float(v)) for v in exact], dtype="<f2")
+    # _check_oracle_shapes already refused a laneless surface, so exact here
+    # always carries at least one lane.
+    want = half_away(exact)
+    # a golden that is not finite (the fp64 exact product overflows fp16, or
+    # a weight/input is nan) has no ulp band: np.frexp(inf) returns exponent
+    # 0, so the band silently degenerated to 2**-11 around an infinite value
+    # and the verdict was a meaningless ANE-FAIL/ANE-PASS with no name. The
+    # accumulator refuses >= 65520 for the same reason: refuse by name.
+    if not np.isfinite(want.astype(np.float64)).all():
+        lane = int(np.flatnonzero(~np.isfinite(want.astype(np.float64)))[0])
+        if np.isnan(exact[lane]):
+            raise ValueError(
+                f"golden lane {lane} is not finite: a weight or input is NaN")
+        raise ValueError(
+            f"golden lane {lane} is not finite: the fp64 exact product does not "
+            "fit fp16, so there is no band to compare -- shrink the case")
     _, exponent = np.frexp(np.abs(want.astype(np.float64)))
     ulp = np.maximum(np.ldexp(np.ones(len(want)), exponent - 11), 2.0 ** -24)
     ulp[want == 0] = 2.0 ** -24
@@ -159,14 +222,18 @@ def main(argv):
             plen, poff = struct.unpack_from("<QQ", raw, 64 + 8)
             w = np.frombuffer(raw, dtype="<f2", count=int(plen // 2),
                               offset=int(poff)).astype(np.float64).reshape(512, 2048)
-        lock = os.open("/var/tmp/ane-run.lock", os.O_CREAT | os.O_RDWR)
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            got = run_case(case, x, Path(a.libane) if a.libane else None)
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            os.close(lock)
-        r = compare(got, x, w)
+            _check_oracle_shapes(x, w)
+            lock = os.open("/var/tmp/ane-run.lock", os.O_CREAT | os.O_RDWR)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                got = run_case(case, x, Path(a.libane) if a.libane else None)
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                os.close(lock)
+            r = compare(got, x, w)
+        except ValueError as error:
+            r = {"pass": False, "error": str(error)}
         r["verdict"] = "ANE-PASS" if r["pass"] else "ANE-FAIL"
         print(json.dumps(r))
         return 0 if r["pass"] else 1
@@ -174,5 +241,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    import os
     sys.exit(main(sys.argv[1:]))

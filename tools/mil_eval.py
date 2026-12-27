@@ -55,6 +55,7 @@ UNARY = {
 BINARY = {"add": np.add, "sub": np.subtract, "mul": np.multiply, "real_div": np.divide,
           "maximum": np.maximum, "minimum": np.minimum}
 LINE = re.compile(r"^\s*\S.*?\s(\w+)\s*=\s*(\w+)\((.*)\)\[(.*)\];\s*$")
+_NAME = re.compile(r"\w+")
 
 
 def split_top(text):
@@ -73,7 +74,7 @@ def split_top(text):
 
 
 def literal(text, env, weights):
-    if re.fullmatch(r"\w+", text):
+    if _NAME.fullmatch(text):
         return env[text]
     if text.startswith("("):
         return [literal(t, env, weights) for t in split_top(text[1:-1])]
@@ -99,7 +100,10 @@ def literal(text, env, weights):
     return np.array(json.loads(inner), dtype=np.float64 if dtype.startswith("fp") else np.int64).reshape(shape)
 
 
-_DTYPE = {"fp16": np.float16, "fp32": np.float32, "int32": np.int32,
+# numpy computes each op in the type of its arrays, so a real fp16 array would
+# round every op after the cast. Float casts stay in float64, like every other
+# fp16 value here; a rounding model belongs in run_mil's post hook.
+_DTYPE = {"fp16": np.float64, "fp32": np.float64, "int32": np.int32,
           "uint16": np.uint16, "uint32": np.uint32, "int16": np.int16,
           "int8": np.int8, "uint8": np.uint8, "bool": np.bool_}
 
@@ -162,8 +166,8 @@ def run_op(op, a):
         return np.expand_dims(a["x"], tuple(int(d) for d in np.atleast_1d(a["axes"])))
     if op == "matmul":
         x, y = a["x"], a["y"]
-        return np.matmul(x.swapaxes(-1, -2) if a["transpose_x"] else x,
-                         y.swapaxes(-1, -2) if a["transpose_y"] else y)
+        return np.matmul(x.swapaxes(-1, -2) if a.get("transpose_x", False) else x,
+                         y.swapaxes(-1, -2) if a.get("transpose_y", False) else y)
     if op in ("reduce_sum", "reduce_l2_norm"):
         axes = tuple(int(d) for d in a["axes"])
         if op == "reduce_sum":
@@ -171,8 +175,20 @@ def run_op(op, a):
         return np.sqrt((a["x"] ** 2).sum(axis=axes, keepdims=a["keep_dims"]))
     if op == "slice_by_size":
         x = a["x"]
-        return x[tuple(slice(int(b), x.shape[i] if int(s) == -1 else int(b) + int(s))
-                       for i, (b, s) in enumerate(zip(a["begin"], a["size"])))]
+        begin, size = np.asarray(a["begin"]), np.asarray(a["size"])
+        if begin.shape != (x.ndim,) or size.shape != (x.ndim,):
+            raise ValueError("slice_by_size needs one begin and size per input axis")
+        slices = []
+        for axis, (extent, b, s) in enumerate(zip(x.shape, begin, size)):
+            start, count = int(b), int(s)
+            # MIL counts a negative begin from the end before adding size.
+            # Passing [-1:0] to NumPy would normalize only the start.
+            if start < 0:
+                start += extent
+                if start < 0:
+                    raise ValueError(f"slice_by_size begin {b} precedes axis {axis} of length {extent}")
+            slices.append(slice(start, None if count == -1 else start + count))
+        return x[tuple(slices)]
     if op == "concat":
         if a["interleave"]:
             raise ValueError("concat interleave")
@@ -207,9 +223,32 @@ def run_op(op, a):
     raise ValueError(f"unsupported MIL op {op}")
 
 
+def _arg_spec(text):
+    """Compile one op argument to a resolver tuple for run_mil: (0, name)
+    reads env at run time, (1, value) is an already-parsed literal, and
+    (2, specs) is a tuple of resolvers — exactly literal()'s three cases,
+    decided once at parse instead of per call."""
+    if _NAME.fullmatch(text):
+        return (0, text)
+    if text.startswith("("):
+        return (2, tuple(_arg_spec(t) for t in split_top(text[1:-1])))
+    return (1, literal(text, {}, None))
+
+
+def _resolve(spec, env):
+    kind = spec[0]
+    if kind == 0:
+        return env[spec[1]]
+    if kind == 1:
+        return spec[1]
+    return [_resolve(s, env) for s in spec[1]]
+
+
 def parse_mil(mil_path):
     """One MIL program as (input shapes, float64 constants, ops, returned
-    names), for run_mil. weights.bin is memory-mapped."""
+    names), for run_mil. weights.bin is memory-mapped. Each op's argument
+    strings are compiled once into _arg_spec resolvers, so run_mil pays a
+    dict lookup per argument, not a literal() parse."""
     mil_path = Path(mil_path)
     weights = np.memmap(mil_path.parent / "weights.bin", np.uint8, "r")
     text = mil_path.read_text()
@@ -218,7 +257,7 @@ def parse_mil(mil_path):
     for decl in split_top(sig):
         m = re.fullmatch(r"tensor<\w+,\s*\[([^\]]*)\]>\s+(\w+)", decl)
         shapes[m.group(2)] = [int(d) for d in m.group(1).split(",")]
-    consts, ops = {}, []
+    consts, raw_ops = {}, []
     for line in text.splitlines():
         m = LINE.match(line)
         if not m:
@@ -227,22 +266,40 @@ def parse_mil(mil_path):
         if op == "const":
             consts[name] = literal(re.search(r"\bval\s*=\s*(.*)$", attrs).group(1), consts, weights)
         else:
-            ops.append((name, op, {k.strip(): v.strip() for k, v in (p.split("=", 1) for p in split_top(args))}))
+            raw_ops.append((name, op, args))
     returns = re.search(r"\}\s*->\s*\(([^)]*)\)", text).group(1)
+    # consts is complete only after the whole body is scanned, so compile
+    # op arguments in a second pass: const_args must see consts defined
+    # after the op that names them, matching run_mil's env = dict(consts).
+    ops = []
+    for name, op, args in raw_ops:
+        raw = {k.strip(): v.strip() for k, v in (p.split("=", 1) for p in split_top(args))}
+        spec = tuple((k, _arg_spec(v)) for k, v in raw.items())
+        cargs = frozenset(k for k, s in spec if s[0] == 0 and s[1] in consts)
+        ops.append((name, op, spec, cargs))
     return shapes, consts, ops, [n.strip() for n in returns.split(",")]
 
 
 def run_mil(program, inputs, post=None):
-    """program: parse_mil() output. inputs: name -> array (any float dtype).
-    Returns name -> float64 array for every returned tensor. post(op, value,
-    const_args), if given, replaces each op result (a rounding model);
-    const_args holds the names of the op's arguments that are constants."""
+    """Run a parsed program or one with raw (name, op, args) entries.
+    inputs: name -> array (any float dtype). Returns name -> float64 array
+    for every returned tensor. post(op, value, const_args), if given,
+    replaces each op result (a rounding model); const_args holds the names
+    of the op's arguments that are constants."""
     shapes, consts, ops, returns = program
     env = dict(consts)
     env.update({n: np.asarray(inputs[n], dtype=np.float64).reshape(s) for n, s in shapes.items()})
-    for name, op, raw in ops:
-        out = run_op(op, {k: literal(v, env, None) for k, v in raw.items()})
-        env[name] = post(op, out, {k for k, v in raw.items() if v in consts}) if post else out
+    for entry in ops:
+        if len(entry) == 4:
+            name, op, spec, cargs = entry
+            args = {k: _resolve(s, env) for k, s in spec}
+        else:
+            # Rewrite parity tools assemble raw op dictionaries without parse_mil.
+            name, op, raw = entry
+            args = {k: literal(v, env, None) for k, v in raw.items()}
+            cargs = {k for k, v in raw.items() if v in consts} if post else None
+        out = run_op(op, args)
+        env[name] = post(op, out, cargs) if post else out
     return {n: env[n] for n in returns}
 
 

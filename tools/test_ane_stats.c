@@ -75,7 +75,7 @@ static int test_single_submission(void)
 	struct fixture f;
 
 	fx_init(&f);
-	uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1);
+	uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1, 0u);
 	ane_stats_complete(&f.ctrs, &f.ring, idx, 1500ull, 0, 12345ull);
 	uint64_t busy = ane_stats_atomic64_read(&f.ctrs.busy_ns);
 	uint64_t jobs = ane_stats_atomic64_read(&f.ctrs.jobs);
@@ -90,8 +90,8 @@ static int test_two_overlapping(void)
 
 	fx_init(&f);
 	/* A: [1000, 2000); B: [1500, 2500); union = [1000, 2500) = 1500 */
-	uint64_t a = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1);
-	uint64_t b = ane_stats_begin(&f.ctrs, &f.ring, 1500ull, 1);
+	uint64_t a = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1, 0u);
+	uint64_t b = ane_stats_begin(&f.ctrs, &f.ring, 1500ull, 1, 0u);
 	ane_stats_complete(&f.ctrs, &f.ring, a, 2000ull, 0, 0);
 	ane_stats_complete(&f.ctrs, &f.ring, b, 2500ull, 0, 0);
 	uint64_t busy = ane_stats_atomic64_read(&f.ctrs.busy_ns);
@@ -106,9 +106,9 @@ static int test_serialized_back_to_back(void)
 	struct fixture f;
 
 	fx_init(&f);
-	uint64_t a = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 2);
+	uint64_t a = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 2, 0u);
 	ane_stats_complete(&f.ctrs, &f.ring, a, 1500ull, 0, 0);
-	uint64_t b = ane_stats_begin(&f.ctrs, &f.ring, 1500ull, 1);
+	uint64_t b = ane_stats_begin(&f.ctrs, &f.ring, 1500ull, 1, 0u);
 	ane_stats_complete(&f.ctrs, &f.ring, b, 2000ull, 0, 0);
 	uint64_t busy = ane_stats_atomic64_read(&f.ctrs.busy_ns);
 	uint64_t jobs = ane_stats_atomic64_read(&f.ctrs.jobs);
@@ -126,7 +126,7 @@ static void *trio_fn(void *p)
 {
 	struct trio_arg *t = p;
 	uint64_t s = ane_stats_now_ns();
-	uint64_t i = ane_stats_begin(&t->f->ctrs, &t->f->ring, s, 1);
+	uint64_t i = ane_stats_begin(&t->f->ctrs, &t->f->ring, s, 1, 0u);
 	usleep(2000 * (t->id + 1));
 	uint64_t e = ane_stats_now_ns();
 	ane_stats_complete(&t->f->ctrs, &t->f->ring, i, e, 0, 0);
@@ -171,7 +171,7 @@ static int test_ring_wrap(void)
 
 	fx_init(&f);
 	for (uint64_t i = 0; i < 256; i++) {
-		uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, i, 1);
+		uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, i, 1, 0u);
 		ane_stats_complete(&f.ctrs, &f.ring, idx, i + 1ull, 0, 0);
 	}
 	uint64_t busy = ane_stats_atomic64_read(&f.ctrs.busy_ns);
@@ -190,7 +190,7 @@ static int test_torn_read_detection(void)
 	/* Commit a slot, then simulate a writer mid-write: bump seq to
 	 * odd and check the reader sees the rc sentinel. Restore seq to
 	 * even and confirm rc has the committed value. */
-	uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1);
+	uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1, 0u);
 	ane_stats_complete(&f.ctrs, &f.ring, idx, 1500ull, 0u, 0ull);
 	struct ane_stats_ring_entry *e =
 		&f.ring.slots[(idx - 1ull) & f.ring.mask];
@@ -276,7 +276,7 @@ static int test_emit_after_five(void)
 	/* Five serialized submissions, 50 ns each. */
 	for (uint64_t i = 0; i < 5; i++) {
 		uint64_t t = ane_stats_begin(&f.ctrs, &f.ring,
-					     100ull + 50ull * i, 1);
+					     100ull + 50ull * i, 1, 0u);
 		ane_stats_complete(&f.ctrs, &f.ring, t,
 				   150ull + 50ull * i, 0, 12345ull);
 	}
@@ -307,18 +307,43 @@ static int test_timeline_five(void)
 	fx_init(&f);
 	for (uint64_t i = 0; i < 5; i++) {
 		uint64_t t = ane_stats_begin(&f.ctrs, &f.ring,
-					     100ull + 50ull * i, 1);
+					     100ull + 50ull * i, 1, 0u);
 		ane_stats_complete(&f.ctrs, &f.ring, t,
 				   150ull + 50ull * i, 0, 12345ull);
 	}
 	int n = render_timeline(&f, out, sizeof(out));
 	/* Newest first: header + 5 data lines; newest is ticket 5
 	 * (seq 10), oldest is ticket 1 (seq 2). */
-	char *line5 = strstr(out, "\n10 300 300 350 1 0 12345\n");
-	char *line1 = strstr(out, "\n2 100 100 150 1 0 12345\n");
+	char *line5 = strstr(out, "\n10 300 300 350 1 0 12345 0\n");
+	char *line1 = strstr(out, "\n2 100 100 150 1 0 12345 0\n");
 	int ok = n == 6 && line5 && line1 && line5 < line1;
 	printf("timeline_five: %d line(s) (want 6), newest/oldest %s%s\n",
 	       n, line5 ? "found" : "MISSING", ok ? "" : "  (MISMATCH)");
+	return ok ? 0 : 1;
+}
+
+static int test_timeline_aux(void)
+{
+	struct fixture f;
+	char out[8192];
+
+	fx_init(&f);
+	for (uint64_t i = 0; i < 5; i++) {
+		/* the third submission carries a level word (level 5 -> aux 6) */
+		uint64_t t = ane_stats_begin(&f.ctrs, &f.ring,
+					     100ull + 50ull * i, 1,
+					     i == 2 ? 6u : 0u);
+		ane_stats_complete(&f.ctrs, &f.ring, t,
+				   150ull + 50ull * i, 0, 12345ull);
+	}
+	int n = render_timeline(&f, out, sizeof(out));
+	char *hdr = strstr(out, "aux (");
+	char *lv = strstr(out, "\n6 200 200 250 1 0 12345 6\n");
+	char *lv0 = strstr(out, "\n10 300 300 350 1 0 12345 0\n");
+	int ok = n == 6 && hdr && lv && lv0 && lv0 < lv;
+	printf("timeline_aux: header %s, level line %s, zero line %s\n",
+	       hdr ? "ok" : "MISSING", lv ? "ok" : "MISSING",
+	       lv0 ? "ok" : "MISSING");
 	return ok ? 0 : 1;
 }
 
@@ -331,11 +356,11 @@ static int test_timeline_inflight_skipped(void)
 	/* Four complete, the fifth only begun: odd seq, never printed. */
 	for (uint64_t i = 0; i < 4; i++) {
 		uint64_t t = ane_stats_begin(&f.ctrs, &f.ring,
-					     100ull + 50ull * i, 1);
+					     100ull + 50ull * i, 1, 0u);
 		ane_stats_complete(&f.ctrs, &f.ring, t,
 				   150ull + 50ull * i, 0, 0);
 	}
-	ane_stats_begin(&f.ctrs, &f.ring, 300ull, 1);
+	ane_stats_begin(&f.ctrs, &f.ring, 300ull, 1, 0u);
 	int n = render_timeline(&f, out, sizeof(out));
 	int ok = n == 5 && !strstr(out, "\n10 ");
 	printf("timeline_inflight: %d line(s) (want 5 = header + 4)%s\n",
@@ -351,7 +376,7 @@ static int test_timeline_torn_skipped(void)
 	fx_init(&f);
 	for (uint64_t i = 0; i < 5; i++) {
 		uint64_t t = ane_stats_begin(&f.ctrs, &f.ring,
-					     100ull + 50ull * i, 1);
+					     100ull + 50ull * i, 1, 0u);
 		ane_stats_complete(&f.ctrs, &f.ring, t,
 				   150ull + 50ull * i, 0, 0);
 	}
@@ -373,13 +398,13 @@ static int test_timeline_wrap_window(void)
 	/* 70 submissions through a 64-slot ring: the reader shows the
 	 * last 64 (tickets 7..70, seqs 14..140) and nothing older. */
 	for (uint64_t i = 0; i < 70; i++) {
-		uint64_t t = ane_stats_begin(&f.ctrs, &f.ring, i, 1);
+		uint64_t t = ane_stats_begin(&f.ctrs, &f.ring, i, 1, 0u);
 		ane_stats_complete(&f.ctrs, &f.ring, t, i + 1ull, 0, 0);
 	}
 	int n = render_timeline(&f, out, sizeof(out));
-	int ok = n == 65 && strstr(out, "\n140 69 69 70 1 0 0\n") &&
-		 strstr(out, "\n14 6 6 7 1 0 0\n") &&
-		 !strstr(out, "\n12 5 5 6 1 0 0\n");
+	int ok = n == 65 && strstr(out, "\n140 69 69 70 1 0 0 0\n") &&
+		 strstr(out, "\n14 6 6 7 1 0 0 0\n") &&
+		 !strstr(out, "\n12 5 5 6 1 0 0 0\n");
 	printf("timeline_wrap: %d line(s) (want 65 = header + 64)%s\n",
 	       n, ok ? "" : "  (MISMATCH)");
 	return ok ? 0 : 1;
@@ -396,7 +421,7 @@ static int test_emit_live_tail(void)
 
 	fx_init(&f);
 	t0 = ane_stats_now_ns();
-	t = ane_stats_begin(&f.ctrs, &f.ring, t0, 1);
+	t = ane_stats_begin(&f.ctrs, &f.ring, t0, 1, 0u);
 	usleep(4000);
 	v = ane_stats_snapshot(&f.ctrs);
 	wall = ane_stats_now_ns() - t0;
@@ -424,7 +449,7 @@ static int test_period_gap_no_accrual(void)
 	uint64_t t, v;
 
 	fx_init(&f);
-	t = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1);
+	t = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1, 0u);
 	ane_stats_complete(&f.ctrs, &f.ring, t, 1100ull, 0, 0);
 	/* Idle between periods: the real-time now must not leak into
 	 * busy_ns, and the closed 100ns period is all that shows. */
@@ -434,7 +459,7 @@ static int test_period_gap_no_accrual(void)
 		       (unsigned long)v);
 		return 1;
 	}
-	t = ane_stats_begin(&f.ctrs, &f.ring, 1500ull, 1);
+	t = ane_stats_begin(&f.ctrs, &f.ring, 1500ull, 1, 0u);
 	ane_stats_complete(&f.ctrs, &f.ring, t, 2000ull, 0, 0);
 	v = ane_stats_snapshot(&f.ctrs);
 	printf("period_gap: busy_ns=%lu (want 600 = union with gap)\n",
@@ -448,8 +473,8 @@ static int test_fold_only_at_drain(void)
 	uint64_t a, b, raw;
 
 	fx_init(&f);
-	a = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1);
-	b = ane_stats_begin(&f.ctrs, &f.ring, 1500ull, 1);
+	a = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1, 0u);
+	b = ane_stats_begin(&f.ctrs, &f.ring, 1500ull, 1, 0u);
 	ane_stats_complete(&f.ctrs, &f.ring, a, 2000ull, 0, 0);
 	/* b still in flight: nothing folded yet, the period stays open. */
 	raw = ane_stats_atomic64_read(&f.ctrs.busy_ns);
@@ -484,7 +509,7 @@ static void *stress_fn(void *p)
 
 	for (int i = 0; i < STRESS_ITERS; i++) {
 		uint64_t s = ane_stats_now_ns();
-		uint64_t t = ane_stats_begin(&sp->f->ctrs, &sp->f->ring, s, 1);
+		uint64_t t = ane_stats_begin(&sp->f->ctrs, &sp->f->ring, s, 1, 0u);
 
 		usleep(rand_r(&sp->seed) % 400);
 		ane_stats_complete(&sp->f->ctrs, &sp->f->ring, t,
@@ -636,7 +661,7 @@ static int test_execution_start_differs_from_submit(void)
 	 * must carry submit_ns != start_ns <= end_ns, and busy_ns stays
 	 * on the latch-to-max_end union (1000 to 2500 = 1500), not the
 	 * shifted start. */
-	uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1);
+	uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1, 0u);
 	ane_stats_started(&f.ctrs, &f.ring, idx, 1200ull);
 	ane_stats_complete(&f.ctrs, &f.ring, idx, 2500ull, 0, 0);
 	uint64_t busy = ane_stats_atomic64_read(&f.ctrs.busy_ns);
@@ -665,7 +690,7 @@ static int test_started_wedge_falls_back(void)
 	 * coinciding shape. The test models the glue's ternary, because
 	 * the fallback lives in the caller, not in ane_stats_started()
 	 * itself. */
-	uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1);
+	uint64_t idx = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1, 0u);
 	uint64_t push_ns = 0ull; /* the wedge: the bell never rang */
 	uint64_t submit_ns = 1000ull;
 	ane_stats_started(&f.ctrs, &f.ring, idx,
@@ -687,10 +712,10 @@ static int test_stale_submit_sample(void)
 	uint64_t busy;
 
 	fx_init(&f);
-	a = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1);
+	a = ane_stats_begin(&f.ctrs, &f.ring, 1000ull, 1, 0u);
 	ane_stats_complete(&f.ctrs, &f.ring, a, 2000ull, 0, 0);
-	d = ane_stats_begin(&f.ctrs, &f.ring, 2010ull, 1);
-	c = ane_stats_begin(&f.ctrs, &f.ring, 1995ull, 1);
+	d = ane_stats_begin(&f.ctrs, &f.ring, 2010ull, 1, 0u);
+	c = ane_stats_begin(&f.ctrs, &f.ring, 1995ull, 1, 0u);
 	ane_stats_complete(&f.ctrs, &f.ring, c, 2400ull, 0, 0);
 	ane_stats_complete(&f.ctrs, &f.ring, d, 2600ull, 0, 0);
 	busy = ane_stats_atomic64_read(&f.ctrs.busy_ns);
@@ -786,7 +811,7 @@ static int test_model_check(void)
 				if (!(seq[op] & 1))
 					ticket[job] = ane_stats_begin(
 						&f.ctrs, &f.ring,
-						jobs[job].s, 1);
+						jobs[job].s, 1, 0u);
 				else
 					ane_stats_complete(
 						&f.ctrs, &f.ring,
@@ -910,6 +935,7 @@ int main(void)
 	rc |= test_randomized_stress();
 	rc |= test_timeline_idle();
 	rc |= test_timeline_five();
+	rc |= test_timeline_aux();
 	rc |= test_timeline_inflight_skipped();
 	rc |= test_timeline_torn_skipped();
 	rc |= test_timeline_wrap_window();

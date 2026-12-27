@@ -338,6 +338,27 @@ block7 = json.loads(s["bodies"]["7"].split("<!-- promotion-verdict\n", 1)[1].spl
 assert block7["chip"] == "t8112" and block7["verdict"] == "PROMOTE", s["bodies"]["7"]
 print("promote_from_verdict test: propose closes a stale flip PR and rewrites a legacy block")
 
+# a same-named PR that is not this flow's own (no auto-promotion label, or a
+# fork head) is left alone: the run opens a fresh labeled PR beside it
+# instead of rewriting its title and body.
+s = json.loads(STUB_STATE.read_text())
+s["open"] = [{"number": 3, "labels": [], "head": {"ref": "auto/promote-t8112", "repo": own}},
+             {"number": 8, "labels": label, "head": {"ref": "auto/promote-t8112", "repo": fork}}]
+s["bodies"] = {}
+s["next"] = 10
+STUB_STATE.write_text(json.dumps(s))
+STUB_LOG.write_text("")
+p = run(["propose", "--verdict-file", verdict([chip("t8112", "PROMOTE")])], work)
+assert p.returncode == 0 and "opened PR #" in p.stdout, p
+calls = [json.loads(l) for l in STUB_LOG.read_text().splitlines()]
+assert any(c[0].endswith("/pulls") and c[1] == "POST" and c[2]["head"] == "auto/promote-t8112" for c in calls), calls
+assert not [c for c in calls if re.search(r"/pulls/[38]($|/)", c[0])], \
+    "a same-named PR that is not ours must not be updated or closed"
+bodies = json.loads(STUB_STATE.read_text())["bodies"]
+assert "3" not in bodies and "8" not in bodies, \
+    "a same-named PR that is not ours must keep its title and body"
+print("promote_from_verdict test: a same-named PR that is not ours is left alone")
+
 # the release plan: next patch version from the tags, no writes in dry-run.
 subprocess.run(["git", "-C", str(work), "tag", "v0.4.0"], check=True)
 before = (work / "CHANGELOG.md").read_text()

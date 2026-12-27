@@ -41,6 +41,7 @@ import numpy as np
 ENTRIES = 64          # 2**6: one 6-bit index per pair of output channels
 VEC = 2               # two-component centroids, vectors along Cout
 IDX_BITS = 6
+DISTANCE_SCRATCH_BYTES = 1 << 20   # two distance slabs, combined
 
 
 def _check_w(w: np.ndarray) -> np.ndarray:
@@ -58,6 +59,34 @@ def row_scales(w: np.ndarray) -> np.ndarray:
     s = np.sqrt((w * w).mean(axis=1)).astype(np.float16).astype(np.float32)
     s[s == 0] = 1.0
     return s
+
+
+def _nearest_pairs(x: np.ndarray, lut: np.ndarray) -> np.ndarray:
+    """Exact two-lane argmin without a broadcast [pair, centroid, 2] tensor.
+
+    Keep subtract, square, add and the first-index tie break in their original
+    order. In Lloyd fitting the centroids promote to fp64 after the first
+    update; keep that mixed-precision distance rather than narrowing to fp32.
+    """
+    labels = np.empty(len(x), dtype=np.intp)
+    if not len(x):
+        return labels
+    dtype = np.result_type(x.dtype, lut.dtype)
+    c0, c1 = np.ascontiguousarray(lut.T, dtype=dtype)
+    row_bytes = 2 * len(lut) * dtype.itemsize
+    step = min(len(x), max(1, DISTANCE_SCRATCH_BYTES // max(1, row_bytes)))
+    first = np.empty((step, len(lut)), dtype=dtype)
+    second = np.empty_like(first)
+    for start in range(0, len(x), step):
+        pairs = x[start:start + step]
+        a, b = first[:len(pairs)], second[:len(pairs)]
+        np.subtract(pairs[:, 0, None], c0, out=a)
+        np.subtract(pairs[:, 1, None], c1, out=b)
+        np.square(a, out=a)
+        np.square(b, out=b)
+        np.add(a, b, out=a)
+        np.argmin(a, axis=1, out=labels[start:start + len(pairs)])
+    return labels
 
 
 def fit_codebook(pairs: np.ndarray, iters: int = 40, seed: int = 0,
@@ -84,13 +113,24 @@ def fit_codebook(pairs: np.ndarray, iters: int = 40, seed: int = 0,
     span = max(float(q[-1] - q[0]), 1e-6)
     c = np.stack([x[np.argmin(np.abs(proj - qq))] for qq in np.sort(q)])
     c = c + rng.uniform(-span * 1e-3, span * 1e-3, c.shape).astype(np.float32)
+    prev_lab = None
     for _ in range(iters):
-        lab = ((x[:, None, :] - c[None]) ** 2).sum(-1).argmin(1)
+        lab = _nearest_pairs(x, c)
         num = np.zeros_like(c)
-        den = np.zeros(ENTRIES, dtype=np.float64)
-        np.add.at(num, lab, x)
-        np.add.at(den, lab, 1.0)
+        if num.dtype == np.float64:
+            # bincount's weight path accumulates in fp64 over the input in
+            # index order -- the same sequence np.add.at ran, vectorized.
+            num[:, 0] = np.bincount(lab, weights=x[:, 0], minlength=ENTRIES)
+            num[:, 1] = np.bincount(lab, weights=x[:, 1], minlength=ENTRIES)
+        else:
+            np.add.at(num, lab, x)
+        den = np.bincount(lab, minlength=ENTRIES).astype(np.float64)
         c = np.where(den[:, None] > 0, (num / np.maximum(den[:, None], 1e-30)), c)
+        if prev_lab is not None and np.array_equal(lab, prev_lab):
+            break  # a repeated fp64 assignment reproduces c; later iterations are no-ops
+        # round 0's fp32 num is not round 1's fp64 num, so a label repeated
+        # across that dtype transition does not prove convergence.
+        prev_lab = lab if num.dtype == np.float64 else None
     return c.astype(np.float16).astype(np.float32)
 
 
@@ -98,11 +138,7 @@ def assign(pairs: np.ndarray, lut: np.ndarray) -> np.ndarray:
     """Nearest-centroid index per pair (memory-bounded chunks)."""
     x = np.asarray(pairs, dtype=np.float32).reshape(-1, VEC)
     lut = np.asarray(lut, dtype=np.float32).reshape(-1, VEC)
-    idx = np.empty(len(x), dtype=np.uint8)
-    step = 1 << 18
-    for i in range(0, len(x), step):
-        idx[i:i + step] = ((x[i:i + step, None, :] - lut[None]) ** 2).sum(-1).argmin(1)
-    return idx
+    return _nearest_pairs(x, lut).astype(np.uint8)
 
 
 def pack(w: np.ndarray, lut: np.ndarray | None = None, iters: int = 40,

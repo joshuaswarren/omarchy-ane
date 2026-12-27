@@ -1,0 +1,3 @@
+commit be0e5dc17e60a72b919c0230aad01f58ff1294d8
+package /home/joshuawarren/scratch/g3-spin/omarchy-ane-main/packaging/arch/omarchy-ane-modules-aurora-egpu-6.2/omarchy-ane-modules-aurora-egpu-6.2-0.5.15.be0e5dc-1-aarch64.pkg.tar.xz sha256 45433db0e810adb8ea9c887946501d482b017b8be4967f4b626a7066f48242ac
+ane.ko build-id f6797638b173faee1b73c9af1f1210ec76251faf version 0.5.15.be0e5dc sha256 d61689c22b076c671d1e782f6775ac8912fd140efd14abb1c18e29cde81c6094

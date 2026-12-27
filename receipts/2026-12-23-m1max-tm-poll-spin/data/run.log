@@ -1,0 +1,47 @@
+2026-12-23T14:49:37Z start boot=2a3d20c7 kernel=7.3.0-6-2-egpu-ARCH host=jw16-linux
+2026-12-23T14:49:37Z phase A: in-tree module (build id 8e2f6ce587342e313441fef4ca5a06e00044d2d4)
+2026-12-23T14:49:38Z mlp A intree leg 1 rc=1 digest=none jobs=0 busy/job=-1.0000 wall_mean=NA wall_median=NA level:  load: 0.81 0.73 0.68
+2026-12-23T14:49:38Z mlp A intree leg 2 rc=1 digest=none jobs=0 busy/job=-1.0000 wall_mean=NA wall_median=NA level: perf_state=none,performance_level=0,dvfs_level=none,boost_held=none,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:38Z enc A intree run 1 rc=1 out=none-none median_ms=NA level: perf_state=none,performance_level=0,dvfs_level=none,boost_held=none,runtime=active
+2026-12-23T14:49:40Z swap: rmmod ane; insmod /home/joshuawarren/scratch/g3-spin/kbuild/ane/ane.ko
+2026-12-23T14:49:40Z swap: OK, version g3spin.2dc51ab3 poll_spin_us=256 dvfs_level=5 perf_state(idle)=level-5
+2026-12-23T14:49:40Z mlp B spin0 leg 1 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0493 wall_mean=1.4270 wall_median=1.4000 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=0,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:40Z mlp B spin32 leg 2 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0485 wall_mean=1.4025 wall_median=1.3800 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:40Z mlp B spin64 leg 3 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0474 wall_mean=1.3890 wall_median=1.3800 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:40Z mlp B spin128 leg 4 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0452 wall_mean=1.2708 wall_median=1.2600 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:40Z mlp B spin256 leg 5 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0452 wall_mean=1.2670 wall_median=1.2500 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:40Z mlp B spin512 leg 6 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0473 wall_mean=1.3935 wall_median=1.3900 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:41Z mlp B spin512 leg 7 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0476 wall_mean=1.4033 wall_median=1.3900 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:41Z mlp B spin256 leg 8 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0475 wall_mean=1.4063 wall_median=1.3900 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:41Z mlp B spin128 leg 9 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0476 wall_mean=1.4065 wall_median=1.3900 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:41Z mlp B spin64 leg 10 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0451 wall_mean=1.2645 wall_median=1.2500 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:41Z mlp B spin32 leg 11 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0467 wall_mean=1.3397 wall_median=1.3100 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:41Z mlp B spin0 leg 12 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0497 wall_mean=1.4377 wall_median=1.4100 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:42Z mlp B spin0 leg 13 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0493 wall_mean=1.4410 wall_median=1.4350 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:42Z mlp B spin32 leg 14 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0483 wall_mean=1.3932 wall_median=1.3700 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:42Z mlp B spin64 leg 15 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0451 wall_mean=1.2707 wall_median=1.2600 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.81 0.73 0.68
+2026-12-23T14:49:42Z mlp B spin128 leg 16 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0476 wall_mean=1.3900 wall_median=1.3800 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.91 0.75 0.69
+2026-12-23T14:49:42Z mlp B spin256 leg 17 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0476 wall_mean=1.4000 wall_median=1.3900 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.91 0.75 0.69
+2026-12-23T14:49:42Z mlp B spin512 leg 18 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0476 wall_mean=1.4037 wall_median=1.3900 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.91 0.75 0.69
+2026-12-23T14:49:42Z mlp B spin512 leg 19 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0476 wall_mean=1.4055 wall_median=1.3900 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.91 0.75 0.69
+2026-12-23T14:49:43Z mlp B spin256 leg 20 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0451 wall_mean=1.2778 wall_median=1.2600 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.91 0.75 0.69
+2026-12-23T14:49:43Z mlp B spin128 leg 21 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0450 wall_mean=1.2615 wall_median=1.2500 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.91 0.75 0.69
+2026-12-23T14:49:43Z mlp B spin64 leg 22 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0453 wall_mean=1.2833 wall_median=1.2600 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.91 0.75 0.69
+2026-12-23T14:49:43Z mlp B spin32 leg 23 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0486 wall_mean=1.4395 wall_median=1.4300 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.91 0.75 0.69
+2026-12-23T14:49:43Z mlp B spin0 leg 24 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0457 wall_mean=1.2662 wall_median=1.2400 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active load: 0.91 0.75 0.69
+2026-12-23T14:49:43Z chain B spin0 run 1 rc=0 == serial: n=40 median=123.0us p10=119 p90=123 == list: n=40 median=122.0us p10=120 p90=125 
+2026-12-23T14:49:43Z chain B spin256 run 2 rc=0 == serial: n=40 median=118.0us p10=117 p90=124 == list: n=40 median=117.0us p10=116 p90=119 
+2026-12-23T14:49:43Z chain B spin256 run 3 rc=0 == serial: n=40 median=106.5us p10=105 p90=121 == list: n=40 median=105.0us p10=105 p90=109 
+2026-12-23T14:49:43Z chain B spin0 run 4 rc=0 == serial: n=40 median=119.0us p10=118 p90=123 == list: n=40 median=121.0us p10=118 p90=125 
+2026-12-23T14:49:48Z enc B spin0 run 1 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=199.036 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active
+2026-12-23T14:49:52Z enc B spin256 run 2 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=198.989 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active
+2026-12-23T14:49:56Z enc B spin256 run 3 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=199.012 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active
+2026-12-23T14:50:00Z enc B spin0 run 4 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=199.002 level: perf_state=level-5,performance_level=none,dvfs_level=5,boost_held=1,runtime=active
+2026-12-23T14:50:02Z mlp B level0-spin0 leg 1 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0554 wall_mean=1.5610 wall_median=1.5400 level:  load: 0.85 0.75 0.69
+2026-12-23T14:50:02Z mlp B level0-spin0 leg 2 rc=0 digest=715b3244779915ac jobs=800 busy/job=0.0547 wall_mean=1.5583 wall_median=1.5400 level: perf_state=level-0-by-parameter,performance_level=none,dvfs_level=-1,boost_held=1,runtime=active load: 0.85 0.75 0.69
+2026-12-23T14:50:11Z enc B level0-spin0 run 1 rc=0 out=5fdcffd63b7127fb-c05bc26754851723 median_ms=438.372 level: perf_state=level-0-by-parameter,performance_level=none,dvfs_level=-1,boost_held=1,runtime=active
+2026-12-23T14:50:13Z restore: rmmod ane; insmod /lib/modules/7.3.0-6-2-egpu-ARCH/kernel/drivers/accel/ane/ane.ko
+2026-12-23T14:50:13Z restore: OK, loaded build id 8e2f6ce587342e313441fef4ca5a06e00044d2d4, refcount 0
+2026-12-23T14:50:14Z mlp C intree-after leg 1 rc=1 digest=none jobs=0 busy/job=-1.0000 wall_mean=NA wall_median=NA level: perf_state=none,performance_level=0,dvfs_level=none,boost_held=none,runtime=active load: 0.80 0.74 0.69
+2026-12-23T14:50:14Z done
+2026-12-23T14:50:14Z finish: swapped=1 restored=1 dmesg_delta_lines=113 bad_lines=0

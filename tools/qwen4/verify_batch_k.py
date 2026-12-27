@@ -79,14 +79,37 @@ def _load_lut_bridge(symbol):
     except (OSError, AttributeError):
         return None
 
+def parse_rounds(raw):
+    """QWEN4_ROUNDS as a positive integer: 0 divides dev*1000/ROUNDS by
+    itself, and a non-positive count runs the loop zero times so
+    sorted(stamps)[len//2] indexes an empty list — a crash the receipt
+    never names."""
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        sys.exit(f"QWEN4_ROUNDS={raw!r} is not an integer")
+    if n < 1:
+        sys.exit(f"QWEN4_ROUNDS={n} is not a positive round count")
+    return n
+
+
 QA = Path.home() / "qwen4-ane"
 LOCK = "/var/tmp/ane-run.lock"
 S = 16
-ROUNDS = int(os.environ.get("QWEN4_ROUNDS", "24"))
+ROUNDS = parse_rounds(os.environ.get("QWEN4_ROUNDS", "24"))
 
 
 def silu(v):
     return v / (1.0 + np.exp(-v))
+
+
+def check_k_positive(k):
+    """A candidate count of 0 divides by itself in us_per_candidate,
+    and a negative one slices y[:K] / orc[:K] into a different (and
+    still parity-passing) row set - a valid-looking receipt on the
+    wrong candidates."""
+    if k < 1:
+        sys.exit(f"K={k} is not a positive candidate count")
 
 
 def pick_envelope_s(k, base):
@@ -124,17 +147,24 @@ def gu_pack_path(base, s):
 
 def main():
     global S
-    K = int(sys.argv[1]) if len(sys.argv) > 1 else 8
+    try:
+        K = int(sys.argv[1]) if len(sys.argv) > 1 else 8
+    except ValueError:
+        sys.exit(f"K must be an integer candidate count, got {sys.argv[1]!r}")
     base = Path(sys.argv[2]) if len(sys.argv) > 2 else QA
     wdir = Path(sys.argv[3]) if len(sys.argv) > 3 else QA
     if len(sys.argv) > 4 and sys.argv[4] != "auto":
-        S = int(sys.argv[4])
+        try:
+            S = int(sys.argv[4])
+        except ValueError:
+            sys.exit(f"S must be an integer envelope row count, got {sys.argv[4]!r}")
     else:
         S = pick_envelope_s(K, base)
         if S is None:
             sys.exit(f"no minted envelope pack pair covers K={K} under {base}")
     if K > S:
         sys.exit(f"K={K} exceeds envelope rows S={S}; pass a larger S or auto")
+    check_k_positive(K)
     mode = sys.argv[5] if len(sys.argv) > 5 else "batched"
     if mode not in ("batched", "pipelined"):
         sys.exit(f"arm must be 'batched' or 'pipelined', got {mode}")

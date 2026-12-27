@@ -1,0 +1,6 @@
+[29166.686189] ane 285c04000.ane: DART containment armed: 0
+[29166.686786] [drm] Initialized ane 1.1.0 for 285c04000.ane on minor 0
+[29166.687227] ane 285c04000.ane: loaded ane
+[29200.158308] ane 285c04000.ane: DART containment armed: 0
+[29200.158865] [drm] Initialized ane 1.1.0 for 285c04000.ane on minor 0
+[29200.159322] ane 285c04000.ane: loaded ane

@@ -169,3 +169,85 @@ def test_in_arg_order():
                            6: desc(1, 1, 1, 1), 7: desc(1, 1, 1, 1)}}
     # ch 4 (output) never maps to an input slot; ascending channel order
     assert ir.in_arg_order(island) == [(0, 5), (1, 6), (2, 7)]
+
+
+# --- vectorized row packing parity ---------------------------------------------
+
+def _scalar_pack(rows2d, alloc_elems, width, dtype):
+    """The per-row loop the vectorized _pack_rows replaced, verbatim."""
+    buf = np.zeros(alloc_elems, dtype=dtype)
+    idx = 0
+    for r in range(rows2d.shape[0]):
+        base = r * width
+        buf[base:base + rows2d.shape[1]] = rows2d[r]
+        idx += rows2d.shape[1]
+    return buf
+
+
+def _scalar_unpack(flat, n_rows, width, W):
+    out = np.zeros((n_rows, W), dtype=flat.dtype)
+    for r in range(n_rows):
+        out[r] = flat[r * width:r * width + W]
+    return out
+
+
+def test_pack_rows_is_byte_identical_to_the_scalar_loop():
+    for (n_rows, W, width) in ((1, 5, 8), (3000, 128, 128), (17, 3, 96)):
+        src = np.arange(n_rows * W, dtype=np.float16).reshape(n_rows, W)
+        alloc = n_rows * width + 512  # alloc tail past the rows stays zero
+        vec = ir._pack_rows(src, alloc, width, np.float16)
+        ref = _scalar_pack(src, alloc, width, np.float16)
+        assert np.array_equal(vec.view(np.uint8), ref.view(np.uint8))
+        assert np.array_equal(ir._unpack_rows(vec, n_rows, width, W), src)
+
+
+def test_pack_rows_bool_and_odd_widths_are_byte_identical():
+    rng = np.random.default_rng(5)
+    for (n_rows, W, width) in ((64, 375, 384), (7, 1, 16)):
+        src = rng.integers(0, 2, n_rows * W).astype(np.uint8).reshape(n_rows, W)
+        vec = ir._pack_rows(src, n_rows * width + 64, width, np.uint8)
+        ref = _scalar_pack(src, n_rows * width + 64, width, np.uint8)
+        assert np.array_equal(vec, ref)
+
+
+def test_write_fp16_surface_file_bytes_match_the_scalar_layout(tmp_path):
+    for n, c, h, w, rb in ((1, 2, 3, 5, 16), (1, 8, 375, 128, 256), (2, 1, 4, 7, 32)):
+        d = desc(n, c, h, w, row_bytes=rb)
+        p = tmp_path / f"surf-{n}-{c}-{h}-{w}-{rb}"
+        ir.write_fp16_surface(str(p), d, seed=11)
+        flat = np.fromfile(p, dtype=np.float16)
+        # Scalar reference: rng content drawn identically, packed row by row.
+        rng = np.random.default_rng(11)
+        content = rng.uniform(-1.0, 1.0, n * c * h * w).astype(np.float16)
+        want = _scalar_pack(content.reshape(n * c * h, w),
+                            ir.alloc_for_ch(d) // 2, rb // 2, np.float16)
+        assert np.array_equal(flat, want)
+        assert np.array_equal(ir.read_fp16_surface(str(p), d),
+                              content.reshape(n, c, h, w))
+
+
+def test_pad_lanes_are_zero_matches_the_scalar_scan(tmp_path):
+    d = dict(desc(1, 2, 3, 5, row_bytes=16), dtype="fp16")
+    p = tmp_path / "x.surf"
+    ir.write_fp16_surface(str(p), d, seed=1)
+    flat = np.fromfile(p, dtype=np.float16)
+
+    def scalar(d, flat):
+        N, C, H, W = d["N"], d["C"], d["H"], d["W"]
+        width = d["row_bytes"] // 2 if d["dtype"] == "fp16" else d["row_bytes"]
+        for n in range(N):
+            for c in range(C):
+                for h in range(H):
+                    base = ((n * C + c) * H + h) * width
+                    pads = flat[base + W:base + width]
+                    if pads.size and (pads != 0).any():
+                        return False
+        return True
+
+    assert ir.pad_lanes_are_zero(flat, d) == scalar(d, flat)
+    dirty = flat.copy()
+    dirty[5] = np.float16(0.25)
+    assert not ir.pad_lanes_are_zero(dirty, d) and not scalar(d, dirty)
+    # A file short of the row span: the tail rows have no pads either way.
+    short = flat[:20]  # 2.5 of the 6 rows' lanes
+    assert ir.pad_lanes_are_zero(short, d) == scalar(d, short)

@@ -1,0 +1,47 @@
+name: Staged GGUF host weight benchmark
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/staged-gguf-benchmark.yml'
+      - 'tools/staged-qwen/staged_qwen_runner.py'
+      - 'tools/staged-qwen/staged_gguf_*.py'
+      - 'tests/test_staged_gguf_weights.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  staged-gguf-abba:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'gguf==0.19.0' 'numpy==2.2.6' 'pytest>=8,<9'
+      - name: Check exact host weight and metadata bytes
+        run: python -m pytest -q tests/test_staged_gguf_weights.py
+      - name: Measure exact base and head in matched ABBA order
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git show "$BASE_SHA:tools/staged-qwen/staged_qwen_runner.py" > "$RUNNER_TEMP/staged_qwen_base.py"
+          python tools/staged-qwen/staged_gguf_abba.py --baseline "$RUNNER_TEMP/staged_qwen_base.py" \
+            --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --output "$RUNNER_TEMP/staged-gguf-abba.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged-gguf-abba
+          path: ${{ runner.temp }}/staged-gguf-abba.json
+          if-no-files-found: error

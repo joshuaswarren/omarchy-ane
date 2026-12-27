@@ -39,7 +39,7 @@ static int ane_timeline_show(struct seq_file *m, void *v)
 	uint64_t head = ane_stats_atomic64_read(&ring->head);
 	uint64_t live = head < (uint64_t)mask + 1ull ? head : (uint64_t)mask + 1ull;
 
-	seq_printf(m, "# ane_timeline: seq submit_ns start_ns end_ns tasks rc tmst (tmst raw tick on ane.ko, 0 = unavailable on ane_t6021)\n");
+	seq_printf(m, "# ane_timeline: seq submit_ns start_ns end_ns tasks rc tmst aux (tmst raw tick on ane.ko, 0 = unavailable on ane_t6021; aux driver word from begin: ane.ko = dvfs level + 1, 0 = unknown)\n");
 	/* Newest first. Submission ticket t lives in slot (t - 1) & mask
 	 * and prints once complete() commits seq = 2*t; anything else
 	 * (odd in-flight seq, stale slot) is skipped. */
@@ -54,16 +54,17 @@ static int ane_timeline_show(struct seq_file *m, void *v)
 		uint32_t tasks = ane_stats_atomic_read(&e->tasks);
 		uint32_t rc = ane_stats_atomic_read(&e->rc);
 		uint64_t tmst = ane_stats_atomic64_read(&e->tmst);
+		uint32_t aux = ane_stats_atomic_read(&e->aux);
 
 		if (seq != 2ull * ticket)
 			continue; /* in flight or stale; never printed */
-		seq_printf(m, "%llu %llu %llu %llu %u %u %llu\n",
+		seq_printf(m, "%llu %llu %llu %llu %u %u %llu %u\n",
 			   (unsigned long long)(2ull * ticket),
 			   (unsigned long long)submit,
 			   (unsigned long long)st,
 			   (unsigned long long)en,
 			   tasks, (unsigned)rc,
-			   (unsigned long long)tmst);
+			   (unsigned long long)tmst, (unsigned)aux);
 	}
 	return 0;
 }

@@ -1,0 +1,63 @@
+mlp leg	rc	digest	passes	jobs	wall_med_ms	ring	written/job	skipped/job
+mlp_A_orig_1	0	715b3244779915ac	200	4000	1.32	{'span_us': 1208.5, 'busy_us': 874.4, 'gap_us': 13.88, 'passes': 11}	-	-
+mlp_A_orig_2	0	715b3244779915ac	200	4000	1.27	{'span_us': 1238.4, 'busy_us': 885.8, 'gap_us': 13.88, 'passes': 11}	-	-
+mlp_B_mode0_1	0	715b3244779915ac	200	4000	1.38	{'span_us': 1213.9, 'busy_us': 878.8, 'gap_us': 13.96, 'passes': 11}	32.00	0.00
+mlp_B_audit_1	0	715b3244779915ac	200	4000	1.39	{'span_us': 1277.1, 'busy_us': 883.0, 'gap_us': 16.12, 'passes': 11}	32.00	0.00
+mlp_B_audit_2	0	715b3244779915ac	200	4000	1.43	{'span_us': 1353.0, 'busy_us': 933.2, 'gap_us': 15.92, 'passes': 11}	32.00	0.00
+mlp_B_audit_3	0	715b3244779915ac	200	4000	1.39	{'span_us': 1258.6, 'busy_us': 877.5, 'gap_us': 16.62, 'passes': 11}	32.00	0.00
+mlp_B_mode0_2	0	715b3244779915ac	200	4000	1.35	{'span_us': 1237.3, 'busy_us': 886.9, 'gap_us': 14.29, 'passes': 11}	32.00	0.00
+mlp_B_mode1_3	0	715b3244779915ac	200	4000	1.12	{'span_us': 1010.3, 'busy_us': 873.2, 'gap_us': 4.17, 'passes': 11}	4.50	27.50
+mlp_B_mode1_4	0	715b3244779915ac	200	4000	1.14	{'span_us': 1035.5, 'busy_us': 897.6, 'gap_us': 4.17, 'passes': 11}	4.50	27.50
+mlp_B_mode0_5	0	715b3244779915ac	200	4000	1.39	{'span_us': 1295.8, 'busy_us': 925.1, 'gap_us': 13.79, 'passes': 11}	32.00	0.00
+mlp_B_mode0_6	0	715b3244779915ac	200	4000	1.31	{'span_us': 1277.7, 'busy_us': 908.1, 'gap_us': 13.83, 'passes': 11}	32.00	0.00
+mlp_B_mode1_7	0	715b3244779915ac	200	4000	1.14	{'span_us': 1046.2, 'busy_us': 897.3, 'gap_us': 4.17, 'passes': 11}	4.50	27.50
+mlp_B_mode1_8	0	715b3244779915ac	200	4000	1.15	{'span_us': 1021.4, 'busy_us': 879.8, 'gap_us': 4.17, 'passes': 11}	4.50	27.50
+mlp_B_mode0_9	0	715b3244779915ac	200	4000	1.38	{'span_us': 1240.3, 'busy_us': 893.1, 'gap_us': 13.79, 'passes': 11}	32.00	0.00
+mlp_B_mode0_10	0	715b3244779915ac	200	4000	1.37	{'span_us': 1256.0, 'busy_us': 893.8, 'gap_us': 13.96, 'passes': 11}	32.00	0.00
+mlp_B_mode1_11	0	715b3244779915ac	200	4000	1.13	{'span_us': 1073.3, 'busy_us': 935.4, 'gap_us': 4.21, 'passes': 11}	4.50	27.50
+mlp_B_mode1_12	0	715b3244779915ac	200	4000	1.15	{'span_us': 1049.7, 'busy_us': 911.1, 'gap_us': 4.12, 'passes': 10}	4.50	27.50
+mlp_B_mode0_13	0	715b3244779915ac	200	4000	1.33	{'span_us': 1193.7, 'busy_us': 867.8, 'gap_us': 13.83, 'passes': 11}	32.00	0.00
+mlp_B_mode0_14	0	715b3244779915ac	200	4000	1.34	{'span_us': 1247.8, 'busy_us': 897.3, 'gap_us': 13.71, 'passes': 11}	32.00	0.00
+mlp_B_mode1_15	0	715b3244779915ac	200	4000	1.11	{'span_us': 1030.4, 'busy_us': 889.5, 'gap_us': 4.17, 'passes': 11}	4.50	27.50
+mlp_B_mode1_16	0	715b3244779915ac	200	4000	1.17	{'span_us': 1043.1, 'busy_us': 906.5, 'gap_us': 4.21, 'passes': 11}	4.50	27.50
+mlp_B_mode0_17	0	715b3244779915ac	200	4000	1.33	{'span_us': 1213.1, 'busy_us': 878.0, 'gap_us': 13.96, 'passes': 11}	32.00	0.00
+mlp_C_orig-after_1	0	715b3244779915ac	200	4000	1.36	{'span_us': 1216.2, 'busy_us': 884.4, 'gap_us': 14.08, 'passes': 11}	-	-
+
+enc run	rc	digests	median_ms
+A orig	0	5fdcffd63b7127fb-c05bc26754851723	198.981
+B audit	0	5fdcffd63b7127fb-c05bc26754851723	198.961
+B mode0	0	5fdcffd63b7127fb-c05bc26754851723	198.967
+B mode1	0	5fdcffd63b7127fb-c05bc26754851723	198.951
+B mode1	0	5fdcffd63b7127fb-c05bc26754851723	198.963
+B mode0	0	5fdcffd63b7127fb-c05bc26754851723	198.983
+
+pair run	rc	summary
+A orig	0	{'enqueue_us': 12.38, 'serial_exec_us': 110.75, 'list_exec_us': 110.75, 'serial_span_us': 110.0, 'list_span_us': 109.69, 'e1': 24.47, 'e2': 52.56, 'wall_us': 159.16, 'digests': ['2aae7dc846aaf25f']}	P1=PASS P2=PASS
+B audit	0	{'enqueue_us': 14.5, 'serial_exec_us': 114.0, 'list_exec_us': 115.0, 'serial_span_us': 111.05, 'list_span_us': 113.47, 'e1': 24.27, 'e2': 51.815, 'wall_us': 166.53, 'digests': ['2aae7dc846aaf25f']}	P1=PASS P2=PASS
+B mode0	0	{'enqueue_us': 12.4, 'serial_exec_us': 109.0, 'list_exec_us': 109.25, 'serial_span_us': 108.315, 'list_span_us': 108.1, 'e1': 24.72, 'e2': 52.155, 'wall_us': 154.695, 'digests': ['2aae7dc846aaf25f']}	P1=PASS P2=PASS
+B mode1	0	{'enqueue_us': 2.92, 'serial_exec_us': 90.0, 'list_exec_us': 89.0, 'serial_span_us': 98.815, 'list_span_us': 87.81, 'e1': 24.450000000000003, 'e2': 52.125, 'wall_us': 129.095, 'digests': ['2aae7dc846aaf25f']}	P1=PASS P2=PASS
+
+audit (mode 3): verified 363773 words, of them non-zero 6733, mismatch 0, written 416128
+
+MLP chain, wall per pass, leg medians ms: mode 0 [1.35, 1.39, 1.31, 1.38, 1.37, 1.33, 1.34, 1.33]
+                                          mode 1 [1.12, 1.14, 1.14, 1.15, 1.13, 1.15, 1.11, 1.17]
+mode 1 against mode 0: -15.24 percent (95 percent interval -17.65 to -13.53)
+pooled passes: mode 0 1.35 ms, mode 1 1.14 ms, -15.56 percent
+ring pass span us: mode 0 [1237.3, 1295.8, 1277.7, 1240.3, 1256.0, 1193.7, 1247.8, 1213.1]
+                   mode 1 [1010.3, 1035.5, 1046.2, 1021.4, 1073.3, 1049.7, 1030.4, 1043.1]
+mode 1 against mode 0, ring pass span: -16.46 percent (95 percent interval -18.66 to -14.37)
+ring, end of one member to submit of the next: mode 0 13.83 us, mode 1 4.17 us; sum of start-to-end per pass: mode 0 893.45 us, mode 1 897.45 us
+
+one ane_tm_enqueue (fixture pair, list submit-to-start minus serial): installed module 12.38 us, audit 14.5 us, mode 0 12.4 us, mode 1 2.92 us
+fixture CHAIN, session exec us: mode 0 serial 109.0 list 109.25; mode 1 serial 90.0 list 89.0
+
+encoder medians ms: installed module [198.981], mode 0 [198.967, 198.983], mode 1 [198.951, 198.963]; mode 1 against mode 0 -0.009 percent, mode 0 against the installed module -0.003 percent
+
+criterion 1 every run exits 0 with the same bytes: MLP 715b3244779915ac, one encoder digest (['5fdcffd63b7127fb-c05bc26754851723']), one fixture digest (['2aae7dc846aaf25f']): PASS
+criterion 2 audit: no mismatch in at least 100000 words read back, some of them non-zero: PASS
+criterion 3 accounting: mode 0 legs skip nothing, mode 1 legs skip words and none of them non-zero: PASS
+criterion 4 speed: MLP wall per pass at mode 1 at least 5 percent below mode 0, interval below 0: PASS
+criterion 5 one enqueue is at least 5.0 us shorter at mode 1 than at mode 0: PASS
+criterion 6 encoder: mode 1 within 0.5 percent of mode 0, and mode 0 within that of the installed module: PASS
+criterion 7 the installed module is back with its parameters, a leg on it gives the digest, no bad kernel line: PASS
+ALL PASS

@@ -1,0 +1,25 @@
+== swap in 2026-12-23T12:11:09Z
+busy_ns 0
+jobs 0
+               NVRM: have the same version.
+rmmod-ok
+insmod-ok
+ane                    81920  0
+busy_ns 0
+jobs 0
+               NVRM: have the same version.
+[  659.175979] ane 285c04000.ane: DART containment armed: 0
+[  659.176528] [drm] Initialized ane 1.1.0 for 285c04000.ane on minor 0
+[  659.176949] ane 285c04000.ane: loaded ane
+ane_stats
+perf_state
+== swap back 2026-12-23T12:12:11Z
+rmmod-ok
+insmod-ok
+ane                    81920  0
+/lib/modules/7.3.0-6-2-egpu-ARCH/kernel/drivers/accel/ane/ane.ko
+busy_ns 0
+jobs 0
+[  721.457960] ane 285c04000.ane: DART containment armed: 0
+[  721.458510] [drm] Initialized ane 1.0.0 for 285c04000.ane on minor 0
+[  721.458927] ane 285c04000.ane: loaded ane

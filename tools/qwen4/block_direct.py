@@ -39,7 +39,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from ane_direct import Prog
+from ane_direct import Prog, link_resident
 
 LOCK = "/var/tmp/ane-run.lock"
 
@@ -69,8 +69,12 @@ def main():
 
     lock = open(LOCK, "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
+    # gu and dn alternate every round: link them so dn rides gu's fd and
+    # names gu's buffers — the ABI-1 driver otherwise remaps the DART on
+    # every switch. QWEN4_ANE_RESIDENT=0 keeps the unlinked arm.
     gu = Prog(base / f"envpack_guN{S}/out/program-0.anec")
-    dn = Prog(base / f"envpack_downK{S}/out/program-0.anec")
+    dn = Prog(base / f"envpack_downK{S}/out/program-0.anec", share=gu)
+    link_resident([gu, dn])
     dev, stamps = 0.0, []
     try:
         for _ in range(2):
@@ -89,8 +93,8 @@ def main():
             dev += time.time() - t
             stamps.append((time.time() - t0) * 1000)
     finally:
-        gu.free()
         dn.free()
+        gu.free()                    # the shared fd's owner last
         fcntl.flock(lock, fcntl.LOCK_UN)
 
     oracle = (silu(x @ wg.T) * (x @ wu.T)) @ wd.T

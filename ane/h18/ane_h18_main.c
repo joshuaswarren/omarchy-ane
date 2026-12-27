@@ -2131,7 +2131,18 @@ static void ane_h18_chan_snapshot(struct ane_h18 *ane, const char *when, bool fu
  *   +0x00 u32 magic 'ANEP', u32 version 1, u32 nsec (1 to 9), u32 nio (1 to 8), u64 file size, u64 reserved
  *   +0x20 nsec records of 0x20 bytes: u32 section id (1 to 9, unique), u32 0, u64 size, u64 offset (16 byte aligned), u64 0
  *   then  nio records of 0x20 bytes: u32 buffer id (unique), u32 direction (0 input, 1 output, 2 scratch), u64 size, u64 data offset, u64 data size (0 = zero filled)
- * Every size and offset is checked against the file and the limits before anything is allocated. Returns 0 or -EINVAL with *why set. */
+ * Every size and offset is checked against the file and the limits before anything is allocated.
+ *
+ * Structural rules beyond the single-record bounds, each refused with -EINVAL before any allocation:
+ *  - two section records may not share a byte: a section's bytes are copied into their own DMA
+ *    surface, so an overlap would alias two firmware sections in one image;
+ *  - a buffer's initial data (doff, dsize) may not overlap a section or another buffer's data:
+ *    the data is copied into the buffer's surface and the section into its own, so a shared
+ *    byte would be read two ways. Zero sized data is a zero filled buffer and its offset is
+ *    still refused, so no offset from the file ever reaches a later copy unchecked;
+ *  - every sum is computed in u64 with the operands bounded against the file size first
+ *    (off <= n, size <= n - off), so no intermediate wraps.
+ * Returns 0 or -EINVAL with *why set. */
 static int ane_h18_prog_parse(const u8 *d, size_t n, struct ane_h18_pdesc *p, const char **why)
 {
 	u32 magic, version, nsec, nio, i, j;
@@ -2184,6 +2195,11 @@ static int ane_h18_prog_parse(const u8 *d, size_t n, struct ane_h18_pdesc *p, co
 				*why = "two sections with the same id";
 				return -EINVAL;
 			}
+		for (j = 0; j < i; j++)
+			if (off < p->sec[j].off + p->sec[j].size && p->sec[j].off < off + size) {
+				*why = "two sections overlap";
+				return -EINVAL;
+			}
 		p->sec[i].id = id;
 		p->sec[i].size = size;
 		p->sec[i].off = off;
@@ -2199,7 +2215,8 @@ static int ane_h18_prog_parse(const u8 *d, size_t n, struct ane_h18_pdesc *p, co
 		memcpy(&size, r + 8, 8);
 		memcpy(&doff, r + 16, 8);
 		memcpy(&dsize, r + 24, 8);
-		if (dir > 2 || !size || size > ANE_H18_PROG_MAX_BUF || dsize > size || (dsize && (doff > n || dsize > n - doff))) {
+		if (dir > 2 || !size || size > ANE_H18_PROG_MAX_BUF || dsize > size || doff > n ||
+		    (dsize && (dsize > n - doff || doff < pos)) || (!dsize && doff)) {
 			*why = "a buffer record is out of range";
 			return -EINVAL;
 		}
@@ -2211,6 +2228,19 @@ static int ane_h18_prog_parse(const u8 *d, size_t n, struct ane_h18_pdesc *p, co
 		p->io[i].id = id;
 		p->io[i].dir = dir;
 		p->io[i].size = size;
+		/* the initial data is its own byte range in the file: it may not sit in a section or in
+		 * another buffer's data (off + size cannot wrap: both were bounded against n above) */
+		for (j = 0; dsize && j < nsec; j++)
+			if (doff < p->sec[j].off + p->sec[j].size && p->sec[j].off < doff + dsize) {
+				*why = "a buffer's initial data overlaps a section";
+				return -EINVAL;
+			}
+		for (j = 0; dsize && j < i; j++)
+			if (p->io[j].dsize && doff < p->io[j].doff + p->io[j].dsize &&
+			    p->io[j].doff < doff + dsize) {
+				*why = "two buffers' initial data overlap";
+				return -EINVAL;
+			}
 		p->io[i].doff = doff;
 		p->io[i].dsize = dsize;
 		total += size;

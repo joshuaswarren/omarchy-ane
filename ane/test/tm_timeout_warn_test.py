@@ -5,6 +5,8 @@ Checks the #447 contract on host: the sysfs setter accepts 100..10000 ms and
 rejects out-of-range values without writing, and the 75% slow-completion
 predicate fires only strictly above the threshold.
 """
+import argparse
+import json
 import pathlib
 import subprocess
 import sys
@@ -19,12 +21,17 @@ def function(text, signature):
     return text[start:end]
 
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--evidence', type=pathlib.Path, help='write Coreglass timeout observations')
+args = parser.parse_args()
+
 tm = (ROOT / 'ane/src/ane_tm.c').read_text()
 defines = '\n'.join(
     line for line in tm.splitlines()
     if line.startswith('#define ANE_TM_TIMEOUT_'))
 parts = [
     defines,
+    next(line for line in tm.splitlines() if line.startswith('static unsigned int tm_timeout_ms =')),
     function(tm, 'static int ane_tm_timeout_set('),
     function(tm, 'static bool ane_tm_slow_complete('),
 ]
@@ -75,6 +82,8 @@ int main(void)
 	if (!ane_tm_slow_complete(3990000, 5000)) { puts("FAIL: 3990ms at 5000ms budget does not warn"); failures++; }
 	if (ane_tm_slow_complete(75000, 100)) { puts("FAIL: exactly 75%% of min warns"); failures++; }
 	printf("RESULT: %%d failures\n", failures);
+	printf("timeout ms (min/default/max): %%u %%u %%u\n",
+	       ANE_TM_TIMEOUT_MIN_MS, tm_timeout_ms, ANE_TM_TIMEOUT_MAX_MS);
 	return failures != 0;
 }
 '''
@@ -87,4 +96,16 @@ with tempfile.TemporaryDirectory(prefix='ane-tm-timeout-') as work:
     if build.returncode:
         print(build.stderr, file=sys.stderr)
         raise SystemExit(2)
-    raise SystemExit(subprocess.run([str(work / 'test')], check=False).returncode)
+    run = subprocess.run([str(work / 'test')], stdout=subprocess.PIPE, text=True, check=False)
+    print(run.stdout, end='')
+    if run.returncode:
+        raise SystemExit(run.returncode)
+    if args.evidence:
+        minimum, default, maximum = map(int, run.stdout.splitlines()[-1].split(':')[1].split())
+        observations = [
+            {'invariant': 'ANE-TM-TIMEOUT-RANGE', 'values': {'tm_timeout_ms': value},
+             'note': f'ane/src/ane_tm.c: {name}'}
+            for name, value in [('minimum', minimum), ('default', default), ('maximum', maximum)]
+        ]
+        args.evidence.write_text(json.dumps({'schema': 'coreglass/spec-evidence/v1',
+                                             'observations': observations}, indent=2) + '\n')

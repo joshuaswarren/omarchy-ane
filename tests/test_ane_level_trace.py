@@ -1,5 +1,6 @@
 """tools/ane_level_trace.py: the per-pass level of an ANE stream against slow sensors, on a fake clock and a fake sysfs tree."""
 import importlib.util
+import json
 import random
 import sys
 from pathlib import Path
@@ -178,3 +179,51 @@ def test_analyze_reports_levels_host_share_and_the_sensor_test():
     assert r["constant"] == ["fan"]
     text = lt.summarize(r)
     assert "temp2" in text and "two levels" in text.lower()
+
+
+def test_pass_windows_refuses_a_nonpositive_window():
+    t = trace(lambda s: 100.0, seconds=20)
+    with pytest.raises(lt.LevelError, match="window must be positive"):
+        lt.pass_windows(t, 0.0)
+    with pytest.raises(lt.LevelError, match="window must be positive"):
+        lt.pass_windows(t, -1.0)
+
+
+def test_pass_windows_refuses_a_non_finite_window():
+    # nan/inf crash int(win_s * 1e9) before the positivity check sees them;
+    # they must be refused by name, not by a float-to-int traceback.
+    t = trace(lambda s: 100.0, seconds=20)
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(lt.LevelError, match="window must be positive"):
+            lt.pass_windows(t, bad)
+
+
+def test_main_refuses_a_bad_window_with_an_exit_code_not_a_traceback(tmp_path, monkeypatch, capsys):
+    t = trace(lambda s: 300.0, seconds=35)
+    p = tmp_path / "trace.json"
+    p.write_text(json.dumps(t))
+    monkeypatch.setattr(sys, "argv",
+                        ["ane_level_trace.py", "analyze", "--trace", str(p), "--win", "0"])
+    assert lt.main() == 2
+    cap = capsys.readouterr()
+    assert "window must be positive" in cap.err and "Traceback" not in cap.err
+
+
+def test_pass_windows_refuses_a_trace_that_recorded_no_calls():
+    t = trace(lambda s: 100.0, seconds=20)
+    t["calls_per_pass"] = 0
+    with pytest.raises(lt.LevelError, match="calls_per_pass"):
+        lt.pass_windows(t, 1.0)
+
+
+def test_analyze_of_a_no_call_trace_refuses_by_name():
+    t = trace(lambda s: 100.0, seconds=20)
+    t["calls_per_pass"] = 0
+    with pytest.raises(lt.LevelError, match="recorded no calls"):
+        lt.analyze(t, [], win_s=1.0)
+
+
+def test_two_levels_with_an_undefined_relative_gap_reports_one_level():
+    for vals in ([0.0, 0.0], [-1.0, 0.0, 1.0]):
+        lv = lt.two_levels(vals)
+        assert lv["split"] is None and lv["gap"] == 0.0

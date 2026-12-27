@@ -474,6 +474,8 @@ static void test_runtime_mode(const char *hwx_path, int minor, int mmap_fail,
 	uint8_t in0[32768];
 	uint8_t in1[32768];
 	uint8_t out[32768];
+	void *inputs[] = { in0, in1 };
+	void *outputs[] = { out };
 	size_t i;
 	int exact = 1;
 	int prev_in_place = fake_exec_in_place_calls;
@@ -524,6 +526,18 @@ static void test_runtime_mode(const char *hwx_path, int minor, int mmap_fail,
 			   fake_exec_in_place_calls == prev_in_place,
 			   "V3 fallback uses copy-mode H16_EXEC");
 	}
+
+	prev_copy = fake_exec_copy_calls;
+	in0[0] ^= 0x7fu;
+	memset(out, 0, sizeof(out));
+	check_cond(ane_exec_staged(nn, inputs, outputs) == 0,
+		   "V3 staged call uses external surfaces even on an mmap-capable session");
+	check_cond(fake_exec_copy_calls == prev_copy + 1,
+		   "V3 staged call selects copy mode");
+	exact = 1;
+	for (i = 0; i < sizeof(out); i++)
+		exact &= out[i] == (uint8_t)(in0[i] ^ in1[i]);
+	check_cond(exact, "V3 staged output is written to the caller's buffer");
 
 	check_cond(ane_exec_batch(nn, 1) == 0, "V3 ane_exec_batch(1) succeeds");
 	check_cond(ane_exec_batch(nn, 2) == -ENOSYS, "V3 ane_exec_batch(2) -> -ENOSYS");

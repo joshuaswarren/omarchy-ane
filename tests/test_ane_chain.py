@@ -9,6 +9,7 @@ chain steps, and per-engine parallelism."""
 
 import ctypes
 import errno
+import json
 import struct
 import sys
 import threading
@@ -28,6 +29,38 @@ from ane_chain import (ChainError, ChainRunner, Resident, parse_anep,
 PACK = ROOT / "tests" / "fixtures" / "h18-relu" / "pack-plain.anep"
 EMBEDDED_PACK = ROOT / "tests" / "fixtures" / "h18-relu" / "pack.anep"
 CLIP_PACK = ROOT / "tests" / "fixtures" / "h18-clip-low" / "pack-plain.anep"
+
+
+@pytest.mark.parametrize("path", [PACK, EMBEDDED_PACK, CLIP_PACK])
+def test_anep_metadata_matches_full_pack(path):
+    assert ane_chain.read_anep_metadata(path) == parse_anep(path.read_bytes())
+
+
+@pytest.mark.parametrize("damage", ["header", "table", "extent", "section", "embedded"])
+def test_anep_metadata_rejects_truncated_or_invalid_packs(tmp_path, damage):
+    blob = bytearray(EMBEDDED_PACK.read_bytes())
+    if damage == "header":
+        del blob[16:]
+    elif damage == "table":
+        del blob[64:]
+        struct.pack_into("<Q", blob, 16, len(blob))
+    elif damage == "extent":
+        del blob[-1:]
+    elif damage == "section":
+        struct.pack_into("<Q", blob, 0x30, (len(blob) + 15) & ~15)
+    else:
+        _, ios = parse_anep(blob)
+        nsec, = struct.unpack_from("<I", blob, 8)
+        i = next(i for i, io in enumerate(ios) if io[4])
+        struct.pack_into("<Q", blob, 0x20 * (1 + nsec + i) + 16, len(blob))
+
+    path = tmp_path / "bad.anep"
+    path.write_bytes(blob)
+    with pytest.raises(ChainError) as full:
+        parse_anep(blob)
+    with pytest.raises(ChainError) as prefix:
+        ane_chain.read_anep_metadata(path)
+    assert str(prefix.value) == str(full.value)
 
 
 class FakeDev:
@@ -832,6 +865,23 @@ def test_opt_evicts_the_farthest_next_use_at_the_slot_cap(tmp_path):
     assert runner.stats[0]["retained"] == n + 2
 
 
+def test_recurrent_ab_counts_real_retains_across_laps(tmp_path):
+    from ane_h18g_recurrent_ab import resident_ab
+
+    programs = {name: _distinct_pack(tmp_path, name, i)
+                for i, name in enumerate(("a", "b", "c", "d"))}
+    steps = [{"program": name, "outputs": {}} for name in programs]
+    runner, _ = _runner(tmp_path, steps, programs=programs,
+                         spec_extra={"resident_slots": 3})
+    result = resident_ab(runner.spec, laps=6, rounds=1, opener=runner.opener)
+    assert result["digests_match"]
+    assert len(result["arms"]["lru"]) == len(result["arms"]["recurrent"]) == 2
+    for lru, recurrent in zip(result["arms"]["lru"], result["arms"]["recurrent"]):
+        assert lru["calls"] == recurrent["calls"] == 24
+        assert lru["evicted"] == lru["retained"] == 24
+        assert recurrent["evicted"] == recurrent["retained"] == 8
+
+
 def test_opt_prefree_reclaims_slots_before_the_next_retain(tmp_path):
     """A linear 18-program chain never overflows: each program's FREE
     is submitted right after its last use, so every retain finds room
@@ -975,14 +1025,16 @@ def test_same_class_siblings_never_share_an_engine(tmp_path):
     assert {e["engine"] for e in report} == {0, 1}
 
 
-def test_same_class_on_one_engine_forces_eviction(tmp_path):
+@pytest.mark.parametrize("eviction", ["lru", "recurrent"])
+def test_same_class_on_one_engine_forces_eviction(tmp_path, eviction):
     """Class siblings pinned to one engine: the incoming retain frees
     the resident sibling first - the colliding retain is never issued."""
     programs = {name: _distinct_pack(tmp_path, name)
                 for name in ("p", "q")}  # same default class
     steps = [{"engine": 0, "program": "p", "outputs": {}},
              {"engine": 0, "program": "q", "outputs": {}}]
-    runner, devs = _runner(tmp_path, steps, programs=programs)
+    runner, devs = _runner(tmp_path, steps, programs=programs,
+                           spec_extra={"eviction": eviction})
     runner.run()
     writes = next(iter(devs.values())).writes
     retains = [w for w in writes if w.startswith(b"retain")]
@@ -1041,18 +1093,16 @@ class FakeAccelDev:
         raise AssertionError("accel nodes take binary ioctls, not ASCII")
 
     def pin(self, mem):
-        self.mem[id(mem)] = mem
-        import ctypes
-        return ctypes.addressof(ctypes.c_char.from_buffer(mem))
+        ptr = ane_chain.OsDev().pin(mem)
+        self.mem[ptr] = mem
+        return ptr
 
     def ioctl(self, fd, req, buf):
         self.ioctls.append((req, bytes(buf), fd))
         if req == ane_chain.DRM_IOCTL_ACCEL_RETAIN_MEM:
             self.handle += 1
             ptr, size = struct.unpack_from("<QQ", buf, 48)
-            blob = next(m for m in self.mem.values()
-                        if ctypes.addressof(
-                            ctypes.c_char.from_buffer(m)) == ptr)
+            blob = self.mem[ptr]
             self.progs[self.handle] = bytes(blob[:size])
             struct.pack_into("<Q", buf, 32, self.handle)
         elif req == ane_chain.DRM_IOCTL_ACCEL_RETAIN:
@@ -1078,9 +1128,7 @@ class FakeAccelDev:
 
 
 def _pinned_blob(dev, ptr):
-    return dev.mem[next(k for k, m in dev.mem.items()
-                        if ctypes.addressof(
-                            ctypes.c_char.from_buffer(m)) == ptr)]
+    return dev.mem[ptr]
 
 
 def test_accel_resident_retain_mem_request_layout(tmp_path):
@@ -1626,3 +1674,233 @@ def test_run_reopens_fresh_sessions_after_close(tmp_path):
     for _path, dev in opened:
         retains = [w for w in dev.writes if w.startswith(b"retain")]
         assert len(retains) == 1
+
+
+def _engine_runner(engines):
+    return ChainRunner({"engines": engines, "programs": {}, "steps": []}, opener=lambda p: None)
+
+
+def test_an_out_of_range_engine_index_is_refused_by_name():
+    r = _engine_runner(["eng0", "eng1"])
+    with pytest.raises(ChainError, match="out of range"):
+        r._step_engine({"engine": 5, "program": "sq"})
+    with pytest.raises(ChainError, match="out of range"):
+        r._step_engine({"engine": 2, "program": "sq"})
+
+
+def test_a_negative_engine_index_cannot_alias_the_last_engine():
+    r = _engine_runner(["eng0", "eng1"])
+    with pytest.raises(ChainError, match="out of range"):
+        r._step_engine({"engine": -1, "program": "sq"})
+
+
+def test_a_non_integer_engine_is_refused():
+    r = _engine_runner(["eng0", "eng1"])
+    with pytest.raises(ChainError, match="must be an integer"):
+        r._step_engine({"engine": "0", "program": "sq"})
+    with pytest.raises(ChainError, match="must be an integer"):
+        r._step_engine({"engine": True, "program": "sq"})
+
+
+def test_an_engine_less_spec_is_refused_before_the_shard_math():
+    r = _engine_runner([])
+    with pytest.raises(ChainError, match="no engines"):
+        r._step_engine({"program": "sq"})
+
+
+def test_explicit_and_default_engines_still_resolve():
+    r = _engine_runner(["eng0", "eng1"])
+    assert r._step_engine({"engine": 1, "program": "sq"}) == 1
+    single = _engine_runner(["eng0"])
+    assert single._step_engine({"program": "sq"}) == 0
+
+
+def test_dry_run_lists_a_pool_step(monkeypatch, tmp_path, capsys):
+    # "engine": "pool" is a documented step engine; the --dry-run listing
+    # calls _step_engine on every step and must print it, not raise.
+    pack = _pack(tmp_path)
+    spec = {
+        "engines": ["eng0", "eng1"],
+        "programs": {"p": {"file": str(pack)}},
+        "data": {"x": {"hex": "11" * 32}},
+        "steps": [
+            {"engine": "pool", "program": "p",
+             "inputs": {"5": "x"}, "outputs": {"4": "a"}},
+        ],
+    }
+    path = tmp_path / "spec.json"
+    path.write_text(json.dumps(spec))
+    monkeypatch.setattr(sys, "argv", ["ane_chain", str(path), "--dry-run"])
+    assert ane_chain.main() == 0
+    assert "engine pool" in capsys.readouterr().out
+def test_run_refuses_an_emit_naming_no_produced_surface(tmp_path):
+    """An emit alias no step produces (and no data entry fills) used to
+    die on a bare KeyError after the run; it refuses up front like the
+    'input is never produced' check beside it."""
+    spec = {"engines": [], "steps": [], "programs": {}, "data": {},
+            "emit": {"ghost": str(tmp_path / "g.bin")}}
+    with pytest.raises(ChainError):
+        ChainRunner(spec, lambda p: None).run()
+    # An emit of a data alias stays legal (the input is written back).
+    spec = {"engines": [], "steps": [], "programs": {},
+            "data": {"x": {"hex": "abcd"}},
+            "emit": {"x": str(tmp_path / "x.bin")}}
+    ChainRunner(spec, lambda p: None).run()
+    assert (tmp_path / "x.bin").read_bytes() == bytes.fromhex("abcd")
+
+
+def test_call_multi_reuses_the_plan_across_calls():
+    """The second call with the same io signature repacks only the header
+    and the input descriptors: output buffers and pins are built once."""
+    class CountDev(FakeDev):
+        def __init__(self):
+            super().__init__()
+            self.pin_calls = 0
+
+        def pin(self, mem):
+            self.pin_calls += 1
+            return super().pin(mem)
+
+    dev = CountDev()
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    res.call_multi(handle, [(5, b"\x11" * 64)], [(4, 128)])
+    res.call_multi(handle, [(5, b"\x22" * 64)], [(4, 128)])
+    # call 1: 1 input pin + 1 output pin; call 2: the input pin only
+    assert dev.pin_calls == 3
+    buf1, _ins1, outs1 = dev.ioctls[0]
+    buf2, _ins2, outs2 = dev.ioctls[1]
+    # identical requests except the input descriptor's pinned pointer
+    assert buf1[:32] == buf2[:32]
+    assert buf1[40:] == buf2[40:]
+    # the output buffer is the same pinned object on both calls
+    assert outs1[0][1] is outs2[0][1]
+    assert outs2[0][2] == 128
+
+
+@pytest.mark.parametrize("as_view", [False, True])
+def test_call_multi_pins_contiguous_writable_inputs_in_place(as_view):
+    """Bytearrays and C-contiguous writable views need no input copy."""
+    dev = FakeDev()
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    data = bytearray(b"\x33" * 64)
+    payload = memoryview(data).cast("H") if as_view else data
+    res.call_multi(handle, [(5, payload)], [(4, 128)])
+    _buf, ins, _outs = dev.ioctls[0]
+    assert ins == [(5, b"\x33" * 64)]
+    sid, ln, ptr = struct.unpack_from("<IIQ", dev.ioctls[0][0], 24)
+    assert (sid, ln) == (5, 64)
+    assert dev.mem[ptr] is payload
+
+
+def test_call_multi_packs_a_strided_writable_view_before_pinning():
+    class ContiguousDev(FakeDev):
+        def pin(self, mem):
+            if isinstance(mem, memoryview):
+                assert mem.c_contiguous
+            return super().pin(mem)
+
+    dev = ContiguousDev()
+    res = Resident("eng0", dev).open()
+    payload = memoryview(bytearray(b"AxBxCx"))[::2]
+
+    res.call_multi(1, [(5, payload)], [(4, 6)])
+    res.call_multi(1, [(5, payload)], [(4, 6)])
+
+    assert [ins for _, ins, _ in dev.ioctls] == [[(5, b"ABC")]] * 2
+    ptrs = [struct.unpack_from("<Q", buf, 32)[0] for buf, _, _ in dev.ioctls]
+    assert dev.mem[ptrs[0]] is dev.mem[ptrs[1]]
+    assert isinstance(dev.mem[ptrs[0]], bytearray)
+
+
+def test_call_multi_clears_the_abi_tail_and_unwritten_output_on_reuse():
+    class PartialDev(FakeDev):
+        def ioctl(self, fd, req, buf):
+            assert len(buf) == 304
+            assert buf[280:] == bytes(24)
+            if not self.ioctls:
+                super().ioctl(fd, req, buf)
+                # Simulate a backend changing the entire result tail.
+                struct.pack_into("<II", buf, 296, 0x55, 0xAA)
+                return
+            ptr = struct.unpack_from("<Q", buf, 160)[0]
+            self.mem[ptr][0] = 0x42
+            struct.pack_into("<Q", buf, 280, 9000)  # no digest copied back
+
+    dev = PartialDev()
+    res = Resident("eng0", dev).open()
+    assert res.call_multi(1, [(5, b"a")], [(4, 4)]) == (4242, 0xdeadbeef, [b"eeee"])
+    assert res.call_multi(1, [(5, b"b")], [(4, 4)]) == (9000, 0, [b"B\x00\x00\x00"])
+
+
+def test_call_multi_drops_a_plan_after_a_partial_ioctl_error():
+    class CopyErrorDev(FakeDev):
+        call_multi_full_output = True
+
+        def ioctl(self, fd, req, buf):
+            if len(self.ioctls) == 1:
+                ptr = struct.unpack_from("<Q", buf, 160)[0]
+                self.mem[ptr][0] = 0xff
+                self.ioctls.append(None)
+                raise OSError(errno.EFAULT, "partial output copy")
+            super().ioctl(fd, req, buf)
+
+    dev = CopyErrorDev()
+    res = Resident("eng0", dev).open()
+    res.call_multi(1, [(5, b"a")], [(4, 4)])
+    with pytest.raises(OSError, match="partial output copy"):
+        res.call_multi(1, [(5, b"b")], [(4, 4)])
+    assert not res._plans
+
+    assert res.call_multi(1, [(5, b"c")], [(4, 4)]) == (4242, 0xdeadbeef, [b"gggg"])
+    assert dev.ioctls[0][2][0][1] is not dev.ioctls[2][2][0][1]
+
+
+@pytest.mark.parametrize("resident", [Resident, ane_chain.AccelResident])
+def test_call_multi_and_free_hold_the_plan_lock_and_evict_only_the_freed_handle(resident):
+    class LockedDev(FakeDev):
+        def write(self, fd, data):
+            assert res._call_lock._is_owned()
+            super().write(fd, data)
+
+        def ioctl(self, fd, req, buf):
+            assert res._call_lock._is_owned()
+            if req != ane_chain.DRM_IOCTL_ACCEL_FREE:
+                super().ioctl(fd, ane_chain.ANE_H18_IOC_CALL_MULTI_IO, buf)
+
+    res = resident("eng0", LockedDev()).open()
+    for handle, nbytes in ((1, 4), (1, 8), (2, 4)):
+        res.call_multi(handle, [(5, b"a")], [(4, nbytes)])
+    old = next(plan for key, plan in res._plans.items() if key[0] == 1)
+    res.free(1)
+    assert {key[0] for key in res._plans} == {2}
+
+    # The kernel may reuse an ID. The new handle must get a new output buffer.
+    res.call_multi(1, [(5, b"b")], [(4, 4)])
+    new = next(plan for key, plan in res._plans.items() if key[0] == 1)
+    assert new[1][0] is not old[1][0]
+    res.close()
+    assert not res._plans
+
+
+def test_call_multi_returns_bytes_for_every_output():
+    dev = FakeDev()
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    _lat, _dg, outs = res.call_multi(handle, [(5, b"\x07" * 64)],
+                                   [(4, 128), (6, 32)])
+    assert all(type(o) is bytes for o in outs)
+    assert outs[0] == bytes(b ^ 4 for b in b"\x07" * 128)
+    assert outs[1] == bytes(b ^ 6 for b in b"\x07" * 32)
+
+
+def test_osdev_pin_gives_bytes_their_own_data_address():
+    """OsDev.pin on bytes returns the object's data pointer: a read-only
+    input pins with no copy (verified, not assumed)."""
+    import ctypes
+    data = b"\x5a" * 32
+    addr = ane_chain.OsDev().pin(data)
+    assert ctypes.string_at(addr, 8) == b"\x5a" * 8
+    # a second pin of the same object is the same address: no copy
+    assert ane_chain.OsDev().pin(data) == addr

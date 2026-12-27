@@ -32,7 +32,11 @@ cap it submits each program's FREE on a worker right after its last
 use, so the ~25 ms free ioctl overlaps the engine's later calls and
 producer waits instead of sitting on a retain's path. On a strictly
 serial chain the freed time is conserved either way; "opt" helps plans
-with slack.
+with slack. "recurrent" uses farthest next use across the end of the
+spec and back into its next lap, and never prefrees at lap boundaries.
+Use it for repeated static schedules with --runs; it keeps imminent
+programs resident under slot pressure. This retains program handles,
+not a guarantee about physical weight placement in SRAM.
 
 A step's "engine" field pins it; a step without one runs on its
 program's shard slot: crc32(program_name) % len(engines), nudged to the
@@ -93,12 +97,14 @@ import sys
 import threading
 import time
 import zlib
+from bisect import bisect_right
 from pathlib import Path
 
 ANE_H18_RES_ABI_VERSION = 1
 ANE_H18_IOC_CALL_IO = 0xC0504801
 ANE_H18_IOC_CALL_MULTI_IO = 0xC1304802
 ANE_H18_RES_MAX_USER_IO = 8
+_PLANS_MAX = 64
 
 # Measured bound: an engine's resident IOVA window repeats every 16
 # retained programs, so residency is capped at 16 slots per engine.
@@ -270,28 +276,88 @@ class ChainError(Exception):
     pass
 
 
+# The limits the driver's ane_h18_prog_parse enforces (ane/h18/ane_h18.h); the
+# reader refuses here what the kernel would refuse at retain, so a bad pack
+# fails once with a named reason instead of as an -EINVAL from the ioctl.
+ANEP_MAX_SECS = 9
+ANEP_MAX_IO = 16
+ANEP_MAX_BUF = 0xa000000
+ANEP_MAX_BYTES = 0x28000000
+ANEP_PREFIX_BYTES = 0x20 * (1 + ANEP_MAX_SECS + ANEP_MAX_IO)
+
+
+def _overlap(a_off, a_size, b_off, b_size):
+    return a_off < b_off + b_size and b_off < a_off + a_size
+
+
 def parse_anep(data):
     """(sections, ios): sections [(id, size, off)], ios [(id, dir, size,
-    data_off, data_size)]."""
+    data_off, data_size)].
+
+    Checks the same structure the driver checks before it allocates anything
+    (ane_h18_prog_parse): the tables fit, every section and every buffer's
+    initial data lies inside the file, no two sections, no buffer's data and
+    no two buffers' data share a byte, a zero filled buffer carries a zero
+    data offset, ids are unique and in range, and the sizes are within the
+    driver's limits. Raises ChainError naming the first rule broken."""
+    return _parse_anep(data, len(data))
+
+
+def read_anep_metadata(path):
+    """Validate the descriptor tables without loading section or buffer contents."""
+    with open(path, "rb", buffering=0) as file:
+        prefix = file.read(ANEP_PREFIX_BYTES)
+        file_size = os.fstat(file.fileno()).st_size
+    return _parse_anep(prefix, file_size)
+
+
+def _parse_anep(data, file_size):
     if len(data) < 0x20:
         raise ChainError("pack shorter than its header")
     magic, _version, nsec, nio = struct.unpack_from("<IIII", data, 0)
     fsize = struct.unpack_from("<Q", data, 16)[0]
     if magic != ANEP_MAGIC:
         raise ChainError("not an ANEP file")
-    if fsize != len(data):
-        raise ChainError("header size %d != file size %d" % (fsize, len(data)))
+    if fsize != file_size:
+        raise ChainError("header size %d != file size %d" % (fsize, file_size))
+    if not 1 <= nsec <= ANEP_MAX_SECS or not 1 <= nio <= ANEP_MAX_IO:
+        raise ChainError("section or buffer count out of range: %d, %d" % (nsec, nio))
+    pos = 0x20 + (nsec + nio) * 0x20
+    if pos > len(data):
+        raise ChainError("the record tables do not fit in the file")
     secs, ios = [], []
+    total = 0
     for i in range(nsec):
         r = 0x20 + i * 0x20
         sid, = struct.unpack_from("<I", data, r)
         size, off = struct.unpack_from("<QQ", data, r + 8)
+        if not 1 <= sid <= ANEP_MAX_SECS or not size or size > ANEP_MAX_BUF \
+                or off % 16 or off < pos or off + size > file_size:
+            raise ChainError("a section record is out of range")
+        if any(s[0] == sid for s in secs):
+            raise ChainError("two sections with the same id")
+        if any(_overlap(off, size, s[2], s[1]) for s in secs):
+            raise ChainError("two sections overlap")
         secs.append((sid, size, off))
+        total += size
     for i in range(nio):
         r = 0x20 + (nsec + i) * 0x20
         bid, dirn = struct.unpack_from("<II", data, r)
         size, doff, dsize = struct.unpack_from("<QQQ", data, r + 8)
+        if dirn > 2 or not size or size > ANEP_MAX_BUF or dsize > size \
+                or (dsize and (doff < pos or doff + dsize > file_size)) \
+                or (not dsize and doff):
+            raise ChainError("a buffer record is out of range")
+        if any(b[0] == bid for b in ios):
+            raise ChainError("two buffers with the same id")
+        if dsize and any(_overlap(doff, dsize, s[2], s[1]) for s in secs):
+            raise ChainError("a buffer's initial data overlaps a section")
+        if dsize and any(b[4] and _overlap(doff, dsize, b[3], b[4]) for b in ios):
+            raise ChainError("two buffers' initial data overlap")
         ios.append((bid, dirn, size, doff, dsize))
+        total += size
+    if total > ANEP_MAX_BYTES:
+        raise ChainError("the buffers together are over the limit")
     return secs, ios
 
 
@@ -325,13 +391,12 @@ class Resident:
         self.path = path
         self.dev = dev or OsDev()
         self.fd = None
-        # _cmd is a write+read pair: the keep-alive daemon and a caller
-        # must never interleave on the serial protocol or replies
-        # misattribute. The accel session needs no lock - every verb
-        # there is one ioctl.
-        self._call_lock = threading.Lock()
+        # Keep debugfs write/reply pairs and reusable ioctl plans under the
+        # same lock. Free holds it across the command and plan eviction.
+        self._call_lock = threading.RLock()
         self._last_call_ns = 0
         self._keepalive = _SessionKeepAlive(self)
+        self._plans = {}
 
     def open(self):
         self.fd = self.dev.open(self.path, os.O_RDWR)
@@ -343,6 +408,7 @@ class Resident:
             if self.fd is not None:
                 self.dev.close(self.fd)
                 self.fd = None
+            self._plans.clear()
 
     def _cmd(self, text):
         with self._call_lock:
@@ -401,15 +467,18 @@ class Resident:
 
     def free(self, handle):
         self._keepalive.stop_if_handle(handle)
-        reply = self._cmd("free %016x" % handle)
-        if reply != "ok":
-            raise ChainError("free: %r" % reply)
+        with self._call_lock:
+            reply = self._cmd("free %016x" % handle)
+            if reply != "ok":
+                raise ChainError("free: %r" % reply)
+            _evict_call_multi_plans(self._plans, handle)
 
     def call_multi(self, handle, inputs, outputs, flags=0):
-        out = _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
-                             handle, inputs, outputs, flags)
-        self._last_call_ns = time.monotonic_ns()
-        return out
+        with self._call_lock:
+            out = _call_multi_io(self.dev, self.fd, ANE_H18_IOC_CALL_MULTI_IO,
+                                 handle, inputs, outputs, flags, self._plans)
+            self._last_call_ns = time.monotonic_ns()
+            return out
 
 
 class AccelResident:
@@ -423,9 +492,10 @@ class AccelResident:
         self.path = path
         self.dev = dev or OsDev()
         self.fd = None
-        self._call_lock = threading.Lock()
+        self._call_lock = threading.RLock()
         self._last_call_ns = 0
         self._keepalive = _SessionKeepAlive(self)
+        self._plans = {}
 
     def open(self):
         self.fd = self.dev.open(self.path, os.O_RDWR)
@@ -437,6 +507,7 @@ class AccelResident:
             if self.fd is not None:
                 self.dev.close(self.fd)
                 self.fd = None
+            self._plans.clear()
 
     def arm_keepalive(self, handle, period_s):
         """Re-issue call(handle) whenever the session idles past
@@ -533,47 +604,111 @@ class AccelResident:
 
     def free(self, handle):
         self._keepalive.stop_if_handle(handle)
-        self._one(DRM_IOCTL_ACCEL_FREE, handle)
+        with self._call_lock:
+            self._one(DRM_IOCTL_ACCEL_FREE, handle)
+            _evict_call_multi_plans(self._plans, handle)
 
     def call_multi(self, handle, inputs, outputs, flags=0):
         with self._call_lock:
             out = _call_multi_io(self.dev, self.fd,
                                  DRM_IOCTL_ACCEL_CALL_MULTI_IO,
-                                 handle, inputs, outputs, flags)
-        self._last_call_ns = time.monotonic_ns()
-        return out
+                                 handle, inputs, outputs, flags, self._plans)
+            self._last_call_ns = time.monotonic_ns()
+            return out
 
 
-def _call_multi_io(dev, fd, nr, handle, inputs, outputs, flags=0):
+def _evict_call_multi_plans(plans, handle):
+    for key in tuple(plans):
+        if key[0] == handle:
+            del plans[key]
+
+
+def _input_nbytes(data):
+    return data.nbytes if isinstance(data, memoryview) else len(data)
+
+
+def _call_multi_plan(dev, outputs):
+    """The call's invariant part, cached per (handle, io signature): a
+    reusable 304-byte request with every output descriptor and pin
+    already packed, the pinned output buffers, and a per-slot scratch
+    for inputs that cannot be pinned in place."""
+    req = bytearray(struct.calcsize(MULTI_REQ))
+    out_bufs = [bytearray(n) for _sid, n in outputs]
+    for i, ((sid, _n), mem) in enumerate(zip(outputs, out_bufs)):
+        struct.pack_into("<IIQ", req, 24 + 8 * 16 + i * 16,
+                         sid, len(mem), dev.pin(mem))
+    return [req, out_bufs, [None] * ANE_H18_RES_MAX_USER_IO]
+
+
+def _call_multi_io(dev, fd, nr, handle, inputs, outputs, flags=0, plans=None):
     """inputs [(surface_id, bytes)]; outputs [(surface_id, len)] ->
     (latency_ns, digest, [bytes]). flags=CALL_F_NODIGEST asks the kernel
     to skip the output-surface hash; a driver that predates the flag
-    EINVALs it and the call retries with flags=0."""
+    EINVALs it and the call retries with flags=0.
+
+    With `plans` (a per-session dict) the request buffer, the output
+    buffers and their pins are built once per (handle, io signature)
+    and reused, so a call repacks only the header and the input
+    descriptors. Bytes, bytearrays and writable C-contiguous views
+    pin in place; other inputs copy into the plan's scratch slots."""
     if not (1 <= len(inputs) <= ANE_H18_RES_MAX_USER_IO
             and 1 <= len(outputs) <= ANE_H18_RES_MAX_USER_IO):
         raise ChainError("call_multi needs 1..%d io surfaces each"
                          % ANE_H18_RES_MAX_USER_IO)
-    in_mem = [bytearray(d) for _sid, d in inputs]
-    out_mem = [bytearray(n) for _sid, n in outputs]
-    descs = []
-    for (sid, _d), mem in zip(inputs, in_mem):
-        descs += [sid, len(mem), dev.pin(mem)]
-    descs += [0] * (3 * (ANE_H18_RES_MAX_USER_IO - len(inputs)))
-    for (sid, _n), mem in zip(outputs, out_mem):
-        descs += [sid, len(mem), dev.pin(mem)]
-    descs += [0] * (3 * (ANE_H18_RES_MAX_USER_IO - len(outputs)))
-    for fl in dict.fromkeys((flags, 0)):
-        fields = [ANE_H18_RES_ABI_VERSION, fl, handle,
-                  len(inputs), len(outputs)] + descs + [0, 0, 0, 0]
-        req = bytearray(struct.pack(MULTI_REQ, *fields))
-        try:
-            dev.ioctl(fd, nr, req)
-            break
-        except OSError as e:
-            if not fl or e.errno != errno.EINVAL:
-                raise
+    # Any other buffer (np.ndarray, array.array) becomes a bytearray: len()
+    # is then the real byte count and the scratch copy accepts it.
+    inputs = [(sid, d if isinstance(d, (bytes, bytearray, memoryview))
+               else bytearray(d)) for sid, d in inputs]
+    key = (handle, tuple((sid, _input_nbytes(d)) for sid, d in inputs),
+           tuple(outputs)) if plans is not None else None
+    plan = plans.get(key) if plans is not None else None
+    if plan is None:
+        plan = _call_multi_plan(dev, outputs)
+        if plans is not None:
+            # A bound on pinned output storage: sweeping io signatures must
+            # not pin a fresh out_bufs set per signature forever.
+            while len(plans) >= _PLANS_MAX:
+                plans.pop(next(iter(plans)))
+            plans[key] = plan
+    elif not getattr(dev, "call_multi_full_output", False):
+        # A backend without the native ioctl's full-write guarantee can
+        # succeed after copying less than the whole output. Unwritten bytes
+        # must match the zero-filled outputs of a fresh plan.
+        for mem in plan[1]:
+            mem[:] = bytes(len(mem))
+
+    req, out_bufs, scratch = plan
+    struct.pack_into("<IIQII", req, 0, ANE_H18_RES_ABI_VERSION, flags,
+                     handle, len(inputs), len(outputs))
+    # The 304-byte ABI tail is two u64 results and two u32 reserved words.
+    # Pack every field without growing the ioctl argument on reuse.
+    struct.pack_into("<QQII", req, 280, 0, 0, 0, 0)
+    for i, (sid, d) in enumerate(inputs):
+        mem = d
+        nbytes = _input_nbytes(d)
+        if not isinstance(d, (bytes, bytearray, memoryview)) or \
+                (isinstance(d, memoryview) and (d.readonly or not d.c_contiguous)):
+            mem = scratch[i]
+            if mem is None:
+                mem = scratch[i] = bytearray(nbytes)
+            mem[:] = d.tobytes() if isinstance(d, memoryview) else d
+        struct.pack_into("<IIQ", req, 24 + i * 16,
+                         sid, nbytes, dev.pin(mem))
+    try:
+        dev.ioctl(fd, nr, req)
+    except OSError as e:
+        # A failed copy to userspace can leave the request or a subset of
+        # output buffers dirty. A retry must get fresh storage and pins.
+        if plans is not None:
+            plans.pop(key, None)
+        if e.errno == errno.EINVAL and flags:
+            # A driver that predates the flag EINVALs it; retry once
+            # with flags=0 so the same code path runs on old kernels.
+            return _call_multi_io(dev, fd, nr, handle, inputs, outputs,
+                                  0, plans)
+        raise
     latency, digest = struct.unpack_from("<QQ", req, 280)
-    return latency, digest, [bytes(m) for m in out_mem]
+    return latency, digest, [bytes(m) for m in out_bufs]
 
 
 def open_resident(path, dev=None):
@@ -635,6 +770,9 @@ def start_keep_warm(call, period_s=None):
 class OsDev:
     """The real file/ioctl layer."""
 
+    # Both native CALL_MULTI_IO handlers copy every output byte or fail.
+    call_multi_full_output = True
+
     def open(self, path, flags):
         return os.open(path, flags)
 
@@ -653,8 +791,13 @@ class OsDev:
 
     def pin(self, mem):
         # fcntl.ioctl with a mutable buffer needs an address-stable
-        # object; the buffer holds the u64 so any object works.
+        # object; the buffer holds the u64 so any object works. A bytes
+        # input pins its own data pointer (read-only, but the kernel
+        # only reads input surfaces and the object stays alive for the
+        # ioctl); every other buffer pins its writable address.
         import ctypes
+        if isinstance(mem, bytes):
+            return ctypes.cast(ctypes.c_char_p(mem), ctypes.c_void_p).value
         return ctypes.addressof(ctypes.c_char.from_buffer(mem))
 
 
@@ -751,8 +894,8 @@ class ChainRunner:
         # idle slack (producer waits, hits); on a strictly serial chain
         # the freed time is conserved and "lru" is the same wall.
         self._evict = spec.get("eviction", "lru")
-        if self._evict not in ("opt", "lru"):
-            raise ChainError("eviction must be 'opt' or 'lru'")
+        if self._evict not in ("opt", "lru", "recurrent"):
+            raise ChainError("eviction must be 'opt', 'lru' or 'recurrent'")
         self._uses = {}
         self._last_step = {}
         self._pressure = set()
@@ -781,11 +924,13 @@ class ChainRunner:
                                    "prefreed": 0, "calls": 0})[key] += 1
 
     def _next_use(self, engine_idx, name, after):
-        """The first planned step index > after that runs name on this
-        engine; None when the plan holds no further use."""
-        for i in self._uses.get(engine_idx, {}).get(name, ()):
-            if i > after:
-                return i
+        """The next planned step on this engine, optionally in the next lap."""
+        uses = self._uses.get(engine_idx, {}).get(name, ())
+        i = bisect_right(uses, after)
+        if i < len(uses):
+            return uses[i]
+        if uses and self._evict == "recurrent":
+            return len(self.spec["steps"]) + uses[0]
         return None
 
     def _wait_free(self, engine_idx, slots, name):
@@ -822,8 +967,26 @@ class ChainRunner:
         forward when a class sibling already lives there so same-IOVA
         programs never share an engine. Stable per program."""
         if "engine" in step:
-            return step["engine"]
+            # bounds-checked here, not at _engine(): a too-large index crashed
+            # on the engines table with a bare IndexError, and a negative one
+            # silently aliased the last engine's slot table - exactly the IOVA
+            # co-residency invariant the slot classes exist to keep.
+            idx = step["engine"]
+            if idx == "pool":
+                # a documented engine: run() lifts pool steps out before this
+                # is called, so only callers that walk every step (the
+                # --dry-run listing) see it - hand the name back.
+                return idx
+            if isinstance(idx, bool) or not isinstance(idx, int):
+                raise ChainError(f"step engine must be an integer index, got {idx!r}")
+            n = len(self.spec["engines"])
+            if not 0 <= idx < n:
+                raise ChainError(
+                    f"step engine {idx} out of range: the spec has {n} engines")
+            return idx
         n = len(self.spec["engines"])
+        if n == 0:
+            raise ChainError("the spec lists no engines")
         if n <= 1:
             return 0
         name = step["program"]
@@ -892,7 +1055,7 @@ class ChainRunner:
                        if "freeing" not in slots[n2]
                        and slots[n2]["cls"] == cls), None)
         if victim is None and len(slots) >= self.slot_cap:
-            if self._evict == "opt" and index is not None:
+            if self._evict in ("opt", "recurrent") and index is not None:
                 # Free the resident whose next use on this engine is
                 # farthest out - a program the plan never runs again is
                 # the best victim. Dict order is LRU order, so the
@@ -953,7 +1116,7 @@ class ChainRunner:
             if name in self.programs:
                 continue
             file = spec["file"]
-            secs, ios = parse_anep(Path(file).read_bytes())
+            secs, ios = read_anep_metadata(file)
             self.programs[name] = {
                 "spec": spec, "secs": secs, "ios": ios, "file": file,
                 "unembed": bound.get(name, ()),
@@ -1122,6 +1285,11 @@ class ChainRunner:
                 if producers.get(src, -1) >= i:
                     raise ChainError(
                         "step %d: input %r is produced later" % (i, src))
+        for name in self.spec.get("emit", {}):
+            if name not in self.surfaces and name not in producers:
+                # Checked before stepping: the emit loop would otherwise
+                # die on a bare KeyError after the whole run ran.
+                raise ChainError("emit %r is never produced" % name)
         # One worker per engine, each running that engine's steps in spec
         # order; a step waits for the steps that produced its inputs, so
         # independent steps on accel0 and accel1 overlap. Steps with
@@ -1140,6 +1308,8 @@ class ChainRunner:
 
         pool_set = {i for i, s in enumerate(steps)
                     if s.get("engine") == "pool"}
+        if self._evict == "recurrent" and pool_set:
+            raise ChainError("recurrent eviction needs a static engine schedule")
 
         def work(my_steps):
             for i in my_steps:
@@ -1227,12 +1397,12 @@ class ChainRunner:
             if i in pool_set:
                 continue
             by_engine.setdefault(self._step_engine(step), []).append(i)
-        # Residency plan ("opt" only): the step indices each program
+        # Residency plan: the step indices each program
         # runs on each engine, in spec order. A pool step names no
         # engine - its program counts as used on every engine at its
         # index, so a resident is never freed ahead of a pull that
-        # could land here.
-        if self._evict == "opt":
+        # could land here ("opt" only).
+        if self._evict in ("opt", "recurrent"):
             self._uses = {e: {} for e in range(len(self.spec["engines"]))}
             for i, step in enumerate(steps):
                 targets = (range(len(self.spec["engines"]))
@@ -1240,6 +1410,7 @@ class ChainRunner:
                 for e in targets:
                     self._uses[e].setdefault(
                         step["program"], []).append(i)
+        if self._evict == "opt":
             self._last_step = {e: idxs[-1]
                                for e, idxs in by_engine.items() if idxs}
             self._pressure = {e for e, uses in self._uses.items()

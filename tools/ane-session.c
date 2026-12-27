@@ -137,8 +137,11 @@
 /* The PLAN command reads ANCP chain-plan images (see
  * tools/ane_chain_plan.py and ane_chain_plan.h). */
 #include "ane_chain_plan.h"
+#include "ane_content_key.h"
 
 #define ANE_SESSION_MAX_PROGS 250
+#define ANE_SESSION_NAME_BUCKETS 512u
+#define ANE_SESSION_NAME_MASK (ANE_SESSION_NAME_BUCKETS - 1u)
 #define ANE_SESSION_MAX_LINKS 64
 #define ANE_SESSION_SYSFS "/sys/module/ane_t6021/parameters"
 /* Same default and env override as libane's ane_m2_guard(), so the
@@ -211,6 +214,8 @@ struct session_key {
 
 struct session {
 	struct session_prog progs[ANE_SESSION_MAX_PROGS];
+	/* Open addressing: zero is empty, otherwise the program slot + 1. */
+	uint16_t name_slots[ANE_SESSION_NAME_BUCKETS];
 	uint32_t nprogs;
 	struct session_key keys[ANE_SESSION_MAX_PROGS];
 	uint32_t nkeys;
@@ -355,35 +360,132 @@ static int program_demand(const char *anec, const struct port_read *pr,
 	return 0;
 }
 
+_Static_assert((ANE_SESSION_NAME_BUCKETS & ANE_SESSION_NAME_MASK) == 0 &&
+	       ANE_SESSION_MAX_PROGS <= ANE_SESSION_NAME_BUCKETS / 2,
+	       "session name index needs power-of-two buckets and <= 50% load");
+
+static uint32_t session_name_home(const char *name)
+{
+	const unsigned char *c = (const unsigned char *)name;
+	uint32_t h = 2166136261u;
+
+	for (; *c; c++) {
+		h = (h ^ *c) * 16777619u;
+	}
+	return (h ^ (h >> 16)) & ANE_SESSION_NAME_MASK;
+}
+
+/* Return either the name's bucket or the first empty bucket in its probe
+ * sequence. At most ANE_SESSION_MAX_PROGS buckets can be occupied. */
+static uint32_t session_name_bucket(const struct session *s, const char *name)
+{
+	uint32_t i = session_name_home(name);
+
+	for (; s->name_slots[i]; i = (i + 1) & ANE_SESSION_NAME_MASK) {
+		if (!strcmp(s->progs[s->name_slots[i] - 1u].name, name))
+			break;
+	}
+	return i;
+}
+
 static struct session_prog *session_prog_find(struct session *s,
 					      const char *name)
 {
-	uint32_t i;
+	uint16_t slot;
 
-	for (i = 0; i < ANE_SESSION_MAX_PROGS; i++) {
-		if (s->progs[i].name && !strcmp(s->progs[i].name, name)) {
-			return &s->progs[i];
-		}
-	}
-	return NULL;
+	/* A one-program daemon normally uses slot zero. No need to hash
+	 * every CALL in that case; the index also handles sparse slots. */
+	if (s->nprogs == 1 && s->progs[0].name)
+		return strcmp(s->progs[0].name, name) ? NULL : &s->progs[0];
+	slot = s->name_slots[session_name_bucket(s, name)];
+	return slot ? &s->progs[slot - 1u] : NULL;
 }
 
-/* FNV-1a 64 over a file's bytes: LOAD cache-key material. */
-static int fnv_file(const char *path, uint64_t *out)
+static void session_name_remove(struct session *s, const char *name)
 {
-	void *buf;
-	uint64_t size;
-	uint64_t h = 0xcbf29ce484222325ull;
-	uint8_t *b;
-	uint64_t i;
+	uint32_t hole = session_name_bucket(s, name);
+	uint32_t i = (hole + 1) & ANE_SESSION_NAME_MASK;
 
-	if (read_file_all(path, &buf, &size))
+	/* Shift entries whose probe path crosses the hole. This restores
+	 * first-empty termination without accumulating tombstones across
+	 * FREE/re-LOAD cycles, including when the cluster wraps at the end. */
+	for (; s->name_slots[i]; i = (i + 1) & ANE_SESSION_NAME_MASK) {
+		uint32_t home = session_name_home(s->progs[s->name_slots[i] - 1u].name);
+
+		if (((hole - home) & ANE_SESSION_NAME_MASK) <
+		    ((i - home) & ANE_SESSION_NAME_MASK)) {
+			s->name_slots[hole] = s->name_slots[i];
+			hole = i;
+		}
+	}
+	s->name_slots[hole] = 0;
+}
+
+/* Both load commands publish the same binding only after the key has been
+ * loaded and the name's port totals are ready. The caller checked uniqueness
+ * and capacity before loading. The index never owns program names or keys. */
+static int session_prog_bind(struct session *s, struct session_key *k,
+			     const char *name)
+{
+	struct session_prog *p;
+	uint32_t i, slot;
+	char *copy = strdup(name);
+
+	if (!copy)
 		return -1;
-	b = buf;
-	for (i = 0; i < size; i++)
-		h = (h ^ b[i]) * 0x100000001b3ull;
-	free(buf);
-	*out = h;
+	for (slot = 0; s->progs[slot].name; slot++) {
+		/* Capacity was checked by the load command. */
+	}
+	p = &s->progs[slot];
+	p->name = copy;
+	p->key = k;
+	for (i = 0; i < k->pr.count; i++) {
+		if (k->pr.ports[i].dir == 0)
+			p->in_total += k->pr.ports[i].tile_bytes;
+		else if (k->pr.ports[i].dir == 1)
+			p->out_total += k->pr.ports[i].tile_bytes;
+	}
+	s->name_slots[session_name_bucket(s, name)] = (uint16_t)(slot + 1u);
+	s->nprogs++;
+	return 0;
+}
+
+/* XXH64 over a file's bytes: LOAD cache-key material. Read in pieces and never
+ * mapped: a mapped file that another process cuts short while it is hashed
+ * kills this one with SIGBUS, and a file rewritten in place is what a content
+ * key is for. The loader opens the file again and does not compare it with the
+ * bytes hashed here, so replace a file by rename, not in place. Every LOAD pays
+ * this, a cache hit included. */
+static int file_key(const char *path, uint64_t *out)
+{
+	static uint8_t buf[64 * 1024]; /* whole 32-byte blocks */
+	struct ane_xxh64 state;
+	size_t have, taken;
+	ssize_t got;
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+	if (fd < 0) {
+		fprintf(stderr, "ane-session: failed to open %s\n", path);
+		return -1;
+	}
+	ane_xxh64_init(&state);
+	do {
+		have = 0;
+		do {
+			got = read(fd, buf + have, sizeof(buf) - have);
+			if (got > 0) {
+				have += (size_t)got;
+			}
+		} while (have < sizeof(buf) &&
+			 (got > 0 || (got < 0 && errno == EINTR)));
+		taken = ane_xxh64_blocks(&state, buf, have);
+	} while (got > 0);
+	close(fd);
+	if (got < 0) {
+		fprintf(stderr, "ane-session: failed to read %s\n", path);
+		return -1;
+	}
+	*out = ane_xxh64_end(&state, buf + taken, have - taken);
 	return 0;
 }
 
@@ -451,6 +553,7 @@ static void session_prog_free(struct session *s, struct session_prog *p)
 	free(p->priv_out);
 	free(p->wire_in);
 	free(p->wire_out);
+	session_name_remove(s, p->name);
 	free(p->name);
 	s->nprogs--;
 	memset(p, 0, sizeof(*p));
@@ -581,7 +684,6 @@ static void session_link_resident(struct session *s, struct session_key *added)
 static int cmd_load(struct session *s, const char *name, const char *anec,
 		    const char *ports_path)
 {
-	struct session_prog *p = NULL;
 	struct session_key *k;
 	struct port_read pr;
 	struct ane_nn *nn;
@@ -610,7 +712,7 @@ static int cmd_load(struct session *s, const char *name, const char *anec,
 		s->failed = 1;
 		return -1;
 	}
-	if (fnv_file(anec, &ha) || fnv_file(ports_path, &hp)) {
+	if (file_key(anec, &ha) || file_key(ports_path, &hp)) {
 		replyf("ERR LOAD %s unreadable\n", name);
 		free_port_read(&pr);
 		s->failed = 1;
@@ -680,25 +782,11 @@ static int cmd_load(struct session *s, const char *name, const char *anec,
 		}
 		s->demand += demand;
 	}
-	/* Bind the name to the cached program. Guard 1 bounds nprogs, so
-	 * a slot exists. */
-	for (i = 0; i < ANE_SESSION_MAX_PROGS; i++) {
-		if (!s->progs[i].name) {
-			p = &s->progs[i];
-			break;
-		}
+	if (session_prog_bind(s, k, name)) {
+		replyf("ERR LOAD %s out of memory\n", name);
+		s->failed = 1;
+		return -1;
 	}
-	p->name = strdup(name);
-	p->key = k;
-	p->in_total = 0;
-	p->out_total = 0;
-	for (i = 0; i < k->pr.count; i++) {
-		if (k->pr.ports[i].dir == 0)
-			p->in_total += k->pr.ports[i].tile_bytes;
-		else if (k->pr.ports[i].dir == 1)
-			p->out_total += k->pr.ports[i].tile_bytes;
-	}
-	s->nprogs++;
 	replyf("OK LOAD %s %u %u\n", name, (unsigned)k->n_in,
 	       (unsigned)k->n_out);
 	return 0;
@@ -744,7 +832,6 @@ static int parse_idx_csv(char *csv, uint32_t *out, uint32_t *count)
 static int cmd_loadidx(struct session *s, const char *name,
 		       const char *anec, char *ins_csv, char *outs_csv)
 {
-	struct session_prog *p = NULL;
 	struct session_key *k;
 	struct port_read pr;
 	struct ane_nn *nn;
@@ -772,7 +859,7 @@ static int cmd_loadidx(struct session *s, const char *name,
 		s->failed = 1;
 		return -1;
 	}
-	if (fnv_file(anec, &ha)) {
+	if (file_key(anec, &ha)) {
 		replyf("ERR LOADIDX %s unreadable\n", name);
 		s->failed = 1;
 		return -1;
@@ -888,23 +975,11 @@ static int cmd_loadidx(struct session *s, const char *name,
 		k->n_out = n_out;
 		session_link_resident(s, k);
 	}
-	for (i = 0; i < ANE_SESSION_MAX_PROGS; i++) {
-		if (!s->progs[i].name) {
-			p = &s->progs[i];
-			break;
-		}
+	if (session_prog_bind(s, k, name)) {
+		replyf("ERR LOADIDX %s out of memory\n", name);
+		s->failed = 1;
+		return -1;
 	}
-	p->name = strdup(name);
-	p->key = k;
-	p->in_total = 0;
-	p->out_total = 0;
-	for (i = 0; i < k->pr.count; i++) {
-		if (k->pr.ports[i].dir == 0)
-			p->in_total += k->pr.ports[i].tile_bytes;
-		else if (k->pr.ports[i].dir == 1)
-			p->out_total += k->pr.ports[i].tile_bytes;
-	}
-	s->nprogs++;
 	replyf("OK LOADIDX %s %u %u\n", name, (unsigned)k->n_in,
 	       (unsigned)k->n_out);
 	return 0;
@@ -2071,9 +2146,11 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 	char *save = NULL, *w, *names_copy = NULL;
 	uint8_t *inbuf = NULL, *outbuf;
 	uint64_t in_total = 0, out_total = 0, us = 0;
-	uint32_t n = 0, i;
-	uint64_t off;
-	int direct_in = 1, wire_in_done = 0;
+	/* done: members the list path has run. wire_done: members whose
+	 * zero-copy wire inputs are already in the BO maps. */
+	uint32_t n = 0, i, done = 0, wire_done = 0;
+	uint64_t off = 0, out_off = 0;
+	int direct_in = 1;
 
 	if (s->failed) {
 		replyf("ERR CHAIN session-failed\n");
@@ -2161,91 +2238,95 @@ static int cmd_chain_run(struct session *s, char *names, int reuse)
 		free(names_copy);
 		return -1;
 	}
-	/* Exec-list fast path: n in 2..16, every member on one shared
-	 * fd (t6021 EXEC_LIST, or SUBMIT_BATCH for M1-family index
-	 * programs), one ioctl posts the whole chain back-to-back. A
-	 * driver or backend without a list path falls back to the serial
-	 * loop below; ANE_SESSION_CHAIN_SERIAL pins serial for A/B
+	/* Exec-list fast path: every member on one shared fd (t6021
+	 * EXEC_LIST, or SUBMIT_BATCH for M1-family index programs), the
+	 * chain posted back-to-back as consecutive lists, one ioctl each
+	 * (a chain of more than ANE_SESSION_LIST_MAX members, or with one
+	 * repeated program, used to fall to serial submits as a whole).
+	 * A driver or backend without a list path falls back to the
+	 * serial loop below; ANE_SESSION_CHAIN_SERIAL pins serial for A/B
 	 * measurement. */
-	if (n > 1 && n <= ANE_SESSION_LIST_MAX && !s->no_list_exec) {
-		uint32_t i, j;
-		int can_list = !getenv("ANE_SESSION_CHAIN_SERIAL");
+	if (n > 1 && !s->no_list_exec &&
+	    !getenv("ANE_SESSION_CHAIN_SERIAL")) {
+		while (done < n) {
+			uint32_t m, j;
+			uint64_t eu = 0;
+			int rc;
 
-		for (i = 0; can_list && i < n; i++) {
-			/* Same-key members share one nn's BOs: the list
-			 * path preps all inputs before any exec, so a
-			 * repeated program would read the last member's
-			 * input and write one output. Serial keeps the
-			 * per-call input/exec/read order. */
-			for (j = 0; j < i; j++) {
-				if (progs[j]->key->nn == progs[i]->key->nn) {
-					can_list = 0;
+			/* A list ends at ANE_SESSION_LIST_MAX members or
+			 * before a member whose nn it already holds.
+			 * Same-key members share one nn's BOs, and a list
+			 * places every input before any exec: a repeated
+			 * program would read the last member's input and
+			 * write one output. Lists run in order, each one's
+			 * outputs read before the next one's inputs. */
+			for (m = 1; done + m < n && m < ANE_SESSION_LIST_MAX;
+			     m++) {
+				for (j = 0; j < m &&
+				     progs[done + j]->key->nn !=
+				     progs[done + m]->key->nn; j++) {
+				}
+				if (j < m) {
 					break;
 				}
 			}
-		}
-		if (can_list) {
-			int rc = chain_exec_list(s, progs, n, inbuf, outbuf,
-						 reuse, &us);
-
-			if (!rc) {
-				goto chained;
-			}
+			rc = chain_exec_list(s, progs + done, m,
+					     direct_in ? NULL : inbuf + off,
+					     outbuf + out_off, reuse, &eu);
 			if (rc == -2) {
-				/* Old driver: nothing posted. Any direct_in
-				 * wire bytes are already in the BOs, so the
-				 * serial loop must not re-read the stream. */
+				/* No list path (old driver, backend mix):
+				 * nothing of this list was posted. Its
+				 * direct_in wire bytes are already in the
+				 * BOs, so the serial loop takes over at
+				 * `done` and must not re-read them. */
 				s->no_list_exec = 1;
-				wire_in_done = 1;
-			} else {
-				free(names_copy);
-				return -1;
+				wire_done = done + m;
+				break;
 			}
-		}
-	}
-	off = 0;
-	/* Output offsets as a prefix sum: one pass, not O(n^2) wire_bytes
-	 * calls (a 250-program chain re-walked the name list per program). */
-	{
-		uint64_t opref[ANE_SESSION_MAX_PROGS];
-		uint32_t j;
-
-		opref[0] = 0;
-		for (j = 1; j < n; j++) {
-			opref[j] = opref[j - 1] + wire_bytes(progs[j - 1], 1);
-		}
-		for (i = 0; i < n; i++) {
-			uint64_t eu = 0;
-			uint64_t ooff = opref[i];
-			uint8_t *in;
-
-			if (direct_in) {
-				/* CHAINR feeds the BO bytes the arming CHAIN
-				 * left behind, and a failed list attempt
-				 * already consumed them; re-reading the wire
-				 * would block on a payload that never comes. */
-				if (!reuse && !wire_in_done &&
-				    wire_bytes(progs[i], 0) &&
-				    wire_in_read(progs[i])) {
-					replyf("ERR CHAIN short-input\n");
-					s->failed = 1;
-					free(names_copy);
-					return -1;
-				}
-				in = NULL;
-			} else {
-				in = inbuf + off;
-			}
-			if (call_one(s, progs[i], in, outbuf + ooff, &eu)) {
-				/* reply already written by call_one */
+			if (rc) {
 				free(names_copy);
 				return -1;
 			}
 			us += eu;
-			off += wire_bytes(progs[i], 0);
+			for (i = done; i < done + m; i++) {
+				off += wire_bytes(progs[i], 0);
+				out_off += wire_bytes(progs[i], 1);
+			}
+			done += m;
 		}
 	}
-chained:
+	/* Serial loop: whatever the list path did not run. The wire
+	 * offsets are running sums, one wire_bytes call per member. */
+	for (i = done; i < n; i++) {
+		uint64_t eu = 0;
+		uint8_t *in;
+
+		if (direct_in) {
+			/* CHAINR feeds the BO bytes the arming CHAIN left
+			 * behind, and a refused list already consumed its
+			 * members'; re-reading the wire would block on a
+			 * payload that never comes. */
+			if (!reuse && i >= wire_done &&
+			    wire_bytes(progs[i], 0) &&
+			    wire_in_read(progs[i])) {
+				replyf("ERR CHAIN short-input\n");
+				s->failed = 1;
+				free(names_copy);
+				return -1;
+			}
+			in = NULL;
+		} else {
+			in = inbuf + off;
+		}
+		if (call_one(s, progs[i], in, outbuf + out_off, &eu)) {
+			/* reply already written by call_one */
+			free(names_copy);
+			return -1;
+		}
+		us += eu;
+		off += wire_bytes(progs[i], 0);
+		out_off += wire_bytes(progs[i], 1);
+	}
 	/* Same single-flush reply as CALL: header and payload in one
 	 * write() when they fit the stdio buffer. */
 	if (direct_in) {

@@ -38,7 +38,73 @@ def test_time_to_n_refuses_a_burst_that_is_too_short():
     except bt.BurstError as e:
         assert "only" in str(e)
     else:
-        raise AssertionError("a burst with fewer passes than N must be refused")
+        raise AssertionError("a short burst must be refused")
+
+
+def test_time_to_n_refuses_non_finite_and_negative_samples():
+    """json.loads admits NaN/Infinity and a negative wall measures nothing; both used to reach the medians."""
+    b = burst(0.5, 400, n_calls=10)
+    b["wall_ns"][9] = float("nan")
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "wall_ns" in str(e) and "finite" in str(e)
+    else:
+        raise AssertionError("a NaN wall must be refused")
+    b["wall_ns"][9] = 400 * 1000  # restore a finite wall
+    b["offset_ns"][9] = -5
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "offset_ns" in str(e)
+    else:
+        raise AssertionError("a negative offset must be refused")
+
+
+def test_summarize_refuses_a_zero_unpinned_neighbour():
+    """A degenerate all-zero U burst pairs against a zero mean: the ratio used to raise ZeroDivisionError."""
+    zero = {"gap_s": 0.5, "wall_ns": [0] * 20, "offset_ns": [0] * 20}
+    runs = [("U", result([zero])), ("P", result([burst(0.5, 400, n_calls=20)]))]
+    try:
+        bt.summarize(runs, 5)
+    except bt.BurstError as e:
+        assert "nothing to pair" in str(e)
+    else:
+        raise AssertionError("a zero unpinned mean must be refused")
+
+
+def test_summarize_refuses_a_zero_pinned_measurement():
+    """The pinned arm had the mirror hole: an all-zeros P run measured nothing,
+    and pairing it printed "saving +100.00 % (pinned faster in 1 of 1 runs)"."""
+    zero = {"gap_s": 0.5, "wall_ns": [0] * 20, "offset_ns": [0] * 20}
+    runs = [("U", result([burst(0.5, 400, n_calls=20)])), ("P", result([zero]))]
+    try:
+        bt.summarize(runs, 5)
+    except bt.BurstError as e:
+        assert "pinned run measures" in str(e) and "nothing to pair" in str(e)
+    else:
+        raise AssertionError("a zero pinned measurement must be refused")
+
+
+def test_time_to_n_refuses_a_missing_or_short_sample_list():
+    """offset_ns missing named the wall count (KeyError on wall_ns first) and
+    a shorter offset_ns died in IndexError on burst[name][k - 1]."""
+    b = burst(0.5, 400, n_calls=10)
+    del b["offset_ns"]
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "offset_ns" in str(e) and "holds 0" in str(e)
+    else:
+        raise AssertionError("a missing offset_ns must be refused")
+    b = burst(0.5, 400, n_calls=10)
+    b["offset_ns"] = b["offset_ns"][:3]
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "offset_ns" in str(e) and "holds 3" in str(e)
+    else:
+        raise AssertionError("a short offset_ns must be refused")
 
 
 def runs_abba(speedup, drift=0.0, n_calls=2000):
@@ -90,3 +156,51 @@ def test_cli_prints_a_table(tmp_path):
     r = subprocess.run([sys.executable, TOOL, "--passes", "500", *paths], capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stderr
     assert "gap  0.50 s" in r.stdout and "gap  3.00 s" in r.stdout and "saving +15" in r.stdout
+
+
+def test_time_to_n_refuses_a_zero_or_negative_call_target():
+    """k = 0 read wall_ns[-1] — the LAST call's total labeled "the first 0
+    passes"; k < 0 escaped as IndexError past the BurstError catch."""
+    b = burst(0.5, 400, n_calls=10)
+    for n_passes, pp in ((0, 2), (-1, 2), (5, 0), (5, -3)):
+        try:
+            bt.time_to_n_ms(b, n_passes, pp)
+        except bt.BurstError:
+            pass
+        else:
+            raise AssertionError("passes=%d calls_per_pass=%d must be refused" % (n_passes, pp))
+
+
+def test_time_to_n_refuses_a_sample_past_the_float_range():
+    """A JSON whole number has no size limit: math.isfinite raised OverflowError,
+    which is not a BurstError, so one result file ended the tool in a traceback."""
+    b = burst(0.5, 400, n_calls=10)
+    b["wall_ns"][9] = 10 ** 400
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "wall_ns" in str(e) and "finite" in str(e)
+    else:
+        raise AssertionError("a wall past the float range must be refused")
+    b["wall_ns"][9] = 400 * 1000
+    b["offset_ns"][9] = -10 ** 400
+    try:
+        bt.time_to_n_ms(b, 5, 2)
+    except bt.BurstError as e:
+        assert "offset_ns" in str(e) and "finite" in str(e)
+    else:
+        raise AssertionError("an offset past the float range must be refused")
+
+
+def test_cli_refuses_a_sample_past_the_float_range_without_a_traceback(tmp_path):
+    import json
+    paths = []
+    for i, (arm, res) in enumerate(runs_abba(0.15)):
+        if i == 1:  # the first pinned run; index 999 is the sample 500 passes x 2 calls per pass reads
+            res["bursts"][0]["wall_ns"][999] = 10 ** 400
+        p = tmp_path / f"{i + 1:02d}-{arm}.json"
+        p.write_text(json.dumps(res))
+        paths.append(str(p))
+    r = subprocess.run([sys.executable, TOOL, "--passes", "500", *paths], capture_output=True, text=True, check=False)
+    assert r.returncode == 1, r.stderr
+    assert r.stderr.startswith("refused:") and "finite" in r.stderr and "Traceback" not in r.stderr

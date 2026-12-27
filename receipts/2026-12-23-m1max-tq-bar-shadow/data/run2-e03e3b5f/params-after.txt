@@ -1,0 +1,9 @@
+allow_unqualified=N
+autosuspend_ms=1500
+boost_idle_ms=100
+dart_contain=Y
+dvfs_level=5
+map_batch=Y
+map_mode=3
+stats=Y
+tm_timeout_ms=1000

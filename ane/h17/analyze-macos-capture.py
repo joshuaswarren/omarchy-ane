@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import plistlib
 import struct
+import sys
 
 
 def nodes(obj):
@@ -32,11 +33,16 @@ def words(value):
 
 def analyze(root, pmgr_name):
     hashes = {}
-    for line in (root / 'SHA256SUMS').read_text().splitlines():
-        expected, filename = line.split(None, 1)
+    for lineno, line in enumerate((root / 'SHA256SUMS').read_text().splitlines(), 1):
+        parts = line.split(None, 1)
+        if len(parts) != 2 or not parts[0] or not parts[1].strip():
+            raise ValueError(f'SHA256SUMS line {lineno}: expected "<64-hex sha256> <filename>"')
+        expected, filename = parts
         path = (root / filename.strip().removeprefix('*')).resolve()
         if path.parent != root.resolve():
             raise ValueError('Checksum filename escapes capture directory')
+        if not path.is_file():
+            raise ValueError(f'Checksum lists {path.name}, but the bundle does not contain it')
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
         if actual != expected:
             raise ValueError(f'Checksum mismatch: {path.name}')
@@ -62,9 +68,12 @@ def analyze(root, pmgr_name):
             'exclave_proxy': driver.get('IOExclaveProxy'),
             'power_state': driver.get('IOPowerManagement'),
             'memory_resources': ane.get('IODeviceMemory'),
-            'clock_gate_ids': words(ane['clock-gates']),
-            'power_gate_ids': words(ane['power-gates']),
-            'clock_ids': words(ane['clock-ids']),
+            # A capture from a SoC/macOS build that does not publish these
+            # properties is summarized as null, not crashed on: the bundle
+            # variance is a finding the summary reports, not a traceback.
+            'clock_gate_ids': words(ane['clock-gates']) if 'clock-gates' in ane else None,
+            'power_gate_ids': words(ane['power-gates']) if 'power-gates' in ane else None,
+            'clock_ids': words(ane['clock-ids']) if 'clock-ids' in ane else None,
         },
         'pmgr_class': pmgr.get('IOObjectClass'),
         'pmgr_mapping_property_names': [k for k in pmgr
@@ -80,4 +89,9 @@ if __name__ == '__main__':
     parser.add_argument('capture', type=Path)
     parser.add_argument('--pmgr-name', required=True, help='registry entry name of the power-manager node in the capture')
     args = parser.parse_args()
-    print(json.dumps(analyze(args.capture, args.pmgr_name), indent=2))
+    try:
+        report = analyze(args.capture, args.pmgr_name)
+    except (OSError, ValueError, plistlib.InvalidFileException) as error:
+        print(f'analyze-macos-capture: {error}', file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps(report, indent=2))

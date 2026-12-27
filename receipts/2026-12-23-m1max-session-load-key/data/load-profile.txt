@@ -1,0 +1,6 @@
+base {'files': 20, 'bytes': 6502016, 'first_ms': 13.198, 'libane_init_ms': 2.302, 'libane_inits': 15, 'session_side_ms': 10.896, 'again_ms': 10.16, 'again_median_ms': 0.7795}
+new {'files': 20, 'bytes': 6502016, 'first_ms': 3.671, 'libane_init_ms': 2.028, 'libane_inits': 15, 'session_side_ms': 1.643, 'again_ms': 1.08, 'again_median_ms': 0.0604}
+base {'files': 20, 'bytes': 6502016, 'first_ms': 12.677, 'libane_init_ms': 2.149, 'libane_inits': 15, 'session_side_ms': 10.528, 'again_ms': 9.841, 'again_median_ms': 0.7684}
+new {'files': 20, 'bytes': 6502016, 'first_ms': 3.669, 'libane_init_ms': 2.085, 'libane_inits': 15, 'session_side_ms': 1.584, 'again_ms': 0.941, 'again_median_ms': 0.0597}
+base {'files': 20, 'bytes': 6502016, 'first_ms': 12.553, 'libane_init_ms': 2.104, 'libane_inits': 15, 'session_side_ms': 10.449, 'again_ms': 9.878, 'again_median_ms': 0.7717}
+new {'files': 20, 'bytes': 6502016, 'first_ms': 3.802, 'libane_init_ms': 2.158, 'libane_inits': 15, 'session_side_ms': 1.644, 'again_ms': 1.075, 'again_median_ms': 0.0628}

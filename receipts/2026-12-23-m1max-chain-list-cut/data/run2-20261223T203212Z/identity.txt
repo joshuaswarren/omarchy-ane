@@ -1,0 +1,12 @@
+/home/joshuawarren/scratch/a1-chain/O/ane-session sha256 a22fdab43f01db6eef5b1f75f725102afef9431f1643c0f93863c9233fa4d3af
+/home/joshuawarren/scratch/a1-chain/N2/ane-session sha256 bee0a8ec331fac5810b06a469a82211e2b021d614424db5aa0add1cb6686d3de
+/home/joshuawarren/scratch/a1-chain/tools/qwen4/session_mlp.py sha256 8ba05e6bf4d958281db9bccd4eac373219b51cad770221ca7760c9949065c909
+/home/joshuawarren/scratch/a1-chain/tools/ane_run_lock.py sha256 c0494adbc50c4853eca4bd1743d39a97063fc212a2e5d203ece75ebf266943b0
+/home/joshuawarren/scratch/a1-chain/tools/ane_session_cpus.py sha256 857266001420d1f7ceaa70ee855d44bc76ced5be4176d6dcd51492c4d22651ce
+/home/joshuawarren/.local/share/apple-silicon-lab/artifacts/g3-ane-profile/20261223-mlp-groups/input/x.npy sha256 cb88168be4c9dd5e9a4a537de811890ee590cf5eb5ac5ef66ac8912cb943360a
+/home/joshuawarren/scratch/a1-chain/a1chain2.sh sha256 622122edefc33f8f66444861a249a20b14c1d9c3b8ed7002f4576c657f5f1a7e
+/home/joshuawarren/scratch/a1-chain/a1chain2-verdict.py sha256 669b78ad59c25ca5603f8a26e124f3311ffb30ce5970538c17c092bd40a32c2b
+ane.ko /lib/modules/7.3.0-6-2-egpu-ARCH/updates/ane.ko version 0.5.15.be0e5dc build-id f6797638b173faee1b73c9af1f1210ec76251faf
+boot_id 2a3d20c7-844a-4283-a0ca-66e4ca9d92f4
+busiest processes:  2 40.4 2716928 python; 3 28.6 9410560 llama-server; 9 4.8 3552 bash; 0 1.9 1206016 python; 3 1.3 173136 darkhorse-daemo; 1 0.4 15488 systemd;
+ 14:32:12 up  8:32, 14 users,  load average: 1.14, 1.46, 1.89

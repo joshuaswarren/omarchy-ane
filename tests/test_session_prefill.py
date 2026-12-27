@@ -188,6 +188,44 @@ def test_rounds_zero_rejected():
     _main_rejects(["--rounds", "0"])
 
 
+def test_missing_positional_args_rejected():
+    for argv in (["session_prefill.py"], ["session_prefill.py", "bin"],
+                 ["session_prefill.py", "bin", "base"]):
+        old = sys.argv
+        sys.argv = argv
+        try:
+            session_prefill.main()
+        except SystemExit:
+            continue
+        finally:
+            sys.argv = old
+        raise AssertionError(f"expected SystemExit for {argv}")
+
+
+def test_rows_zero_rejected():
+    _main_rejects(["--rows", "0"])
+
+
+def test_rows_negative_rejected():
+    _main_rejects(["--rows", "-3"])
+
+
+def test_rows_nonint_rejected():
+    _main_rejects(["--rows", "abc"])
+
+
+def test_trailing_rows_flag_rejected():
+    _main_rejects(["--rows"])
+
+
+def test_trailing_stamps_flag_rejected():
+    _main_rejects(["--stamps"])
+
+
+def test_max_progs_zero_rejected():
+    _main_rejects(["--max-progs", "0"])
+
+
 def test_envelope_partition_wall_aware():
     """Wall-aware partition: device time dominates the model, so the
     dev-cheapest cover wins; a lone block pays its exposed host tail
@@ -204,6 +242,11 @@ def test_envelope_partition_wall_aware():
     assert part(1024, [512]) == [512, 512]     # single available fam
     assert part(300, [512]) == [512]           # padded, not chained
     assert part(600, []) == []
+    # These tails start between reachable prefix sizes, including a
+    # non-power-of-two stride when only 96- and 144-row packs exist.
+    assert part(145, [144, 96]) == [96, 96]
+    assert part(240, [96, 144]) == [144, 96]
+    assert part(129, [64]) == [64, 64, 64]
     # A lone 2048 wins: the 2026-12-21 re-sweep showed a prefix
     # block hides little of a big trailer's host tail, so [144,2048]
     # just pays for an extra block.
@@ -357,9 +400,10 @@ def test_rmsnorm_bridge_numeric_parity():
     _assert_within_fp16_ulp(out, ref, diff)
 
 
-def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2):
+def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2, link=None):
     """Run envelope_run against fake Progs. Returns
-    (products, stamps, layer1, made) or raises the watchdog error."""
+    (products, stamps, layer1, made) or raises the watchdog error.
+    link replaces link_resident, which needs real libane handles."""
     import threading
 
     import numpy as np
@@ -387,17 +431,18 @@ def _run_pipelined(prog_cls, rows=300, layers=3, rounds=2):
     result = {}
 
     def call():
-        old = (session_prefill.Prog,
+        old = (session_prefill.Prog, session_prefill.link_resident,
                session_prefill._load_swiglu_bridge,
                session_prefill._load_rmsnorm_bridge)
         try:
             session_prefill.Prog = cls
+            session_prefill.link_resident = link or (lambda progs: 0)
             session_prefill._load_swiglu_bridge = lambda: None
             session_prefill._load_rmsnorm_bridge = lambda: None
             result["r"] = session_prefill.envelope_run(
                 packs, xs, rows, rounds, layers)
         finally:
-            (session_prefill.Prog,
+            (session_prefill.Prog, session_prefill.link_resident,
              session_prefill._load_swiglu_bridge,
              session_prefill._load_rmsnorm_bridge) = old
 
@@ -417,7 +462,7 @@ def _staged_prog_cls(fold, tile, fake_span, made):
     import numpy as np
 
     class FakeProg:
-        def __init__(self, path):
+        def __init__(self, path, share=None):
             self.kind = "gu" if "guN" in path else "dn"
             self._in = []
             self.execs = 0
@@ -455,7 +500,7 @@ def _direct_prog_cls(fold, tile, fake_span, made):
     import numpy as np
 
     class FakeProg:
-        def __init__(self, path):
+        def __init__(self, path, share=None):
             self.kind = "gu" if "guN" in path else "dn"
             self._src = None
             self._dst = None
@@ -543,13 +588,12 @@ def _expect_products(xs, fams, layers):
 def _check_pipelined(prog_cls, layers=3, rounds=2):
     """Shared assertions for both staging modes: products, layer1,
     stamp count, per-exec device span and exec counts."""
-    import numpy as np
     rows = 300
     products, stamps, layer1, made, xs, fams = \
         _run_pipelined(prog_cls, rows, layers, rounds)
     expect_y, expect_l1 = _expect_products(xs, fams, layers)
-    assert np.array_equal(layer1, expect_l1)
-    assert np.array_equal(products, expect_y)
+    assert layer1.tobytes() == expect_l1.tobytes()
+    assert products.tobytes() == expect_y.tobytes()
     assert len(stamps) == rounds * layers
     # every layer runs gu+dn execs for each block at the fake span
     want_dev = round(len(fams) * 2 * 0.0002 * 1000, 3)
@@ -574,9 +618,27 @@ def test_pipelined_scheduler_products():
 
 
 def test_pipelined_scheduler_direct_products():
-    """Same stream on surface views: the staging ops must become
-    no-ops while products, layer1 and exec counts stay identical."""
+    """On surface views no staging nodes are needed; the dataflow is unchanged."""
     _check_pipelined(_direct_prog_cls)
+
+
+def test_pipelined_reuses_the_steady_direct_plan(monkeypatch):
+    original = session_prefill._plan_prefill
+    compiled = []
+
+    def capture(*args, **kwargs):
+        plan = original(*args, **kwargs)
+        compiled.append(plan)
+        return plan
+
+    monkeypatch.setattr(session_prefill, "_plan_prefill", capture)
+    _check_pipelined(_direct_prog_cls, layers=1, rounds=4)
+    first, steady = compiled       # one snapshot plan, one plan for all later rounds
+    blocks = len(steady.roots)
+    assert blocks > 1
+    assert len(first.fns) == 4 * blocks + 1      # gu, bridge, dn, snapshot + barrier
+    assert len(steady.fns) == 3 * blocks + 1     # gu, bridge, dn + barrier
+    assert sum(ly is not None for ly in steady.dev_layer) == 2 * blocks
 
 
 def test_pipelined_direct_staged_parity():
@@ -591,6 +653,37 @@ def test_pipelined_direct_staged_parity():
     b_p, b_l = _check_pipelined(_staged_prog_cls)
     assert np.array_equal(a_p, b_p)
     assert np.array_equal(a_l, b_l)
+
+
+def test_envelope_programs_share_one_fd_and_link():
+    """Every program rides the first one's fd, all are linked once before
+    any exec, and the fd's owner is freed last: a peer freed while the
+    owner's fd is gone, or a link after the first exec, breaks libane's
+    ane_resident_link contract."""
+    shares, linked, freed = [], [], []
+
+    def prog_cls(fold, tile, fake_span, made):
+        base = _direct_prog_cls(fold, tile, fake_span, made)
+
+        class SharedProg(base):
+            def __init__(self, path, share=None):
+                super().__init__(path)
+                shares.append(share)
+
+            def free(self):
+                freed.append(self)
+
+        return SharedProg
+
+    def link(progs):
+        linked.append((list(progs), [p.execs for p in progs]))
+        return 0
+
+    *_, made, _xs, fams = _run_pipelined(prog_cls, link=link)
+    assert len(made) == 2 * len(fams)
+    assert shares == [None] + [made[0]] * (len(made) - 1)
+    assert linked == [(made, [0] * len(made))]
+    assert freed == made[::-1]
 
 
 if __name__ == "__main__":
@@ -618,7 +711,8 @@ if __name__ == "__main__":
                test_rmsnorm_bridge_numeric_parity,
                test_pipelined_scheduler_products,
                test_pipelined_scheduler_direct_products,
-               test_pipelined_direct_staged_parity):
+               test_pipelined_direct_staged_parity,
+               test_envelope_programs_share_one_fd_and_link):
         fn()
         print(f"{fn.__name__}: ok")
     print("session-prefill host checks: all ok")

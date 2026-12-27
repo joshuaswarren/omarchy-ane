@@ -1,0 +1,45 @@
+name: Envelope prefill dispatch benchmark
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/prefill-dispatch-benchmark.yml
+      - tools/qwen4/session_prefill.py
+      - tools/qwen4/envelope_dispatch_abba.py
+      - tests/test_session_prefill.py
+
+permissions:
+  contents: read
+
+jobs:
+  envelope-dispatch-abba:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the CPU reference dependency
+        run: python -m pip install --only-binary=:all: numpy
+      - name: Compare with the exact PR base
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git show "$PR_BASE_SHA:tools/qwen4/session_prefill.py" > "$RUNNER_TEMP/session_prefill_before.py"
+          python tools/qwen4/envelope_dispatch_abba.py --baseline "$RUNNER_TEMP/session_prefill_before.py" | tee envelope-dispatch-abba.json
+          {
+            printf '### Matched envelope prefill scheduling ABBA (CPU only)\n\n'
+            printf 'Base: `%s` · Tested tree: `%s`\n' "$PR_BASE_SHA" "$(git rev-parse HEAD)"
+            printf '\n```json\n'
+            cat envelope-dispatch-abba.json
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: envelope-dispatch-abba
+          path: envelope-dispatch-abba.json

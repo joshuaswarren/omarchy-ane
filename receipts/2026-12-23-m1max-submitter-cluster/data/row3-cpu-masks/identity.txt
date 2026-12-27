@@ -1,0 +1,22 @@
+/home/joshuawarren/src/omarchy-ane-g3d/tools/ane-session sha256 8078b5ff91b55c0ca0c90c224b2b2d35f1e64335454ee50219cde2b092fb105a
+/home/joshuawarren/scratch/g3-mem/row3-tools/tools/qwen4/session_mlp.py sha256 465532a22d9fad58c0cb22980c2cd0f44d3df3bff5cd6c0c786160cdb763202f
+/home/joshuawarren/scratch/g3-mem/row3-tools/tools/ane_run_lock.py sha256 c0494adbc50c4853eca4bd1743d39a97063fc212a2e5d203ece75ebf266943b0
+/home/joshuawarren/.local/share/apple-silicon-lab/artifacts/g3-ane-profile/20261223-mlp-groups/input/x.npy sha256 cb88168be4c9dd5e9a4a537de811890ee590cf5eb5ac5ef66ac8912cb943360a
+/home/joshuawarren/scratch/g3-mem/g3cpu-probe.sh sha256 5b24de15320b7b5300a9cbe8ebb95ffe0146ab7cc86904fc70efefbde2007022
+/home/joshuawarren/scratch/g3-mem/g3cpu-sampler.py sha256 8c8e6b2cfb333cab9f204d69eb7613e7e1e83ec621fe19ae8c80288b639ea218
+/home/joshuawarren/scratch/g3-mem/g3cpu-summary.py sha256 b9a1c1882726f92ad456ccb9a3acafb5a86da4f5574a980ae08afb5713eeec8e
+ane.ko /lib/modules/7.3.0-6-2-egpu-ARCH/updates/ane.ko version 0.5.15.be0e5dc build-id f6797638b173faee1b73c9af1f1210ec76251faf
+param allow_unqualified=N
+param autosuspend_ms=1500
+param boost_idle_ms=100
+param dart_contain=Y
+param dvfs_level=5
+param map_batch=Y
+param map_mode=3
+param stats=Y
+param tm_timeout_ms=1000
+policy0 cpus=0 1 governor=performance cur=2064000 max=2064000
+policy2 cpus=2 3 4 5 governor=performance cur=3228000 max=3228000
+policy6 cpus=6 7 8 9 governor=performance cur=3228000 max=3228000
+ANE_PIN_FAST=unset
+ 10:37:48 up  4:37,  7 users,  load average: 2.07, 2.27, 2.69

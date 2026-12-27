@@ -18,6 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import ane_chain
 import ane_chain_plan
 from ane_chain_plan import (PlanError, build_plan, handle_table,
                             inputs_ready_request, output_enqueue_requests)
@@ -93,6 +94,25 @@ def test_dead_value_slot_is_reused(tmp_path):
     assert plan["arena_size"] == 2 * 0x8000
 
 
+def test_partial_fill_data_slot_covers_surface(tmp_path):
+    """A data blob smaller than its bound input surface still needs a
+    slot at least the surface's declared size: the prime records wire
+    only the slot's iova, and the program's surface descriptor declares
+    the read size, so a blob-sized slot lets that read run into the
+    next slot's live bytes. Emit x to pin it in a slot of its own -
+    without emit its undersized slot hides inside out's 32 KiB one."""
+    spec = _spec(tmp_path, [
+        {"program": "p0", "inputs": {"5": "x"}, "outputs": {"4": "mid"}},
+        {"program": "p1", "inputs": {"5": "mid"}, "outputs": {"4": "out"}},
+    ], names=("p0", "p1"),
+        data={"x": {"hex": "00" * 16}},
+        emit={"x": "x.bin", "out": "out.bin"})
+    plan, _ = build_plan(spec)
+    slot = plan["slots"][plan["values"]["x"]["slot"]]
+    assert slot["size"] >= SURFACE
+    assert slot["size"] % 0x4000 == 0
+
+
 def test_no_alias_when_simultaneously_live(tmp_path):
     """Every value pair live in the same step lands in disjoint slots -
     the packing can never place a producer on top of a consumer."""
@@ -162,6 +182,26 @@ def test_image_layout(tmp_path):
     assert crc != 0
     # Trailing pad is zero-filled.
     assert image[0xA048:] == b"\x00" * (0xA620 - 0xA048)
+
+
+def test_wire_groups_follow_execution_order_not_program_order(tmp_path):
+    spec = _spec(tmp_path, [
+        {"program": "p2", "engine": 3, "inputs": {"5": "x"}, "outputs": {"4": "mid"}},
+        {"program": "p1", "engine": 1},
+        {"program": "p0", "engine": 2, "inputs": {"5": "mid"}, "outputs": {"4": "out"}},
+    ], names=("p3", "p2", "p1", "p0"), data={"x": {"hex": "00" * 16}})
+    plan, image = build_plan(spec)
+
+    programs = plan["programs"]
+    assert [(p["name"], p["engine"]) for p in programs] == [
+        ("p0", 2), ("p1", 1), ("p2", 3), ("p3", 0)]
+    assert [s["bindings"] for s in plan["steps"]] == [[0, 1], [], [2, 3]]
+    assert [(b["step"], b["dir"], b["surface"]) for b in plan["bindings"]] == [
+        (0, 0, 5), (0, 1, 4), (2, 0, 5), (2, 1, 4)]
+    for i, expected in enumerate([(2, 3, 0, 2), (1, 1, ane_chain_plan.SLOT_FREE, 0),
+                                  (0, 2, 2, 2)]):
+        offset = ane_chain_plan.STEP_OFF + i * ane_chain_plan.STEP_STRIDE
+        assert struct.unpack_from("<4I", image, offset) == expected
 
 
 def test_image_determinism_and_base(tmp_path):
@@ -260,6 +300,68 @@ def test_input_bytes_exceed_surface_refused(tmp_path):
         build_plan(spec)
 
 
+def _resized(tmp_path, name, **sizes):
+    """The relu pack with other sizes declared for its surfaces: inp is
+    input 5, out is output 4."""
+    blob = bytearray(PACK.read_bytes())
+    nsec, nio = struct.unpack_from("<2I", blob, 8)
+    ids = {"inp": 5, "out": 4}
+    for side, size in sizes.items():
+        rec = next(r for r in (0x20 + (nsec + i) * 0x20 for i in range(nio))
+                   if struct.unpack_from("<I", blob, r)[0] == ids[side])
+        struct.pack_into("<Q", blob, rec + 8, size)
+    path = tmp_path / (name + ".anep")
+    path.write_bytes(blob)
+    return {"file": str(path)}
+
+
+def _chain_of_two(tmp_path, out, inp):
+    """x -> p0 -> mid -> p1, where p0 writes `out` bytes and p1 reads `inp`."""
+    return _spec(tmp_path, [
+        {"program": "p0", "inputs": {"5": "x"}, "outputs": {"4": "mid"}},
+        {"program": "p1", "inputs": {"5": "mid"}, "outputs": {"4": "o"}},
+    ], programs={"p0": _resized(tmp_path, "p0", out=out),
+                 "p1": _resized(tmp_path, "p1", inp=inp)},
+        data={"x": {"hex": "00" * 16}}, emit={"o": "o.bin"})
+
+
+@pytest.mark.parametrize("out, inp", [
+    (SURFACE, SURFACE // 2), (SURFACE // 2, SURFACE)])
+def test_a_value_between_steps_must_fill_the_surface(tmp_path, out, inp):
+    """Too long, the step read only the first part of the value. Too short,
+    it also read whatever an earlier value had left in the slot."""
+    with pytest.raises(PlanError, match=(
+            "step 1: input 'mid' has %d bytes from step 0, "
+            "surface 5 reads %d" % (out, inp))):
+        build_plan(_chain_of_two(tmp_path, out, inp))
+
+
+def test_the_plan_refuses_the_long_value_the_runner_refuses(tmp_path):
+    spec = _chain_of_two(tmp_path, SURFACE, SURFACE // 2)
+    _, ios = ane_chain.parse_anep(
+        Path(spec["programs"]["p1"]["file"]).read_bytes())
+    with pytest.raises(ane_chain.ChainError, match="exceed surface 5"):
+        ane_chain._check_surfaces("p1", ios, [(5, bytes(SURFACE))], [])
+    with pytest.raises(PlanError):
+        build_plan(spec)
+
+
+def test_equal_sizes_and_short_data_still_plan(tmp_path):
+    """The rule is about values between steps: a data input may be shorter
+    than its surface, and steps may read it through surfaces of two sizes."""
+    half = SURFACE // 2
+    spec = _spec(tmp_path, [
+        {"program": "p0", "inputs": {"5": "x"}, "outputs": {"4": "mid"}},
+        {"program": "p1", "inputs": {"5": "mid"}, "outputs": {"4": "a"}},
+        {"program": "p2", "inputs": {"5": "x"}, "outputs": {"4": "b"}},
+    ], programs={"p0": _resized(tmp_path, "p0", out=half),
+                 "p1": _resized(tmp_path, "p1", inp=half),
+                 "p2": _resized(tmp_path, "p2", inp=half)},
+        data={"x": {"hex": "00" * 16}}, emit={"a": "a.bin", "b": "b.bin"})
+    values = build_plan(spec)[0]["values"]
+    assert (values["x"]["size"], values["mid"]["size"]) == (SURFACE, half)
+
+
 def test_producer_graph_refusals(tmp_path):
     for steps, msg in (
         ([{"program": "p", "outputs": {"4": "a"}},
@@ -282,6 +384,41 @@ def test_producer_graph_refusals(tmp_path):
     ], data={"x": {"hex": "00" * 16}})
     with pytest.raises(PlanError, match="more than one step"):
         build_plan(spec)
+
+
+def test_malformed_spec_shapes_refuse_by_name(tmp_path):
+    """Every wrong-shaped spec field used to escape as a traceback; each
+    now refuses with a named PlanError (the runner's own contract)."""
+    good = _two_step(tmp_path)
+    with pytest.raises(PlanError, match="JSON object"):
+        build_plan(["not", "an", "object"])
+    for mutate, msg in (
+        (lambda s: s.pop("steps"), "needs a 'steps' list"),
+        (lambda s: s.update(steps="p"), "needs a 'steps' list"),
+        (lambda s: s.update(programs=["p"]), "must be an object"),
+        (lambda s: s.update(data=["x"]), "must be an object"),
+        (lambda s: s.update(emit=["out"]), "must be an object"),
+        (lambda s: s.update(programs={"p": "p.anep"}), "needs a 'file' path"),
+        (lambda s: s.update(programs={"p": {"file": 7}}), "needs a 'file' path"),
+        (lambda s: s.update(steps=["x"]), "not an object"),
+        (lambda s: s.update(steps=[{"outputs": {"4": "a"}}]), "has no 'program'"),
+        (lambda s: s.update(steps=[{"program": "p", "inputs": ["5"]}]),
+         "not an object"),
+        (lambda s: s.update(steps=[{"program": "p", "inputs": {"z": "x"}}]),
+         "not an integer"),
+        (lambda s: s.update(data={"x": "blob"}), "exactly one"),
+        (lambda s: s.update(data={"x": {"file": "f", "hex": "00"}}),
+         "exactly one"),
+        (lambda s: s.update(data={"x": {"hex": 7}}), "must be a string"),
+        (lambda s: s.update(data={"x": {"hex": "zz"}}), "invalid hex"),
+    ):
+        spec = dict(good)
+        spec["steps"] = list(good["steps"])
+        spec["programs"] = dict(good["programs"])
+        spec["data"] = dict(good["data"])
+        mutate(spec)
+        with pytest.raises(PlanError, match=msg):
+            build_plan(spec)
 
 
 def test_io_count_and_step_bounds(tmp_path):
@@ -314,6 +451,25 @@ def test_slot_bank_overflow_refused(tmp_path):
         build_plan(spec)
 
 
+def test_step_engine_must_fit_the_u32_field(tmp_path):
+    """engine packs into a u32 wire field; a value outside it used to
+    reach struct.pack and die as a traceback instead of a named refusal."""
+    for engine in (-1, 2**32, 1.5, "0", True):
+        spec = _two_step(tmp_path)
+        spec["steps"][0]["engine"] = engine
+        with pytest.raises(PlanError, match="engine"):
+            build_plan(spec)
+    spec = _two_step(tmp_path)
+    spec["steps"][0]["engine"] = 0xFFFFFFFF
+    build_plan(spec)  # the top of the field is still a real engine value
+
+
+def test_arena_base_must_fit_the_u64_field(tmp_path):
+    for base in (-1, 2**64, 1.5, "0x40000000"):
+        with pytest.raises(PlanError, match="arena_base"):
+            build_plan(_two_step(tmp_path), arena_base=base)
+
+
 def test_cli(tmp_path):
     spec_path = tmp_path / "spec.json"
     spec_path.write_text(json.dumps(_two_step(tmp_path)))
@@ -330,3 +486,17 @@ def test_cli(tmp_path):
                        capture_output=True, text=True)
     assert r.returncode == 0
     assert len(out.read_bytes()) == 0xA620
+
+
+def test_cli_refuses_a_malformed_spec_by_name(tmp_path):
+    """Bad input used to die as a traceback; it now prints a named
+    refusal and exits 2, the way ane_td_ne reports bad input."""
+    tool = ROOT / "tools" / "ane_chain_plan.py"
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json")
+    for target in (str(bad), str(tmp_path / "missing.json")):
+        r = subprocess.run([sys.executable, str(tool), target, "--dry"],
+                           capture_output=True, text=True)
+        assert r.returncode == 2
+        assert "ane_chain_plan:" in r.stderr
+        assert "Traceback" not in r.stderr

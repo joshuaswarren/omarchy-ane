@@ -1,0 +1,7 @@
+package /home/joshuawarren/scratch/g3-spin/omarchy-ane-main/packaging/arch/omarchy-ane-modules-aurora-egpu-6.2/omarchy-ane-modules-aurora-egpu-6.2-0.5.15.be0e5dc-1-aarch64.pkg.tar.xz sha256 45433db0e810adb8ea9c887946501d482b017b8be4967f4b626a7066f48242ac
+in-tree /lib/modules/7.3.0-6-2-egpu-ARCH/kernel/drivers/accel/ane/ane.ko build-id 8e2f6ce587342e313441fef4ca5a06e00044d2d4
+ane-session sha256 8078b5ff91b55c0ca0c90c224b2b2d35f1e64335454ee50219cde2b092fb105a
+ane-run sha256 86023f770d8ec65a08d6fea8658bf12e4fde0adc4e75cbdec03fa176e947731d
+anec bytes 458018816 sha256 13c744231524d440b0a774155343df9ade0bbcbc37edc4b1ccf9698e580d5453
+x.npy sha256 cb88168be4c9dd5e9a4a537de811890ee590cf5eb5ac5ef66ac8912cb943360a
+ 09:06:22 up  3:06,  5 users,  load average: 1.98, 1.44, 1.01

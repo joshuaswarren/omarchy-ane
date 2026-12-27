@@ -1,0 +1,37 @@
+key	arm	blocks	rc	digest16	passes	wall_med_ms	device_med_ms	ring_pass_span_us	busy_per_job_us	jobs	ring_tasks	load
+01N	N	1	rc=0	715b3244779915ac	199	1.39	1.322	109.2	48.44	4000	1x256	load=1.51 2.01 1.99	
+02O	O	1	rc=0	715b3244779915ac	199	1.41	1.328	1206.7	48.84	4000	1x256	load=1.63 2.03 2.00	
+03O	O	1	rc=0	715b3244779915ac	199	1.4	1.324	1193.7	48.62	4000	1x256	load=1.63 2.03 2.00	
+04N	N	1	rc=0	715b3244779915ac	199	1.31	1.188	116.2	46.68	4000	1x256	load=1.63 2.03 2.00	
+05N	N	1	rc=0	715b3244779915ac	199	1.26	1.19	113.4	47.23	4000	1x256	load=1.63 2.03 2.00	
+06O	O	1	rc=0	715b3244779915ac	199	1.4	1.323	1326.0	48.04	4000	1x256	load=1.63 2.03 2.00	
+07O	O	1	rc=0	715b3244779915ac	199	1.4	1.325	1195.6	48.64	4000	1x256	load=1.63 2.03 2.00	
+08N	N	1	rc=0	715b3244779915ac	199	1.39	1.317	115.0	48.41	4000	1x256	load=1.63 2.03 2.00	
+09N	N	1	rc=0	715b3244779915ac	199	1.4	1.323	116.1	48.60	4000	1x256	load=1.63 2.03 2.00	
+10O	O	1	rc=0	715b3244779915ac	199	1.27	1.191	1190.4	46.85	4000	1x256	load=1.63 2.03 2.00	
+11O	O	1	rc=0	715b3244779915ac	199	1.44	1.326	1216.4	48.20	4000	1x256	load=1.63 2.03 2.00	
+12N	N	1	rc=0	715b3244779915ac	199	1.32	1.195	117.6	47.60	4000	1x256	load=1.63 2.03 2.00	
+13N	N	1	rc=0	715b3244779915ac	199	1.24	1.177	116.8	46.58	4000	1x256	load=1.63 2.03 2.00	
+14O	O	1	rc=0	715b3244779915ac	199	1.26	1.18	1185.1	46.84	4000	1x256	load=1.63 2.03 2.00	
+15O	O	1	rc=0	715b3244779915ac	199	1.46	1.331	1315.3	49.55	4000	1x256	load=1.63 2.03 2.00	
+16N	N	1	rc=0	715b3244779915ac	199	1.39	1.32	114.8	48.38	4000	1x256	load=2.06 2.11 2.02	
+17N	N	1	rc=0	715b3244779915ac	199	1.39	1.325	118.3	48.19	4000	1x256	load=2.06 2.11 2.02	
+18O	O	1	rc=0	715b3244779915ac	199	1.29	1.207	1193.3	47.84	4000	1x256	load=2.06 2.11 2.02	
+19O	O	1	rc=0	715b3244779915ac	199	1.27	1.179	1179.9	45.96	4000	1x256	load=2.06 2.11 2.02	
+20N	N	1	rc=0	715b3244779915ac	199	1.39	1.325	119.9	48.44	4000	1x256	load=2.06 2.11 2.02	
+21N8	N	8	rc=0	0babac0349b90910	39	11.66	11.234	679.5	52.80	6400	1x256	load=2.06 2.11 2.02	
+22O8	O	8	rc=0	0babac0349b90910	39	11.8	11.486	12049.8	53.32	6400	1x256	load=2.06 2.11 2.02	
+23O8	O	8	rc=0	0babac0349b90910	39	10.8	10.378	10460.2	51.87	6400	1x256	load=2.06 2.11 2.02	
+24N8	N	8	rc=0	0babac0349b90910	39	11.82	11.466	691.9	53.52	6400	1x256	load=2.06 2.11 2.02	
+
+criterion 1 (every leg rc 0, one digest, 715b3244779915ac): PASS  digests blocks=1: ['715b3244779915ac']  other: ['0babac0349b90910']
+criterion 2 (ring: N legs hold only list entries, O legs only tasks=1): FAIL  failing legs: ['01N', '04N', '05N', '08N', '09N', '12N', '13N', '16N', '17N', '20N', '21N8', '24N8']
+criterion 3 FAIL (interval includes 0 or N is slower: no speedup claimed)
+  wall per pass: N mean 1.3480 (min 1.2400 max 1.4000, 10 legs)  O mean 1.3600 (min 1.2600 max 1.4600, 10 legs)  difference -0.88 percent, 95 percent interval -5.76 to +3.99 (Welch, df 17.0)
+device time per pass: N mean 1.2682 (min 1.1770 max 1.3250, 10 legs)  O mean 1.2714 (min 1.1790 max 1.3310, 10 legs)  difference -0.25 percent, 95 percent interval -5.48 to +4.97 (Welch, df 18.0)
+ring pass span: N mean 115.7276 (min 109.2290 max 119.8965, 10 legs)  O mean 1220.2579 (min 1179.9430 max 1326.0065, 10 legs)  difference -90.52 percent, 95 percent interval -93.68 to -87.35 (Welch, df 9.1)
+criterion 4 (dmesg clean, no session left): PASS
+secondary blocks=8 arm N: wall median per leg [11.66, 11.82] ms, device [11.234, 11.466] ms
+secondary blocks=8 arm O: wall median per leg [11.8, 10.8] ms, device [11.486, 10.378] ms
+
+VERDICT: NOT ALL CRITERIA PASS

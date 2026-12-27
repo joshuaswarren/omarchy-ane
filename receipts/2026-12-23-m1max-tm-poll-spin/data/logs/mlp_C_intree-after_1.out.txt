@@ -1,0 +1,12 @@
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+ane-session: unknown command Z¸
+Traceback (most recent call last):
+  File "/home/joshuawarren/scratch/g3-spin/omarchy-ane/tools/qwen4/session_mlp.py", line 514, in <module>
+    main()
+    ~~~~^^
+  File "/home/joshuawarren/scratch/g3-spin/omarchy-ane/tools/qwen4/session_mlp.py", line 448, in main
+    eu, out = sess.chain(names, payload, n_out)
+              ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/joshuawarren/scratch/g3-spin/omarchy-ane/tools/qwen4/session_mlp.py", line 163, in chain
+    raise RuntimeError(f"CHAIN: {reply}")
+RuntimeError: CHAIN: ERR CALL g0 exec-failed

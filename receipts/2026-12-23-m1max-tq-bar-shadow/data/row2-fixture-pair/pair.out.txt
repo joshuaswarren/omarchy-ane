@@ -1,0 +1,32 @@
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '01serial', 'arm': 'serial', 't0': 27833508732872, 't1': 27833516253657, 'digests': ['2aae7dc846aaf25f'], 'entries': 80, 'tasks': [1], 'e1': 23.98, 'e2': 51.9, 'd1': 2.54, 'd2': 2.54, 'gap': 25.94, 'span': 107.25, 'exec_us_med': 108.5, 'wall_us_med': 147.21}
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '02list', 'arm': 'list', 't0': 27833535956167, 't1': 27833543419536, 'digests': ['2aae7dc846aaf25f'], 'entries': 40, 'tasks': [2], 'dispatch': 15.08, 'exec': 91.04, 'span': 106.13, 'exec_us_med': 107.0, 'wall_us_med': 146.81}
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '03list', 'arm': 'list', 't0': 27833563069879, 't1': 27833571519878, 'digests': ['2aae7dc846aaf25f'], 'entries': 40, 'tasks': [2], 'dispatch': 15.12, 'exec': 91.71, 'span': 107.08, 'exec_us_med': 108.0, 'wall_us_med': 185.86}
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '04serial', 'arm': 'serial', 't0': 27833587478537, 't1': 27833595231365, 'digests': ['2aae7dc846aaf25f'], 'entries': 80, 'tasks': [1], 'e1': 23.96, 'e2': 52.06, 'd1': 2.54, 'd2': 2.54, 'gap': 26.17, 'span': 107.25, 'exec_us_med': 108.0, 'wall_us_med': 155.44}
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '05serial', 'arm': 'serial', 't0': 27833612048778, 't1': 27833619434022, 'digests': ['2aae7dc846aaf25f'], 'entries': 80, 'tasks': [1], 'e1': 24.17, 'e2': 52.02, 'd1': 2.54, 'd2': 2.54, 'gap': 26.21, 'span': 107.75, 'exec_us_med': 109.0, 'wall_us_med': 147.31}
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '06list', 'arm': 'list', 't0': 27833639989036, 't1': 27833647513488, 'digests': ['2aae7dc846aaf25f'], 'entries': 40, 'tasks': [2], 'dispatch': 15.25, 'exec': 91.52, 'span': 107.19, 'exec_us_med': 108.0, 'wall_us_med': 146.75}
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '07list', 'arm': 'list', 't0': 27833677080545, 't1': 27833684525830, 'digests': ['2aae7dc846aaf25f'], 'entries': 40, 'tasks': [2], 'dispatch': 15.25, 'exec': 92.6, 'span': 108.33, 'exec_us_med': 109.5, 'wall_us_med': 146.67}
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '08serial', 'arm': 'serial', 't0': 27833702567374, 't1': 27833710022951, 'digests': ['2aae7dc846aaf25f'], 'entries': 80, 'tasks': [1], 'e1': 24.62, 'e2': 52.15, 'd1': 2.54, 'd2': 2.54, 'gap': 26.56, 'span': 108.85, 'exec_us_med': 109.0, 'wall_us_med': 148.94}
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '09serial', 'arm': 'serial', 't0': 27833730017504, 't1': 27833737482873, 'digests': ['2aae7dc846aaf25f'], 'entries': 80, 'tasks': [1], 'e1': 24.23, 'e2': 51.83, 'd1': 2.6, 'd2': 2.54, 'gap': 26.56, 'span': 108.38, 'exec_us_med': 109.0, 'wall_us_med': 147.25}
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '10list', 'arm': 'list', 't0': 27833755053582, 't1': 27833762740201, 'digests': ['2aae7dc846aaf25f'], 'entries': 40, 'tasks': [2], 'dispatch': 15.15, 'exec': 91.96, 'span': 107.21, 'exec_us_med': 109.0, 'wall_us_med': 149.75}
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '11list', 'arm': 'list', 't0': 27833779685782, 't1': 27833786938191, 'digests': ['2aae7dc846aaf25f'], 'entries': 40, 'tasks': [2], 'dispatch': 15.12, 'exec': 91.81, 'span': 107.15, 'exec_us_med': 109.0, 'wall_us_med': 147.9}
+ane-session: no BO cap known; the bo-cap guard is off (pass --bo-cap-mb)
+{'key': '12serial', 'arm': 'serial', 't0': 27833805867031, 't1': 27833813344900, 'digests': ['2aae7dc846aaf25f'], 'entries': 80, 'tasks': [1], 'e1': 24.23, 'e2': 52.0, 'd1': 2.56, 'd2': 2.54, 'gap': 26.54, 'span': 107.96, 'exec_us_med': 108.5, 'wall_us_med': 148.58}
+
+P1 one output digest in all 12 legs (['2aae7dc846aaf25f']): PASS
+P2 path: serial legs two ring entries per CHAIN, list legs one: PASS (serial [80, 80, 80, 80, 80, 80] tasks [[1], [1], [1], [1], [1], [1]]; list [40, 40, 40, 40, 40, 40] tasks [[2], [2], [2], [2], [2], [2]])
+serial, ring us: member 1 start-to-end 24.2, member 2 52.01; submit-to-start 2.54 and 2.54; end of member 1 to submit of member 2 26.38; span 107.85
+list, ring us: submit-to-start 15.13, start-to-end 91.76, span 107.17
+end of member 1 to doorbell of member 2: serial 28.92 us, list 15.55 us; a batch removes 13.37 us per member boundary
+session exec time per CHAIN us: serial 108.75, list 108.5; pipe round trip seen by python us: serial 147.94, list 147.36
+PAIR-DONE

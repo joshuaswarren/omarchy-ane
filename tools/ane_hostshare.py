@@ -13,6 +13,7 @@ That is an upper bound: it assumes the whole host cost is removable. The probe a
 usage: ane_hostshare.py --summarize FILE...
 """
 import errno
+import math
 import re
 import statistics
 import sys
@@ -31,11 +32,23 @@ def parse(lines):
     runs, abi = [], {}
     for ln in lines:
         ln = ln.strip()
-        m = RUN.match(ln)
-        if m:
+        if ln.split(maxsplit=1)[:1] == ["RUN"]:
+            # A RUN record is measurement evidence even if a field is
+            # malformed or the row was truncated. Do not summarize around it.
+            m = RUN.fullmatch(ln)
+            if not m:
+                raise HostShareError(f"unparseable RUN line: {ln}")
             f, hops, jobs, wall, busy, med, lo = m.groups()
-            runs.append({"fixture": f, "hops": int(hops), "jobs": int(jobs), "wall": float(wall),
-                         "busy": float(busy), "med": float(med), "min": float(lo)})
+            try:
+                run = {"fixture": f, "hops": int(hops), "jobs": int(jobs), "wall": float(wall),
+                       "busy": float(busy), "med": float(med), "min": float(lo)}
+            except ValueError:
+                raise HostShareError(f"unparseable RUN line: {ln}") from None
+            for key, field in (("wall", "wall_us"), ("busy", "busy_us"),
+                               ("med", "call_med_us"), ("min", "call_min_us")):
+                if not math.isfinite(run[key]):
+                    raise HostShareError(f"{f}: RUN {field} is not finite")
+            runs.append(run)
             continue
         m = ABI.match(ln)
         if m:
@@ -49,6 +62,8 @@ def summarize(lines):
     for r in runs:
         if r["jobs"] != r["hops"]:
             raise HostShareError(f"{r['fixture']}: jobs {r['jobs']} != calls {r['hops']}; busy time is not attributable")
+        if r["wall"] <= 0:
+            raise HostShareError(f"{r['fixture']}: wall {r['wall']} us/job is not positive")
         if r["busy"] > r["wall"]:
             raise HostShareError(f"{r['fixture']}: busy {r['busy']} us/job above wall {r['wall']} us/job")
         out.setdefault(r["fixture"], []).append(r)

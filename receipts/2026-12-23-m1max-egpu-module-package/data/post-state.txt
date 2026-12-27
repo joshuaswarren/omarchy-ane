@@ -1,0 +1,5 @@
+modinfo -n ane: /lib/modules/7.3.0-6-2-egpu-ARCH/updates/ane.ko
+loaded build id: f6797638b173faee1b73c9af1f1210ec76251faf refcount 0
+package: omarchy-ane-modules-aurora-egpu-6.2 0.5.15.be0e5dc-1
+parameters: dvfs_level=5
+ane_stats: busy_ns 25885401874 jobs 8080 dvfs_level 5 boost_held 0 

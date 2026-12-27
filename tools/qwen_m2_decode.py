@@ -196,11 +196,53 @@ def ctx_vals(pos, m, cos, sin):
 
 def top2(logits):
     """(top1 id, top1, top2 id, top2) of float32 logits; ties keep the lowest id."""
-    first = int(np.argmax(logits))
-    rest = logits.copy()
-    rest[first] = -np.inf
-    second = int(np.argmax(rest))
+    block_size = 512
+    # The Qwen3.8-2B head emits 485 complete blocks. Keep a flat reduction
+    # for small rows (where setup costs dominate) and rows that would require
+    # a copy or a separate tail reduction.
+    if logits.size >= 65536 and logits.size % block_size == 0 and logits.flags.c_contiguous:
+        blocks = logits.reshape(-1, block_size)
+        scores = np.max(blocks, axis=1)
+        winner = int(np.argmax(scores))
+        first_lane = int(np.argmax(blocks[winner]))
+        first = winner * block_size + first_lane
+
+        # Mask and rescan only the winning block (2 KiB vs. 970 KiB for
+        # a Qwen row). np.max propagates NaNs, so ordered block and lane
+        # argmaxes preserve flat argmax ties and first-NaN ordering.
+        masked = blocks[winner].copy()
+        masked[first_lane] = -np.inf
+        lane = int(np.argmax(masked))
+        scores[winner] = masked[lane]
+        runner_up = int(np.argmax(scores))
+        second_lane = lane if runner_up == winner else int(np.argmax(blocks[runner_up]))
+        second = runner_up * block_size + second_lane
+    else:
+        first = int(np.argmax(logits))
+        masked = logits.copy()
+        masked[first] = -np.inf
+        second = int(np.argmax(masked))
     return first, float(logits[first]), second, float(logits[second])
+
+
+def ref_row_record(logits, ref_row, v1, ref_top1):
+    """The per-step logit-error stats against one reference row.
+
+    A reference row with a zero or non-finite norm (a dead row, or a
+    fully masked one carrying -inf) has no meaningful relative error:
+    logit_rel_l2 is None instead of the NaN a bare 0/0 or inf/inf would
+    record, so the conformance receipt says "not computable" rather
+    than looking like a measured value."""
+    delta = logits - ref_row
+    ref_norm = float(np.linalg.norm(ref_row))
+    rel = None
+    if np.isfinite(ref_norm) and ref_norm > 0.0:
+        rel = float(np.linalg.norm(delta) / ref_norm)
+        if not np.isfinite(rel):
+            rel = None
+    return {"logit_max_abs": float(np.abs(delta).max()),
+            "logit_rel_l2": rel,
+            "gap_to_ref_top1": v1 - float(logits[ref_top1])}
 
 
 def first_divergence(gen, want):
@@ -562,12 +604,13 @@ def run(args):
                 rec.update({"gen_index": k, "token_out": top1, "top1": v1, "top2_id": top2_id,
                             "top2": v2, "margin": v1 - v2, "ref_token": want[k] if k < len(want) else None,
                             "host_head_s": round(time.monotonic() - host_start, 3)})
-                if rl is not None and gen == want[:k]:
+                # k is bounded by the reference's own row count: a shorter
+                # reference npz ends the comparison instead of IndexError-ing
+                # the run at row k.
+                if rl is not None and gen == want[:k] and k < len(rl):
                     r1, rv1, _, rv2 = top2(rl[k])
-                    delta = logits - rl[k]
-                    ref_rec[k] = {"ref_margin": rv1 - rv2, "logit_max_abs": float(np.abs(delta).max()),
-                                  "logit_rel_l2": float(np.linalg.norm(delta) / np.linalg.norm(rl[k])),
-                                  "gap_to_ref_top1": v1 - float(logits[r1])}
+                    ref_rec[k] = {"ref_margin": rv1 - rv2,
+                                  **ref_row_record(logits, rl[k], v1, r1)}
                     rec.update(ref_rec[k])
                 gen.append(top1)
                 margins.append(v1 - v2)
@@ -597,6 +640,9 @@ def run(args):
         if ref_rec:
             rec["max_logit_abs_err"] = max(r["logit_max_abs"] for r in ref_rec.values())
             rec["min_ref_margin"] = min(r["ref_margin"] for r in ref_rec.values())
+        if rl is not None:
+            rec["ref_rows_compared"] = len(ref_rec)
+            rec["ref_rows_total"] = len(rl)
         record(rec)
         print(f"{pid} {'MATCH' if div is None else 'MISMATCH'} first_divergence={div} "
               f"wall={rec['wall_s']}s min_margin={rec['min_margin']:.4f}", flush=True)

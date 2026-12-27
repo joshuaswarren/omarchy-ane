@@ -132,6 +132,15 @@ def main():
               ["a", "beta", "gt", "k", "q", "v"])
         check("copied entry", manifest["programs"][1], CONTROL["programs"][2])
 
+        # A correct fold earlier in the layout must not certify a changed
+        # later program merely because it kept the control's capture tag.
+        root = stage(tmp, (["f0", "c2"], [MIL_FUSED, MIL2.replace("add(", "sub(")]),
+                     GOOD_PMS, name="stale-unfolded")
+        result = run(root)
+        check("stale unfolded rc", result.returncode, 1)
+        check("stale unfolded reason", "layout program 1: MIL contents differ from control 2" in result.stdout, True)
+        check("stale unfolded manifest absent", (root / "out.json").exists(), False)
+
         # a stale fold (right ports, wrong graph) is refused by the chain check
         root = stage(tmp, (["f0", "c2"], [MIL_STALE, MIL2]), GOOD_PMS, name="stale")
         result = run(root)

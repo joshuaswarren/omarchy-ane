@@ -1,0 +1,66 @@
+name: Python binding predict benchmark
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/binding-predict-benchmark.yml
+      - bindings/python/python/ane/__init__.py
+      - tools/qwen4-mtp/ane/__init__.py
+      - tools/ane_predict_abba.py
+      - tools/ane_predict_host.c
+      - tests/test_binding_predict.py
+
+permissions:
+  contents: read
+
+jobs:
+  matched-abba:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y libdrm-dev
+      - run: pip install -q numpy construct pytest
+      # The whole-suite job has no construct and skips this file.
+      - run: python -m pytest -q tests/test_binding_predict.py
+      - name: Build the host-only library
+        run: |
+          make -C libane libane.so
+          cc -O2 -Wall -Wextra -Werror -shared -fPIC -Ilibane -o "$RUNNER_TEMP/predict_host.so" \
+            tools/ane_predict_host.c -Llibane -l:libane.so -Wl,-rpath,"$PWD/libane"
+      - name: Time predict in both versions
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          binding=bindings/python/python/ane/__init__.py
+          git show "$PR_BASE_SHA:$binding" > "$RUNNER_TEMP/before.py"
+          programs=(fixtures/h13-anec/{add,matvec}/program-0.anec
+            fixtures/h14-anec/{rms-c2048-gamma,island-a-attn-p1,island-a-kt,island-c-pv}/program-0.anec)
+          run() {
+            python tools/ane_predict_abba.py --before "$RUNNER_TEMP/before.py" --after "$1" \
+              --lib "$RUNNER_TEMP/predict_host.so" "${programs[@]}"
+          }
+          {
+            printf '### predict ABBA (host only), %s\n\n' "$(uname -m)"
+            printf 'Baseline: `%s` · Tested tree: `%s`\n\n' "$PR_BASE_SHA" "$(git rev-parse HEAD)"
+            lscpu | grep 'Model name' || true
+            python -c 'import sys, numpy; print("Python", sys.version.split()[0], "numpy", numpy.__version__, end="\n\n")'
+            run "$binding"
+            printf '\nNoise: the baseline against itself\n\n'
+            run "$RUNNER_TEMP/before.py"
+          } | tee predict-abba.md
+          cat predict-abba.md >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: predict-abba-${{ matrix.os }}
+          path: predict-abba.md

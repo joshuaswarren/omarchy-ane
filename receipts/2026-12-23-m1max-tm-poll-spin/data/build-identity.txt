@@ -1,0 +1,7 @@
+commit 2dc51ab3348de1b78aa412aab1bb178646e8d071
+kernel 7.3.0-6-2-egpu-ARCH
+gcc gcc (GCC) 16.1.1 20260430
+ane.ko srcversion BA7C8C16A6CCE6C88CECA17 version g3spin.2dc51ab3
+ef620cfe058c8b005ab07ba43bf3dd21abc0319ffdf7ee929fe0a78b2c34cbc6  /home/joshuawarren/scratch/g3-spin/kbuild/ane/ane.ko
+86023f770d8ec65a08d6fea8658bf12e4fde0adc4e75cbdec03fa176e947731d  /home/joshuawarren/scratch/g3-spin/omarchy-ane/tools/ane-run
+8078b5ff91b55c0ca0c90c224b2b2d35f1e64335454ee50219cde2b092fb105a  /home/joshuawarren/scratch/g3-spin/omarchy-ane/tools/ane-session

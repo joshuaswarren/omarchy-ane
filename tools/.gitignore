@@ -1,8 +1,16 @@
 ane-run
 ane-session
 ane-selfcheck
+ane-staged-ab
+test_ane_staged_pipeline
 test_libane_ioctl
 test_libane_h18_resident
 test_check_band
+test_ane_content_key
 test_ane_timing
 test_ane_latency
+test_ane_bo_probe
+test_ane_session_cache
+test_ane_session_cache_lsan
+test_ane_stats
+test_t6021_pool
