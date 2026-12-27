@@ -35,6 +35,10 @@ _init.argtypes = [ctypes.c_char_p, ctypes.c_int]
 _init_on = getattr(_lib, "__ane_init_on")
 _init_on.restype = ctypes.c_void_p
 _init_on.argtypes = [ctypes.c_char_p, ctypes.c_int]
+_init_shift = getattr(_lib, "__ane_init_shift", None)
+if _init_shift is not None:
+    _init_shift.restype = ctypes.c_void_p
+    _init_shift.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_uint32]
 # An older libane.so has no ane_resident_group: then nothing is shared or
 # linked and every program keeps its own fd.
 _resident_group = getattr(_lib, "ane_resident_group", None)
@@ -53,10 +57,15 @@ _src_size.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 _dst_size.restype = ctypes.c_uint64
 _dst_size.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 
-# struct ane_nn field offsets, pinned by libane/ane.h on the h18 line:
-# chans[] are the driver-mapped tile channels; bind.src/dst[pos] pick
-# the channel a dir-position rides. A view over chan.map lets the host
-# write inputs / read outputs in place, skipping __ane_send/__ane_read.
+# struct ane_nn field offsets, pinned by libane/ane.h on the h18 line.
+# struct anec starts after int fd, int fd_shared and the data pointer;
+# every backend (ABI 1's file header, ABI 2/3 and H18's backend IO tables)
+# projects its source/destination counts into those anec fields. chans[]
+# are the driver-mapped tile channels; bind.src/dst[pos] pick the channel
+# a dir-position rides. A view over chan.map lets the host write inputs /
+# read outputs in place, skipping __ane_send/__ane_read.
+_NN_SRC_COUNT = 16 + 32
+_NN_DST_COUNT = 16 + 36
 _NN_CHANS = 1720
 _BO_SIZE = 32
 _NN_BIND_SRC = 2776
@@ -183,8 +192,14 @@ class Prog:
     share: a Prog whose fd this one rides on (__ane_init_on), so the two can
     name each other's buffers; the shared Prog must be freed last."""
 
-    def __init__(self, anec, dev=0, share=None):
-        if share is not None and resident_enabled():
+    def __init__(self, anec, dev=0, share=None, tile_shift=None):
+        if tile_shift is not None:
+            if share is not None:
+                raise ValueError("tile_shift and share are not composable")
+            if _init_shift is None:
+                raise RuntimeError("libane.so has no __ane_init_shift")
+            self.nn = _init_shift(str(anec).encode(), dev, tile_shift)
+        elif share is not None and resident_enabled():
             # struct ane_nn begins with `int fd`
             fd = ctypes.c_int.from_address(share.nn).value
             self.nn = _init_on(str(anec).encode(), fd)
@@ -192,6 +207,20 @@ class Prog:
             self.nn = _init(str(anec).encode(), dev)
         if not self.nn:
             raise RuntimeError(f"ane_init failed on {anec}")
+
+    def io_counts(self):
+        """(source count, destination count) projected into nn->anec."""
+        return (ctypes.c_uint32.from_address(self.nn + _NN_SRC_COUNT).value,
+                ctypes.c_uint32.from_address(self.nn + _NN_DST_COUNT).value)
+
+    def surface_sizes(self):
+        """([source bytes], [destination bytes]) in libane position order."""
+        src_count, dst_count = self.io_counts()
+        if src_count > 32 or dst_count > 32:
+            raise RuntimeError(
+                f"implausible surface counts: {src_count} src, {dst_count} dst")
+        return ([int(_src_size(self.nn, i)) for i in range(src_count)],
+                [int(_dst_size(self.nn, i)) for i in range(dst_count)])
 
     def send(self, ins):
         for i, b in enumerate(ins):
@@ -201,6 +230,13 @@ class Prog:
                     raise ValueError(
                         f"input {i}: {b.nbytes} bytes, surface needs {need}")
                 _send(self.nn, b.ctypes.data, i)
+
+    def exec_blocking(self):
+        """One blocking ane_exec, with no nested timing instrumentation."""
+        if _PIN_FAST:
+            _pin_fast_once()
+        if _lib.ane_exec(self.nn) < 0:
+            raise RuntimeError("ane_exec failed")
 
     def exec_only(self):
         """The ane_exec span alone, matching ane-session's exec_us."""

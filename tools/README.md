@@ -4,6 +4,29 @@ Host-side helpers: `ane-run`, `ane-session` and `ane-selfcheck`, with their test
 
 The check builds an AddressSanitizer binary; on hosts with `vm.mmap_rnd_bits` above 28 (every Proxmox node in this fleet sets 32) ASan crashes at startup with exit 139 before any test runs - intermittent, so one green run proves little. The check runs the ASan binary under `setarch -R` (no ASLR, no root needed, also in a container), so it does not flake there. Other ASan binaries you build by hand need the same prefix, or lower the sysctl to 28.
 
+## Offload dispatch latency: `ane_offload_latency.py`
+
+`tools/ane_offload_latency.py` benchmarks one synchronous libane dispatch
+end to end. Each measured round allocates fresh flat fp16 input tensors,
+stages every input surface, submits with blocking `ane_exec`, and stops the
+clock when the ioctl returns -- the ANE output-completion point on the
+libane submit paths. Program load and warm-up dispatches are outside the
+samples. The stdout report prints per-round and summary
+`wall_clock_output_completion_ms` values, plus a separate
+`host_roundtrip_ms` summary that continues through output allocation and
+readback.
+
+```sh
+make -C libane libane.so
+python3 tools/ane_offload_latency.py \
+  fixtures/h13-anec/add/program-0.anec --rounds 25
+```
+
+Pass `--tile-shift 0x9` for whole-program ANEC containers whose header tile
+counts use 512-byte units; libane's default 0xe matches H13 island
+containers. `--json PATH` writes the sample-level report without changing
+the stdout latency report.
+
 ## Core ML shard placement: `ane_int4_shard_audit.py`
 
 Run this gate **before** benchmarking or deploying convolution-based Core ML

@@ -142,6 +142,35 @@ def test_link_reports_enospc_and_skips_single_prog(monkeypatch):
     assert ane_direct.link_resident([_bare_prog(1)]) == 0 and calls == [2]
 
 
+def test_surface_sizes_read_the_projected_io_counts(monkeypatch):
+    import ctypes
+
+    mem = ctypes.create_string_buffer(64)
+    nn = ctypes.addressof(mem)
+    ctypes.c_uint32.from_address(nn + ane_direct._NN_SRC_COUNT).value = 2
+    ctypes.c_uint32.from_address(nn + ane_direct._NN_DST_COUNT).value = 1
+    monkeypatch.setattr(ane_direct, "_src_size", lambda nn, i: 100 + i)
+    monkeypatch.setattr(ane_direct, "_dst_size", lambda nn, i: 200 + i)
+
+    prog = _bare_prog(nn)
+    assert prog.io_counts() == (2, 1)
+    assert prog.surface_sizes() == ([100, 101], [200])
+
+
+def test_tile_shift_constructor_uses_the_libane_shift_entry(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        ane_direct, "_init_shift",
+        lambda path, dev, shift: calls.append((path, dev, shift)) or 0xC0)
+    monkeypatch.setattr(
+        ane_direct, "_init",
+        lambda *a: (_ for _ in ()).throw(AssertionError("default init")))
+
+    prog = ane_direct.Prog("whole.anec", dev=2, tile_shift=9)
+    assert prog.nn == 0xC0
+    assert calls == [(b"whole.anec", 2, 9)]
+
+
 # --- ANE_PIN_FAST: opt-in pin of the submitting thread to the fastest cpufreq cluster ---
 
 def _cpufreq(tmp_path, policies):
