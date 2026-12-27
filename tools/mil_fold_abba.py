@@ -57,6 +57,7 @@ def build_transformer_block_mil(*, layers: int = 24, const_chain: int = 8) -> st
         t2 = f"l{layer}_t2"
         t3 = f"l{layer}_t3"
         mm = f"l{layer}_mm"
+        scaled = f"l{layer}_scaled"
         add = f"l{layer}_out"
         lines.append(
             f'        tensor<fp16, [1, 64, 1, 64]> {t1} = transpose(perm = perm_id, x = {cur})[name = string("{t1}")];'
@@ -67,11 +68,16 @@ def build_transformer_block_mil(*, layers: int = 24, const_chain: int = 8) -> st
         lines.append(
             f'        tensor<fp16, [1, 64, 1, 64]> {t3} = transpose(perm = perm_sw, x = {t2})[name = string("{t3}")];'
         )
+        # A 1x64 row times its 64x1 column. Scale the dot product by
+        # 1/4096 before broadcasting it over the residual to keep 24 layers finite.
         lines.append(
-            f'        tensor<fp16, [1, 64, 1, 64]> {mm} = matmul(transpose_x = bool(false), transpose_y = bool(false), x = {t2}, y = {t2})[name = string("{mm}")];'
+            f'        tensor<fp16, [1, 64, 1, 1]> {mm} = matmul(transpose_x = bool(true), transpose_y = bool(false), x = {t2}, y = {t2})[name = string("{mm}")];'
         )
         lines.append(
-            f'        tensor<fp16, [1, 64, 1, 64]> {add} = add(x = {t3}, y = {mm})[name = string("{add}")];'
+            f'        tensor<fp16, [1, 64, 1, 1]> {scaled} = mul(x = {mm}, y = fp16(0.000244140625))[name = string("{scaled}")];'
+        )
+        lines.append(
+            f'        tensor<fp16, [1, 64, 1, 64]> {add} = add(x = {t3}, y = {scaled})[name = string("{add}")];'
         )
         cur = add
     lines.append(f"    }} -> ({', '.join([cur, *live_consts])});")
@@ -155,6 +161,10 @@ def main():
         out_a, rep_a = run_once(candidate, text)
         assert out_b == out_a, f"Emitted MIL mismatch on {name}"
         assert rep_b == rep_a, f"Report mismatch on {name}: {rep_b} != {rep_a}"
+        if name == "transformer_24l_blobfile_transposes":
+            assert rep_a["matmul_flags_absorbed"] == 2 * 24
+            diffs = candidate.parity_check(text, out_a)
+            assert all(diff == 0 for diff in diffs.values()), diffs
         cases[name] = abba(
             lambda t=text: run_once(base, t),
             lambda t=text: run_once(candidate, t),
