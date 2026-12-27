@@ -130,13 +130,17 @@ def test_compare_pad_scan_parity():
 @pytest.mark.parametrize("d", DESCS[:3])
 def test_island_real_pack_surface_parity(d, tmp_path):
     rng = np.random.default_rng(9)
+    shape = (d["N"], d["C"], d["H"], d["W"])
     for dtype, name in ((np.float16, "fp16"), (np.uint8, "bool")):
-        desc = dict(d, dtype=dtype)
-        arr = rng.uniform(-1, 1, (d["N"], d["C"], d["H"], d["W"])).astype(dtype)
+        desc = dict(d, dtype=name)
+        if name == "bool":
+            arr = rng.integers(0, 2, size=shape, dtype=dtype)
+        else:
+            arr = rng.uniform(-1, 1, shape).astype(dtype)
         p = tmp_path / f"s-{name}.bin"
         ilr.pack_surface(p, arr, desc)
         want = ref_pack(desc, arr, dtype)
-        assert np.fromfile(p, dtype=dtype).tobytes() == want.tobytes()
+        np.testing.assert_array_equal(np.fromfile(p, dtype=np.uint8), want.view(np.uint8))
 
 
 def test_island_real_pack_surface_casts_like_the_loop(tmp_path):
