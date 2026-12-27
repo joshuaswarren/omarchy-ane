@@ -110,7 +110,7 @@ define mutant
 	cp ane_h18_main.c ane_h18_soc.c ane_h18.h ane_h18_dt.h ane_h18_fwload.h ane_h18_fw_pins.h ane_h18_fw_layout.h ane_h18_progtab.h ane_h18_res_uapi.h /tmp/ane_h18-$(1)/
 	sed '$(2)' ane_h18_main.c > /tmp/ane_h18-$(1)/ane_h18_main.c
 	grep -q '$(3)' /tmp/ane_h18-$(1)/ane_h18_main.c
-	$(SIM_CC) $(SIM_CFLAGS) -I /tmp/ane_h18-$(1)/sim -I /tmp/ane_h18-$(1)/sim/inc -o /tmp/ane_h18-$(1)/sim_h18 /tmp/ane_h18-$(1)/sim/sim_harness.c
+	$(SIM_CC) $(SIM_CFLAGS) -I /tmp/ane_h18-$(1)/sim -I /tmp/ane_h18-$(1)/sim/inc -I /tmp/ane_h18-$(1)/sim/inc/drm -o /tmp/ane_h18-$(1)/sim_h18 /tmp/ane_h18-$(1)/sim/sim_harness.c
 	@/tmp/ane_h18-$(1)/sim_h18 $(4) > /tmp/ane_h18-$(1)/run.log 2>&1; \
 	s=$$?; \
 	echo "--- $(1) mutant harness tail ---"; tail -3 /tmp/ane_h18-$(1)/run.log; \
@@ -124,7 +124,7 @@ define mutant_progtab
 	cp ane_h18_main.c ane_h18_soc.c ane_h18.h ane_h18_dt.h ane_h18_fwload.h ane_h18_fw_pins.h ane_h18_fw_layout.h ane_h18_progtab.h ane_h18_res_uapi.h /tmp/ane_h18-$(1)/
 	sed '$(2)' ane_h18_progtab.h > /tmp/ane_h18-$(1)/ane_h18_progtab.h
 	grep -q '$(3)' /tmp/ane_h18-$(1)/ane_h18_progtab.h
-	$(SIM_CC) $(SIM_CFLAGS) -I /tmp/ane_h18-$(1)/sim -I /tmp/ane_h18-$(1)/sim/inc -o /tmp/ane_h18-$(1)/sim_h18 /tmp/ane_h18-$(1)/sim/sim_harness.c
+	$(SIM_CC) $(SIM_CFLAGS) -I /tmp/ane_h18-$(1)/sim -I /tmp/ane_h18-$(1)/sim/inc -I /tmp/ane_h18-$(1)/sim/inc/drm -o /tmp/ane_h18-$(1)/sim_h18 /tmp/ane_h18-$(1)/sim/sim_harness.c
 	@/tmp/ane_h18-$(1)/sim_h18 $(4) > /tmp/ane_h18-$(1)/run.log 2>&1; \
 	s=$$?; \
 	echo "--- $(1) mutant harness tail ---"; tail -3 /tmp/ane_h18-$(1)/run.log; \
@@ -386,9 +386,9 @@ sim-mutation-pgnosecdata:
 sim-mutation-pgnoindata:
 	$(call mutant,pgnoindata,s/memcpy(b->va, fw + p->io\[i\].doff, p->io\[i\].dsize);/(void)fw; \/* NEG: no input data *\//,NEG: no input data,pos)
 
-# the call latency stamp is the start of the call, not the moment the finish event was seen
+# the call latency stamp is the start of the call, not the moment the finish event was seen (the stamp moved into WRITE_ONCE with #779)
 sim-mutation-pgnostamp:
-	$(call mutant,pgnostamp,s/ane->call_t1 = ktime_get_ns();/ane->call_t1 = ane->call_t0; \/* NEG: stamp is the start *\//,NEG: stamp is the start,pos)
+	$(call mutant,pgnostamp,s/WRITE_ONCE(ane->call_t1, ktime_get_ns());/WRITE_ONCE(ane->call_t1, ane->call_t0); \/* NEG: stamp is the start *\//,NEG: stamp is the start,pos)
 
 # prog_out_words logs no output buffer
 sim-mutation-pgnooutdump:
@@ -498,9 +498,9 @@ sim-mutation-resfreeonfail:
 sim-mutation-resnoexcl:
 	$(call mutant,resnoexcl,s/else if (ane->res_open)/else if (0 \/* NEG: exclusive open off *\/)/,NEG: exclusive open off,pos)
 
-# finish event matching ignores prog_id/proc_id on resident calls
+# finish event matching ignores prog_id/proc_id on resident calls (the single-call match gained the callm guard with #825)
 sim-mutation-resnomatchid:
-	$(call mutant,resnomatchid,s/if (ane->call_match_ids && (prog != ane->call_prog_id || proc != ane->call_proc_id))/if (0 \/* NEG: prog+proc match off *\/)/,NEG: prog+proc match off,pos)
+	$(call mutant,resnomatchid,s/ane->call_match_ids && !ane->call_nids/0 \&\& !ane->call_nids \/* NEG: prog+proc match off *\//,NEG: prog+proc match off,pos)
 
 # resident DESTROY_PROGRAM sends 0x10/8 bytes instead of proven 0x0c/4 bytes
 sim-mutation-resdestroylen:

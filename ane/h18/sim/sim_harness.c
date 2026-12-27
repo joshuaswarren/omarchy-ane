@@ -125,8 +125,10 @@ struct sim_fw_prog {
 	u64 sec_size[9];
 	u64 sec2_iova;
 	u64 sec2_size;
+	bool embedded;		/* the file embeds an input (dsize > 0): the host loads its bytes into the surface at retain */
 };
 static struct sim_fw_prog sim_fw_progs[32];
+static int sim_res_fw_embedded;	/* the last program file the hook served embeds an input */
 static u32 sim_fw_next_prog, sim_fw_next_proc;
 static u16 sim_res_fail_op;		/* nonzero: return sim_res_fail_ack on this op (filtered by sim_res_fail_prog if nonzero) */
 static u32 sim_res_fail_prog;
@@ -400,6 +402,7 @@ static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 		v = 0x5a + sim_fw_next_prog++;
 		fp->prog_id = v;
 		fp->out_tag = 0x11223344u + slot;
+		fp->embedded = sim_res_fw_embedded;
 		fp->live = true;
 		if (sim_prog_mode != 4) {
 			memcpy(blk + 0x1b8, &v, 4);
@@ -515,7 +518,9 @@ static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 						sim_out_written = 1;
 					}
 				} else {
-					if ((bid == 5 && sim_buf_va(a)[0] != 0xaa) || (bid == 6 && sim_buf_va(a)[0] != 0xbb) || (bid != 4 && bid != 5 && bid != 6))	/* the input data of the file is in the surface */
+					/* the input data of the file is in the surface, for a file that embeds it (#780 refuses a resident call on such a program) */
+					if ((fp->embedded && ((bid == 5 && sim_buf_va(a)[0] != 0xaa) || (bid == 6 && sim_buf_va(a)[0] != 0xbb))) ||
+					    (bid != 4 && bid != 5 && bid != 6))
 						return 7;
 					if (type == 1 && (o = sim_buf_va(a)) && (sim_prog_mode != 12 || !sim_out_written)) {	/* mode 12: only the first call writes the output */
 						v = fp->out_tag;
@@ -3225,6 +3230,8 @@ static u8 sim_blob_bad_doff[0x10000];
 static size_t sim_blob_bad_doff_len;
 static u8 sim_blob_weighted[0x10000];
 static size_t sim_blob_weighted_len;
+static u8 sim_blob_embedded[0x10000];	/* the program with its two inputs embedded: a resident `call` refuses it (#780) */
+static size_t sim_blob_embedded_len;
 static u8 sim_blob_bad[32];
 
 static int sim_res_fw_hook(const char *name, const u8 **data, size_t *size)
@@ -3247,6 +3254,11 @@ static int sim_res_fw_hook(const char *name, const u8 **data, size_t *size)
 		*size = sim_blob_weighted_len;
 		return 0;
 	}
+	if (!strcmp(name, "embedded.bin")) {
+		*data = sim_blob_embedded;
+		*size = sim_blob_embedded_len;
+		return 0;
+	}
 	if (!strcmp(name, "plain_io.bin")) {
 		*data = sim_blob_plain_io;
 		*size = sim_blob_plain_io_len;
@@ -3262,6 +3274,39 @@ static int sim_res_fw_hook(const char *name, const u8 **data, size_t *size)
 	return 0;
 }
 
+/* True when the program file embeds an input: an io record (after the nsec section records, 0x20 bytes each) with dir 0 and dsize > 0. */
+static int sim_prog_embeds_input(const u8 *b, size_t size)
+{
+	u32 nsec, nio, i;
+
+	if (size < 0x14)
+		return 0;
+	memcpy(&nsec, b + 8, 4);
+	memcpy(&nio, b + 12, 4);
+	if (nsec > ANE_H18_PROG_MAX_SECS || nio > ANE_H18_PROG_MAX_IO)
+		return 0;	/* the parser refuses the file before any load */
+	for (i = 0; i < nio && 0x20 + ((size_t)nsec + i + 1) * 0x20 <= size; i++) {
+		const u8 *r = b + 0x20 + (nsec + i) * 0x20;
+		u32 dir;
+		u64 dsz;
+
+		memcpy(&dir, r + 4, 4);
+		memcpy(&dsz, r + 24, 8);
+		if (dir == 0 && dsz)
+			return 1;
+	}
+	return 0;
+}
+
+static int sim_res_fw_hook_named(const char *name, const u8 **data, size_t *size)
+{
+	int ret = sim_res_fw_hook(name, data, size);
+
+	if (!ret)
+		sim_res_fw_embedded = sim_prog_embeds_input(*data, *size);
+	return ret;
+}
+
 /* records whether res_lock was held while the firmware was fetched, and breaks the engine meanwhile */
 static int sim_hook_mutex_depth = -1;
 static struct ane_h18 *sim_hook_break;
@@ -3271,7 +3316,7 @@ static int sim_res_fw_hook_break(const char *name, const u8 **data, size_t *size
 	sim_hook_mutex_depth = sim_mutex_depth;
 	if (sim_hook_break)
 		sim_hook_break->live_broken = true;
-	return sim_res_fw_hook(name, data, size);
+	return sim_res_fw_hook_named(name, data, size);
 }
 
 static void res_boot_live(void)
@@ -3281,12 +3326,18 @@ static void res_boot_live(void)
 
 	kboot_setup();
 	make_blob();
+	/* io[0] and io[1] (the two inputs): clear doff and dsize. Since #780 a resident `call` refuses
+	 * embedded-input programs with -EOPNOTSUPP, so every resident program a test calls (sim.bin,
+	 * plain_io.bin, weighted.bin) carries no embedded data; embedded.bin keeps the file's inputs
+	 * for the refusal tests. */
+	memcpy(sim_blob_embedded, sim_blob, sim_blob_len);
+	sim_blob_embedded_len = sim_blob_len;
 	memcpy(sim_blob_plain, sim_blob, sim_blob_len);
 	sim_blob_plain_len = sim_blob_len;
-	memcpy(sim_blob_plain_io, sim_blob, sim_blob_len);
-	sim_blob_plain_io_len = sim_blob_len;
-	/* io[0] (id=5): clear doff and dsize for a plain-input program without embedded data. */
-	memset(sim_blob_plain_io + 0x20 + 6 * 0x20 + 16, 0, 16);
+	memset(sim_blob_plain + 0x20 + 6 * 0x20 + 16, 0, 16);
+	memset(sim_blob_plain + 0x20 + 7 * 0x20 + 16, 0, 16);
+	memcpy(sim_blob_plain_io, sim_blob_plain, sim_blob_plain_len);
+	sim_blob_plain_io_len = sim_blob_plain_len;
 	memcpy(sim_blob_bad_doff, sim_blob_plain_io, sim_blob_plain_io_len);
 	sim_blob_bad_doff_len = sim_blob_plain_io_len;
 	/* io[0] (id=5): nonzero doff with dsize=0 must still be refused by CALL_IO. */
@@ -3294,8 +3345,10 @@ static void res_boot_live(void)
 	make_blob_kern_weights();
 	memcpy(sim_blob_weighted, sim_blob, sim_blob_len);
 	sim_blob_weighted_len = sim_blob_len;
+	memset(sim_blob_weighted + 0x20 + 6 * 0x20 + 16, 0, 16);
+	memset(sim_blob_weighted + 0x20 + 7 * 0x20 + 16, 0, 16);
 	memset(sim_blob_bad, 0xff, sizeof(sim_blob_bad));
-	sim_fw_hook = sim_res_fw_hook;
+	sim_fw_hook = sim_res_fw_hook_named;
 
 	alias_mbox = rtkit_hello = rtkit_start = read_scratch = true;
 	handshake = hs_chan = hs_cmds = hs_start = true;
@@ -4156,33 +4209,32 @@ static void pos_residency(void)
 		    "RP11i unmatched finish on CALL_IO returns -EIO without copying output, quarantines engine (-ESHUTDOWN)");
 	}
 
-	/* RP11j: CALL_IO refuses embedded-input control programs (doff != 0 or dsize != 0) with -EINVAL
-	 * before touching DMA or issuing PROCEDURE_CALL, so legacy ASCII call still sees embedded input intact. */
+	/* RP11j: CALL_IO refuses an embedded-input program (doff != 0 or dsize != 0; the parser only allows doff with
+	 * dsize) with -EINVAL before touching DMA or issuing PROCEDURE_CALL; since #780 the legacy ASCII call refuses
+	 * such a program too (-EOPNOTSUPP, no command), so the embedded input stays as the file loaded it. */
 	{
 		struct file f;
-		char hCtrl_str[32], hDoff_str[32], rep[96], cmd[128];
-		u64 hCtrl = 0, hDoff = 0;
+		char h_str[32], rep[96], cmd[128];
+		u64 h = 0;
 		u8 overwrite[512], out_buf[512];
 		struct ane_h18_res_call_io creq;
 		int prog_before;
-		long r_embed, r_doff;
+		long r_embed;
 		ssize_t r_legacy;
 
 		res_boot_live();
 		probe_now();
 		res_open(&f);
-		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", hCtrl_str, sizeof(hCtrl_str));
-		hCtrl_str[16] = '\0';
-		sscanf(hCtrl_str, "%llx", (unsigned long long *)&hCtrl);
-		res_cmd(&f, "retain bad_doff.bin 0 0 0 0 0\n", hDoff_str, sizeof(hDoff_str));
-		hDoff_str[16] = '\0';
-		sscanf(hDoff_str, "%llx", (unsigned long long *)&hDoff);
+		chk(res_cmd(&f, "retain embedded.bin 0 0 0 0 0\n", h_str, sizeof(h_str)) == 17,
+		    "RP11j0 an embedded-input program retains (the refusal is at the call)");
+		h_str[16] = '\0';
+		sscanf(h_str, "%llx", (unsigned long long *)&h);
 
 		memset(overwrite, 0x33, sizeof(overwrite));
 		memset(out_buf, 0x88, sizeof(out_buf));
 		memset(&creq, 0, sizeof(creq));
 		creq.version = ANE_H18_RES_ABI_VERSION;
-		creq.handle = hCtrl;
+		creq.handle = h;
 		creq.in_surface_id = 5;
 		creq.out_surface_id = 4;
 		creq.in_len = sizeof(overwrite);
@@ -4192,18 +4244,19 @@ static void pos_residency(void)
 
 		prog_before = sim_prog_n;
 		r_embed = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&creq);
-		creq.handle = hDoff;
-		r_doff = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&creq);
-		/* Legacy ASCII call on hCtrl checks sim_buf_va(id5)[0] == 0xaa in fake FW; must still succeed. */
-		snprintf(cmd, sizeof(cmd), "call %s\n", hCtrl_str);
+		chk(r_embed == -EINVAL && sim_prog_n == prog_before && overwrite[0] == 0x33,
+		    "RP11j CALL_IO refuses an embedded input (-EINVAL) with no command and no overwrite of the file's bytes");
+		/* Legacy ASCII call on the same handle: refused by #780 before any command. */
+		snprintf(cmd, sizeof(cmd), "call %s\n", h_str);
 		r_legacy = res_cmd(&f, cmd, rep, sizeof(rep));
-		snprintf(cmd, sizeof(cmd), "free %s\n", hCtrl_str); res_cmd(&f, cmd, rep, sizeof(rep));
-		snprintf(cmd, sizeof(cmd), "free %s\n", hDoff_str); res_cmd(&f, cmd, rep, sizeof(rep));
+		chk(r_legacy == -EOPNOTSUPP && sim_prog_n == prog_before,
+		    "RP11j2 legacy call refuses an embedded-input program with -EOPNOTSUPP and no PROCEDURE_CALL (#780)");
+		snprintf(cmd, sizeof(cmd), "free %s\n", h_str);
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == 3,
+		    "RP11j3 the refused program frees cleanly (ok)");
 		res_close(&f);
 		ane_h18_remove(&pdev);
-		chk(r_embed == -EINVAL && r_doff == -EINVAL && sim_prog_n == prog_before + 5 &&
-		    r_legacy > 0 && res_live_dma() == 0 && sim_kv_live == 0,
-		    "RP11j CALL_IO refuses embedded/nonzero-doff input (-EINVAL) with no call/overwrite; legacy call preserves 0xaa input");
+		chk(res_live_dma() == 0 && sim_kv_live == 0, "RP11j4 remove after the refusals leaves zero DMA and kv leaks");
 	}
 
 	/* RP12: noncontiguous SG surfaces (> 1 MiB) + ANE_H18_IOC_CALL_MULTI_IO (2 in + 2 out + >1M scratch + preloaded const). */
@@ -4218,8 +4271,9 @@ static void pos_residency(void)
 		struct { u32 id; u64 sz; } secs[6] = {
 			{ 1, 0x40 }, { 2, 0x40 }, { 3, 0x40 }, { 4, 0x40 }, { 5, 0x40 }, { 7, 0x40 }
 		};
+		/* The const (11) carries no file data: since #780 a resident call refuses any embedded input, so the test preloads the surface itself. */
 		struct { u32 id, dir; u64 sz, dsz; } ios[6] = {
-			{ 11, 0, 0x4000, 0x40 },        /* preloaded const */
+			{ 11, 0, 0x4000, 0 },           /* preloaded const */
 			{ 64, 2, 0x200000, 0 },         /* 2 MiB scratch -> exercises noncontiguous SG path */
 			{ 5,  0, 0x4000, 0 },           /* writable input 0 */
 			{ 6,  0, 0x4000, 0 },           /* writable input 1 */
@@ -4227,7 +4281,7 @@ static void pos_residency(void)
 			{ 7,  1, 0x4000, 0 },           /* output 1 */
 		};
 		u32 i, ver = 1;
-		u64 sec_off[6], pre_off = 0;
+		u64 sec_off[6];
 
 		memset(mblob, 0, sizeof(mblob));
 		for (i = 0; i < nsec; i++) {
@@ -4235,9 +4289,6 @@ static void pos_residency(void)
 			memset(mblob + cur, (int)(0x10 + i), secs[i].sz);
 			cur += secs[i].sz;
 		}
-		pre_off = cur;
-		memset(mblob + pre_off, 0x77, 0x40);
-		cur += 0x40;
 		fsz = cur;
 		memcpy(mblob, "ANEP", 4);
 		memcpy(mblob + 4, &ver, 4);
@@ -4252,11 +4303,11 @@ static void pos_residency(void)
 		}
 		for (i = 0; i < nio; i++) {
 			u8 *r = mblob + 0x20 + (nsec + i) * 0x20;
-			u64 doff = ios[i].dsz ? pre_off : 0;
+			u64 zero = 0;
 			memcpy(r, &ios[i].id, 4);
 			memcpy(r + 4, &ios[i].dir, 4);
 			memcpy(r + 8, &ios[i].sz, 8);
-			memcpy(r + 16, &doff, 8);
+			memcpy(r + 16, &zero, 8);	/* doff */
 			memcpy(r + 24, &ios[i].dsz, 8);
 		}
 
@@ -4277,10 +4328,11 @@ static void pos_residency(void)
 			struct ane_h18_res_slot *sl = &ane_p->res_tab.slots[0];
 			u8 in0[128], in1[256], out0[512], out1[256];
 			struct ane_h18_res_call_multi_io mreq;
-			long r_ok, r_dup, r_emb, r_tail, r_cnt, r_pad;
+			long r_ok, r_dup, r_tail, r_cnt, r_pad;
 
 			chk(sl->pg_io[1].sgt != NULL && sl->pg_io[0].sgt == NULL,
 			    "RP12a2 2 MiB scratch allocated via dma_alloc_noncontiguous, <=1 MiB via coherent");
+			memset(sl->pg_io[0].va, 0x77, 64);	/* the preloaded const CALL_MULTI_IO must leave alone */
 			memset(sl->pg_io[1].va, 0x55, 64);
 			memset((u8 *)sl->pg_io[2].va + sizeof(in0), 0xee, 64);
 			memset((u8 *)sl->pg_io[3].va + sizeof(in1), 0xee, 64);
@@ -4316,8 +4368,6 @@ static void pos_residency(void)
 
 			mreq.inputs[1].surface_id = 5;
 			r_dup = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_MULTI_IO, (unsigned long)(uintptr_t)&mreq);
-			mreq.inputs[1].surface_id = 11;
-			r_emb = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_MULTI_IO, (unsigned long)(uintptr_t)&mreq);
 			mreq.inputs[1].surface_id = 6;
 			mreq.inputs[2].surface_id = 99;
 			r_tail = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_MULTI_IO, (unsigned long)(uintptr_t)&mreq);
@@ -4326,9 +4376,9 @@ static void pos_residency(void)
 			r_cnt = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_MULTI_IO, (unsigned long)(uintptr_t)&mreq);
 			mreq.in_count = 2; mreq.pad = 1;
 			r_pad = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_MULTI_IO, (unsigned long)(uintptr_t)&mreq);
-			chk(r_dup == -EINVAL && r_emb == -EINVAL && r_tail == -EINVAL &&
-			    r_cnt == -EINVAL && r_pad == -EINVAL && sim_kv_live == 0,
-			    "RP12c CALL_MULTI_IO rejects duplicate/embedded/nonzero-unused/zero-count/nonzero-pad with -EINVAL");
+			/* an embedded input is refused for the whole program before CALL_MULTI_IO's own checks (#780, RP11j2) */
+			chk(r_dup == -EINVAL && r_tail == -EINVAL && r_cnt == -EINVAL && r_pad == -EINVAL && sim_kv_live == 0,
+			    "RP12c CALL_MULTI_IO rejects duplicate/nonzero-unused/zero-count/nonzero-pad with -EINVAL");
 		}
 
 		snprintf(cmd, sizeof(cmd), "free %s\n", hA_str);
