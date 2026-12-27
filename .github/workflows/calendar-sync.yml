@@ -1,0 +1,35 @@
+name: CalendarSync
+on:
+  pull_request:
+    paths:
+      - 'bindings/swift/CalendarSync/**'
+      - '.github/workflows/calendar-sync.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'bindings/swift/CalendarSync/**'
+      - '.github/workflows/calendar-sync.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: macOS unit tests
+        run: swift test --package-path bindings/swift/CalendarSync
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen for the simulator test host
+        run: brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+      - name: iOS unit tests and real EventKit round trip
+        working-directory: bindings/swift/CalendarSync/Integration
+        run: bash test.sh
