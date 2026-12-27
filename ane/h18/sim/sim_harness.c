@@ -2,6 +2,7 @@
 /*
  * sim/sim_harness.c: drives the real ane_h18 probe through every stage against sim/shim.h.
  *   sim_h18 pos                positive controls (exit 0 iff all pass)
+ *   sim_h18 resident-spec      bounded waits and occupancy on a simulated live engine
  *   sim_h18 neg-psd-never      a slot that never acknowledges: FAIL, undo, no ASC read
  *   sim_h18 neg-psd-wrong      a slot that acknowledges the wrong state: FAIL, no ASC read
  *   sim_h18 neg-dt             tampered windows or properties: refused before any bus access
@@ -5038,6 +5039,85 @@ static void pos_quiet_and_pmc_bypass(void)
 	}
 }
 
+/* Run the actual resident wait loops against a firmware that acknowledges
+ * PROCEDURE_CALL but never posts a finish. Measure simulated time, not host
+ * scheduling. An early refusal (e.g. an embedded input, #731) is not proof
+ * of a working timeout. */
+static void resident_spec(void)
+{
+	static const unsigned int invalid[] = { 9, 5001 };
+	static const unsigned int waits[] = { 10, 1000, 5000 };
+	struct file f;
+	char h[2][32], cmd[96], rep[128];
+	unsigned int i, j;
+
+	chk(hs_wait_ms == 1000, "resident default timeout is 1000 ms");
+	chk(max_resident == 16 && ANE_H18_RES_HARD_MAX == 160,
+	    "resident occupancy: default 16, host hard limit 160");
+	chk(ANE_H18_RES_CALLN_MAX == 16 && ANE_H18_RES_CALLM_MAX == 16,
+	    "resident occupancy: at most 16 calls per burst");
+	res_boot_live();
+	max_resident = 161;
+	if (probe_now()) {
+		chk(0, "resident occupancy probe");
+		return;
+	}
+	chk(((struct ane_h18 *)platform_get_drvdata(&pdev))->res_tab.nslots == 160,
+	    "over-limit resident table clamped at probe");
+	ane_h18_remove(&pdev);
+	max_resident = ANE_H18_RES_DEFAULT_MAX;
+	for (i = 0; i < ARRAY_SIZE(invalid); i++) {
+		res_boot_live();
+		hs_wait_ms = invalid[i];
+		chk(probe_now() == -EINVAL && !writes(), "resident timeout outside 10..5000 refused before writes");
+	}
+	for (i = 0; i < ARRAY_SIZE(waits); i++) {
+		unsigned int budget = waits[i] * (i ? 2 : 1);
+		u64 start, elapsed;
+		ssize_t ret;
+
+		res_boot_live();
+		hs_wait_ms = waits[i];
+		hs_settle_ms = 0; /* isolate the finish wait from unload settling */
+		sim_res_io_echo = 1;
+		/* Both input records must be plain, including id 6. */
+		memset(sim_blob_plain_io + 0x20 + 7 * 0x20 + 16, 0, 16);
+		if (probe_now() || res_open(&f)) {
+			chk(0, "resident probe and open");
+			return;
+		}
+		chk(((struct ane_h18 *)platform_get_drvdata(&pdev))->res_tab.nslots == 16,
+		    "default resident table has 16 slots");
+		for (j = 0; j < 2; j++) {
+			if (res_cmd(&f, "retain plain_io.bin 0 0 0 0 0\n", h[j], sizeof(h[j])) != 17) {
+				chk(0, "resident retain");
+				return;
+			}
+			h[j][16] = '\0';
+		}
+		if (!i)
+			snprintf(cmd, sizeof(cmd), "call %s\n", h[0]);
+		else if (i == 1)
+			snprintf(cmd, sizeof(cmd), "calln %s 2\n", h[0]);
+		else
+			snprintf(cmd, sizeof(cmd), "callm %s %s\n", h[0], h[1]);
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="),
+		    "resident positive control completes");
+		sim_prog_mode = 3;
+		start = ktime_get_ns();
+		ret = res_cmd(&f, cmd, rep, sizeof(rep));
+		elapsed = (ktime_get_ns() - start) / NSEC_PER_MSEC;
+		printf("  %.*s: elapsed=%llu ms budget=%u ms\n", (int)strcspn(cmd, " "), cmd,
+		       (unsigned long long)elapsed, budget);
+		chk(ret == -EIO && log_count("engine stays live") == 1 && !sim_owner_module.refs,
+		    "missing finish times out and unload probe recovers the engine");
+		chk(elapsed >= budget && elapsed <= budget + 1,
+		    "resident timeout is one hs_wait_ms per submission (+1 sim sleep tick)");
+		res_close(&f);
+		ane_h18_remove(&pdev);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = argc > 1 ? argv[1] : "pos";
@@ -5057,6 +5137,8 @@ int main(int argc, char **argv)
 		pos_accel();
 		pos_quiet_and_pmc_bypass();
 		printf("%s\n", fails ? "SIM-TEST: FAILED" : "SIM-TEST: all positive controls PASS");
+	} else if (!strcmp(mode, "resident-spec")) {
+		resident_spec();
 	} else if (!strcmp(mode, "neg-psd-never")) {
 		fails = neg_never();
 	} else if (!strcmp(mode, "neg-psd-wrong")) {
@@ -5081,7 +5163,7 @@ int main(int argc, char **argv)
 		pos_prog_parse();
 		pos_prog_bounds();
 	} else {
-		fprintf(stderr, "usage: sim_h18 [pos|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads|pos-progparse|pos-resident-streams]\n");
+		fprintf(stderr, "usage: sim_h18 [pos|resident-spec|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads|pos-progparse|pos-resident-streams]\n");
 		return 2;
 	}
 	return fails ? 1 : 0;
