@@ -386,9 +386,9 @@ sim-mutation-pgnosecdata:
 sim-mutation-pgnoindata:
 	$(call mutant,pgnoindata,s/memcpy(b->va, fw + p->io\[i\].doff, p->io\[i\].dsize);/(void)fw; \/* NEG: no input data *\//,NEG: no input data,pos)
 
-# the call latency stamp is the start of the call, not the moment the finish event was seen
+# the call latency stamp is the start of the call, not the moment the finish event was seen (the stamp moved into WRITE_ONCE with #779)
 sim-mutation-pgnostamp:
-	$(call mutant,pgnostamp,s/ane->call_t1 = ktime_get_ns();/ane->call_t1 = ane->call_t0; \/* NEG: stamp is the start *\//,NEG: stamp is the start,pos)
+	$(call mutant,pgnostamp,s/WRITE_ONCE(ane->call_t1, ktime_get_ns());/WRITE_ONCE(ane->call_t1, ane->call_t0); \/* NEG: stamp is the start *\//,NEG: stamp is the start,pos)
 
 # prog_out_words logs no output buffer
 sim-mutation-pgnooutdump:
@@ -498,9 +498,9 @@ sim-mutation-resfreeonfail:
 sim-mutation-resnoexcl:
 	$(call mutant,resnoexcl,s/else if (ane->res_open)/else if (0 \/* NEG: exclusive open off *\/)/,NEG: exclusive open off,pos)
 
-# finish event matching ignores prog_id/proc_id on resident calls
+# finish event matching ignores prog_id/proc_id on resident calls (the single-call match gained the callm guard with #825)
 sim-mutation-resnomatchid:
-	$(call mutant,resnomatchid,s/if (ane->call_match_ids && (prog != ane->call_prog_id || proc != ane->call_proc_id))/if (0 \/* NEG: prog+proc match off *\/)/,NEG: prog+proc match off,pos)
+	$(call mutant,resnomatchid,s/ane->call_match_ids && !ane->call_nids/0 \&\& !ane->call_nids \/* NEG: prog+proc match off *\//,NEG: prog+proc match off,pos)
 
 # resident DESTROY_PROGRAM sends 0x10/8 bytes instead of proven 0x0c/4 bytes
 sim-mutation-resdestroylen:
