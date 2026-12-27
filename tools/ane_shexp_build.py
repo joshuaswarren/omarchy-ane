@@ -2,7 +2,7 @@
 """Build shared-expert tile packs for a row batch S and emit the runner spec.
 
     tools/ane_shexp_build.py --rows 8 --npy NPY_DIR --out OUT_DIR
-        --milc PATH --hwx2anep PATH [--layer 0] [--prefix NAME]
+        --milc PATH [--hwx2anep PATH] [--layer 0] [--prefix NAME]
         [--iova 0x30000000] [--fused | --legacy-tiles]
         [--tiles '{"gate":[1,2,512,1024],"up":[1,2,512,1024],
                    "down":[2,1,1024,512]}']
@@ -40,6 +40,9 @@ import sys
 
 import numpy as np
 
+import hwx2anep
+
+PACKER = pathlib.Path(hwx2anep.__file__).resolve()
 ROWS_OK = (1, 2, 8, 64)
 WINDOW = 0x01000000  # 16 MiB per-program iova window
 # (n-blocks, k-blocks, n-tile, k-tile) per mat; historical 48-tile control.
@@ -164,6 +167,28 @@ def plan_opts(hwx2anep, d, base):
     return mo.groups()
 
 
+def pack_tile(converter, d, base, pack):
+    """Write the H18G pack and derive retain opts from the same IOVA layout."""
+    hwx = d / "out/program-0.hwx"
+    manifest = d / "out/manifest.json"
+    if converter.resolve() == PACKER:
+        blob, plan = hwx2anep.build(hwx.read_bytes(), json.loads(manifest.read_text()),
+                                   h18g=True, iova_base=base)
+        bufs, text, kern = plan["buffers"][0]["addr"], plan["text_addr"], plan["kern_addr"]
+        if kern is None:
+            raise ValueError(f"{hwx}: shared-expert matmul has no kernel weights")
+        pack.write_bytes(blob)
+        return hex(bufs), hex(text), hex(kern), plan["kern_slot"]
+
+    # External converters still use their existing command-line contract.
+    bufs, text, kern, slot = plan_opts(converter, d, base)
+    subprocess.run(
+        [sys.executable, str(converter), "--hwx", str(hwx), "--manifest", str(manifest),
+         "--h18g", "--iova-base", hex(base), "-o", str(pack)],
+        check=True, capture_output=True, text=True)
+    return bufs, text, kern, int(slot)
+
+
 def build_one(milc, d, wt, rows):
     d.mkdir(parents=True, exist_ok=True)
     head = bytearray(128)
@@ -189,7 +214,8 @@ def main():
     ap.add_argument("--npy", required=True, help="blk.*.npy weight dir")
     ap.add_argument("--out", required=True)
     ap.add_argument("--milc", required=True, help="mil-hwxc binary")
-    ap.add_argument("--hwx2anep", required=True)
+    ap.add_argument("--hwx2anep", type=pathlib.Path, default=PACKER,
+                    help="converter override (defaults to the repository packer)")
     ap.add_argument("--layer", type=int, default=0)
     ap.add_argument("--prefix")
     ap.add_argument("--iova", type=lambda x: int(x, 0), default=0x30000000,
@@ -227,16 +253,10 @@ def main():
         wt = weights.tile(name, tiles)
         base = args.iova + i * WINDOW
         build_one(args.milc, d, wt, args.rows)
-        bufs, text, kern, slot = plan_opts(args.hwx2anep, d, base)
-        subprocess.run(
-            [sys.executable, str(args.hwx2anep),
-             "--hwx", str(d / "out/program-0.hwx"),
-             "--manifest", str(d / "out/manifest.json"),
-             "--h18g", "--iova-base", hex(base), "-o", str(pack)],
-            check=True, capture_output=True, text=True)
+        bufs, text, kern, slot = pack_tile(args.hwx2anep, d, base, pack)
         programs[name] = {"file": pack.name, "bufs": bufs, "text": text,
                           "text_const": "0x280", "kern": kern,
-                          "kern_slot": int(slot)}
+                          "kern_slot": slot}
         print("built", i, name, flush=True)
     spec = out / ("spec-%s.json" % prefix)
     spec.write_text(json.dumps({"rows": args.rows, "tiles": tiles,

@@ -1,6 +1,7 @@
 """Exercise the pack default, tiled FP16 I/O, and ABBA evidence gate without ANE."""
 
 import json
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,18 @@ def npy(tmp_path_factory):
         w = rng.standard_normal(build.MEASURED_SHAPES[role]) * 0.025
         np.save(p, w.astype(np.float16))
     return root
+
+
+def test_single_pass_packing_matches_cli_bytes_and_retain_addresses(tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "h18-clip-low"
+    work = tmp_path / "work"
+    shutil.copytree(fixture, work / "out")
+    external = tmp_path / "external_hwx2anep.py"
+    shutil.copyfile(build.PACKER, external)
+    for base in (0x30000000, 0x37000000):
+        old, new = tmp_path / "cli.anep", tmp_path / "single.anep"
+        assert build.pack_tile(external, work, base, old) == build.pack_tile(build.PACKER, work, base, new)
+        assert old.read_bytes() == new.read_bytes()
 
 
 def test_default_is_only_the_measured_cell():
@@ -73,6 +86,7 @@ def test_minted_packs_match_dense_fp64_on_both_engines(packs, npy):
             self.calls = []
 
         def retain(self, entry):
+            assert entry["text_const"] == "0x280"
             name = entry["file"].split("-l00-", 1)[1].removesuffix(".anep")
             return name, (self.root / f"work-{name}" / "weights.bin").read_bytes()[128:]
 
