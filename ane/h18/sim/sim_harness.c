@@ -5308,6 +5308,75 @@ static void resident_spec(void)
 	}
 }
 
+/* Issue #1085: an unanswered resident-call timeout marks the engine broken. The next
+ * resident open is the dispatch of that session: it power-cycles the domain, and when
+ * the core reports running the open returns 0 — not -ESHUTDOWN and not -1080. */
+static void pos_timeout_recovery(void)
+{
+	struct file f;
+	char h[32], rep[128], cmd[96];
+	int opened;
+
+	res_boot_live();
+	if (probe_now() || res_open(&f)) {
+		chk(false, "QC9 probe and open");
+		return;
+	}
+	res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h));
+	h[16] = '\0';
+	snprintf(cmd, sizeof(cmd), "call %s\n", h);
+	sim_prog_mode = 3;
+	sim_res_fail_op = 0x203;
+	sim_res_fail_ack = 0xffff;
+	cmd_retries = 0;
+	chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO,
+	    "QC9a a timed-out call whose terminate is unanswered returns -EIO");
+	sim_prog_mode = 0;
+	sim_res_fail_op = 0;
+	sim_res_fail_ack = 0;
+	chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -ESHUTDOWN,
+	    "QC9b the still-open session stays refused while the engine is wedged");
+	res_close(&f);
+	opened = res_open(&f);
+	chk(opened == 0 && opened != -1080,
+	    "QC9c subsequent resident open after the timeout does not return -1080");
+	chk(log_count("subsequent opens allowed") == 1,
+	    "QC9c the open reset the wedge before claiming the session");
+	res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h));
+	h[16] = '\0';
+	snprintf(cmd, sizeof(cmd), "call %s\n", h);
+	chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="),
+	    "QC9d a new program retains and calls after the timeout reset");
+	res_close(&f);
+	ane_h18_remove(&pdev);
+
+	/* A power-on failure leaves the wedge. The open returns -ESHUTDOWN, not -1080. */
+	res_boot_live();
+	if (probe_now() || res_open(&f)) {
+		chk(false, "QC9e probe");
+		return;
+	}
+	res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h));
+	h[16] = '\0';
+	snprintf(cmd, sizeof(cmd), "call %s\n", h);
+	sim_prog_mode = 3;
+	sim_res_fail_op = 0x203;
+	sim_res_fail_ack = 0xffff;
+	chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO, "QC9e wedge before a failed reset");
+	sim_prog_mode = 0;
+	sim_res_fail_op = 0;
+	sim_res_fail_ack = 0;
+	res_close(&f);
+	sim_rpm_get_fail = 1;
+	opened = res_open(&f);
+	sim_rpm_get_fail = 0;
+	chk(opened == -ESHUTDOWN && opened != -1080,
+	    "QC9e a failed domain reset still refuses the open, and not with -1080");
+	if (!opened)
+		res_close(&f);
+	ane_h18_remove(&pdev);
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = argc > 1 ? argv[1] : "pos";
@@ -5326,7 +5395,11 @@ int main(int argc, char **argv)
 		pos_engine_sel();
 		pos_accel();
 		pos_quiet_and_pmc_bypass();
+		pos_timeout_recovery();
 		printf("%s\n", fails ? "SIM-TEST: FAILED" : "SIM-TEST: all positive controls PASS");
+	} else if (!strcmp(mode, "pos-timeout-recovery")) {
+		pos_timeout_recovery();
+		printf("%s\n", fails ? "SIM-TEST: FAILED" : "SIM-TEST: timeout recovery PASS");
 	} else if (!strcmp(mode, "resident-spec")) {
 		resident_spec();
 	} else if (!strcmp(mode, "neg-psd-never")) {
@@ -5353,7 +5426,7 @@ int main(int argc, char **argv)
 		pos_prog_parse();
 		pos_prog_bounds();
 	} else {
-		fprintf(stderr, "usage: sim_h18 [pos|resident-spec|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads|pos-progparse|pos-resident-streams]\n");
+		fprintf(stderr, "usage: sim_h18 [pos|pos-timeout-recovery|resident-spec|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads|pos-progparse|pos-resident-streams]\n");
 		return 2;
 	}
 	return fails ? 1 : 0;

@@ -36,6 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ane_chain
+import ane_engine_pool
 from ane_engine_pool import EnginePool
 
 
@@ -116,7 +117,7 @@ def _run_static(sessions, jobs, submit):
 
 
 def _open_sessions(paths):
-    return [ane_chain.open_resident(path).open() for path in paths]
+    return [ane_engine_pool.open_session_for_dispatch(path) for path in paths]
 
 
 def main():

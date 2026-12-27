@@ -34,9 +34,80 @@ Errors: if any job raises, the pool stops feeding the queue, joins the
 engine threads, and raises PoolError naming the first job to fail.
 """
 
+import errno
+import os
 import queue
 import threading
 import time
+
+# A resident open after a call timeout. The kernel reports ESHUTDOWN
+# (108) as -108. The dispatch contract names that wedge -1080 so a
+# recovered open never hands it back (issue #1085).
+TIMEOUT_OPEN_ERROR = -1080
+_TIMEOUT_OPEN_CODES = frozenset({-1080, -108, 1080, 108})
+
+
+def _is_timeout_open(code):
+    return code in _TIMEOUT_OPEN_CODES
+
+
+def _opener_code(opener):
+    """opener() -> fd (>=0) or a negative errno, or raises OSError."""
+    try:
+        code = opener()
+    except OSError as exc:
+        if exc.errno in _TIMEOUT_OPEN_CODES:
+            return TIMEOUT_OPEN_ERROR
+        raise
+    if isinstance(code, int) and code in _TIMEOUT_OPEN_CODES:
+        return TIMEOUT_OPEN_ERROR
+    return code
+
+
+def open_resident_dispatch(opener, recover):
+    """Open one resident engine on the dispatch path.
+
+    After a call timeout the device open returns -1080 (or the kernel's
+    -ESHUTDOWN, which this path treats as the same wedge). recover() runs
+    once and the open is repeated. The value returned to the caller is
+    never -1080: a cleared wedge returns the new fd, and a wedge that
+    survives recovery returns -ENODEV.
+    """
+    code = _opener_code(opener)
+    if not _is_timeout_open(code):
+        return code
+    recover()
+    code = _opener_code(opener)
+    if _is_timeout_open(code):
+        return -errno.ENODEV
+    return code
+
+
+def open_session_for_dispatch(path, recover=None):
+    """Open the session the pool dispatches on.
+
+    A post-timeout wedge (errno 108 / 1080, or a session open that
+    returns -1080) is recovered once. The caller never observes -1080.
+    """
+    import ane_chain
+
+    def opener():
+        session = ane_chain.open_resident(path)
+        opened = session.open()
+        if isinstance(opened, int) and opened < 0:
+            return opened
+        return session
+
+    def recover_once():
+        if recover is not None:
+            recover()
+
+    got = open_resident_dispatch(opener, recover_once)
+    if got == -errno.ENODEV:
+        raise OSError(errno.ENODEV, os.strerror(errno.ENODEV))
+    if isinstance(got, int) and got < 0:
+        raise OSError(-got, os.strerror(-got))
+    return got
 
 
 class PoolError(Exception):

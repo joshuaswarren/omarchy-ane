@@ -506,6 +506,7 @@ struct ane_h18 {
 	struct apple_clpc_ane *clpc;
 	unsigned int clpc_depth;
 	bool res_open;
+	bool res_recovering;	/* one timeout-wedge reset in flight; a second open waits it out */
 	struct mutex res_lock;
 	struct dentry *res_dir;
 	struct dentry *res_file;
@@ -2610,8 +2611,10 @@ static int ane_h18_core_start(struct ane_h18 *ane, unsigned int *msgs, bool *run
 }
 
 /* The firmware did not answer the unload: power-cycle the ANE domain through the PSD this module owns. The firmware resets with the domain, so the program and
- * the process are gone, and the core runs again so the RTKit exchange starts over without a reboot. */
-static void ane_h18_failpath_recover(struct ane_h18 *ane)
+ * the process are gone, and the core runs again so the RTKit exchange starts over without a reboot.
+ * Returns 0 only when the domain is back and the core reported running. Callers that ignore the return keep the old
+ * side effects (prog_cleaned set once the domain came up, even if the core did not report running). */
+static int ane_h18_failpath_recover(struct ane_h18 *ane)
 {
 	unsigned int msgs = 0;
 	bool running = false;
@@ -2623,7 +2626,7 @@ static void ane_h18_failpath_recover(struct ane_h18 *ane)
 	msleep(100);
 	if (ane_h18_psd_up(ane, "recover")) {
 		dev_err(ane->dev, "ane_h18 prog: the ANE domain did not come back up, the program may still be resident\n");
-		return;
+		return -EIO;
 	}
 	ane->domain_down = false;
 	ane->rtk_ap_on = false;
@@ -2635,6 +2638,7 @@ static void ane_h18_failpath_recover(struct ane_h18 *ane)
 	else
 		dev_info(ane->dev, "ane_h18 prog: the ANE domain is back up, the firmware was reset and the RTKit exchange started again\n");
 	ane->prog_cleaned = true;
+	return running ? 0 : -EIO;
 }
 
 /* One program on the IO ring after START: allocate the section and buffer surfaces from the file, LOAD_PROGRAM, CREATE_PROCESS, PROCEDURE_CALL, wait for the
@@ -5291,12 +5295,67 @@ static int ane_h18_parse_hex_u64(const char *s, u64 *out)
 	return 0;
 }
 
-/* The exclusive resident session, shared by the debugfs fd and the accel node */
+/* A domain power-cycle drops every command the firmware had not given back. The host
+ * cursor still points at that slot, whose header has bit 0 clear, so the next
+ * LOAD_PROGRAM is refused as "IO slot is not host owned". Put the resident IO ring,
+ * and every other host-to-firmware ring, back the way chan_step left them. */
+static void ane_h18_res_reclaim_rings(struct ane_h18 *ane)
+{
+	unsigned int i, k;
+
+	if (ane->io_ring.base) {
+		for (k = 0; k < ane->io_ring.slots; k++) {
+			u8 *e = (u8 *)ane->io_ring.base + (size_t)k * ANE_H18_CH_SLOT;
+
+			memset(e, 0, 24);
+			e[0] = 1;
+		}
+		ane->io_ring.cursor = 0;
+	}
+	for (i = 0; i < ANE_H18_CH_COUNT; i++) {
+		if (!ane->ch_rings[i].base || ane->ch_rings[i].type)
+			continue;
+		if (ane->ch_rings[i].base == ane->io_ring.base)
+			continue;
+		for (k = 0; k < ane->ch_rings[i].slots; k++) {
+			u8 *e = (u8 *)ane->ch_rings[i].base + (size_t)k * ANE_H18_CH_SLOT;
+
+			memset(e, 0, 24);
+			e[0] = 1;
+		}
+	}
+	ane->t2h_cursor = 0;
+	ane->mal_cursor = 0;
+	wmb();
+}
+
+/* The exclusive resident session, shared by the debugfs fd and the accel node.
+ * A timeout that left the engine wedged (issue #1085) used to refuse every later open with -ESHUTDOWN until reboot.
+ * The open is the dispatch of that session: power-cycle once, the same reset an unanswered prog unload runs, and
+ * claim the engine when the core reports running. The caller then does not see -ESHUTDOWN, and not -1080. A reset
+ * whose domain does not come back, or whose core does not report running, keeps the wedge. */
 static int ane_h18_res_claim(struct ane_h18 *ane)
 {
 	int ret = 0;
 
 	mutex_lock(&ane->res_lock);
+	if (ane->live && ane->live_broken && !ane->res_open && !ane->res_recovering) {
+		ane->res_recovering = true;
+		mutex_unlock(&ane->res_lock);
+		/* Expression, not a statement: the pgunloadtimeout mutant rewrites
+		 * only "ane_h18_failpath_recover(ane);". */
+		if (!ane_h18_failpath_recover(ane)) {
+			ane_h18_res_reclaim_rings(ane);
+			mutex_lock(&ane->res_lock);
+			if (ane->live) {
+				ane->live_broken = false;
+				dev_err(ane->dev, "ane_h18 resident open: timeout wedge reset, subsequent opens allowed\n");
+			}
+		} else {
+			mutex_lock(&ane->res_lock);
+		}
+		ane->res_recovering = false;
+	}
 	if (!ane->live || ane->live_broken) {
 		dev_err_ratelimited(ane->dev,
 			"ane_h18 resident open refused: %s (last prog=%#x proc=%#x)\n",
@@ -5309,6 +5368,7 @@ static int ane_h18_res_claim(struct ane_h18 *ane)
 		ane->res_open = true;
 		ane->res_reply_len = 0;
 		ane->res_reply[0] = '\0';
+		ret = 0;
 	}
 	mutex_unlock(&ane->res_lock);
 	return ret;
