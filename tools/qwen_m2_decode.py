@@ -196,10 +196,32 @@ def ctx_vals(pos, m, cos, sin):
 
 def top2(logits):
     """(top1 id, top1, top2 id, top2) of float32 logits; ties keep the lowest id."""
-    first = int(np.argmax(logits))
-    rest = logits.copy()
-    rest[first] = -np.inf
-    second = int(np.argmax(rest))
+    block_size = 512
+    # The Qwen3.8-2B head emits 485 complete blocks. Keep a flat reduction
+    # for small rows (where setup costs dominate) and rows that would require
+    # a copy or a separate tail reduction.
+    if logits.size >= 65536 and logits.size % block_size == 0 and logits.flags.c_contiguous:
+        blocks = logits.reshape(-1, block_size)
+        scores = np.max(blocks, axis=1)
+        winner = int(np.argmax(scores))
+        first_lane = int(np.argmax(blocks[winner]))
+        first = winner * block_size + first_lane
+
+        # Mask and rescan only the winning block (2 KiB vs. 970 KiB for
+        # a Qwen row). np.max propagates NaNs, so ordered block and lane
+        # argmaxes preserve flat argmax ties and first-NaN ordering.
+        masked = blocks[winner].copy()
+        masked[first_lane] = -np.inf
+        lane = int(np.argmax(masked))
+        scores[winner] = masked[lane]
+        runner_up = int(np.argmax(scores))
+        second_lane = lane if runner_up == winner else int(np.argmax(blocks[runner_up]))
+        second = runner_up * block_size + second_lane
+    else:
+        first = int(np.argmax(logits))
+        masked = logits.copy()
+        masked[first] = -np.inf
+        second = int(np.argmax(masked))
     return first, float(logits[first]), second, float(logits[second])
 
 

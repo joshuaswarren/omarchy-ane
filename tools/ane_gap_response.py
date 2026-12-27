@@ -28,6 +28,7 @@ import ctypes
 import glob
 import os
 import json
+import math
 import statistics as st
 import sys
 import time
@@ -84,12 +85,57 @@ def run_gap_trials(call_pass, gaps_s, burst_s, sleep=time.sleep, clock=time.perf
     return bursts
 
 
+
+def _finite(v):
+    """A real, finite number: bools are not numbers, and a JSON whole number past
+    the float range makes math.isfinite raise OverflowError - refused like NaN."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        return False
+
+
+def _series(burst, key):
+    """A burst field that must be a list of finite numbers; anything else is a malformed receipt, not a sum."""
+    vals = burst.get(key)
+    if not isinstance(vals, list) or any(not _finite(v) for v in vals):
+        raise GapError("burst %s is not a list of finite numbers" % key)
+    return vals
+
+
+def _burst_geometry(burst, per_pass):
+    """(calls per pass, walls, offsets, whole passes) of one receipt burst.
+
+    A --summarize file can be hand-edited or truncated: per_pass must be a positive
+    integer and offset_ns must index every pass wall_ns describes, or refuse."""
+    if not isinstance(burst, dict):
+        raise GapError("a burst is a JSON object, not %s" % type(burst).__name__)
+    pp = per_pass or burst.get("per_pass") or 1
+    if not isinstance(pp, int) or isinstance(pp, bool) or pp < 1:
+        raise GapError("calls per pass %r is not a positive integer" % (pp,))
+    walls, offs = _series(burst, "wall_ns"), _series(burst, "offset_ns")
+    n_pass = len(walls) // pp
+    if len(offs) < n_pass * pp:
+        raise GapError("burst has %d offsets for the %d passes of %d calls its walls describe"
+                       % (len(offs), n_pass, pp))
+    return pp, walls, offs, n_pass
+
+
 def analyze(burst, per_pass=None):
     """Windows, final level and settle time, all on whole passes: a pass is the sum of its calls' walls, so programs of different
     length inside a pass do not make the medians swing between two levels. per_pass defaults to the burst's own record, else 1."""
-    pp = per_pass or burst.get("per_pass") or 1
-    walls, offs = burst["wall_ns"], burst["offset_ns"]
-    n_pass = len(walls) // pp
+    pp, walls, offs, n_pass = _burst_geometry(burst, per_pass)
+    gap_s = burst.get("gap_s")
+    if not _finite(gap_s):
+        raise GapError("burst gap_s %r is not a finite number" % (gap_s,))
+    jobs, busy = burst.get("jobs"), burst.get("busy_ns")
+    if jobs is not None and not _finite(jobs):
+        raise GapError("burst jobs %r is not a finite number" % (jobs,))
+    if busy is not None or jobs:
+        if not _finite(busy):
+            raise GapError("burst busy_ns %r is not a finite number" % (busy,))
     if n_pass < 1:
         # A truncated or stale burst (fewer walls than one pass, or none)
         # used to die on po[-1].
@@ -114,7 +160,7 @@ def analyze(burst, per_pass=None):
         blocks.setdefault(int(o // (SETTLE_BLOCK_MS * MS)), []).append(w)
     slow = [k for k, v in blocks.items() if st.median(v) > final * (1 + SETTLE_TOL)]
     settle_ms = 0 if not slow else (max(slow) + 1) * SETTLE_BLOCK_MS
-    return {"gap_s": burst["gap_s"], "n": len(walls), "final_ns": final, "windows": windows, "settle_ms": settle_ms,
+    return {"gap_s": gap_s, "n": len(walls), "final_ns": final, "windows": windows, "settle_ms": settle_ms,
             "busy_per_job_ns": burst["busy_ns"] / burst["jobs"] if burst.get("jobs") else None}
 
 
@@ -122,9 +168,18 @@ def cluster_view(burst, clusters, per_pass=None):
     """For each window after the burst start: the share of passes by the cluster their CPU belongs to (keys of clusters, plus
     "moved" for passes whose CPU changed and "other"), the median pass per cluster, and how far above the "fast" cluster's median
     the "slow" one's is (None when either has no pass). Needs a burst recorded with get_cpu."""
-    pp = per_pass or burst.get("per_pass") or 1
-    walls, offs, cpus = burst["wall_ns"], burst["offset_ns"], burst["pass_cpu"]
+    pp, walls, offs, _ = _burst_geometry(burst, per_pass)
+    cpus = burst.get("pass_cpu")
+    if not isinstance(cpus, list) or any(not isinstance(c, int) or isinstance(c, bool) for c in cpus):
+        raise GapError("burst pass_cpu is not a list of CPUs")
+    if not isinstance(clusters, dict) or any(not isinstance(v, list) for v in clusters.values()):
+        raise GapError("clusters is not a name -> cpu list map")
+    if "fast" not in clusters or "slow" not in clusters:
+        raise GapError("clusters has no fast and slow entries")
     n_pass = min(len(walls) // pp, len(cpus))
+    if len(offs) < n_pass * pp:
+        raise GapError("burst has %d offsets for the %d passes of %d calls its walls describe"
+                       % (len(offs), n_pass, pp))
     pw = [sum(walls[i * pp:(i + 1) * pp]) / pp for i in range(n_pass)]
     po = [offs[i * pp] for i in range(n_pass)]
 
@@ -140,23 +195,38 @@ def cluster_view(burst, clusters, per_pass=None):
         med = {k: (st.median(w for n, w in sel if n == k) if any(n == k for n, _ in sel) else None) for k in names}
         f, s = med.get("fast"), med.get("slow")
         out.append({"lo_ms": lo, "hi_ms": hi, "n": len(sel), "share": share, "median_ns": med,
-                    "slow_over_fast_pct": None if f is None or s is None else 100 * (s / f - 1)})
+                    "slow_over_fast_pct": None if f is None or s is None or f <= 0 else 100 * (s / f - 1)})
     return out
 
 
 def summarize(result):
+    if not isinstance(result, dict):
+        raise GapError("a receipt is a JSON object, not %s" % type(result).__name__)
+    meta = result.get("meta")
+    if not isinstance(meta, dict):
+        raise GapError("receipt has no meta object")
+    for key in ("backend", "burst_s", "calls_per_pass", "gaps_s"):
+        if key not in meta:
+            raise GapError("receipt meta has no %s" % key)
+    if not _finite(meta["burst_s"]):
+        raise GapError("receipt meta burst_s %r is not a finite number" % (meta["burst_s"],))
+    cpp = meta["calls_per_pass"]
+    if not isinstance(cpp, int) or isinstance(cpp, bool) or cpp < 1:
+        raise GapError("receipt meta calls_per_pass %r is not a positive integer" % (cpp,))
+    if not isinstance(result.get("bursts"), list):
+        raise GapError("receipt bursts is not a list")
     lines = ["backend %s, burst %.2f s, %d programs per pass, gaps %s" %
-             (result["meta"]["backend"], result["meta"]["burst_s"], result["meta"]["calls_per_pass"], result["meta"]["gaps_s"]),
+             (meta["backend"], meta["burst_s"], meta["calls_per_pass"], meta["gaps_s"]),
              "gap_s   calls  final_us  excess% in " + " ".join("%d-%dms" % w for w in WINDOWS_MS) + "   settle_ms  busy/job_us"]
     for b in result["bursts"]:
-        a = analyze(b, result["meta"]["calls_per_pass"])
+        a = analyze(b, meta["calls_per_pass"])
         ex = " ".join("%8s" % ("-" if w["excess_pct"] is None else "%+.1f" % w["excess_pct"]) for w in a["windows"])
         bj = "-" if a["busy_per_job_ns"] is None else "%.1f" % (a["busy_per_job_ns"] / 1e3)
         lines.append("%5.2f %7d %9.1f %s %10.0f %11s" % (a["gap_s"], a["n"], a["final_ns"] / 1e3, ex, a["settle_ms"], bj))
-    if result.get("clusters") and all("pass_cpu" in b for b in result["bursts"]):
+    if result.get("clusters") and all(isinstance(b, dict) and "pass_cpu" in b for b in result["bursts"]):
         lines.append("share of passes on the slow cluster (slow-over-fast median pass %) by window, per burst:")
         for b in result["bursts"]:
-            v = cluster_view(b, result["clusters"], result["meta"]["calls_per_pass"])
+            v = cluster_view(b, result["clusters"], meta["calls_per_pass"])
             lines.append("%5.2f " % b["gap_s"] + " ".join("%3.0f%%(%s)" % (100 * w["share"]["slow"], "-" if w["slow_over_fast_pct"] is None else "%+.0f" % w["slow_over_fast_pct"]) for w in v))
     return "\n".join(lines)
 
@@ -273,7 +343,11 @@ def main():
     ap.add_argument("--summarize")
     args = ap.parse_args()
     if args.summarize:
-        print(summarize(json.loads(Path(args.summarize).read_text())))
+        try:
+            print(summarize(json.loads(Path(args.summarize).read_text())))
+        except (OSError, ValueError, GapError) as e:
+            print(f"refused: {e}", file=sys.stderr)
+            sys.exit(2)
         return
     tools_dir = Path(__file__).resolve().parent
     sys.path.insert(0, str(tools_dir))

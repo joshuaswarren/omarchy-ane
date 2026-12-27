@@ -93,7 +93,7 @@ def probe_edges(session_argv, cwd=None):
             except (BrokenPipeError, ValueError):
                 pass
             p.wait(timeout=10)
-    ok = [e for e in EDGES if replies[e].startswith("OK LINK")]
+    ok = [e for e in EDGES if replies[e].split()[:2] == ["OK", "LINK"]]
     return (ok[0] if ok else None), replies
 
 
@@ -138,14 +138,15 @@ def run_arm(session_argv, cfg, serial, repeats, cwd=None, hang_s=60, edge="out 0
         for i, verb in enumerate(arm_order(cfg, repeats)):
             line = "CHAIN a b" if verb == "CHAIN" else "CHAINR a b"
             hdr, data, us = cmd(line, PAYLOAD if verb == "CHAIN" else b"")
-            if not hdr.startswith("OK " + verb):
+            w = hdr.split()
+            if w[:2] != ["OK", verb]:
                 raise RuntimeError(f"{line}: {hdr}")
             if i == 0:
                 continue  # the arming call carries first-use costs; every arm discards its first
             wall.append(us)
             try:
-                ex.append(int(hdr.split()[2]))
-            except ValueError:
+                ex.append(int(w[2]))
+            except (IndexError, ValueError):
                 raise RuntimeError(f"{line}: malformed reply {hdr!r}: exec_us is not an integer")
             sha.append(hashlib.sha256(data).hexdigest()[:16])
     finally:

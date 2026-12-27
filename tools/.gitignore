@@ -1,6 +1,8 @@
 ane-run
 ane-session
 ane-selfcheck
+ane-staged-ab
+test_ane_staged_pipeline
 test_libane_ioctl
 test_libane_h18_resident
 test_check_band

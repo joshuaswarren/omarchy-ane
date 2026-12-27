@@ -184,6 +184,26 @@ def test_image_layout(tmp_path):
     assert image[0xA048:] == b"\x00" * (0xA620 - 0xA048)
 
 
+def test_wire_groups_follow_execution_order_not_program_order(tmp_path):
+    spec = _spec(tmp_path, [
+        {"program": "p2", "engine": 3, "inputs": {"5": "x"}, "outputs": {"4": "mid"}},
+        {"program": "p1", "engine": 1},
+        {"program": "p0", "engine": 2, "inputs": {"5": "mid"}, "outputs": {"4": "out"}},
+    ], names=("p3", "p2", "p1", "p0"), data={"x": {"hex": "00" * 16}})
+    plan, image = build_plan(spec)
+
+    programs = plan["programs"]
+    assert [(p["name"], p["engine"]) for p in programs] == [
+        ("p0", 2), ("p1", 1), ("p2", 3), ("p3", 0)]
+    assert [s["bindings"] for s in plan["steps"]] == [[0, 1], [], [2, 3]]
+    assert [(b["step"], b["dir"], b["surface"]) for b in plan["bindings"]] == [
+        (0, 0, 5), (0, 1, 4), (2, 0, 5), (2, 1, 4)]
+    for i, expected in enumerate([(2, 3, 0, 2), (1, 1, ane_chain_plan.SLOT_FREE, 0),
+                                  (0, 2, 2, 2)]):
+        offset = ane_chain_plan.STEP_OFF + i * ane_chain_plan.STEP_STRIDE
+        assert struct.unpack_from("<4I", image, offset) == expected
+
+
 def test_image_determinism_and_base(tmp_path):
     _p1, img1 = build_plan(_two_step(tmp_path))
     _p2, img2 = build_plan(_two_step(tmp_path))

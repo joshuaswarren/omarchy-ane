@@ -296,12 +296,37 @@ def parse_dispatch_flags(argv):
 
 
 def main():
+    if len(sys.argv) < 4:
+        raise SystemExit(
+            "usage: session_wide_block.py SESSION_BIN PACKS_DIR S "
+            "[ROUNDS] [--matvec] [--pipeline] [--no-pipeline] "
+            "[--exact-pack] [--weights DIR]")
     _session_bin = sys.argv[1]  # CLI compat: the block runs in-process
     base, s_arg = Path(sys.argv[2]), sys.argv[3]
-    S = int(s_arg)
-    rounds = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4].isdigit() else 20
-    wdir = Path(sys.argv[sys.argv.index("--weights") + 1]) \
-        if "--weights" in sys.argv else Path(".")
+    try:
+        S = int(s_arg)
+    except ValueError:
+        raise SystemExit(f"S needs an integer, got {s_arg!r}") from None
+    if S < 1:
+        raise SystemExit(f"S must be >= 1, got {S}")
+    # ROUNDS defaults only when it is absent or the next flag; "-1", "abc"
+    # and "1.5" all used to pass isdigit()'s else-branch into rounds=20.
+    if len(sys.argv) > 4 and not sys.argv[4].startswith("--"):
+        try:
+            rounds = int(sys.argv[4])
+        except ValueError:
+            raise SystemExit(f"ROUNDS needs an integer, got {sys.argv[4]!r}") from None
+    else:
+        rounds = 20
+    if rounds < 1:
+        raise SystemExit(f"rounds must be >= 1, got {rounds}")
+    if "--weights" in sys.argv:
+        wi = sys.argv.index("--weights") + 1
+        if wi >= len(sys.argv):
+            raise SystemExit("--weights needs a value")
+        wdir = Path(sys.argv[wi])
+    else:
+        wdir = Path(".")
     matvec, pipeline, exact_pack = parse_dispatch_flags(sys.argv)
     rows, covering = S, False  # envelope arm sets these in pick_pack_rung
     # The submit workers and this thread hand work to each other; on one core the hand-offs are cheaper (host gap 49 to 21 us per

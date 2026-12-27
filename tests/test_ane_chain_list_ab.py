@@ -33,6 +33,8 @@ while True:
     if w[0] == "LINK":
         # which "<dir> <pos>" edges the fake accepts; the real session refuses an edge whose tile sizes differ
         ok = f"{w[4]} {w[5]}" in os.environ.get("FAKE_LINK_OK", "out 0").split(",")
+        if bad == "weirdlink":
+            out.write(b"OK LINKED-ISH\n"); out.flush(); continue
         out.write((f"OK LINK {w[1]} {w[2]}\n" if ok else f"ERR LINK {w[1]} tile-bytes-differ\n").encode()); out.flush()
     elif w[0] == "LOADIDX":
         # the real reply carries more fields: OK LOADIDX <name> <n_in> <n_out>
@@ -44,6 +46,8 @@ while True:
             import time; time.sleep(30)
         if bad == "err":
             out.write(b"ERR CHAIN exec-failed\n"); out.flush(); continue
+        if bad == "shortexec":
+            out.write(b"OK CHAIN\n"); out.flush(); continue
         if bad == "badlen":
             out.write(b"OK CHAIN 115 notanumber\n"); out.flush(); continue
         if bad == "neglen":
@@ -53,6 +57,9 @@ while True:
             out.write(b"abc"); out.flush(); break
         body = bytes((b + 1) & 255 for b in payload[:8]) + (b"X" if bad == "diverge" and not serial else b"Y")
         ex = "nan-not" if bad == "badexec" else (250 if serial else 115)
+        if bad == "wrongverb":
+            out.write(f"OK CHAINR {ex} {len(body)}\n".encode()); out.flush()
+            out.write(body); out.flush(); continue
         out.write(f"OK CHAIN {ex} {len(body)}\n".encode()); out.flush()
         import time; time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))  # the payload trails the header
         out.write(body); out.flush()
@@ -120,6 +127,33 @@ def test_probe_finding_no_edge_returns_none_with_every_refusal_recorded(fake, mo
     edge, replies = ab.probe_edges([str(p)])
     assert edge is None
     assert set(replies) == {"out 0", "in 0", "in 1"} and all("tile-bytes-differ" in r for r in replies.values())
+
+
+
+
+def test_a_reply_for_the_other_verb_is_not_an_answer(fake, monkeypatch):
+    """The reply check was a prefix match: "OK CHAINR" answered a CHAIN call and its
+    exec_us landed in the wrong arm's timings."""
+    p, _ = fake
+    monkeypatch.setenv("FAKE_BAD", "wrongverb")
+    with pytest.raises(RuntimeError, match="CHAIN a b"):
+        ab.run_arm([str(p)], ab.Cfg(reuse=False, link=False), serial=False, repeats=1)
+
+
+def test_a_reply_without_exec_us_is_refused_not_an_index_error(fake, monkeypatch):
+    """"OK CHAIN" alone used to raise IndexError where every other bad reply is RuntimeError."""
+    p, _ = fake
+    monkeypatch.setenv("FAKE_BAD", "shortexec")
+    with pytest.raises(RuntimeError, match="exec_us is not an integer"):
+        ab.run_arm([str(p)], ab.Cfg(reuse=False, link=False), serial=False, repeats=1)
+
+
+def test_probe_does_not_accept_a_reply_that_only_prefixed_ok_link(fake, monkeypatch):
+    """"OK LINKED-ISH" startswith "OK LINK"; the edge probe took it as an accepted edge."""
+    p, _ = fake
+    monkeypatch.setenv("FAKE_BAD", "weirdlink")
+    edge, replies = ab.probe_edges([str(p)])
+    assert edge is None and all(r == "OK LINKED-ISH" for r in replies.values())
 
 
 def test_a_link_arm_uses_the_probed_edge(fake, monkeypatch):

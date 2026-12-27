@@ -140,6 +140,8 @@
 #include "ane_content_key.h"
 
 #define ANE_SESSION_MAX_PROGS 250
+#define ANE_SESSION_NAME_BUCKETS 512u
+#define ANE_SESSION_NAME_MASK (ANE_SESSION_NAME_BUCKETS - 1u)
 #define ANE_SESSION_MAX_LINKS 64
 #define ANE_SESSION_SYSFS "/sys/module/ane_t6021/parameters"
 /* Same default and env override as libane's ane_m2_guard(), so the
@@ -212,6 +214,8 @@ struct session_key {
 
 struct session {
 	struct session_prog progs[ANE_SESSION_MAX_PROGS];
+	/* Open addressing: zero is empty, otherwise the program slot + 1. */
+	uint16_t name_slots[ANE_SESSION_NAME_BUCKETS];
 	uint32_t nprogs;
 	struct session_key keys[ANE_SESSION_MAX_PROGS];
 	uint32_t nkeys;
@@ -356,17 +360,94 @@ static int program_demand(const char *anec, const struct port_read *pr,
 	return 0;
 }
 
+_Static_assert((ANE_SESSION_NAME_BUCKETS & ANE_SESSION_NAME_MASK) == 0 &&
+	       ANE_SESSION_MAX_PROGS <= ANE_SESSION_NAME_BUCKETS / 2,
+	       "session name index needs power-of-two buckets and <= 50% load");
+
+static uint32_t session_name_home(const char *name)
+{
+	const unsigned char *c = (const unsigned char *)name;
+	uint32_t h = 2166136261u;
+
+	for (; *c; c++) {
+		h = (h ^ *c) * 16777619u;
+	}
+	return (h ^ (h >> 16)) & ANE_SESSION_NAME_MASK;
+}
+
+/* Return either the name's bucket or the first empty bucket in its probe
+ * sequence. At most ANE_SESSION_MAX_PROGS buckets can be occupied. */
+static uint32_t session_name_bucket(const struct session *s, const char *name)
+{
+	uint32_t i = session_name_home(name);
+
+	for (; s->name_slots[i]; i = (i + 1) & ANE_SESSION_NAME_MASK) {
+		if (!strcmp(s->progs[s->name_slots[i] - 1u].name, name))
+			break;
+	}
+	return i;
+}
+
 static struct session_prog *session_prog_find(struct session *s,
 					      const char *name)
 {
-	uint32_t i;
+	uint16_t slot;
 
-	for (i = 0; i < ANE_SESSION_MAX_PROGS; i++) {
-		if (s->progs[i].name && !strcmp(s->progs[i].name, name)) {
-			return &s->progs[i];
+	/* A one-program daemon normally uses slot zero. No need to hash
+	 * every CALL in that case; the index also handles sparse slots. */
+	if (s->nprogs == 1 && s->progs[0].name)
+		return strcmp(s->progs[0].name, name) ? NULL : &s->progs[0];
+	slot = s->name_slots[session_name_bucket(s, name)];
+	return slot ? &s->progs[slot - 1u] : NULL;
+}
+
+static void session_name_remove(struct session *s, const char *name)
+{
+	uint32_t hole = session_name_bucket(s, name);
+	uint32_t i = (hole + 1) & ANE_SESSION_NAME_MASK;
+
+	/* Shift entries whose probe path crosses the hole. This restores
+	 * first-empty termination without accumulating tombstones across
+	 * FREE/re-LOAD cycles, including when the cluster wraps at the end. */
+	for (; s->name_slots[i]; i = (i + 1) & ANE_SESSION_NAME_MASK) {
+		uint32_t home = session_name_home(s->progs[s->name_slots[i] - 1u].name);
+
+		if (((hole - home) & ANE_SESSION_NAME_MASK) <
+		    ((i - home) & ANE_SESSION_NAME_MASK)) {
+			s->name_slots[hole] = s->name_slots[i];
+			hole = i;
 		}
 	}
-	return NULL;
+	s->name_slots[hole] = 0;
+}
+
+/* Both load commands publish the same binding only after the key has been
+ * loaded and the name's port totals are ready. The caller checked uniqueness
+ * and capacity before loading. The index never owns program names or keys. */
+static int session_prog_bind(struct session *s, struct session_key *k,
+			     const char *name)
+{
+	struct session_prog *p;
+	uint32_t i, slot;
+	char *copy = strdup(name);
+
+	if (!copy)
+		return -1;
+	for (slot = 0; s->progs[slot].name; slot++) {
+		/* Capacity was checked by the load command. */
+	}
+	p = &s->progs[slot];
+	p->name = copy;
+	p->key = k;
+	for (i = 0; i < k->pr.count; i++) {
+		if (k->pr.ports[i].dir == 0)
+			p->in_total += k->pr.ports[i].tile_bytes;
+		else if (k->pr.ports[i].dir == 1)
+			p->out_total += k->pr.ports[i].tile_bytes;
+	}
+	s->name_slots[session_name_bucket(s, name)] = (uint16_t)(slot + 1u);
+	s->nprogs++;
+	return 0;
 }
 
 /* XXH64 over a file's bytes: LOAD cache-key material. Read in pieces and never
@@ -472,6 +553,7 @@ static void session_prog_free(struct session *s, struct session_prog *p)
 	free(p->priv_out);
 	free(p->wire_in);
 	free(p->wire_out);
+	session_name_remove(s, p->name);
 	free(p->name);
 	s->nprogs--;
 	memset(p, 0, sizeof(*p));
@@ -602,7 +684,6 @@ static void session_link_resident(struct session *s, struct session_key *added)
 static int cmd_load(struct session *s, const char *name, const char *anec,
 		    const char *ports_path)
 {
-	struct session_prog *p = NULL;
 	struct session_key *k;
 	struct port_read pr;
 	struct ane_nn *nn;
@@ -701,25 +782,11 @@ static int cmd_load(struct session *s, const char *name, const char *anec,
 		}
 		s->demand += demand;
 	}
-	/* Bind the name to the cached program. Guard 1 bounds nprogs, so
-	 * a slot exists. */
-	for (i = 0; i < ANE_SESSION_MAX_PROGS; i++) {
-		if (!s->progs[i].name) {
-			p = &s->progs[i];
-			break;
-		}
+	if (session_prog_bind(s, k, name)) {
+		replyf("ERR LOAD %s out of memory\n", name);
+		s->failed = 1;
+		return -1;
 	}
-	p->name = strdup(name);
-	p->key = k;
-	p->in_total = 0;
-	p->out_total = 0;
-	for (i = 0; i < k->pr.count; i++) {
-		if (k->pr.ports[i].dir == 0)
-			p->in_total += k->pr.ports[i].tile_bytes;
-		else if (k->pr.ports[i].dir == 1)
-			p->out_total += k->pr.ports[i].tile_bytes;
-	}
-	s->nprogs++;
 	replyf("OK LOAD %s %u %u\n", name, (unsigned)k->n_in,
 	       (unsigned)k->n_out);
 	return 0;
@@ -765,7 +832,6 @@ static int parse_idx_csv(char *csv, uint32_t *out, uint32_t *count)
 static int cmd_loadidx(struct session *s, const char *name,
 		       const char *anec, char *ins_csv, char *outs_csv)
 {
-	struct session_prog *p = NULL;
 	struct session_key *k;
 	struct port_read pr;
 	struct ane_nn *nn;
@@ -909,23 +975,11 @@ static int cmd_loadidx(struct session *s, const char *name,
 		k->n_out = n_out;
 		session_link_resident(s, k);
 	}
-	for (i = 0; i < ANE_SESSION_MAX_PROGS; i++) {
-		if (!s->progs[i].name) {
-			p = &s->progs[i];
-			break;
-		}
+	if (session_prog_bind(s, k, name)) {
+		replyf("ERR LOADIDX %s out of memory\n", name);
+		s->failed = 1;
+		return -1;
 	}
-	p->name = strdup(name);
-	p->key = k;
-	p->in_total = 0;
-	p->out_total = 0;
-	for (i = 0; i < k->pr.count; i++) {
-		if (k->pr.ports[i].dir == 0)
-			p->in_total += k->pr.ports[i].tile_bytes;
-		else if (k->pr.ports[i].dir == 1)
-			p->out_total += k->pr.ports[i].tile_bytes;
-	}
-	s->nprogs++;
 	replyf("OK LOADIDX %s %u %u\n", name, (unsigned)k->n_in,
 	       (unsigned)k->n_out);
 	return 0;

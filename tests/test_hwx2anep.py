@@ -227,12 +227,13 @@ def test_a_missing_buffer_is_refused(tmp_path):
 
 def _build_synthetic_h18g_hwx(subtype=11, kern_seg="__KERN_0",
                               kern_sec="__kern_0", two_inputs=False,
-                              text_bytes=None):
+                              text_bytes=None, kern_bytes=None):
     """Build a minimal H18G HWX with __TEXT/__text, __TEXT/__const, weights, and two IO surfaces."""
     if text_bytes is None:
         text_bytes = bytes([0x42]) * 0x200
     const_bytes = bytes([0x11]) * CONST_BYTES
-    kern_bytes = bytes((i & 0xff) for i in range(0x4000))
+    if kern_bytes is None:
+        kern_bytes = bytes((i & 0xff) for i in range(0x4000))
 
     def seg_cmd(segname, sections, filesize):
         cmd_size = 72 + 80 * len(sections)
@@ -747,6 +748,43 @@ def _section(blob, sid):
     return blob[off:off + size]
 
 
+@pytest.mark.parametrize("iova_base", [None, 0x40000000])
+def test_chunked_kern_pack_keeps_section_and_input_bytes(iova_base):
+    sys.path.insert(0, str(ROOT / "tools"))
+    import hwx2anep
+
+    kern_addr = 0x30010000
+    # Weight words deliberately look like relocatable addresses, and the
+    # unaligned end requires padding between section 2 and the stream.
+    kern = struct.pack("<II", kern_addr, 0x01238000) * (64 * 1024) + b"\xF0\x0D"
+    text = bytearray(0x200)
+    struct.pack_into("<II", text, 0x10, hwx2anep.H18_SUBTARGET_WORD, kern_addr)
+    hwx, manifest, _, const, _ = _build_synthetic_h18g_hwx(text_bytes=text, kern_bytes=kern)
+    const = bytearray(const)
+    struct.pack_into("<I", const, 0, kern_addr)
+    _, sections, _ = hwx2anep.parse_hwx(hwx)
+    const_off = sections["__TEXT", "__const"][0]["offset"]
+    hwx = hwx[:const_off] + const + hwx[const_off + len(const):]
+
+    raw_input = bytes(range(256)) * 2
+    blob, plan = hwx2anep.build(hwx, manifest, raw_input, h18g=True, iova_base=iova_base)
+    struct.pack_into("<II", text, 0x10, hwx2anep.H18G_SUBTARGET_WORD, plan["kern_addr"])
+    struct.pack_into("<I", const, 0, plan["kern_addr"])
+    assert isinstance(blob, bytes)
+    assert _section(blob, 2) == const + kern
+    assert _section(blob, 3) == text
+    assert plan["rebased_words"] == (2 if iova_base is not None else 0)
+
+    secs, ios = parse_anep(blob)
+    assert plan["sections"] == [{"id": sid, "size": size} for sid, size, _ in secs]
+    for (_, size, offset), (_, _, next_offset) in zip(secs, secs[1:]):
+        assert blob[offset + size:next_offset] == b"\0" * ((-size) & 15)
+    _, _, _, offset, size = ios[0]
+    assert size == 0x4000
+    assert blob[offset:offset + size] == b"".join(
+        raw_input[i:i + 2] + b"\0" * 62 for i in range(0, len(raw_input), 2))
+
+
 def _sec4_pairs(blob):
     sec = _section(blob, 4)
     n = struct.unpack_from("<I", sec, 0xc)[0]
@@ -903,6 +941,64 @@ def test_h18_subtype_pack_warns_about_live_trap_words(tmp_path):
     assert clean.returncode == 0, clean.stdout + clean.stderr
     assert "H18 PE-write record" not in clean.stderr, \
         "the record-free mul stream must not warn"
+
+
+def test_parse_hwx_refuses_a_truncated_command_header():
+    # The command loop read its 8-byte header before checking the cursor:
+    # a table whose last command ended 4 bytes short of command_bytes left
+    # the next unpack_from touching bytes past the file -> struct.error
+    # escaped instead of the module's ValueError refusals.
+    sys.path.insert(0, str(ROOT / "tools"))
+    import hwx2anep
+
+    cmd = struct.pack("<2I", 0x99, 8)              # one valid unknown command
+    table = cmd + b"\x00\x00\x00\x00"             # 4 bytes into the next header
+    data = struct.pack("<8I", hwx2anep.HWX_MAGIC, 0, 10, 0, 2,
+                       len(table), 0, 0) + table
+    with pytest.raises(ValueError):
+        hwx2anep.parse_hwx(data)
+
+
+def test_iova_base_refuses_non_positive_unaligned_and_window_overflow(tmp_path):
+    """Fixed-IOVA rebasing must match ane_h18_res_plan_ranges: positive 16 KiB-aligned
+    base and the entire rebased window (buffers + text + const + kern) <= 0xe0000000."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import hwx2anep
+
+    text = bytearray(bytes([0x00]) * 0x200)
+    text[0x10:0x14] = struct.pack("<I", 0x30000000)   # input0's compiled addr
+    text[0x40:0x44] = struct.pack("<I", 0x30010000)   # __kern_0's compiled addr
+    hwx, manifest, _, _, _ = _build_synthetic_h18g_hwx(
+        subtype=10, text_bytes=bytes(text))
+
+    for bad_base in (0, -0x4000, 0x40001000, 0xE0000000, False, True):
+        with pytest.raises(ValueError, match="--iova-base"):
+            hwx2anep.build(hwx, manifest, iova_base=bad_base)
+
+    # Synthetic H18 layout: 2 x 0x4000 buffers (0x8000), text_span 0x8000, kern 0x4000.
+    # At 0xdffec000: ladder ends 0xdfff4000 -> text_addr 0xdfff8000 -> kern_addr 0xe0000000
+    # -> window_end 0xe0004000 > 0xe0000000 (the kernel rejects with -EINVAL).
+    with pytest.raises(ValueError, match="exceeds the 0xe0000000 limit"):
+        hwx2anep.build(hwx, manifest, iova_base=0xDFFEC000)
+
+    # One granule lower (0xdffe8000): ladder 0xdffe8000..0xdfff0000, text 0xdfff0000..0xdfff8000,
+    # kern 0xdfff8000..0xdfffc000 <= 0xe0000000 -> valid.
+    blob, plan = hwx2anep.build(hwx, manifest, iova_base=0xDFFE8000)
+    parse_anep(blob)
+    assert plan["buffers"][0]["addr"] == 0xDFFE8000
+    assert plan["text_addr"] == 0xDFFF0000
+    assert plan["kern_addr"] == 0xDFFF8000
+
+    # Exact-limit boundary on kern-free h18-mul (3 x 0x8000 buffers = 0x18000, text_span 0x8000):
+    # At 0xdffe0000: ladder ends 0xdfff8000 -> text_addr 0xdfff8000 -> text_end == 0xe0000000 (valid).
+    # At 0xdffe4000: ladder ends 0xdfffc000 -> text_addr 0xe0000000 -> text_end == 0xe0008000 (refused).
+    mul_hwx = (FIXTURE / "program-0.hwx").read_bytes()
+    mul_man = json.loads((FIXTURE / "manifest.json").read_text())
+    blob_exact, plan_exact = hwx2anep.build(mul_hwx, mul_man, iova_base=0xDFFE0000)
+    parse_anep(blob_exact)
+    assert plan_exact["text_addr"] == 0xDFFF8000
+    with pytest.raises(ValueError, match="exceeds the 0xe0000000 limit"):
+        hwx2anep.build(mul_hwx, mul_man, iova_base=0xDFFE4000)
 
 
 if __name__ == "__main__":

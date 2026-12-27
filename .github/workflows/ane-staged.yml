@@ -1,0 +1,39 @@
+name: ANE staged scheduler
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ane-staged.yml
+      - libane/**
+      - tools/Makefile
+      - tools/ane-staged-ab.c
+      - tools/ane_staged_pipeline.h
+      - tools/test_ane_staged_pipeline.c
+      - tools/test_ane_h18res.c
+      - tools/test_libane_v3.c
+      - ane/h18/ane_h18_res_uapi.h
+      - ane/src/uapi/drm/ane_accel.h
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ane-staged.yml
+      - libane/**
+      - tools/ane-staged-ab.c
+      - tools/ane_staged_pipeline.h
+      - tools/test_ane_staged_pipeline.c
+
+permissions:
+  contents: read
+
+jobs:
+  staged-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libdrm-dev
+      - name: Build and verify the scheduler and both staged ABI adapters
+        working-directory: tools
+        run: |
+          make ane-staged-ab test_ane_staged_pipeline test_ane_h18res test_libane_v3
+          ./test_libane_v3 ../fixtures/h15-hwx/add/model.hwx ../fixtures/h15-hwx/add/load/base

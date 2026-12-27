@@ -22,6 +22,8 @@
 //   5. Unallocated channels (chans[bdx].map == NULL) and non-ABI-1 handles
 //      (nn->m2 / nn->v3) are safely refused without NULL-pointer memcpy UB
 //      or crashes, while valid tiling still round-trips cleanly.
+//   6. ane_chan_import_fd refuses a buffer smaller than the channel's surface
+//      on the first import and on every import that replaces it.
 */
 
 #include <drm.h>
@@ -47,6 +49,7 @@ static int fake_fd = -1;
 static unsigned n_bo_inits;
 static unsigned n_bo_frees;
 static unsigned n_submit_sync;
+static unsigned n_imports;
 static uint32_t next_handle;
 static int failures;
 
@@ -143,6 +146,14 @@ static int fake_ioctl(int fd, unsigned long request, void *arg)
 	case DRM_IOCTL_ANE_BO_FREE:
 		n_bo_frees++;
 		return 0;
+	case DRM_IOCTL_PRIME_FD_TO_HANDLE: {
+		struct drm_prime_handle *p = arg;
+
+		p->handle = ++next_handle;
+		n_imports++;
+		n_bo_inits++; /* an imported handle needs a BO_FREE too */
+		return 0;
+	}
 	case DRM_IOCTL_ANE_SUBMIT:
 		return 0;
 	case DRM_IOCTL_ANE_SUBMIT_SYNC: {
@@ -406,6 +417,54 @@ static void test_tile_span_and_divzero(void)
 	      "tile: __ane_tile_read returns -EOPNOTSUPP on m2 handle");
 }
 
+/* Every byte of a surface that held something else, and the byte behind it. */
+static void test_tile_bytes(void)
+{
+	static const uint64_t geometries[][6] = {
+		{ 1, 512, 1, 1, 64, 64 },     { 2, 3, 2, 1, 200, 64 },
+		{ 1, 8, 3, 16, 192, 64 },     { 2, 2, 4, 100, 1088, 256 },
+		{ 1, 8, 5, 375, 3840, 768 },  { 2, 2, 5, 749, 8192, 1536 },
+		{ 1, 8, 3, 128, 768, 256 },
+	};
+	size_t k;
+
+	for (k = 0; k < sizeof(geometries) / sizeof(geometries[0]); k++) {
+		const uint64_t *g = geometries[k];
+		const uint64_t row = g[3] * 2, dense = g[0] * g[1] * g[2] * row;
+		const uint64_t total = g[0] * g[1] * g[4];
+		uint8_t *in = malloc(dense), *out = malloc(dense + 1);
+		uint8_t *want = calloc(1, total + 1), *got = malloc(total + 1);
+		char what[64];
+		uint64_t i;
+
+		check(in && out && want && got, "tile-bytes: alloc");
+		if (in && out && want && got) {
+			for (i = 0; i < dense; i++) {
+				in[i] = (uint8_t)(i * 31 + i / 251 + 1);
+				want[i / row / g[2] * g[4] +
+				     i / row % g[2] * g[5] + i % row] = in[i];
+			}
+			want[total] = 0xaa;
+			memset(got, 0xaa, total + 1);
+			memset(out, 0x55, dense + 1);
+			ane_tile(in, got, g[0], g[1], g[2], g[3], g[4], g[5]);
+			snprintf(what, sizeof(what),
+				 "tile-bytes: ane_tile, geometry %zu", k);
+			check(!memcmp(got, want, total + 1), what);
+			ane_untile(out, want, g[0], g[1], g[2], g[3], g[4],
+				   g[5]);
+			snprintf(what, sizeof(what),
+				 "tile-bytes: ane_untile, geometry %zu", k);
+			check(!memcmp(out, in, dense) && out[dense] == 0x55,
+			      what);
+		}
+		free(in);
+		free(out);
+		free(want);
+		free(got);
+	}
+}
+
 static void test_tile_trailing_padding_and_sync_fence(void)
 {
 	/* Plane with trailing padding (P=17, R=8, H=2, W=4 -> P/R == H and
@@ -505,12 +564,104 @@ static void test_tile_trailing_padding_and_sync_fence(void)
 	free(buf);
 }
 
+/* ane_chan_import_fd on channel bdx with a buffer of `bytes`. A plain file
+ * stands in for the dma-buf: both answer lseek(SEEK_END) with their size. */
+static int import_sized(struct ane_nn *nn, int bdx, uint64_t bytes)
+{
+	FILE *fp = tmpfile();
+	int saved = -2;
+
+	check(fp != NULL, "import: tmpfile");
+	if (!fp) {
+		return saved;
+	}
+	if (ftruncate(fileno(fp), (off_t)bytes) == 0) {
+		saved = ane_chan_import_fd(nn, bdx, fileno(fp));
+	}
+	check(saved != -2, "import: sized the stand-in buffer");
+	fclose(fp);
+	return saved;
+}
+
+/* An imported buffer smaller than the channel's surface lets the engine DMA
+ * past its end, so every import must be checked against the surface the
+ * program declares: the first one, and each one that replaces it. */
+static void test_import_size_check(void)
+{
+	const uint64_t surface = 2 * 0x4000;
+	const size_t total = ANEC_HDR_BYTES + 0x4000;
+	char path[256];
+	uint8_t *buf;
+	struct anec_mut *hdr;
+	struct ane_nn *nn;
+	uint32_t own, first, second;
+	int saved;
+
+	buf = calloc(1, total);
+	check(buf != NULL, "import: alloc");
+	if (!buf) {
+		return;
+	}
+	hdr = (struct anec_mut *)buf;
+	hdr->size = 0x4000;
+	hdr->td_size = 64;
+	hdr->td_count = 0;
+	hdr->dst_count = 1;
+	hdr->src_count = 1;
+	hdr->tiles[0] = 1;
+	hdr->tiles[4] = 1; /* dst 0 */
+	hdr->tiles[5] = 2; /* src 0: `surface` bytes */
+	make_tmp_path(path, sizeof(path), "import");
+	check(write_file(path, buf, total) == 0, "import: wrote fixture");
+	free(buf);
+	nn = __ane_init(path, 0);
+	unlink(path);
+	check(nn != NULL, "import: __ane_init succeeded");
+	if (!nn) {
+		return;
+	}
+	own = nn->chans[5].handle;
+
+	n_imports = 0;
+	check(import_sized(nn, 5, surface - 1) == -1 && n_imports == 0 &&
+		      nn->chans[5].handle == own,
+	      "import: a first buffer below the surface size is refused");
+
+	saved = import_sized(nn, 5, surface);
+	first = nn->chans[5].handle;
+	check(saved == (int)own && n_imports == 1 && first != own,
+	      "import: a first buffer of the surface size is accepted");
+	ane_bo_destroy(nn, own);
+
+	check(import_sized(nn, 5, surface - 1) == -1 && n_imports == 1 &&
+		      nn->chans[5].handle == first,
+	      "import: a replacement below the surface size is refused");
+	check(import_sized(nn, 5, 1) == -1 && n_imports == 1 &&
+		      nn->chans[5].handle == first,
+	      "import: a 1-byte replacement is refused");
+
+	saved = import_sized(nn, 5, surface);
+	second = nn->chans[5].handle;
+	check(saved == (int)first && second != first,
+	      "import: a replacement of the surface size is accepted");
+	ane_bo_destroy(nn, (uint32_t)saved);
+
+	n_imports = 0;
+	check(import_sized(nn, 6, surface) == -1 && n_imports == 0 &&
+		      nn->chans[6].handle == 0,
+	      "import: a channel the program does not use is refused");
+
+	ane_free(nn);
+}
+
 int main(void)
 {
 	test_truncated_header();
 	test_oob_surface_counts();
 	test_tile_span_and_divzero();
+	test_tile_bytes();
 	test_tile_trailing_padding_and_sync_fence();
+	test_import_size_check();
 	check(n_bo_inits == n_bo_frees, "bo: every BO_INIT matched by BO_FREE");
 
 	if (!failures) {

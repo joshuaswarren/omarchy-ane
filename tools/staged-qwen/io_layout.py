@@ -219,7 +219,10 @@ def program_layout(program, hwx_path, anec_path):
         else:
             raise ValueError(f"{anec_path}: {port} is unnamed in a renumbered stream")
         geom = anec_geometry(s)
-        packed = s["shape"][0] * s["strides"][0]
+        n, c, _, _, plane, _ = geom
+        # A singleton batch need not have a usable N stride. libane still
+        # clears N*C*plane bytes, including padding after the final row.
+        packed = n * max(s["strides"][0], c * plane)
         rows.append({"port": port, "role": role, "apple_channel": s["apple_channel"],
                      "anec_channel": anec_ch, "named_in_stream": s["apple_channel"] in remap,
                      "shape": s["shape"], "strides": s["strides"], "nchw": geom,

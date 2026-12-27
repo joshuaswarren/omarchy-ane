@@ -105,11 +105,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	if (!strcmp(mode, "dmabuf")) {
-		int fd = ane_chan_export_fd(nn, out_bdx);
+		int fd = ane_io_export_fd(nn, 1, 0);
 
 		if (fd < 0) {
 			fprintf(stderr, "export out channel failed: %s\n",
-				strerror(errno));
+				strerror(-fd));
 			return 1;
 		}
 		in_saved = ane_chan_import_fd(nn, in_bdx, fd);

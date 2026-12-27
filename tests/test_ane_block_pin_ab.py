@@ -38,6 +38,45 @@ def test_no_effect_reads_as_zero_through_drift():
     assert abs(bp.summarize(runs(0.0, drift=0.04))["saving_pct"]) < 2.0
 
 
+def test_summarize_refuses_a_zero_base_measurement():
+    """An unpinned run with a 0.00 ms wall measures nothing; dividing by its
+    mean was a ZeroDivisionError instead of a refusal (w71's remark)."""
+    broken = runs(0.0)
+    broken[0] = ("U", 0.0, "abc")
+    try:
+        bp.summarize(broken)
+    except bp.BlockError as e:
+        assert "measure" in str(e) and "nothing to pair" in str(e)
+    else:
+        raise AssertionError("a zero base measurement must be refused")
+
+
+def test_summarize_refuses_a_zero_pinned_measurement():
+    """The pinned arm had the mirror hole (w71's remark): a 0.00 ms P run
+    against live neighbours printed a ~+100% saving instead of refusing."""
+    broken = runs(-0.10)
+    for i, (a, v, d) in enumerate(broken):
+        if a == "P":
+            broken[i] = ("P", 0.0, d)
+            break
+    try:
+        bp.summarize(broken)
+    except bp.BlockError as e:
+        assert "P run measures 0.0" in str(e) and "nothing to pair" in str(e)
+    else:
+        raise AssertionError("a zero pinned measurement must be refused")
+
+
+def test_load_refuses_a_missing_runs_txt(tmp_path):
+    """A directory without runs.txt died in a raw FileNotFoundError traceback."""
+    try:
+        bp.load(tmp_path)
+    except bp.BlockError as e:
+        assert "runs.txt" in str(e)
+    else:
+        raise AssertionError("a missing runs.txt must be refused")
+
+
 def test_a_slowdown_reads_negative():
     s = bp.summarize(runs(-0.08))
     assert s["saving_pct"] < -7.0 and s["pinned_faster_in"] == 0
@@ -91,6 +130,39 @@ def test_load_refuses_a_run_that_failed(tmp_path):
         assert "rc=3" in str(e)
     else:
         raise AssertionError("a nonzero rc must be refused")
+
+
+def test_load_refuses_a_missing_per_run_file_by_name(tmp_path):
+    host = _write_run_dir(tmp_path, [("U", 0), ("P", 0)])
+    (host / "run2-P.txt").unlink()
+    try:
+        bp.load(host)
+    except bp.BlockError as e:
+        assert "missing per-run file" in str(e) and "run2-P.txt" in str(e)
+    else:
+        raise AssertionError("a missing per-run file must be refused")
+
+
+def test_load_refuses_a_run_without_its_digest_line(tmp_path):
+    host = _write_run_dir(tmp_path, [("U", 0), ("P", 0)])
+    (host / "runs.txt").write_text(
+        "rounds 4000\nrun 1 arm=U rc=0 busy_ns=1 jobs=1\nrun 1 y_sha256=abc\n"
+        "run 2 arm=P rc=0 busy_ns=1 jobs=1\n")
+    try:
+        bp.load(host)
+    except bp.BlockError as e:
+        assert "no y_sha256" in str(e) and "run 2" in str(e)
+    else:
+        raise AssertionError("a run without its digest line must be refused")
+
+
+def test_wall_division_refuses_zero_rounds():
+    try:
+        bp.wall_us_per_block("total wall 30.00 ms / 0 rounds")
+    except bp.BlockError as e:
+        assert "at least one" in str(e)
+    else:
+        raise AssertionError("a zero rounds count must be refused")
 
 
 PREFILL = (

@@ -4,6 +4,7 @@ import struct
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -182,6 +183,36 @@ class TestDescriptor:
             pal.decode([0.0, 1.0], [2], pal.PAL_1)
 
 
+@pytest.mark.parametrize("kind", [pal.PAL_1, pal.PAL_2])
+def test_fp16_plane_preserves_wire_on_strided_input_and_partial_byte(kind):
+    # Both encodings have a partial last byte. The earliest zero is
+    # negative, so the vector path must match the scalar zero representative.
+    flat = np.resize(np.array([1.0, -0.0, -3.0, 0.0, 9.0], dtype="<f2"), 15)
+    backing = np.zeros((3, 10), dtype="<f2")
+    weights = backing[:, ::2]
+    weights[...] = flat.reshape(3, 5)
+    scalar = pal.pal_descriptor(flat.tolist(), kind, 3, 5)
+    vector = pal.pal_descriptor(weights, kind, 3, 5)
+    assert pal.descriptor_bytes(vector) == pal.descriptor_bytes(scalar)
+    assert vector.descriptor_id == scalar.descriptor_id
+    assert vector.kern_span == scalar.kern_span
+    assert struct.pack("<e", vector.table[1]) == b"\x00\x80"
+    assert len(vector.packed) == (15 * (4 if kind == pal.PAL_1 else 2) + 7) // 8
+
+
+@pytest.mark.parametrize("kind", [pal.PAL_1, pal.PAL_2])
+def test_fp16_plane_fills_lut_with_late_entries(kind):
+    n = pal.table_entries(kind)
+    weights = np.full((2, 65536), 0.25, dtype="<f2")
+    weights[0, 1] = -1
+    weights[1, :n - 2] = np.arange(1, n - 1)
+    scalar = pal.pal_descriptor(weights.ravel().tolist(), kind, *weights.shape)
+    vector = pal.pal_descriptor(weights, kind, *weights.shape)
+    assert len(vector.table) == n
+    assert pal.descriptor_bytes(vector) == pal.descriptor_bytes(scalar)
+    assert vector.descriptor_id == scalar.descriptor_id
+
+
 def test_build_palette_refuses_unrepresentable_weights():
     # A finite float beyond fp16's range crashed _fp16 with the raw
     # struct OverflowError before the non-finite check could refuse it;
@@ -190,3 +221,74 @@ def test_build_palette_refuses_unrepresentable_weights():
     for bad in (1e20, -1e20, "abc", None):
         with pytest.raises(ValueError):
             pal.build_palette([1.0, bad], pal.PAL_1)
+
+
+@pytest.mark.parametrize("kind", [pal.PAL_1, pal.PAL_2])
+def test_fp16_plane_late_nonfinite_and_late_overflow_refuse(kind):
+    n = pal.table_entries(kind)
+    base = np.full((1, 8192), 1.0, dtype="<f2")
+    for bad in (np.float16("nan"), np.float16("inf"), np.float16("-inf")):
+        w = base.copy()
+        w[0, 5000] = bad
+        with pytest.raises(ValueError, match="non-finite"):
+            pal.pal_descriptor(w, kind, 1, 8192)
+
+    w = base.copy()
+    w[0, 5000:5000 + n] = np.arange(2, 2 + n, dtype="<f2")
+    with pytest.raises(ValueError, match="more distinct values"):
+        pal.pal_descriptor(w, kind, 1, 8192)
+
+
+@pytest.mark.parametrize("kind", [pal.PAL_1, pal.PAL_2])
+def test_fp16_plane_signed_zero_across_prefix_boundary(kind):
+    # Case 1: +0.0 in prefix, -0.0 past prefix -> table preserves +0.0
+    w1 = np.full((1, 8192), 1.0, dtype="<f2")
+    w1[0, 10] = np.float16(0.0)
+    w1[0, 6000] = np.float16(-0.0)
+    d1 = pal.pal_descriptor(w1, kind, 1, 8192)
+    s1 = pal.pal_descriptor(w1.ravel().tolist(), kind, 1, 8192)
+    assert pal.descriptor_bytes(d1) == pal.descriptor_bytes(s1)
+    assert struct.pack("<e", d1.table[1]) == b"\x00\x00"
+
+    # Case 2: neither zero in prefix, -0.0 before +0.0 past prefix -> table preserves -0.0
+    w2 = np.full((1, 8192), 1.0, dtype="<f2")
+    w2[0, 5500] = np.float16(-0.0)
+    w2[0, 6500] = np.float16(0.0)
+    d2 = pal.pal_descriptor(w2, kind, 1, 8192)
+    s2 = pal.pal_descriptor(w2.ravel().tolist(), kind, 1, 8192)
+    assert pal.descriptor_bytes(d2) == pal.descriptor_bytes(s2)
+    assert struct.pack("<e", d2.table[1]) == b"\x00\x80"
+    parsed, decoded = pal.parse_descriptor(pal.descriptor_bytes(d2))
+    assert struct.pack("<e", parsed.table[1]) == b"\x00\x80"
+    assert struct.pack("<e", decoded[5500]) == b"\x00\x80"
+    assert struct.pack("<e", decoded[6500]) == b"\x00\x80"
+
+
+def test_swar_pack_and_lut_unpack_exhaustive_all_byte_patterns():
+    # Pal=1: all 16^2 = 256 pairs of 4-bit nibbles.
+    p1_codes = np.array([c for hi in range(16) for lo in range(16) for c in (lo, hi)], dtype=np.uint8)
+    packed1 = pal.pack_indices(p1_codes, pal.PAL_1)
+    assert packed1 == bytes(range(256))
+    assert pal.unpack_indices(packed1, len(p1_codes), pal.PAL_1) == p1_codes.tolist()
+
+    # Pal=2: all 4^4 = 256 quads of 2-bit codes.
+    p2_codes = np.array(
+        [c for b in range(256) for c in (b & 3, (b >> 2) & 3, (b >> 4) & 3, (b >> 6) & 3)],
+        dtype=np.uint8,
+    )
+    packed2 = pal.pack_indices(p2_codes, pal.PAL_2)
+    assert packed2 == bytes(range(256))
+    assert pal.unpack_indices(packed2, len(p2_codes), pal.PAL_2) == p2_codes.tolist()
+
+
+def test_ndarray_pack_and_decode_guards():
+    codes = np.array([0, 1, 2, 3, 2], dtype=np.int32)
+    packed = pal.pack_indices(codes, pal.PAL_2)
+    assert packed == pal.pack_indices(codes.tolist(), pal.PAL_2)
+    assert pal.decode([0.5, -1.0, 2.0, 4.0], codes, pal.PAL_2) == [0.5, -1.0, 2.0, 4.0, 2.0]
+    with pytest.raises(ValueError, match="outside the Pal"):
+        pal.pack_indices(np.array([0, 4], dtype=np.int32), pal.PAL_2)
+    with pytest.raises(ValueError, match="outside the Pal"):
+        pal.pack_indices(np.array([True], dtype=bool), pal.PAL_1)
+    with pytest.raises(ValueError, match="outside the 2-entry table"):
+        pal.decode([0.0, 1.0], np.array([0, 2], dtype=np.uint8), pal.PAL_1)

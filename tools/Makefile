@@ -59,6 +59,15 @@ test_chan_map: test_chan_map.c $(LIB) ../libane/ane.h
 ane-stream: ane-stream.c ane_stream_fill.h ane_cpu_affinity.h $(LIB) ../libane/ane.h
 	$(CC) $(CFLAGS) -o $@ ane-stream.c $(LIB) -lm
 
+# H17/H18 copy-ABI input staging overlapped with a single exec worker.
+ane-staged-ab: ane-staged-ab.c ane_staged_pipeline.h $(LIB) ../libane/ane.h
+	$(CC) $(CFLAGS) -pthread -o $@ ane-staged-ab.c $(LIB) -lm
+
+.PHONY: test_ane_staged_pipeline
+test_ane_staged_pipeline: test_ane_staged_pipeline.c ane_staged_pipeline.h
+	$(CC) $(CFLAGS) -pthread -o $@ test_ane_staged_pipeline.c
+	timeout 15s ./$@
+
 test_ane_stream_fill: test_ane_stream_fill.c ane_stream_fill.h
 	$(CC) $(CFLAGS) -o $@ test_ane_stream_fill.c
 	./$@
@@ -235,6 +244,12 @@ test_ane_session_idx: test_ane_session_idx.c ane-session.c ane_content_key.h ane
 		-Wl,--wrap=open,--wrap=ioctl,--wrap=mmap \
 		-o $@ test_ane_session_idx.c ane_chain_plan.c $(LIBANE_SRC) -lm
 
+# Native resident-name index parity; no device is opened.
+test_ane_session_names: test_ane_session_names.c ane-session.c ane_content_key.h ane-run.c \
+	ane_chain_plan.c ane_chain_plan.h ane_cpu_floor.h $(LIBANE_SRC)
+	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -pthread \
+		-o $@ test_ane_session_names.c ane_chain_plan.c $(LIBANE_SRC) -lm
+
 # ane-session hot-path reply diet over the fake DRM node: one stdout flush
 # per reply (header+payload share the flush), zero allocations in a
 # steady-state resident-state CALL, and CALL payloads bit-exact against the
@@ -315,8 +330,8 @@ test_ane_session_cache_lsan: test_ane_session_cache.c ane-session.c ane_content_
 		-o $@ test_ane_session_cache.c ane_chain_plan.c $(LIBANE_SRC) -lm
 
 check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_bind_safety test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_t6021_progtab test_t6021_mring test_t6021_legtab \
-	test_ane_session_cache test_ane_session_state test_ane_session_idx test_ane_session_link test_ane_session_plan test_ane_bo_probe test_tools_hardening test_t6021_prog_lookup test_check_band test_ane_content_key test_ane_timing test_ane_latency \
-	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan test_input_magic test_ane_devname test_ane_h18res test_ane_stream_fill test_ane_stream_fill_stnp_asm
+	test_ane_session_cache test_ane_session_state test_ane_session_idx test_ane_session_names test_ane_session_link test_ane_session_plan test_ane_bo_probe test_tools_hardening test_t6021_prog_lookup test_check_band test_ane_content_key test_ane_timing test_ane_latency \
+	test_cpu_floor test_cpu_floor_serve test_libane_h18_resident test_chain_plan test_input_magic test_ane_devname test_ane_h18res test_ane_stream_fill test_ane_stream_fill_stnp_asm test_ane_staged_pipeline
 	sh test_ane_run_tile_shift.sh ./ane-run
 	./test_input_magic
 	sh test_ane_run_input_magic.sh ./ane-run
@@ -334,6 +349,7 @@ check: ane-run ane-selfcheck ane-session test_libane_ioctl test_libane_bind_safe
 	./test_ane_session_cache
 	./test_ane_session_state
 	./test_ane_session_idx
+	./test_ane_session_names
 	./test_ane_session_link
 	./test_ane_session_plan
 	$(PYTHON) test_ane_session_lock.py
@@ -412,8 +428,9 @@ else
 endif
 
 clean:
+	rm -f test_ane_session_names
 	rm -f ane-run ane-session ane-selfcheck test_libane_ioctl test_libane_t6050 test_libane_v3 test_ane_stats test_t6021_pool test_ane_session_cache test_ane_session_cache_lsan test_ane_session_state test_ane_session_idx test_ane_session_link test_ane_session_plan test_ane_bo_probe test_tools_hardening test_t6021_prog_lookup test_t6021_prog_lookup_a64 test_sha256_a64.log test_check_band test_ane_content_key test_ane_timing test_cpu_floor test_cpu_floor_serve test_chain_plan
-	rm -f test_libane_h18_resident test_libane_bind_safety test_ane_h18res
+	rm -f test_libane_h18_resident test_libane_bind_safety test_ane_h18res ane-staged-ab test_ane_staged_pipeline
 
 # Install the ANE smoke userspace: the program the qualification kit calls by
 # name (bare `omarchy-ane-smoke`), the runner it drives, and the add fixtures

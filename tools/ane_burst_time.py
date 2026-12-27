@@ -18,15 +18,39 @@ class BurstError(Exception):
     pass
 
 
+def _finite(v):
+    """A real, finite number: bools are not numbers, and a JSON whole number past
+    the float range makes math.isfinite raise OverflowError - refused like NaN."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        return False
+
+
 def time_to_n_ms(burst, n_passes, calls_per_pass):
     k = n_passes * calls_per_pass
-    if len(burst["wall_ns"]) < k:
-        raise BurstError("gap %s s: only %d calls, need %d for %d passes" % (burst["gap_s"], len(burst["wall_ns"]), k, n_passes))
+    if k < 1:
+        raise BurstError("gap %s s: need at least one call to time (passes %d, calls per pass %d)"
+                         % (burst.get("gap_s"), n_passes, calls_per_pass))
+    for name in ("offset_ns", "wall_ns"):
+        samples = burst.get(name)
+        # A missing or short list refused by name: indexing wall_ns first
+        # raised KeyError on a missing key and IndexError when offset_ns
+        # was shorter than wall_ns.
+        if not isinstance(samples, list) or len(samples) < k:
+            have = len(samples) if isinstance(samples, list) else 0
+            raise BurstError("gap %s s: %s has only %d calls/samples, need %d for %d passes (%s holds %d)"
+                             % (burst.get("gap_s"), name, have, k, n_passes, name, have))
     for name in ("offset_ns", "wall_ns"):
         v = burst[name][k - 1]
         # `v < 0` is False on NaN and json.loads admits Infinity: a non-finite
-        # or negative sample used to flow into the medians and savings.
-        if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) or v < 0:
+        # or negative sample used to flow into the medians and savings. A JSON
+        # whole number past the float range raised OverflowError out of
+        # math.isfinite, which is not a BurstError: the tool ended in a
+        # traceback instead of refusing the file.
+        if not _finite(v) or v < 0:
             raise BurstError("gap %s s: %s[%d] is %r, need a finite non-negative nanosecond count"
                              % (burst["gap_s"], name, k - 1, v))
     return (burst["offset_ns"][k - 1] + burst["wall_ns"][k - 1]) / 1e6
@@ -65,6 +89,11 @@ def summarize(runs, n_passes):
                     if per_run[j][0] == "U" and gap in per_run[j][1]:
                         refs.append(per_run[j][1][gap])
                         break
+            if pg[gap] <= 0:
+                # The mirror hole: an all-zeros pinned run measured nothing,
+                # and pairing it printed "saving +100.00 % (pinned faster)".
+                raise BurstError("gap %s s: pinned run measures %r ms, nothing to pair against"
+                                 % (gap, pg[gap]))
             if refs:
                 mean = st.mean(refs)
                 if mean <= 0:
