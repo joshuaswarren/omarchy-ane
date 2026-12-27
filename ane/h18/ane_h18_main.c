@@ -4367,6 +4367,48 @@ static void ane_h18_note_break_ids(struct ane_h18 *ane, u32 prog, u32 proc)
 	ane->call_proc_id = proc;
 }
 
+/*
+ * These task streams retained successfully on T8152, but the first call
+ * and then TERMINATE_PROCESS went unanswered. The same stream can arrive
+ * under different names, via RETAIN_MEM, or with embedded inputs stripped.
+ * Match section 3, not the wrapper or a single instruction: H14 add works
+ * here, and H18G ReLU is not the H14 ReLU that took both engines down.
+ * This is a quirk list, not validation of arbitrary task code.
+ */
+static const char *ane_h18_res_stalling_stream(const u8 *data, const struct ane_h18_pdesc *pd)
+{
+	static const struct {
+		u32 size;
+		u64 fnv1a;
+		const char *name;
+	} stalls[] = {
+		{ 204, 0x36e3057b5effd782ULL, "H14 ReLU" },
+		{ 516, 0xeafffb90155f038cULL, "H14 matvec" },
+		{ 296, 0x8a946c966c0c6349ULL, "H18 clip-low/high" },
+	};
+	unsigned int i, j;
+
+	/* The parser already bounded every section and checked ID uniqueness. */
+	for (i = 0; i < pd->nsec; i++) {
+		if (pd->sec[i].id != 3)
+			continue;
+		for (j = 0; j < ARRAY_SIZE(stalls); j++) {
+			const u8 *stream = data + pd->sec[i].off;
+			u64 hash = 0xcbf29ce484222325ULL;
+			unsigned int k;
+
+			if (pd->sec[i].size != stalls[j].size)
+				continue;
+			for (k = 0; k < stalls[j].size; k++)
+				hash = (hash ^ stream[k]) * 0x100000001b3ULL;
+			if (hash == stalls[j].fnv1a)
+				return stalls[j].name;
+		}
+		break;
+	}
+	return NULL;
+}
+
 static int ane_h18_res_retain_buf(struct ane_h18 *ane, const char *tag,
 				  const u8 *data, size_t size,
 				  const struct ane_h18_res_opts *opts, u64 *handle_out)
@@ -4391,6 +4433,16 @@ static int ane_h18_res_retain_buf(struct ane_h18 *ane, const char *tag,
 	if (ret) {
 		dev_err(ane->dev, "ane_h18 resident retain %s: %s\n", tag, why);
 		return -EINVAL;
+	}
+	if (ane->soc->ane_type == ane_t8152_soc.ane_type) {
+		const char *stream = ane_h18_res_stalling_stream(data, &pd);
+
+		if (stream) {
+			dev_err_ratelimited(ane->dev,
+				"ane_h18 resident retain %s refused: %s task stream stalls T8152; use a qualified H18G pack\n",
+				tag, stream);
+			return -EOPNOTSUPP;
+		}
 	}
 	ret = ane_h18_res_plan_ranges(&pd, opts, ranges, &nranges);
 	if (ret)
