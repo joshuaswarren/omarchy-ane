@@ -126,6 +126,33 @@ class TestRunOp:
                                  "indices": np.array([1, 0]), "axis": 0}),
             [[3, 4], [1, 2]])
 
+    def test_gather_batch_prefix_and_index_shape(self):
+        x = np.arange(2 * 3 * 4 * 5 * 2).reshape(2, 3, 4, 5, 2)
+        indices = np.arange(24).reshape(2, 3, 2, 2) % 5
+        got = me.run_op("gather", {"x": x, "indices": indices, "axis": -2, "batch_dims": 2})
+        expected = np.empty((2, 3, 4, 2, 2, 2), dtype=x.dtype)
+        for batch in np.ndindex(2, 3):
+            expected[batch] = np.take(x[batch], indices[batch], axis=1)
+        np.testing.assert_array_equal(got, expected)
+
+    def test_gather_one_index_per_batch(self):
+        x = np.array([[10, 11, 12], [20, 21, 22]])
+        np.testing.assert_array_equal(
+            me.run_op("gather", {"x": x, "indices": [-1, 0], "axis": 1, "batch_dims": 1}),
+            [12, 20])
+        np.testing.assert_array_equal(me.run_op("gather", {"x": x, "indices": 1}), x[1])
+
+    @pytest.mark.parametrize("batch_dims,axis,shape", [
+        (1, 1, (1, 2)),  # not a shared prefix, even though broadcastable
+        (1, 0, (2, 1)),  # gather inside the batch prefix
+        (2, 2, (2,)),    # too few index dimensions
+        (-1, 1, (2, 2)),
+    ])
+    def test_gather_invalid_batch_dims(self, batch_dims, axis, shape):
+        with pytest.raises(ValueError, match="batch"):
+            me.run_op("gather", {"x": np.zeros((2, 3, 4)), "indices": np.zeros(shape, int),
+                                 "axis": axis, "batch_dims": batch_dims})
+
     def test_gelu_exact_and_tanh(self):
         x = np.array([0., 1.])
         exact = me.run_op("gelu", {"x": x, "mode": "EXACT"})

@@ -62,6 +62,21 @@ class TestConstFold:
             "        tensor<fp16, [2, 3]> s = add(x = c1, y = c2)[name = string(\"s\")];\n"
             "        tensor<fp16, [2, 3]> out = mul(x = s, y = a)[name = string(\"out\")];\n")
 
+    def test_batched_gather_folds_only_matching_rows(self):
+        text = mil(
+            '        tensor<fp16, [2, 3]> x = const()[name = string("x"), '
+            'val = tensor<fp16, [2, 3]>([10, 11, 12, 20, 21, 22])];\n'
+            '        tensor<int32, [2, 2]> idx = const()[name = string("idx"), '
+            'val = tensor<int32, [2, 2]>([2, 0, 1, 2])];\n'
+            '        tensor<fp16, [2, 2]> out = gather(x = x, indices = idx, '
+            'axis = int32(1), batch_dims = int32(1))[name = string("out")];\n')
+        ops, rets, report = fp.fold_program(text)
+        assert report["folded_consts"] == 1 and kinds(ops) == ["const"]
+        emitted = fp.emit_text(ops, rets, fp.split_text(text)[0])
+        reparsed, _ = fp.parse_ops(emitted)
+        assert reparsed[0].dims == [2, 2]
+        np.testing.assert_array_equal(fp.eval_literal_consts(reparsed)["out"], [[12, 10], [21, 22]])
+
     def test_folds_to_const(self):
         ops, rets, rep = fp.fold_program(mil(self.BODY))
         assert rep["folded_consts"] == 1
