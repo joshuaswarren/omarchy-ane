@@ -158,9 +158,11 @@ static unsigned int hs_wait_ms = 1000;
 module_param(hs_wait_ms, uint, 0444);
 MODULE_PARM_DESC(hs_wait_ms, "Stage=boot with handshake=1: how long to wait for the firmware's table address, ms, 10 to 5000. Default 1000.");
 
+/* Each retry holds the resident lock for another hs_wait_ms budget. */
+#define ANE_H18_CMD_RETRIES_MAX 2U
 static unsigned int cmd_retries;
 module_param(cmd_retries, uint, 0444);
-MODULE_PARM_DESC(cmd_retries, "keep_alive=1: when the firmware does not answer a resident slot's TERMINATE_PROCESS or DESTROY_PROGRAM within hs_wait_ms, ring the doorbell again and wait as long, this many times, before the slot is HELD and the engine broken. Default 0: on the M6 (T8152) the firmware behind a wedged resident call answered none of nine rings spread over three minutes (issue #1085, 2026-12-27), so rings at the failure only add their wait.");
+MODULE_PARM_DESC(cmd_retries, "keep_alive=1: extra doorbell rings for an unanswered resident TERMINATE_PROCESS or DESTROY_PROGRAM, 0 to 2, each with another hs_wait_ms budget. Default 0: the M6 firmware answered none of nine rings after a wedged call (#1085).");
 
 static bool hs_chan;
 module_param(hs_chan, bool, 0444);
@@ -3946,6 +3948,10 @@ static int ane_h18_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "not probing: load with optin=%s or optin=%s. EXPERIMENTAL: no hardware has run this module.\n",
 			ane_t8152_soc.name, ane_t8132_soc.name);
 		return -EPERM;
+	}
+	if (cmd_retries > ANE_H18_CMD_RETRIES_MAX) {
+		dev_err(&pdev->dev, "ane_h18: cmd_retries=%u exceeds %u\n", cmd_retries, ANE_H18_CMD_RETRIES_MAX);
+		return -EINVAL;
 	}
 	if (soc_sel == &ane_t8152_soc || soc_sel == &ane_t8152_ane1_soc) {
 		if (engine_mask & ~0x3u) {
