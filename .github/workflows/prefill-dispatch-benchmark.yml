@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the CPU reference dependency
-        run: python -m pip install --only-binary=:all: numpy
+        run: "python -m pip install --only-binary=:all: numpy"
       - name: Compare with the exact PR base
         shell: bash
         env:
