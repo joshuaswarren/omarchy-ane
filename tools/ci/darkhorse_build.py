@@ -37,7 +37,9 @@ def main_revision():
 def select_pool(configured, picker):
     candidates = [p for p in configured
                   if p["runner"] == "t3" and p.get("endpoint") and not p["metered"]]
-    pool = picker(candidates).choose({"tier": "T3"}, route="worker")
+    # T3 Code is the runner. The independent workload tier for a fixed
+    # build command is T1 (scoped work), not T3 (planning/hard reasoning).
+    pool = picker(candidates).choose({"tier": "T1"}, route="worker")
     if not pool:
         raise SystemExit("No eligible unmetered Darkhorse T3 pool")
     return pool
@@ -72,7 +74,7 @@ async def dispatch(pool, project, sha, message, adapter):
         "id": f"ane-ci-{sha[:12]}-{uuid.uuid4().hex[:12]}",
         "thread": f"t3 {pool['endpoint']} {project}",
     }
-    print(f"commit={sha} pool={pool['id']} worker={worker['id']}", flush=True)
+    print(f"commit={sha} runner=t3 pool={pool['id']} worker={worker['id']}", flush=True)
     try:
         async with asyncio.timeout(600):
             await adapter.send(worker, message, model_selection=f"{pool['provider']}/{pool['model']}",

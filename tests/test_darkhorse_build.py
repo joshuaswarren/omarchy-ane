@@ -17,7 +17,7 @@ def test_only_unmetered_t3_workers_are_eligible():
     with pytest.raises(SystemExit, match="No eligible"):
         ci.select_pool([POOL, dict(POOL, runner="pane"), dict(POOL, metered=True), dict(POOL, endpoint="")], picker)
     picker.assert_called_once_with([POOL])
-    picker.return_value.choose.assert_called_once_with({"tier": "T3"}, route="worker")
+    picker.return_value.choose.assert_called_once_with({"tier": "T1"}, route="worker")
 
 
 def test_dispatch_uses_repo_project_and_stops_unfinished_worker():
