@@ -130,6 +130,34 @@ plan digests; proving spill freedom requires checking the lowered
 program or device traffic on the target. Existing adapters without such
 lowering continue to run unchanged when the option is omitted.
 
+## Gemma 4 E4B draft step (host side)
+
+The [Core AI recipe](https://huggingface.co/KamilPyc/gemma-4-E4B-it-coreai/tree/main/recipe)
+exports a decoder (128-token prefill, decode and four-token verify) and a
+separate four-layer assistant for FP16 compilation. `gemma4_e4b_drafter.py`
+implements the host boundaries for a **trimmed Linux graph**, not an executor
+for the original LiteRT file. It does not change the E2B benchmark.
+
+```python
+from gemma4_e4b_drafter import DraftTable, draft_inputs
+
+# Once: assistant embed_tokens.weight and masked_embedding.token_ordering.
+table = DraftTable.pack(embeddings, token_ordering)
+# Before each draft: use the decoder's valid token count and compiled context.
+position, feeds = draft_inputs(kv_cache, time_step, context=4096)
+# Adapter supplies RoPE at position and [1,1,5120] activations to the graph.
+# After dispatch, retain projected_activations and select the draft token:
+token_id = table.scan(outputs["centroid_logits"], outputs["last_hidden"])
+```
+
+The FP16 decoder cache uses `kv_cache_{k,v}_{0,1}` with time on K axis 2
+and V axis 3. The graph borrows only layers 19 (local) and 3 (global);
+finish reading before updating the cache. The q4_0 QAT assistant's floating
+embedding rows become a 64 MiB INT8 table plus 2 MiB of FP32 scales and
+INT32 IDs. Only 32 of 2,048 centroids (4,096 tokens) are scored per step.
+Centroid ties prefer lower indices, which need not match a backend's `topk`.
+Verification and cache acceptance remain the decoder's responsibility.
+
 ## Four-call S=8 shared-expert packs (H18G)
 
 `ane_shexp_build.py --rows 8` now selects the four-program layout for
