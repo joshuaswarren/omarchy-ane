@@ -26,7 +26,9 @@ jobs:
       - name: project venv with test deps
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install -q pytest numpy
+          # radicale: the test CalDAV instance the caldav_sync integration
+          # tests spawn per module (tests/test_caldav_sync.py)
+          .venv/bin/pip install -q pytest numpy radicale
       - name: whole tests/ suite
         run: .venv/bin/python -m pytest -q tests
       - name: Measure matched H18G host lowering

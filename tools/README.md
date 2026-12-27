@@ -252,3 +252,56 @@ built without `-DANE_CPU_FLOOR_TESTING` and ignores both variables, so even
 a run with a preserved environment (sudo -E, env_keep) cannot have its
 sysfs writes or state directory pointed anywhere but the real paths; only
 the test binaries honor them.
+
+## `caldav_sync.py` -- two-way Calendar sync against CalDAV
+
+`tools/caldav_sync.py` keeps a vdir (a directory of `.ics` files, the layout
+vdirsyncer's filesystem storage uses) and one CalDAV calendar collection in
+two-way sync, using only the Python standard library. Profiles are read, never
+written, from three sources:
+
+- **vdirsyncer** `~/.config/vdirsyncer/config`: `[storage X] type = "caldav"`
+  plus `[storage Y] type = "filesystem"` and `[pair P]`; an explicit
+  `collections = ["work", ...]` expands to one profile per collection
+  (`url+<collection>`, `path/<collection>`), `["from a"]` / `["from b"]` is
+  marked `discover` and expanded through calendar discovery at sync time;
+  `password.fetch = ["command", ...]` is run on demand.
+- **Thunderbird** `~/.thunderbird/profiles.ini` -> `<profile>/prefs.js`:
+  `calendar.registry.<id>.{type,uri,name,username}` where `type` is `caldav`.
+  The local vdir defaults to `~/.local/share/caldav-sync/thunderbird/<id>/`.
+- **Evolution** `~/.config/evolution/sources/*.source`: `[Calendar]
+  BackendName = caldav`, `[Authentication] Host/Port/User/Protocol` and
+  `[CalDAV] RelativeUri`. The local vdir defaults to
+  `~/.local/share/caldav-sync/evolution/<uid>/`.
+
+CalDAV is spoken over HTTP with PROPFIND discovery
+(`current-user-principal` -> `calendar-home-set` -> calendar collections,
+falling back to depth 1), `REPORT calendar-query` for the href/etag listing
+(PROPFIND Depth 1 fallback), GET, PUT and DELETE. PUT/DELETE carry the stored
+ETag in `If-Match` (a concurrent change answers 412 instead of being
+overwritten); new items use `If-None-Match: *`.
+
+`sync` keeps `.caldav-sync-state.json` in the vdir mapping
+`href -> {etag, file, sha256}` and propagates each side's changes to the other:
+local edits push with If-Match, remote edits pull over an unmodified local
+file, deletions go both ways. When both sides changed (or an untracked local
+file collides with a remote item) `--conflict newer|local|remote` picks the
+winner (`newer` compares LAST-MODIFIED, then DTSTAMP; ties go to remote) and a
+losing local edit is kept under `.conflicts/<timestamp>-<name>.ics`.
+`--dry-run` prints the plan (`--json` for machines) and writes nothing.
+
+```
+caldav_sync.py profiles   [--home DIR] [--json]
+caldav_sync.py calendars  --url URL [--create]
+caldav_sync.py list       --url URL
+caldav_sync.py get        --url URL HREF
+caldav_sync.py create     --url URL --summary S --start DT --end DT [--uid UID]
+caldav_sync.py update     --url URL HREF [--summary S ...] [--ics FILE]
+caldav_sync.py delete     --url URL HREF
+caldav_sync.py sync       --profile NAME | --url URL --vdir DIR [--dry-run] [--conflict POLICY]
+```
+
+`tests/test_caldav_sync.py` holds the unit tests and the integration tests
+against a real Radicale test CalDAV instance (spawned per module, or the
+server named by `CALDAV_TEST_URL`); the `caldav-sync` workflow starts Radicale
+and runs the suite against it.

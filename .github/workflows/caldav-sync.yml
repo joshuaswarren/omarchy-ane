@@ -1,0 +1,69 @@
+name: CalDAV sync
+
+# G22: the CalDAV/vdirsyncer two-way calendar sync is exercised against a real
+# test CalDAV instance, not only mocks. This job starts Radicale (pure Python,
+# loopback only, auth off) as a background process, then runs the CalDAV suite
+# with CALDAV_TEST_URL pointing at it: calendar discovery, create / read /
+# update / delete with ETag preconditions (412 on a stale write), Basic auth,
+# and two-way sync driven by vdirsyncer, Thunderbird and Evolution profile
+# fixtures. Without CALDAV_TEST_URL the same suite spawns its own instance, so
+# the python-tests gate runs it as well.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/caldav_sync.py"
+      - "tests/test_caldav_sync.py"
+      - ".github/workflows/caldav-sync.yml"
+  pull_request:
+    paths:
+      - "tools/caldav_sync.py"
+      - "tests/test_caldav_sync.py"
+      - ".github/workflows/caldav-sync.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: caldav-sync-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  caldav:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CALDAV_TEST_URL: http://127.0.0.1:5232
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install pytest and the test CalDAV server
+        run: python3 -m pip install -q pytest radicale
+      - name: start the test CalDAV instance (Radicale, loopback only)
+        run: |
+          mkdir -p "$RUNNER_TEMP/radicale-data"
+          python -m radicale --config \
+            --server-hosts 127.0.0.1:5232 \
+            --auth-type none \
+            --storage-filesystem-folder "$RUNNER_TEMP/radicale-data" \
+            --logging-level warning \
+            > "$RUNNER_TEMP/radicale.log" 2>&1 &
+          ready=0
+          for i in $(seq 1 60); do
+            if python3 -c "import socket; socket.create_connection(('127.0.0.1', 5232), timeout=0.3).close()" 2>/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 0.25
+          done
+          if [ "$ready" != 1 ]; then
+            cat "$RUNNER_TEMP/radicale.log"
+            exit 1
+          fi
+      - name: CalDAV suite against the running instance
+        run: python -m pytest tests/test_caldav_sync.py -q
+      - name: radicale log on failure
+        if: failure()
+        run: tail -40 "$RUNNER_TEMP/radicale.log"
