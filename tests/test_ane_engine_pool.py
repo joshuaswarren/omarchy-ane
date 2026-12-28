@@ -7,7 +7,9 @@ run exactly once on whichever engine comes free, results come back in
 job order, retains happen once per engine, and a failing job stops the
 feed with its index named."""
 
+import json
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -71,6 +73,78 @@ def test_every_job_runs_once_and_results_keep_job_order():
     for entry in result.results:
         assert entry["digest"] == 0xABCD
     assert sum(n for n, _s in result.engine_calls) == 40
+
+
+def test_stream_prepares_the_next_request_while_both_engines_run():
+    caller = threading.get_ident()
+    started = [threading.Event(), threading.Event()]
+    prepared = threading.Event()
+    second_done = threading.Event()
+
+    def jobs():
+        yield 0
+        yield 1
+        assert threading.get_ident() == caller
+        assert all(event.wait(5) for event in started)
+        prepared.set()
+        yield from range(2, 12)
+
+    def submit(session, engine, job):
+        started[engine].set()
+        assert prepared.wait(5)
+        if job == 0:
+            assert second_done.wait(5)
+        if job == 1:
+            second_done.set()
+        return job * 2
+
+    pool = EnginePool([MockSession("e0"), MockSession("e1")])
+    result = pool.run(jobs(), submit)
+    assert result.results == list(range(0, 24, 2))
+    assert sum(n for n, _ in result.engine_calls) == 12
+
+
+def test_stream_backpressure_and_failure_abandon_pending_work():
+    produced, submitted = [], []
+    queued = threading.Event()
+
+    def jobs():
+        for i in range(20):
+            produced.append(i)
+            if i == 1:
+                queued.set()
+            yield i
+
+    def submit(session, engine, job):
+        submitted.append(job)
+        assert queued.wait(5)
+        raise RuntimeError("device error")
+
+    with pytest.raises(PoolError, match="job 0 failed: device error"):
+        EnginePool([MockSession("e0")]).run(jobs(), submit)
+    assert produced == [0, 1]  # one in flight and one queued
+    assert submitted == [0]
+
+
+def test_stream_iterator_error_joins_inflight_submit():
+    started, release, done = (threading.Event() for _ in range(3))
+
+    def jobs():
+        yield 0
+        assert started.wait(5)
+        release.set()
+        raise ValueError("bad next request")
+
+    def submit(session, engine, job):
+        started.set()
+        assert release.wait(5)
+        done.set()
+
+    pool = EnginePool([MockSession("e0"), MockSession("e1")])
+    with pytest.raises(ValueError, match="bad next request"):
+        pool.run(jobs(), submit)
+    assert done.is_set()
+    assert pool.run(iter(()), submit).results == []
 
 
 def test_faster_engine_takes_more_jobs():
@@ -225,6 +299,26 @@ def test_bench_refuses_mismatched_pairs_before_opening_engines(monkeypatch):
     with pytest.raises(ane_chain.ChainError, match="same number"):
         ane_pool_bench.main()
     assert opened == []
+
+
+@pytest.mark.parametrize("mode", ["pool", "static"])
+def test_bench_skips_output_snapshots_in_both_arms(mode, monkeypatch, capsys):
+    class BenchSession(MockSession):
+        def call_multi(self, handle, inputs, outputs, *, copy_outputs):
+            assert copy_outputs is False
+            return super().call_multi(handle, inputs, outputs)
+
+    sessions = [BenchSession("e0"), BenchSession("e1")]
+    monkeypatch.setattr(ane_pool_bench, "_open_sessions", lambda paths: sessions)
+    monkeypatch.setattr(sys, "argv", [
+        "ane_pool_bench.py", "--engine", "e0", "--engine", "e1",
+        "--fw", "prog.bin", "--bufs", "0x30000000", "--text", "0x30100000",
+        "--in-id", "5", "--in-len", "4", "--out-id", "4", "--out-len", "8",
+        "--jobs", "3", "--warm", "1", "--mode", mode,
+    ])
+    assert ane_pool_bench.main() == 0
+    assert json.loads(capsys.readouterr().out)["copy_outputs"] is False
+    assert sum(len(s.calls) for s in sessions) == 5
 
 
 def test_empty_job_list_and_empty_pool():
