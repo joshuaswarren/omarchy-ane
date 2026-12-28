@@ -5,6 +5,12 @@ Run on the engine host, e.g. python3 tools/boot_lease_heartbeat.py
 --lease-file /path/to/host.json --interval 15. The lease snapshot is read
 again at each heartbeat; this observer never acquires or renews a lease.
 
+For a lease-specific heartbeat pass --lane and --acquired-at from the
+original grant. All contenders must use the same authoritative host file.
+A mismatch emits boot_lease_rejected and exits 1. Sum boot_lane_collisions
+over these JSON lines to count requests denied by a live owner; a missing
+or expired lease is also rejected but is not a collision.
+
 Use driver busy time, not queue depth, lock ownership or process lifetime.
 MLX uses the AGX GPU: its counter measures the whole engine, not attribution
 of submissions to a particular library. Unobserved seconds earn no busy time;
@@ -18,6 +24,7 @@ import time
 from collections import deque
 from itertools import pairwise
 from pathlib import Path
+from typing import NamedTuple
 
 WINDOW_S = 3600
 MAX_GAP_S = 300
@@ -89,7 +96,14 @@ def hourly(samples):
                    'observed_s': observed[name]} for name in current}
 
 
-def heartbeat(samples, boot_id, lease_file=None):
+class LeaseRequest(NamedTuple):
+    lane: str
+    acquired_at: float
+
+
+def heartbeat(samples, boot_id, lease_file=None, *, request=None):
+    if request is not None and lease_file is None:
+        raise ValueError('a lease request requires a host lease file')
     now = time.time()
     payload = {'event': 'boot_lease_heartbeat', 'timestamp': now,
                'host': socket.gethostname(), 'boot_id': boot_id,
@@ -98,18 +112,35 @@ def heartbeat(samples, boot_id, lease_file=None):
         state = json.loads(lease_file.read_text())
         lease = state.get('lease')
         payload['host'] = state['host']
-        payload['lease_active'] = lease is not None and lease['until'] > now
+        active = lease is not None and lease['until'] > now
+        payload['lease_active'] = active
+        if request is not None:
+            # A lane name can be reused. Match the grant, not just the lane
+            # or its mutable expiry, against this single host-lease snapshot.
+            accepted = (active and lease.get('lane') == request.lane
+                        and lease.get('acquired_at') == request.acquired_at)
+            payload['lease_accepted'] = accepted
+            payload['boot_lane_collisions'] = int(active and not accepted)
+            if not accepted:
+                payload['event'] = 'boot_lease_rejected'
     return payload
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--lease-file', type=Path, help='host-lease JSON state (read only)')
+    parser.add_argument('--lane', help='requesting lease lane')
+    parser.add_argument('--acquired-at', type=float, help='acquired_at from the requesting lease')
     parser.add_argument('--interval', type=int, default=15, help='seconds between samples')
     parser.add_argument('--once', action='store_true', help='exit after one measured interval')
     args = parser.parse_args()
     if not 0 < args.interval < MAX_GAP_S:
         parser.error(f'--interval must be between 1 and {MAX_GAP_S - 1} seconds')
+    request = None
+    if args.lane is not None or args.acquired_at is not None:
+        if args.lease_file is None or not (args.lane or '').strip() or args.acquired_at is None:
+            parser.error('--lane, --acquired-at and --lease-file are required together for a request')
+        request = LeaseRequest(args.lane, args.acquired_at)
     boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     samples = deque(recorded_ane(boot_id, time.clock_gettime(time.CLOCK_BOOTTIME)))
     samples.append((time.clock_gettime(time.CLOCK_BOOTTIME), counters()))
@@ -120,7 +151,10 @@ def main():
         # Retain the left endpoint of the interval crossing the cutoff.
         while samples[1][0] <= now - WINDOW_S:
             samples.popleft()
-        print(json.dumps(heartbeat(samples, boot_id, args.lease_file)), flush=True)
+        payload = heartbeat(samples, boot_id, args.lease_file, request=request)
+        print(json.dumps(payload), flush=True)
+        if request is not None and not payload['lease_accepted']:
+            raise SystemExit(1)
         if args.once:
             return
 
