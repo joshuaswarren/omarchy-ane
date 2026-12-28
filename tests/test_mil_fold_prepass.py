@@ -62,6 +62,21 @@ class TestConstFold:
             "        tensor<fp16, [2, 3]> s = add(x = c1, y = c2)[name = string(\"s\")];\n"
             "        tensor<fp16, [2, 3]> out = mul(x = s, y = a)[name = string(\"out\")];\n")
 
+    def test_batched_gather_folds_only_matching_rows(self):
+        text = mil(
+            '        tensor<fp16, [2, 3]> x = const()[name = string("x"), '
+            'val = tensor<fp16, [2, 3]>([10, 11, 12, 20, 21, 22])];\n'
+            '        tensor<int32, [2, 2]> idx = const()[name = string("idx"), '
+            'val = tensor<int32, [2, 2]>([2, 0, 1, 2])];\n'
+            '        tensor<fp16, [2, 2]> out = gather(x = x, indices = idx, '
+            'axis = int32(1), batch_dims = int32(1))[name = string("out")];\n')
+        ops, rets, report = fp.fold_program(text)
+        assert report["folded_consts"] == 1 and kinds(ops) == ["const"]
+        emitted = fp.emit_text(ops, rets, fp.split_text(text)[0])
+        reparsed, _ = fp.parse_ops(emitted)
+        assert reparsed[0].dims == [2, 2]
+        np.testing.assert_array_equal(fp.eval_literal_consts(reparsed)["out"], [[12, 10], [21, 22]])
+
     def test_folds_to_const(self):
         ops, rets, rep = fp.fold_program(mil(self.BODY))
         assert rep["folded_consts"] == 1
@@ -354,3 +369,45 @@ class TestCli:
         assert r["schema"] == "mil-fold-prepass/1" and r["parity_ok"] is True
         ops2, _ = ops_of(out.read_text())
         assert names(ops2) == ["out"]
+
+
+class TestSinglePassCascade:
+    def test_const_chain_folds_in_one_pass_and_preserves_parity(self):
+        lines = [
+            '        tensor<fp16, [2, 2]> c0 = const()[name = string("c0"), '
+            'val = tensor<fp16, [2, 2]>([1.0, 2.0, 3.0, 4.0])];\n',
+            '        tensor<fp16, [2, 2]> step = const()[name = string("step"), '
+            'val = tensor<fp16, [2, 2]>([0.5, 0.5, 0.5, 0.5])];\n',
+        ]
+        prev = "c0"
+        for i in range(1, 12):
+            cur = f"c{i}"
+            lines.append(f'        tensor<fp16, [2, 2]> {cur} = add(x = {prev}, y = step)[name = string("{cur}")];\n')
+            prev = cur
+        lines.append(f'        tensor<fp16, [2, 2]> out = mul(x = {prev}, y = a)[name = string("out")];\n')
+        text = mil("".join(lines), sig="tensor<fp16, [2, 2]> a")
+        ops, _ = fp.parse_ops(text)
+        cenv = fp.eval_literal_consts(ops)
+        assert fp.pass_const_fold(ops, ["out"], 8192, cenv) == 11
+        folded, rets, rep = fp.fold_program(text)
+        assert rep["folded_consts"] == 11
+        emitted = fp.emit_text(folded, rets, fp.split_text(text)[0])
+        assert fp.parity_check(text, emitted)["out"] == 0.0
+
+    def test_blobfile_weights_stay_unfolded_alongside_inline_consts(self):
+        body = (
+            '        tensor<fp16, [2, 3]> w = const()[name = string("w"), '
+            'val = BLOBFILE(path = string("@model_path/weights/weight.bin"), offset = uint64(64))];\n'
+            '        tensor<fp16, [2, 3]> c1 = const()[name = string("c1"), '
+            'val = tensor<fp16, [2, 3]>([1.0, 1.0, 1.0, 1.0, 1.0, 1.0])];\n'
+            '        tensor<fp16, [2, 3]> c2 = add(x = c1, y = c1)[name = string("c2")];\n'
+            '        tensor<fp16, [2, 3]> tmp = mul(x = a, y = w)[name = string("tmp")];\n'
+            '        tensor<fp16, [2, 3]> out = add(x = tmp, y = c2)[name = string("out")];\n'
+        )
+        text = mil(body, sig="tensor<fp16, [2, 3]> a")
+        ops, rets, rep = fp.fold_program(text)
+        assert rep["folded_consts"] == 1
+        assert next(o for o in ops if o.name == "w").const_val is None
+        emitted = fp.emit_text(ops, rets, fp.split_text(text)[0])
+        assert fp.parity_check(text, emitted)["out"] == 0.0
+

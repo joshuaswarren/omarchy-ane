@@ -15,7 +15,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from island_ref import ISLANDS, alloc_for_ch, in_arg_order, read_fp16_surface
+from island_ref import ISLANDS, alloc_for_ch, in_arg_order, read_fp16_surface, _pack_rows
 from ane_run_lock import flock_argv
 
 ISLAND_CAPTURE = {
@@ -64,18 +64,13 @@ def load_tensor(root, records, layer, capture_island, name, desc):
 
 def pack_surface(path, arr, desc):
     """Pack valid NCHW lanes into the proven aligned channel rows."""
-    if desc["dtype"] == "fp16":
-        surface = np.zeros(alloc_for_ch(desc) // 2, dtype=np.float16)
-        row_stride = desc["row_bytes"] // 2
-    else:
-        surface = np.zeros(alloc_for_ch(desc), dtype=np.uint8)
-        row_stride = desc["row_bytes"]
     n, c, h, w = arr.shape
-    for ni in range(n):
-        for ci in range(c):
-            for hi in range(h):
-                start = ((ni * c + ci) * h + hi) * row_stride
-                surface[start:start + w] = arr[ni, ci, hi]
+    if desc["dtype"] == "fp16":
+        surface = _pack_rows(arr.reshape(n * c * h, w), alloc_for_ch(desc) // 2,
+                             desc["row_bytes"] // 2, np.float16)
+    else:
+        surface = _pack_rows(arr.reshape(n * c * h, w), alloc_for_ch(desc),
+                             desc["row_bytes"], np.uint8)
     surface.tofile(path)
 
 

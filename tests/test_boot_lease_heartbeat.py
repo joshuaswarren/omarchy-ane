@@ -38,6 +38,63 @@ def test_heartbeat_weights_only_the_preceding_hour_per_engine(tmp_path):
         assert isinstance(engine['real_work_busy_pct'], float)
 
 
+@pytest.mark.parametrize('contender', [hb.LeaseRequest('boot', 100.5),
+                                      hb.LeaseRequest('other', 100.25)])
+def test_second_lease_on_one_boot_lane_is_rejected_and_counted(tmp_path, monkeypatch, contender):
+    monkeypatch.setattr(hb, 'time', Mock(time=Mock(return_value=110)))
+    state = tmp_path / 'host.json'
+    owner = hb.LeaseRequest('boot', 100.25)
+    snapshot = json.dumps({'host': 'board', 'lease': {**owner._asdict(), 'until': 120}})
+    state.write_text(snapshot)
+
+    first, second, repeat = [
+        hb.heartbeat([(10, {})], 'boot-id', state, request=request)
+        for request in (owner, contender, owner)
+    ]
+    assert first['lease_accepted'] is repeat['lease_accepted'] is True
+    assert first['boot_lane_collisions'] == repeat['boot_lane_collisions'] == 0
+    assert second['event'] == 'boot_lease_rejected'
+    assert second['lease_accepted'] is False
+    assert second['boot_lane_collisions'] == 1
+    assert state.read_text() == snapshot
+
+
+@pytest.mark.parametrize('lease', [None, {'lane': 'boot', 'acquired_at': 100, 'until': 110}])
+def test_inactive_lease_is_not_a_collision(tmp_path, monkeypatch, lease):
+    monkeypatch.setattr(hb, 'time', Mock(time=Mock(return_value=110)))
+    state = tmp_path / 'host.json'
+    state.write_text(json.dumps({'host': 'board', 'lease': lease}))
+    payload = hb.heartbeat([(10, {})], 'boot-id', state, request=hb.LeaseRequest('boot', 100))
+    assert payload['lease_active'] is False
+    assert payload['lease_accepted'] is False
+    assert payload['boot_lane_collisions'] == 0
+
+
+def test_cli_stops_after_one_collision_on_handoff(tmp_path, monkeypatch, capsys):
+    state = tmp_path / 'host.json'
+    (tmp_path / 'boot_id').write_text('boot-id')
+    monkeypatch.setattr(hb, 'Path', lambda path: tmp_path / Path(path).name)
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--lease-file', str(state),
+                                     '--lane', 'boot', '--acquired-at', '100'])
+    monkeypatch.setattr(hb, 'recorded_ane', lambda *args: [])
+    monkeypatch.setattr(hb, 'counters', dict)
+
+    grants = iter([100, 120])
+
+    def tick(seconds):
+        lease = {'lane': 'boot', 'acquired_at': next(grants), 'until': 200}
+        state.write_text(json.dumps({'host': 'board', 'lease': lease}))
+
+    monkeypatch.setattr(hb, 'time', Mock(clock_gettime=Mock(side_effect=[0, 0, 15, 30]),
+                                         time=Mock(side_effect=[115, 130]), sleep=tick))
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [row['event'] for row in rows] == ['boot_lease_heartbeat', 'boot_lease_rejected']
+    assert [row['boot_lane_collisions'] for row in rows] == [0, 1]
+
+
 def test_reset_missing_sample_and_long_gap_do_not_earn_time():
     samples = [(0, {'ane0': 99}), (10, {'ane0': 1}), (20, {}),
                (30, {'ane0': 30 * NS}), (330, {'ane0': 330 * NS}),

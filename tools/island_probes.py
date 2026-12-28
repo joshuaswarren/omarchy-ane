@@ -12,6 +12,8 @@ import sys
 
 import numpy as np
 
+from island_ref import _pack_rows, _unpack_rows
+
 ROOT = "/var/tmp/islands-run/IslandDebug"
 FIX = "/var/tmp/islands-fixtures"
 ANE_RUN = "/var/tmp/inst/tools/ane-run"
@@ -76,62 +78,42 @@ def pack_fp16(d, logical):
     """logical [N,C,H,W] float -> surface bytes with row/plane strides."""
     N, C, H, W = d["N"], d["C"], d["H"], d["W"]
     row_elems = d["row_bytes"] // 2
-    arr = np.zeros(alloc(d) // 2, dtype=np.float16)
-    lg = np.asarray(logical, dtype=np.float16).reshape(N, C, H, W)
-    for n in range(N):
-        for c in range(C):
-            base = (n * C + c) * H * row_elems
-            for h in range(H):
-                arr[base + h * row_elems : base + h * row_elems + W] = lg[n, c, h]
-    return arr
+    lg = np.asarray(logical, dtype=np.float16).reshape(N * C * H, W)
+    return _pack_rows(lg, alloc(d) // 2, row_elems, np.float16)
 
 
 def unpack_fp16(d, path):
     N, C, H, W = d["N"], d["C"], d["H"], d["W"]
     row_elems = d["row_bytes"] // 2
     flat = np.fromfile(path, dtype=np.float16)
-    out = np.zeros((N, C, H, W), dtype=np.float16)
-    for n in range(N):
-        for c in range(C):
-            base = (n * C + c) * H * row_elems
-            for h in range(H):
-                out[n, c, h] = flat[base + h * row_elems : base + h * row_elems + W]
+    out = _unpack_rows(flat, N * C * H, row_elems, W).reshape(N, C, H, W)
     return out, flat
+
+
 def compare_fp16_surface(d, logical, flat, expected_bits):
     actual_bits = logical.view(np.uint16).reshape(-1)
     exact = int((actual_bits == expected_bits).sum())
     row_elems = d["row_bytes"] // 2
     rows = d["N"] * d["C"] * d["H"]
-    pad_nonzero = sum(
-        int((flat[row * row_elems + d["W"]:(row + 1) * row_elems] != 0).sum())
-        for row in range(rows)
-    )
-    pad_nonzero += int((flat[rows * row_elems:] != 0).sum())
+    span = rows * row_elems
+    full = min(len(flat), span) // row_elems
+    pad_nonzero = int((flat[:full * row_elems].reshape(full, row_elems)[:, d["W"]:] != 0).sum())
+    # a partial last row contributes the pad bytes it actually has
+    pad_nonzero += int((flat[full * row_elems + d["W"]:span] != 0).sum())
+    pad_nonzero += int((flat[span:] != 0).sum())
     return exact, pad_nonzero
 
 
 def pack_bool(d, logical):
     N, C, H, W = d["N"], d["C"], d["H"], d["W"]
-    arr = np.zeros(alloc(d), dtype=np.uint8)
-    lg = np.asarray(logical, dtype=np.uint8).reshape(N, C, H, W)
-    for n in range(N):
-        for c in range(C):
-            base = (n * C + c) * H * d["row_bytes"]
-            for h in range(H):
-                arr[base + h * d["row_bytes"] : base + h * d["row_bytes"] + W] = lg[n, c, h]
-    return arr
+    lg = np.asarray(logical, dtype=np.uint8).reshape(N * C * H, W)
+    return _pack_rows(lg, alloc(d), d["row_bytes"], np.uint8)
 
 
 def unpack_bool(d, path):
     N, C, H, W = d["N"], d["C"], d["H"], d["W"]
     flat = np.fromfile(path, dtype=np.uint8)
-    out = np.zeros((N, C, H, W), dtype=np.uint8)
-    for n in range(N):
-        for c in range(C):
-            base = (n * C + c) * H * d["row_bytes"]
-            for h in range(H):
-                out[n, c, h] = flat[base + h * d["row_bytes"] : base + h * d["row_bytes"] + W]
-    return out
+    return _unpack_rows(flat, N * C * H, d["row_bytes"], W).reshape(N, C, H, W)
 
 
 def run(anec, ins, outpath, tag):

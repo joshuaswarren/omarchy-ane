@@ -84,6 +84,42 @@ def test_k_splits_and_bank_and_token_tails_match_independent_head_projections(ar
     assert stats["engine_ns"] == stats["calls"] * 10
 
 
+@pytest.mark.parametrize("layout", ["dense", "strided", "readonly", "big-endian", "fp32"])
+def test_prefill_borrows_only_pinnable_tiles_and_reuses_zero_padded_scratch(layout):
+    geometry = qkv.Geometry(4, 2, 1, 8, 8)  # one fused output tile
+    x = np.arange(1, 29, dtype="<f2").reshape(7, 4)
+    if layout == "strided":
+        x = x[:, ::-1]
+    elif layout == "readonly":
+        x.flags.writeable = False
+    elif layout == "big-endian":
+        x = x.astype(">f2")
+    elif layout == "fp32":
+        x = x.astype("<f4")
+    original = x.copy()
+    tiles = []
+
+    @contextmanager
+    def open_bank(k, n, width):
+        def invoke(i, payload):
+            assert isinstance(payload, memoryview) and not payload.readonly
+            tile = np.frombuffer(payload, dtype="<f2").reshape(GRID.rows, GRID.k)
+            start = len(tiles) * GRID.rows
+            live = original[start:start + GRID.rows]
+            np.testing.assert_array_equal(tile[:len(live)], live)
+            assert not tile[len(live):].any()
+            assert np.shares_memory(tile, x) == (layout == "dense" and len(live) == GRID.rows)
+            tiles.append(tile)
+            return 1, bytes(GRID.rows * GRID.n * 2)
+        yield invoke
+
+    _, stats = qkv._run_tiles(x, geometry, GRID, "fused", open_bank)
+    assert stats["calls"] == 3
+    if layout != "dense":
+        assert all(np.shares_memory(tile, tiles[0]) for tile in tiles)
+    np.testing.assert_array_equal(x, original)
+
+
 def test_model_counts_only_real_tile_reduction_on_matched_grid():
     estimate = qkv.estimate(GEOMETRY, GRID, 5, io_bytes_per_s=1000, gemm_flops_per_s=1000, call_s=0.25)
     fused, separate = estimate["fused"], estimate["separate"]

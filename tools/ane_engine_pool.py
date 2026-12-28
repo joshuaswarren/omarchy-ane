@@ -36,9 +36,9 @@ engine threads, and raises PoolError naming the first job to fail.
 
 import errno
 import os
-import queue
 import threading
 import time
+from collections import deque
 
 # A resident open after a call timeout. The kernel reports ESHUTDOWN
 # (108) as -108. The dispatch contract names that wedge -1080 so a
@@ -154,45 +154,92 @@ class EnginePool:
 
     def run(self, jobs, submit):
         """Run every job, returning PoolResult. submit(session,
-        engine_index, job) must return the job's value."""
-        jobs = list(jobs)
-        results = [None] * len(jobs)
+        engine_index, job) must return the job's value.
+
+        Lists and tuples are pulled directly; don't mutate them during
+        the run. Other iterables are advanced on the caller thread while
+        the engines run, with at most one queued job per engine. Keep
+        yielded buffers valid until submit returns. If iteration fails,
+        already submitted jobs finish; pending jobs are abandoned."""
+        direct = type(jobs) in (list, tuple)
+        source = enumerate(jobs)
+        results = [None] * len(jobs) if direct else []
         calls = [[0, 0.0] for _ in self.sessions]
-        work = queue.Queue()
-        for i, job in enumerate(jobs):
-            work.put((i, job))
+        pending = deque()
+        ready = threading.Condition()
+        finished = False
+        cancelled = False
         errors = []
-        stat_lock = threading.Lock()
+
+        def feed():
+            # Never run user iterator code under the workers' lock.
+            while True:
+                with ready:
+                    while len(pending) >= len(self.sessions) and not errors:
+                        ready.wait()
+                    if errors:
+                        return
+                item = next(source, None)
+                if item is None:
+                    return
+                with ready:
+                    if errors:  # a submit failed while next() ran
+                        return
+                    results.append(None)
+                    pending.append(item)
+                    ready.notify()
 
         def worker(engine_idx, session):
             while True:
-                with stat_lock:
-                    if errors:
+                with ready:
+                    while not direct and not pending and not finished and not errors:
+                        ready.wait()
+                    if cancelled or errors:
                         return
-                try:
-                    index, job = work.get_nowait()
-                except queue.Empty:
-                    return
+                    if direct:
+                        item = next(source, None)
+                        if item is None:
+                            return
+                        index, job = item
+                    else:
+                        if not pending:
+                            return
+                        index, job = pending.popleft()
+                        ready.notify_all()
                 t0 = time.perf_counter()
                 try:
                     results[index] = submit(session, engine_idx, job)
-                except Exception as exc:
-                    with stat_lock:
+                except BaseException as exc:
+                    with ready:
                         errors.append((index, exc))
-                    continue
-                with stat_lock:
-                    calls[engine_idx][0] += 1
-                    calls[engine_idx][1] += time.perf_counter() - t0
+                        ready.notify_all()
+                    return
+                # Each worker owns one stats row and distinct result slots.
+                calls[engine_idx][0] += 1
+                calls[engine_idx][1] += time.perf_counter() - t0
+                del job
 
-        threads = [
-            threading.Thread(target=worker, args=(i, session))
-            for i, session in enumerate(self.sessions)
-        ]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+        started = []
+        try:
+            for i, session in enumerate(self.sessions):
+                t = threading.Thread(target=worker, args=(i, session))
+                t.start()
+                started.append(t)
+            if not direct:
+                feed()
+        except BaseException:
+            with ready:
+                cancelled = True
+            raise
+        finally:
+            with ready:
+                finished = True
+                ready.notify_all()
+            for t in started:
+                t.join()
         if errors:
             index, exc = errors[0]
+            if not isinstance(exc, Exception):
+                raise exc
             raise PoolError("job %d failed: %s" % (index, exc)) from exc
         return PoolResult(results, calls)
