@@ -40,10 +40,13 @@ import threading
 import time
 from collections import deque
 
-# A resident open after a call timeout. The kernel reports ESHUTDOWN
-# (108) as -108. The dispatch contract names that wedge -1080 so a
-# recovered open never hands it back (issue #1085). Negative return
-# codes are errors; a positive int is a valid fd, never an errno.
+# A resident open after a call timeout. No kernel code returns -1080:
+# the driver reports the wedge as ESHUTDOWN, which open(2) surfaces as
+# errno 108 and a negative-calling-convention path as -108. -1080 is the
+# dispatch contract's own name for that wedge (issue #1085), chosen so a
+# caller can never confuse it with a real errno: this path treats both
+# kernel spellings as the wedge and never hands -1080 back. Negative
+# return codes are errors; a positive int is a valid fd, never an errno.
 TIMEOUT_OPEN_ERROR = -1080
 _TIMEOUT_OPEN_CODES = frozenset({-1080, -108})
 # Positive errno values an OSError carries for the same wedge.

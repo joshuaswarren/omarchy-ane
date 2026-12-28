@@ -408,7 +408,7 @@ sim-mutation-pgnodoorbell:
 
 # an unload command the firmware never answers is followed by the power cycle of the domain
 sim-mutation-pgunloadtimeout:
-	$(call mutant,pgunloadtimeout,s/ane_h18_failpath_recover(ane);/(void)0; \/* NEG: no recovery after an unanswered unload *\//,NEG: no recovery after an unanswered unload,pos)
+	$(call mutant,pgunloadtimeout,s/^[[:space:]]*ane_h18_failpath_recover(ane);/(void)0; \/* NEG: no recovery after an unanswered unload *\//,NEG: no recovery after an unanswered unload,pos)
 
 # a never written IO_T2H slot counts as an event
 sim-mutation-pgemptyslot:

@@ -405,6 +405,8 @@ extern u32 sim_scr[8];			/* modelled SCRATCH words when sim_scr_model is set */
 extern int sim_scr_model;
 extern void sim_hs_react(void);
 extern void sim_s3_react(u32 v);		/* the modelled firmware sees the wake word */
+extern void sim_fw_power_off(void);	/* the domain lost power: the modelled firmware forgets programs and channels */
+extern int sim_fw_link;
 #define SIM_DB_PA sim_db_pa
 #define SIM_PEND_PA sim_pend_pa
 #define SIM_ACK_PA sim_ack_pa
@@ -607,6 +609,8 @@ static inline void bus_write(u64 pa, u32 v)
 
 	sim_event(1, pa, v);
 	if (i >= 0 && off == 0x90) {
+		u32 old = sim_psd_state[i];
+
 		if (sim_psd_mode[i] == SIM_PSD_ACK) {
 			sim_psd_state[i] = v;
 			sim_psd_valid[i] = 1;
@@ -617,6 +621,8 @@ static inline void bus_write(u64 pa, u32 v)
 			sim_psd_state[i] = v;
 			sim_psd_valid[i] = 1;
 		}
+		if (old != 6 && sim_psd_state[i] == 6)
+			sim_fw_power_off();	/* a slot fell to state 6: the firmware in the domain is gone */
 		return;
 	}
 	if (i < 0 && pa == sim_asc_pa + 0x44 && sim_psd_state[0] != 6) {
@@ -759,7 +765,7 @@ static inline int pm_runtime_get_sync(struct device *d)
 	sim_rpm_gets++;
 	return 0;
 }
-static inline void pm_runtime_put_sync(struct device *d) { (void)d; sim_rpm_puts++; }
+static inline void pm_runtime_put_sync(struct device *d) { (void)d; sim_rpm_puts++; sim_fw_power_off(); }
 static inline int pm_runtime_put_noidle(struct device *d) { (void)d; return 0; }
 static inline int pm_runtime_resume_and_get(struct device *d)
 {
@@ -770,7 +776,7 @@ static inline int pm_runtime_resume_and_get(struct device *d)
 	sim_rpm_gets++;
 	return 0;
 }
-static inline int pm_runtime_put(struct device *d) { (void)d; sim_rpm_puts++; return 0; }
+static inline int pm_runtime_put(struct device *d) { (void)d; sim_rpm_puts++; sim_fw_power_off(); return 0; }
 
 extern int sim_count_error;	/* force of_count_phandle_with_args to return -EINVAL */
 static inline int of_count_phandle_with_args(const struct device_node *n,

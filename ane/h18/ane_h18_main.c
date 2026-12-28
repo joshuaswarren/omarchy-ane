@@ -506,7 +506,7 @@ struct ane_h18 {
 	struct apple_clpc_ane *clpc;
 	unsigned int clpc_depth;
 	bool res_open;
-	bool res_recovering;	/* one timeout-wedge reset in flight; a second open waits it out */
+	bool res_recovering;	/* one timeout-wedge reset in flight; a second open does not wait, it is refused */
 	struct mutex res_lock;
 	struct dentry *res_dir;
 	struct dentry *res_file;
@@ -3325,15 +3325,29 @@ static int ane_h18_handshake(struct ane_h18 *ane)
 		dev_err(ane->dev, "ane_h18 handshake: no 42 bit DMA mask: %d\n", ret);
 		return ret;
 	}
-	ret = ane_h18_hs_alloc(ane, &ane->hs_pool, ANE_H18_HS_POOL_SIZE, "POOL");
-	if (!ret)
+	/* A re-handshake after a resident power-cycle recovery reuses the surfaces the first boot allocated: the
+	 * firmware is the same, so it asks for the same sizes. They are zeroed first, a fresh firmware reads every
+	 * unlisted byte of the init block as zero, and nothing device-side references them yet. */
+	if (ane->hs_pool.va && (ane->hs_pool.size < ANE_H18_HS_POOL_SIZE ||
+				(ane->hs_ipc.va && ane->hs_ipc.size < ipc_size) ||
+				(heap_size && ane->hs_heap.va && ane->hs_heap.size < heap_size))) {
+		dev_err(ane->dev, "ane_h18 handshake: the kept surfaces do not fit the sizes the firmware asks for now\n");
+		return -E2BIG;
+	}
+	if (!ane->hs_pool.va)
+		ret = ane_h18_hs_alloc(ane, &ane->hs_pool, ANE_H18_HS_POOL_SIZE, "POOL");
+	if (!ret && !ane->hs_ipc.va)
 		ret = ane_h18_hs_alloc(ane, &ane->hs_ipc, ipc_size, "IPC");
-	if (!ret && heap_size)
+	if (!ret && heap_size && !ane->hs_heap.va)
 		ret = ane_h18_hs_alloc(ane, &ane->hs_heap, heap_size, "HEAP");
 	if (ret) {
 		ane_h18_hs_free(ane);
 		return ret;
 	}
+	memset(ane->hs_pool.va, 0, ane->hs_pool.size);
+	memset(ane->hs_ipc.va, 0, ane->hs_ipc.size);
+	if (heap_size && ane->hs_heap.va)
+		memset(ane->hs_heap.va, 0, ane->hs_heap.size);
 	blk = ane->hs_pool.va;
 	/* The block layout of ane_t6021_boot.h, which macOS shares on the T8152. Everything not listed stays zero. */
 	ane_h18_hs_put(ane, blk, 0x00, 8, s->fw_seg[0].iova);		/* firmware surface */
@@ -5295,38 +5309,40 @@ static int ane_h18_parse_hex_u64(const char *s, u64 *out)
 	return 0;
 }
 
-/* A domain power-cycle drops every command the firmware had not given back. The host
- * cursor still points at that slot, whose header has bit 0 clear, so the next
- * LOAD_PROGRAM is refused as "IO slot is not host owned". Put the resident IO ring,
- * and every other host-to-firmware ring, back the way chan_step left them. */
-static void ane_h18_res_reclaim_rings(struct ane_h18 *ane)
+/* A power-cycle resets the firmware empty: it does not know the channels, the rings or the programs any more.
+ * The reset is only done once the boot handshake ran again, which publishes the init block, takes the channel
+ * table and puts the host-to-firmware rings back host owned (chan_step). Returns 0 only then. */
+static int ane_h18_res_power_reset(struct ane_h18 *ane)
 {
-	unsigned int i, k;
+	int ret = ane_h18_failpath_recover(ane);
 
-	if (ane->io_ring.base) {
-		for (k = 0; k < ane->io_ring.slots; k++) {
-			u8 *e = (u8 *)ane->io_ring.base + (size_t)k * ANE_H18_CH_SLOT;
+	if (ret)
+		return ret;
+	ret = ane_h18_handshake(ane);
+	if (ret)
+		dev_err(ane->dev, "ane_h18 resident: the reset core did not handshake (%d), the engine stays wedged\n", ret);
+	return ret;
+}
 
-			memset(e, 0, 24);
-			e[0] = 1;
-		}
-		ane->io_ring.cursor = 0;
-	}
-	for (i = 0; i < ANE_H18_CH_COUNT; i++) {
-		if (!ane->ch_rings[i].base || ane->ch_rings[i].type)
+/* After a reset that worked the firmware holds no program, so every slot's surfaces are host memory nothing
+ * device-side references: give them back without a TERMINATE or DESTROY_PROGRAM the fresh firmware would not
+ * understand. A slot whose unmap leaks stays HELD; the rest turn FREE, so a reset does not lose a slot for good. */
+static void ane_h18_res_reclaim_slots(struct ane_h18 *ane)
+{
+	struct ane_h18_iova_range leaked[ANE_H18_SLOT_MAX_RANGES];
+	unsigned int i, nleaked;
+
+	for (i = 0; i < ane->res_tab.nslots; i++) {
+		struct ane_h18_res_slot *slot = &ane->res_tab.slots[i];
+
+		if (slot->state == ANE_H18_SLOT_FREE)
 			continue;
-		if (ane->ch_rings[i].base == ane->io_ring.base)
-			continue;
-		for (k = 0; k < ane->ch_rings[i].slots; k++) {
-			u8 *e = (u8 *)ane->ch_rings[i].base + (size_t)k * ANE_H18_CH_SLOT;
-
-			memset(e, 0, 24);
-			e[0] = 1;
-		}
+		nleaked = 0;
+		if (ane_h18_res_free_slot_surfaces(ane, slot, leaked, &nleaked))
+			ane_h18_res_mark_free(slot);
+		else
+			ane_h18_res_mark_held(slot, leaked, nleaked);
 	}
-	ane->t2h_cursor = 0;
-	ane->mal_cursor = 0;
-	wmb();
 }
 
 /* The exclusive resident session, shared by the debugfs fd and the accel node.
@@ -5342,12 +5358,10 @@ static int ane_h18_res_claim(struct ane_h18 *ane)
 	if (ane->live && ane->live_broken && !ane->res_open && !ane->res_recovering) {
 		ane->res_recovering = true;
 		mutex_unlock(&ane->res_lock);
-		/* Expression, not a statement: the pgunloadtimeout mutant rewrites
-		 * only "ane_h18_failpath_recover(ane);". */
-		if (!ane_h18_failpath_recover(ane)) {
-			ane_h18_res_reclaim_rings(ane);
+		if (!ane_h18_res_power_reset(ane)) {
 			mutex_lock(&ane->res_lock);
 			if (ane->live) {
+				ane_h18_res_reclaim_slots(ane);
 				ane->live_broken = false;
 				dev_err(ane->dev, "ane_h18 resident open: timeout wedge reset, subsequent opens allowed\n");
 			}
