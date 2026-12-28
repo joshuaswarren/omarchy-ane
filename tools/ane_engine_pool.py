@@ -42,13 +42,16 @@ from collections import deque
 
 # A resident open after a call timeout. The kernel reports ESHUTDOWN
 # (108) as -108. The dispatch contract names that wedge -1080 so a
-# recovered open never hands it back (issue #1085).
+# recovered open never hands it back (issue #1085). Negative return
+# codes are errors; a positive int is a valid fd, never an errno.
 TIMEOUT_OPEN_ERROR = -1080
-_TIMEOUT_OPEN_CODES = frozenset({-1080, -108, 1080, 108})
+_TIMEOUT_OPEN_CODES = frozenset({-1080, -108})
+# Positive errno values an OSError carries for the same wedge.
+_TIMEOUT_OPEN_ERRNOS = frozenset({errno.ESHUTDOWN, 1080})
 
 
 def _is_timeout_open(code):
-    return code in _TIMEOUT_OPEN_CODES
+    return isinstance(code, int) and code in _TIMEOUT_OPEN_CODES
 
 
 def _opener_code(opener):
@@ -56,10 +59,10 @@ def _opener_code(opener):
     try:
         code = opener()
     except OSError as exc:
-        if exc.errno in _TIMEOUT_OPEN_CODES:
+        if exc.errno in _TIMEOUT_OPEN_ERRNOS:
             return TIMEOUT_OPEN_ERROR
         raise
-    if isinstance(code, int) and code in _TIMEOUT_OPEN_CODES:
+    if _is_timeout_open(code):
         return TIMEOUT_OPEN_ERROR
     return code
 
