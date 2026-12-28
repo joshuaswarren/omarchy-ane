@@ -163,6 +163,9 @@ MODULE_PARM_DESC(hs_wait_ms, "Stage=boot with handshake=1: how long to wait for 
 static unsigned int cmd_retries;
 module_param(cmd_retries, uint, 0444);
 MODULE_PARM_DESC(cmd_retries, "keep_alive=1: extra doorbell rings for an unanswered resident TERMINATE_PROCESS or DESTROY_PROGRAM, 0 to 2, each with another hs_wait_ms budget. Default 0: the M6 firmware answered none of nine rings after a wedged call (#1085).");
+static bool wedge_reset;
+module_param(wedge_reset, bool, 0444);
+MODULE_PARM_DESC(wedge_reset, "keep_alive=1: a resident call that times out and whose recovery unload is never answered power-cycles the ANE domain and boots the channel again instead of leaving the engine broken until reboot. Default off: the reset is unproven on the M6 (#1085).");
 
 static bool hs_chan;
 module_param(hs_chan, bool, 0444);
@@ -4427,6 +4430,74 @@ static void ane_h18_note_break_ids(struct ane_h18 *ane, u32 prog, u32 proc)
 	ane->call_prog_id = prog;
 	ane->call_proc_id = proc;
 }
+/* The resident-call watchdog (wedge_reset=1). The call timed out and the firmware did not answer the
+ * recovery unload, so the engine is wedged: every later resident open answers -ESHUTDOWN until a reboot.
+ * Power the ANE domain down, drop the resident table and the handshake surfaces while nothing can DMA
+ * into them, bring the domain back and boot the channel again. Returns 0 only when the new handshake is
+ * answered; every other way out leaves the engine broken until reboot, exactly as wedge_reset=0 does. The
+ * firmware image mapping is left alone: if the power cycle drops it, the handshake fails and the engine
+ * stays broken. Called with res_lock held, from the timeout path itself. */
+static int ane_h18_wedge_reset(struct ane_h18 *ane)
+{
+	unsigned int i, msgs = 0;
+	bool running = false;
+	int ret;
+
+	if (!handshake || !hs_chan)
+		return -EOPNOTSUPP;	/* no channel to boot again */
+	ane_h18_pmc_drop_now(ane);
+	if (ane_h18_psd_off(ane)) {
+		dev_err(ane->dev, "ane_h18 watchdog: a PSD slot did not power down, the core may still DMA into the surfaces: no reset\n");
+		return -EIO;
+	}
+	ane->domain_down = true;	/* no ANE register is touched until psd_up returns */
+	msleep(100);
+
+	for (i = 0; i < ane->res_tab.nslots; i++) {
+		struct ane_h18_res_slot *slot = &ane->res_tab.slots[i];
+		struct ane_h18_iova_range leaked[ANE_H18_SLOT_MAX_RANGES];
+		unsigned int nleaked = 0;
+
+		if (slot->state == ANE_H18_SLOT_FREE)
+			continue;
+		if (!ane_h18_res_free_slot_surfaces(ane, slot, leaked, &nleaked)) {
+			dev_err(ane->dev, "ane_h18 watchdog: slot %u kept a surface or a fixed-IOVA range, the domain stays down: reboot required\n", i);
+			return -EIO;
+		}
+		ane_h18_res_mark_free(slot);
+	}
+	ane_h18_hs_free(ane);	/* the firmware that used these surfaces is gone with the domain */
+
+	ret = ane_h18_psd_up(ane, "watchdog");
+	if (ret) {
+		dev_err(ane->dev, "ane_h18 watchdog: the ANE domain did not come back up (%d): reboot required\n", ret);
+		return ret;
+	}
+	ane->domain_down = false;
+	/* the firmware starts over: nothing of the old RTKit exchange is still true */
+	ane->rtk_txq_n = 0;
+	ane->rtk_ap_sent = false;
+	ane->rtk_ap_on = false;
+	ane->rtk_app_started = false;
+	ane->rtk_shutdown = false;
+	ane->rtk_ap_acked = false;
+	ane->rtk_iop_acked = false;
+	ane->rtk_iop_idle = false;
+
+	ret = ane_h18_core_start(ane, &msgs, &running);
+	if (ret) {
+		dev_err(ane->dev, "ane_h18 watchdog: the core did not start again (%d): reboot required\n", ret);
+		return ret;
+	}
+	ret = ane_h18_handshake(ane);
+	if (ret) {
+		dev_err(ane->dev, "ane_h18 watchdog: the channel did not handshake again (%d): reboot required\n", ret);
+		return ret;
+	}
+	ane->live_broken = false;
+	dev_info(ane->dev, "ane_h18 watchdog: the engine answers again after the power cycle\n");
+	return 0;
+}
 
 /*
  * These task streams retained successfully on T8152, but the first call
@@ -4844,8 +4915,14 @@ static int ane_h18_res_call_exec(struct ane_h18 *ane, struct ane_h18_res_slot *s
 
 			ane_h18_res_mark_held(slot, NULL, 0);
 			ane_h18_pin_module(ane);
-			if (unanswered)
+			if (unanswered) {
 				ane->live_broken = true;
+				if (wedge_reset && !ane_h18_wedge_reset(ane)) {
+					dev_err(ane->dev, "ane_h18 resident call recovery failed (term=%d destroy=%d): the watchdog reset the engine, the slot is gone\n",
+						t_ret, d_ret);
+					return -EIO;
+				}
+			}
 			dev_err(ane->dev, "ane_h18 resident call recovery failed (term=%d destroy=%d): slot HELD%s\n",
 				t_ret, d_ret, unanswered ? ", engine broken until reboot" : ", engine stays live");
 			return -EIO;
@@ -5068,6 +5145,10 @@ static int ane_h18_res_callm_exec(struct ane_h18 *ane, const u64 *handles, unsig
 			ane_h18_pin_module(ane);
 			ane->live_broken = true;
 			ane_h18_note_break_ids(ane, slots[0]->prog_id, slots[0]->proc_id);
+			if (wedge_reset && !ane_h18_wedge_reset(ane)) {
+				dev_err(ane->dev, "ane_h18 resident callm recovery failed: the watchdog reset the engine, the slots are gone\n");
+				return -EIO;
+			}
 			dev_err(ane->dev, "ane_h18 resident callm recovery failed: slots HELD, engine broken until reboot\n");
 			return -EIO;
 		}

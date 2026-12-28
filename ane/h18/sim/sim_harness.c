@@ -612,6 +612,40 @@ static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 	return 4;
 }
 
+/* The ANE domain went down (the watchdog's power cycle, a shutdown). The ASC core, its scratch block and
+ * everything the firmware held reset with it; the Postoffice mailbox is a different block and keeps its
+ * queues. The reset is applied when the domain comes back up, so a shutdown at the end of a run leaves the
+ * state a test wants to look at. sim_fw_boot() publishes the firmware's request words again when the core
+ * is started. */
+u32 sim_scr_boot[8];
+bool sim_scr_boot_set;
+static bool sim_domain_down;
+
+void sim_domain_reset(void)
+{
+	sim_domain_down = true;
+}
+
+void sim_domain_up(void)
+{
+	if (!sim_domain_down)
+		return;
+	sim_domain_down = false;
+	sim_core_running = 0;
+	sim_cpu_ctrl = 0;
+	sim_cpu_status = 0xa;	/* stopped, as iBoot leaves it */
+	memset(sim_scr, 0, sizeof(sim_scr));
+	memset(sim_fw_progs, 0, sizeof(sim_fw_progs));
+	sim_fw_next_prog = sim_fw_next_proc = 0;
+	sim_t2h_posted = 0;
+}
+
+void sim_fw_boot(void)
+{
+	if (sim_scr_boot_set)
+		memcpy(sim_scr, sim_scr_boot, sizeof(sim_scr));
+}
+
 /* The modelled firmware sees the wake word: it checks the published init block against the layout of the T6021 header and, in mode 0, answers with a
  * table address inside the IPC surface and READY. sim_hs_block_ok is set only when every field the decode names is right. */
 void sim_hs_react(void)
@@ -622,7 +656,7 @@ void sim_hs_react(void)
 
 	sim_hs_wakes++;
 	for (k = 0; k < sim_n_dma; k++)
-		if (sim_dma[k].iova == pub)
+		if (sim_dma[k].live && sim_dma[k].iova == pub)
 			found = k;
 	if (found < 0 || sim_n_dma < 2)
 		return;
@@ -630,18 +664,26 @@ void sim_hs_react(void)
 #define F8(off) (memcpy(&f, b + (off), 8), f)
 #define F4(off) (memcpy(&f, b + (off), 4), f & 0xffffffffu)
 	{
-		/* with owned_fw staged the image is sim_dma[0] and every handshake surface shifts one slot */
-		int sh = 0, pool, ipc, heap;
+		/* the surfaces the published block names, found by IOVA among the live ones: a second handshake
+		 * after a domain power cycle allocates new surfaces, so the first boot's indices are not the ones
+		 * to check */
+		int pool = found, ipc = -1, heap = -1;
+		u64 ipc_iova = F8(0x08), heap_iova = F8(0x20);
 
-		for (k = 0; k < sim_n_dma; k++)
-			sh += sim_dma[k].size == 0x370000u;
-		pool = sh ? 1 : 0;
-		ipc = pool + 1;
-		heap = pool + 2;
+		for (k = 0; k < sim_n_dma; k++) {
+			if (!sim_dma[k].live)
+				continue;
+			if (sim_dma[k].iova == ipc_iova)
+				ipc = k;
+			if (heap_iova && sim_dma[k].iova == heap_iova)
+				heap = k;
+		}
+		if (ipc < 0 || (heap_iova && heap < 0))
+			return;
 		f = 0;
 		sim_hs_block_ok = F8(0x00) == ane_t8152_soc.fw_seg[0].iova && F8(0x08) == sim_dma[ipc].iova && F8(0x10) == hs_cfg_size && F8(0x18) == 0x10000000ULL - hs_cfg_size &&
-				  F8(0x20) == (sim_n_dma > 2 ? sim_dma[heap].iova : 0) && F8(0x28) == 0xf00000 && F8(0x50) == 0xc441 && F8(0x58) == pub && F8(0x60) == 0x40000 && F4(0x68) == 0x40 && F4(0x12c) == 4 &&
-				  sim_dma[pool].size == 0x40000 && sim_dma[ipc].size == 0x10000 && sim_dma[heap].size == 0xf00000;
+				  F8(0x20) == (heap >= 0 ? sim_dma[heap].iova : 0) && F8(0x28) == 0xf00000 && F8(0x50) == 0xc441 && F8(0x58) == pub && F8(0x60) == 0x40000 && F4(0x68) == 0x40 && F4(0x12c) == 4 &&
+				  sim_dma[pool].size == 0x40000 && sim_dma[ipc].size == 0x10000 && (heap >= 0 ? sim_dma[heap].size == 0xf00000 : true);
 		sim_ipc_i = ipc;
 	}
 	if (sim_hs_mode == 2)
@@ -970,6 +1012,9 @@ static void reset_all(void)
 	pmc_hold_ms = 100;
 	quiet_calls = true;
 	pmc_bypass = false;
+	wedge_reset = false;
+	sim_scr_boot_set = false;
+	sim_domain_down = false;
 	engine_mask = 3;
 	sim_asc_pa = 0x419600000ULL;
 	sim_rvbar_pa = 0x419050000ULL;
@@ -3374,6 +3419,8 @@ static void res_boot_live(void)
 	sim_start_hello = 3;
 	sim_scr_model = sim_hs_table = 1;
 	memcpy(sim_scr, scr, sizeof(scr));
+	memcpy(sim_scr_boot, scr, sizeof(scr));	/* what the firmware publishes again after a domain power cycle */
+	sim_scr_boot_set = true;
 }
 
 static int res_open(struct file *f)
@@ -5308,6 +5355,87 @@ static void resident_spec(void)
 	}
 }
 
+/* WD (G05): wedge_reset=1 turns a wedged resident call into an engine reset instead of an engine that is
+ * broken until reboot. A call times out, the recovery unload is never answered, and the watchdog powers
+ * the ANE domain down, drops the resident table and the handshake surfaces while nothing can DMA into
+ * them, brings the domain back and handshooks the channel again: the same session then retains and calls
+ * a new program. WD3 is the other half: a reset that does not come back leaves the engine broken. */
+static void pos_watchdog(void)
+{
+	{
+		struct file f;
+		char h[32], rep[128], cmd[96];
+		struct ane_h18 *ane;
+		int hs_before, gets_before;
+
+		res_boot_live();
+		wedge_reset = true;
+		if (probe_now() || res_open(&f)) {
+			wedge_reset = false;
+			chk(false, "WD1 probe and open with wedge_reset=1");
+			return;
+		}
+		ane = platform_get_drvdata(&pdev);
+		hs_before = log_count("handshake: init block at iova");
+		gets_before = sim_rpm_gets;
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h)); h[16] = '\0';
+		snprintf(cmd, sizeof(cmd), "call %s\n", h);
+		sim_prog_mode = 3;		/* the call is acknowledged, no finish event is ever posted */
+		sim_res_fail_op = 0x203;	/* the recovery TERMINATE is never answered: a real wedge */
+		sim_res_fail_ack = 0xffff;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO,
+		    "WD1a the wedged call still answers -EIO");
+		sim_prog_mode = 0;
+		sim_res_fail_op = 0;
+		sim_res_fail_ack = 0;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -ENOENT,
+		    "WD1b the wedged slot's handle is gone after the reset");
+		chk(log_count("handshake: init block at iova") == hs_before + 1 &&
+		    sim_rpm_gets == gets_before + 1 && !ane->live_broken &&
+		    log_count("watchdog: the engine answers again") == 1,
+		    "WD1c the watchdog power-cycled the domain, handshook the channel again and cleared the broken flag");
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h)); h[16] = '\0';
+		snprintf(cmd, sizeof(cmd), "call %s\n", h);
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="),
+		    "WD1d the same session retains and calls a new program after the reset (no -ESHUTDOWN)");
+		res_close(&f);
+		ane_h18_remove(&pdev);
+		wedge_reset = false;
+	}
+
+	/* WD3: the domain does not come back up. The reset fails and the engine stays broken until reboot,
+	 * exactly as it does with wedge_reset=0: no half-reset engine is handed back to a client. */
+	{
+		struct file f;
+		char h[32], rep[128], cmd[96];
+
+		res_boot_live();
+		wedge_reset = true;
+		if (probe_now() || res_open(&f)) {
+			wedge_reset = false;
+			chk(false, "WD3 probe and open with wedge_reset=1");
+			return;
+		}
+		res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h)); h[16] = '\0';
+		snprintf(cmd, sizeof(cmd), "call %s\n", h);
+		sim_prog_mode = 3;
+		sim_res_fail_op = 0x203;
+		sim_res_fail_ack = 0xffff;
+		sim_rpm_get_fail = -ETIMEDOUT;	/* the watchdog's power-up fails */
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && sim_owner_module.refs >= 1,
+		    "WD3a a reset whose domain does not come back pins the module and reports -EIO");
+		sim_prog_mode = 0;
+		sim_res_fail_op = 0;
+		sim_res_fail_ack = 0;
+		sim_rpm_get_fail = 0;
+		chk(res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", rep, sizeof(rep)) == -ESHUTDOWN,
+		    "WD3b the engine that did not come back still refuses with -ESHUTDOWN");
+		res_close(&f);
+		ane_h18_remove(&pdev);
+		wedge_reset = false;
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = argc > 1 ? argv[1] : "pos";
@@ -5326,6 +5454,7 @@ int main(int argc, char **argv)
 		pos_engine_sel();
 		pos_accel();
 		pos_quiet_and_pmc_bypass();
+		pos_watchdog();
 		printf("%s\n", fails ? "SIM-TEST: FAILED" : "SIM-TEST: all positive controls PASS");
 	} else if (!strcmp(mode, "resident-spec")) {
 		resident_spec();

@@ -405,6 +405,11 @@ extern u32 sim_scr[8];			/* modelled SCRATCH words when sim_scr_model is set */
 extern int sim_scr_model;
 extern void sim_hs_react(void);
 extern void sim_s3_react(u32 v);		/* the modelled firmware sees the wake word */
+extern void sim_domain_reset(void);	/* the ANE domain went down: core, scratch and firmware state reset on the next power-up */
+extern void sim_domain_up(void);	/* the ANE domain came back up: apply the reset it went down with */
+extern void sim_fw_boot(void);		/* the core was started: the firmware publishes its request words */
+extern u32 sim_scr_boot[8];
+extern bool sim_scr_boot_set;
 #define SIM_DB_PA sim_db_pa
 #define SIM_PEND_PA sim_pend_pa
 #define SIM_ACK_PA sim_ack_pa
@@ -627,6 +632,7 @@ static inline void bus_write(u64 pa, u32 v)
 			sim_cpu_status = sim_run_status;
 			if (sim_sleeping)
 				return;	/* a sleeping IOP waits for the wake message: no HELLO */
+			sim_fw_boot();	/* the firmware came up: its request words are in the scratch block again */
 			if (sim_start_chan >= 0 && sim_start_hello == 3) {
 				sim_po_n[sim_start_chan] = 0;
 				sim_po_head[sim_start_chan] = 0;
@@ -757,10 +763,11 @@ static inline int pm_runtime_get_sync(struct device *d)
 	if (sim_rpm_get_fail || sim_rpm_get_fail_at == sim_rpm_gets)
 		return -EIO;
 	sim_rpm_gets++;
+	sim_domain_up();
 	return 0;
 }
-static inline void pm_runtime_put_sync(struct device *d) { (void)d; sim_rpm_puts++; }
-static inline int pm_runtime_put_noidle(struct device *d) { (void)d; return 0; }
+static inline void pm_runtime_put_sync(struct device *d) { (void)d; sim_rpm_puts++; sim_domain_reset(); }
+static inline int pm_runtime_put_noidle(struct device *d) { (void)d; sim_domain_reset(); return 0; }
 static inline int pm_runtime_resume_and_get(struct device *d)
 {
 	(void)d;
@@ -768,9 +775,10 @@ static inline int pm_runtime_resume_and_get(struct device *d)
 	if (sim_rpm_get_fail || sim_rpm_get_fail_at == sim_rpm_gets)
 		return -ETIMEDOUT;
 	sim_rpm_gets++;
+	sim_domain_up();
 	return 0;
 }
-static inline int pm_runtime_put(struct device *d) { (void)d; sim_rpm_puts++; return 0; }
+static inline int pm_runtime_put(struct device *d) { (void)d; sim_rpm_puts++; sim_domain_reset(); return 0; }
 
 extern int sim_count_error;	/* force of_count_phandle_with_args to return -EINVAL */
 static inline int of_count_phandle_with_args(const struct device_node *n,
