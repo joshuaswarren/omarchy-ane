@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Emit a read-only Linux boot-lease heartbeat as JSON lines.
+
+Run on the engine host, e.g. python3 tools/boot_lease_heartbeat.py
+--lease-file /path/to/host.json --interval 15. The lease snapshot is read
+again at each heartbeat; this observer never acquires or renews a lease.
+
+For a lease-specific heartbeat pass --lane and --acquired-at from the
+original grant. All contenders must use the same authoritative host file.
+A mismatch emits boot_lease_rejected and exits 1. Sum boot_lane_collisions
+over these JSON lines to count requests denied by a live owner; a missing
+or expired lease is also rejected but is not a collision.
+
+Use driver busy time, not queue depth, lock ownership or process lifetime.
+MLX uses the AGX GPU: its counter measures the whole engine, not attribution
+of submissions to a particular library. Unobserved seconds earn no busy time;
+observed_s distinguishes a cold start or a gap from a measured idle hour.
+
+Every payload carries the device-tree identity of the machine it was emitted
+on (soc, board, model), so a consumer can attribute a heartbeat to the lab
+Mac that sent it — the 13-inch M1 (t8103, apple,j293) or the Mac mini M6
+(t8152, apple,j873g) — rather than to a mutable host name.
+"""
+
+import argparse
+import json
+import socket
+import time
+from collections import deque
+from itertools import pairwise
+from pathlib import Path
+from typing import NamedTuple
+
+WINDOW_S = 3600
+MAX_GAP_S = 300
+
+
+def counters(root=Path('/sys/class')):
+    """Read the cumulative busy_ns contract for each independent device."""
+    result = {}
+    for engine, kind, prefix, stats in [('ane', 'accel', 'accel', 'ane_stats'),
+                                        ('mlx', 'drm', 'card', 'agx_stats')]:
+        for path in (root / kind).glob(f'{prefix}[0-9]*/device/{stats}'):
+            index = path.parents[1].name[len(prefix):]
+            if not index.isdigit():  # exclude DRM connectors
+                continue
+            try:
+                for line in path.read_text().splitlines():
+                    fields = line.split()
+                    if len(fields) == 2 and fields[0] == 'busy_ns' and fields[1].isdigit():
+                        result[engine + index] = int(fields[1])
+                        break
+            except OSError:  # unbound between discovery and read
+                continue
+    return result
+
+
+def recorded_ane(boot_id, now, path=Path('/var/lib/omarchy-util/util.tsv')):
+    """Warm-start accel0 from the host recorder (boot8, uptime, busy_ns).
+
+    Older rows store the numeric counter in column 9; with key/value sysfs
+    the recorder puts the key there and the counter in column 10.
+    """
+    last = now - WINDOW_S - MAX_GAP_S
+    try:
+        with path.open(errors='replace') as rows:
+            for row in rows:
+                fields = row.split('\t')
+                if len(fields) < 11 or fields[1] != boot_id[:8]:
+                    continue
+                value = fields[9] if fields[8] == 'busy_ns' else fields[8]
+                if fields[3].isdigit() and value.isdigit():
+                    t = int(fields[3])
+                    if last < t < now:
+                        yield t, {'ane0': int(value)}
+                        last = t
+    except OSError:
+        return  # optional recorder; start with live counters only
+
+
+def hourly(samples):
+    """Time-weight closed counter intervals ending at the newest sample."""
+    now, current = samples[-1]
+    cutoff = now - WINDOW_S
+    busy = dict.fromkeys(current, 0.0)
+    observed = dict.fromkeys(current, 0.0)
+    for (start, prev), (end, values) in pairwise(samples):
+        dt = end - start
+        if not 0 < dt < MAX_GAP_S or end <= cutoff:
+            continue
+        overlap = end - max(start, cutoff)
+        for engine in current.keys() & prev.keys() & values.keys():
+            delta = values[engine] - prev[engine]
+            if delta < 0:  # driver reload/reset
+                continue
+            # Prorate the interval straddling the cutoff, capping at
+            # wall time (some drivers fold a job in on completion).
+            busy[engine] += min(delta / 1e9 / dt, 1.0) * overlap
+            observed[engine] += overlap
+    return {name: {'real_work_busy_pct': 100.0 * busy[name] / WINDOW_S,
+                   'observed_s': observed[name]} for name in current}
+
+
+class LeaseRequest(NamedTuple):
+    lane: str
+    acquired_at: float
+
+
+def device_identity(root=Path('/')):
+    """SoC, board and model of the machine, from its booted device tree.
+
+    compatible is a NUL-separated list, most specific first: the board is its
+    apple,jNNN row, the SoC its apple,tNNNN row. Missing or unreadable fields
+    stay None instead of raising: a heartbeat must still emit on a host whose
+    device tree cannot be read, or it cannot report the problem.
+    """
+    tree = root / 'proc/device-tree'
+    identity = {'soc': None, 'board': None, 'model': None}
+    try:
+        compatible = (tree / 'compatible').read_bytes().decode(errors='replace').split('\0')
+    except OSError:
+        compatible = []
+    for entry in compatible:
+        if entry.startswith('apple,t') and entry[len('apple,t'):].isdigit():
+            identity['soc'] = entry[len('apple,'):]
+        elif entry.startswith('apple,j') and identity['board'] is None:
+            identity['board'] = entry
+    try:
+        model = (tree / 'model').read_bytes().split(b'\0')[0].decode(errors='replace').strip()
+        identity['model'] = model or None
+    except OSError:
+        pass
+    return identity
+
+
+def heartbeat(samples, boot_id, lease_file=None, *, request=None, device=None):
+    if request is not None and lease_file is None:
+        raise ValueError('a lease request requires a host lease file')
+    now = time.time()
+    payload = {'event': 'boot_lease_heartbeat', 'timestamp': now,
+               'host': socket.gethostname(), 'boot_id': boot_id,
+               'window_s': WINDOW_S, 'engines': hourly(samples)}
+    if device is not None:
+        payload.update(device)
+    if lease_file is not None:
+        state = json.loads(lease_file.read_text())
+        lease = state.get('lease')
+        payload['host'] = state['host']
+        active = lease is not None and lease['until'] > now
+        payload['lease_active'] = active
+        if request is not None:
+            # A lane name can be reused. Match the grant, not just the lane
+            # or its mutable expiry, against this single host-lease snapshot.
+            accepted = (active and lease.get('lane') == request.lane
+                        and lease.get('acquired_at') == request.acquired_at)
+            payload['lease_accepted'] = accepted
+            payload['boot_lane_collisions'] = int(active and not accepted)
+            if not accepted:
+                payload['event'] = 'boot_lease_rejected'
+    return payload
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--lease-file', type=Path, help='host-lease JSON state (read only)')
+    parser.add_argument('--lane', help='requesting lease lane')
+    parser.add_argument('--acquired-at', type=float, help='acquired_at from the requesting lease')
+    parser.add_argument('--interval', type=int, default=15, help='seconds between samples')
+    parser.add_argument('--once', action='store_true', help='exit after one measured interval')
+    parser.add_argument('--root', type=Path, default=Path('/'),
+                        help='system root for /proc and /sys reads (integration tests)')
+    args = parser.parse_args()
+    if not 0 < args.interval < MAX_GAP_S:
+        parser.error(f'--interval must be between 1 and {MAX_GAP_S - 1} seconds')
+    request = None
+    if args.lane is not None or args.acquired_at is not None:
+        if args.lease_file is None or not (args.lane or '').strip() or args.acquired_at is None:
+            parser.error('--lane, --acquired-at and --lease-file are required together for a request')
+        request = LeaseRequest(args.lane, args.acquired_at)
+    boot_id = (args.root / 'proc/sys/kernel/random/boot_id').read_text().strip()
+    device = device_identity(args.root)
+    samples = deque(recorded_ane(boot_id, time.clock_gettime(time.CLOCK_BOOTTIME)))
+    samples.append((time.clock_gettime(time.CLOCK_BOOTTIME), counters(args.root / 'sys/class')))
+    while True:
+        time.sleep(args.interval)
+        now = time.clock_gettime(time.CLOCK_BOOTTIME)
+        samples.append((now, counters(args.root / 'sys/class')))
+        # Retain the left endpoint of the interval crossing the cutoff.
+        while samples[1][0] <= now - WINDOW_S:
+            samples.popleft()
+        payload = heartbeat(samples, boot_id, args.lease_file, request=request, device=device)
+        print(json.dumps(payload), flush=True)
+        if request is not None and not payload['lease_accepted']:
+            raise SystemExit(1)
+        if args.once:
+            return
+
+
+if __name__ == '__main__':
+    main()

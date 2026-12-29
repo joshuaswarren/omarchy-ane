@@ -5,10 +5,12 @@ The T8103 and T6021 fixtures are a minimal stock tree (the nodes the shipped
 overlay targets) with packaging/dt/<soc>-ane.dts applied by fdtoverlay, then
 unpacked the way the kernel shows it in /proc/device-tree. So the ANE, DART,
 mailbox and power-domain shapes are the shipped ones, not test inventions.
-The first T8140 tree is synthetic: it carries the ADT node kinds AneAllSoc
-recorded for H17/H18 (ane,t8132exclave and iop-ane,ascwrap-v8) to show that
-unknown generations are reported, not lost. The Neo (T8140) and M5 (T8142,
-T6050) reachability trees carry the shapes of data/ane-soc/<soc>.json.
+The T8103 and T6021 root nodes come from LAB_MACS, the lab Mac registry: the
+lab machines by device tree identity (board compatible, model, board device
+tree name). The first T8140 tree is synthetic: it carries the ADT node kinds
+AneAllSoc recorded for H17/H18 (ane,t8132exclave and iop-ane,ascwrap-v8) to
+show that unknown generations are reported, not lost. The Neo (T8140) and
+M5 (T8142, T6050) reachability trees carry the shapes of data/ane-soc/<soc>.json.
 """
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -28,30 +30,52 @@ spec = spec_from_loader("probe", SourceFileLoader("probe", str(TOOL)))
 probe = module_from_spec(spec)
 spec.loader.exec_module(probe)
 
+# The lab Mac registry: the lab machines by device tree identity (board
+# compatible, model, board device tree name). No host names or addresses:
+# lease state names hosts, this registry names machines. Fixture roots below
+# take their root node from their row, so a row and its fixture cannot drift
+# apart. The boot-lease heartbeat (tools/boot_lease_heartbeat.py) reports for
+# the 13-inch M1 and the Mac mini M6 rows (G05). "Mac mini M6" is identity
+# only: its ANE node is the aurora kernel's own (README, "Chip coverage"),
+# this repo's T8152 overlay is data-only and never installed.
+LAB_MACS = {
+    "13-inch M1": {"soc": "t8103", "board": "apple,j293", "model": "Apple MacBook Pro (13-inch, M1, 2020)",
+                   "dtb": "t8103-j293"},
+    "16-inch M1 Max": {"soc": "t6001", "board": "apple,j316c",
+                       "model": "Apple MacBook Pro (16-inch, M1 Max, 2021)", "dtb": "t6001-j316c"},
+    "14-inch M2 Max": {"soc": "t6021", "board": "apple,j414c",
+                       "model": "Apple MacBook Pro (14-inch, M2 Max, 2023)", "dtb": "t6021-j414c"},
+    "Mac mini M6": {"soc": "t8152", "board": "apple,j873g", "model": "Apple Mac mini (M6)",
+                    "dtb": "t8152-j873g"},
+}
+
+
+def stock_tree(mac, body):
+    """The minimal stock tree a lab Mac boots before any overlay: its registry
+    row's compatible and model, then the stock body."""
+    board, soc, model = mac["board"], mac["soc"], mac["model"]
+    return (f'/dts-v1/;\n/ {{ compatible = "{board}", "apple,{soc}", "apple,arm-platform"; '
+            f'model = "{model}";\n  #address-cells = <2>; #size-cells = <2>;\n{body}}};')
+
+
 BASE = {
-    "t8103": '''/dts-v1/;
-/ { compatible = "apple,j293", "apple,t8103", "apple,arm-platform"; model = "Apple MacBook Pro (13-inch, M1, 2020)";
-  #address-cells = <2>; #size-cells = <2>;
-  soc { #address-cells = <2>; #size-cells = <2>; ranges;
+    "t8103": stock_tree(LAB_MACS["13-inch M1"], '''  soc { #address-cells = <2>; #size-cells = <2>; ranges;
     interrupt-controller@23b100000 { interrupt-controller; #interrupt-cells = <3>; };
     power-management@23b700000 { #address-cells = <1>; #size-cells = <1>;
       power-controller@470 { #power-domain-cells = <0>; label = "ane_sys"; };
       power-controller@c000 { #power-domain-cells = <0>; label = "ane_sys_cpu"; };
     };
   };
-};''',
-    "t6021": '''/dts-v1/;
-/ { compatible = "apple,j414c", "apple,t6021", "apple,arm-platform"; model = "Apple MacBook Pro (14-inch, M2 Max, 2023)";
-  #address-cells = <2>; #size-cells = <2>;
-  reserved-memory { #address-cells = <2>; #size-cells = <2>; ranges; };
+'''),
+    "t6021": stock_tree(LAB_MACS["14-inch M2 Max"], '''  reserved-memory { #address-cells = <2>; #size-cells = <2>; ranges; };
   soc { #address-cells = <2>; #size-cells = <2>; ranges;
     interrupt-controller@28e100000 { interrupt-controller; #interrupt-cells = <4>; };
     power-management@28e080000 { #address-cells = <1>; #size-cells = <1>;
 %s
     };
   };
-};''' % "\n".join(f'      power-controller@{a} {{ #power-domain-cells = <0>; }};'
-                  for a in ("2c8", "2e0", "4000", "4008", "4010", "4018", "4020", "4028", "4030")),
+''' % "\n".join(f'      power-controller@{a} {{ #power-domain-cells = <0>; }};'
+                for a in ("2c8", "2e0", "4000", "4008", "4010", "4018", "4020", "4028", "4030"))),
     "t8140": '''/dts-v1/;
 / { compatible = "apple,j700", "apple,t8140", "apple,arm-platform"; model = "synthetic t8140";
   #address-cells = <2>; #size-cells = <2>;
@@ -158,6 +182,31 @@ def run_probe(root, data_dir, *extra):
 
 def leaf(value, src="test fixture"):
     return {"v": value, "src": src}
+
+
+def test_lab_mac_registry():
+    """The lab Mac registry rows are device-tree identities. The two boot-lease
+    machines (G05) are pinned exactly: the 13-inch M1 (apple,j293 on T8103,
+    board tree t8103-j293) and the Mac mini M6 (apple,j873g on T8152, board
+    tree t8152-j873g). Each row's board token round-trips through the probe's
+    own board_tokens parser and names its dtb, and the fixture stock trees
+    carry their row's root, so a row and its fixture cannot drift apart."""
+    m1, m6 = LAB_MACS["13-inch M1"], LAB_MACS["Mac mini M6"]
+    assert m1 == {"soc": "t8103", "board": "apple,j293", "model": "Apple MacBook Pro (13-inch, M1, 2020)",
+                  "dtb": "t8103-j293"}
+    assert m6 == {"soc": "t8152", "board": "apple,j873g", "model": "Apple Mac mini (M6)",
+                  "dtb": "t8152-j873g"}
+    for name, mac in LAB_MACS.items():
+        [token] = probe.board_tokens(mac["board"])
+        assert mac["board"] == f"apple,{token}" and token in mac["dtb"], (name, mac)
+    assert BASE["t8103"].startswith(
+        f'/dts-v1/;\n/ {{ compatible = "{m1["board"]}", "apple,{m1["soc"]}", "apple,arm-platform"; '
+        f'model = "{m1["model"]}";')
+    assert BASE["t6021"].startswith(
+        f'/dts-v1/;\n/ {{ compatible = "{LAB_MACS["14-inch M2 Max"]["board"]}", '
+        f'"apple,{LAB_MACS["14-inch M2 Max"]["soc"]}"')
+    # The M6 row is identity only: no fixture tree models its board.
+    assert "j873g" not in "".join(BASE.values())
 
 
 def test_t8103_overlay_tree():
