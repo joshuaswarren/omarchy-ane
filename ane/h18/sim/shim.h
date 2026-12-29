@@ -600,10 +600,19 @@ static inline u32 bus_read(u64 pa)
 	return v;
 }
 
+extern u64 sim_parked_db_pa;		/* a wedged engine's doorbell while the fake bus is re-pointed at the other node: a ring is counted, not delivered */
+extern unsigned int sim_parked_db_rings;
+
 static inline void bus_write(u64 pa, u32 v)
 {
 	u32 off;
-	int i = sim_psd_of(pa, &off);
+	int i;
+
+	if (sim_parked_db_pa && pa == sim_parked_db_pa) {
+		sim_parked_db_rings++;
+		return;
+	}
+	i = sim_psd_of(pa, &off);
 
 	sim_event(1, pa, v);
 	if (i >= 0 && off == 0x90) {
@@ -1208,8 +1217,15 @@ struct delayed_work {
 	unsigned long due;
 	bool pending;
 };
-extern struct delayed_work *sim_dwork_slot;
+extern struct delayed_work *sim_dwork_slot;	/* the last work scheduled */
+/* Every work ever scheduled this device lives here too, so a tick runs each one that is due: a device has more than one
+ * delayed work (the PMC floor's idle_work and the resident call timeout watchdog), and the single slot above only ran the
+ * last one scheduled. The kernel runs them all; so does this registry. */
+#define SIM_NDWORK 16
+extern struct delayed_work *sim_dwork_all[SIM_NDWORK];
+extern int sim_dwork_n;
 #define to_delayed_work(w) ((struct delayed_work *)(w))
+#define container_of(ptr, type, member) ((type *)((char *)(ptr) - __builtin_offsetof(type, member)))
 #define INIT_DELAYED_WORK(_dw, _fn) do { \
 	(_dw)->work.func = (_fn); \
 	(_dw)->due = 0; \
@@ -1217,31 +1233,80 @@ extern struct delayed_work *sim_dwork_slot;
 } while (0)
 static inline bool schedule_delayed_work(struct delayed_work *dw, unsigned long delay)
 {
+	int k;
+
 	dw->due = sim_jiffies + delay;
 	dw->pending = true;
 	sim_dwork_slot = dw;
+	for (k = 0; k < sim_dwork_n; k++)
+		if (sim_dwork_all[k] == dw)
+			return true;
+	if (sim_dwork_n == SIM_NDWORK) {
+		/* full: forget the first work that is not pending (its device is long gone) */
+		for (k = 0; k < sim_dwork_n; k++)
+			if (!sim_dwork_all[k]->pending)
+				break;
+		if (k < sim_dwork_n) {
+			memmove(&sim_dwork_all[k], &sim_dwork_all[k + 1], (size_t)(sim_dwork_n - k - 1) * sizeof(*sim_dwork_all));
+			sim_dwork_n--;
+		} else {
+			return true;
+		}
+	}
+	sim_dwork_all[sim_dwork_n++] = dw;
 	return true;
+}
+static inline void sim_dwork_forget(struct delayed_work *dw)
+{
+	int k;
+
+	for (k = 0; k < sim_dwork_n; k++)
+		if (sim_dwork_all[k] == dw) {
+			memmove(&sim_dwork_all[k], &sim_dwork_all[k + 1], (size_t)(sim_dwork_n - k - 1) * sizeof(*sim_dwork_all));
+			sim_dwork_n--;
+			return;
+		}
 }
 static inline bool cancel_delayed_work(struct delayed_work *dw)
 {
 	bool was = dw->pending;
 
 	dw->pending = false;
+	sim_dwork_forget(dw);
 	return was;
 }
 static inline bool cancel_delayed_work_sync(struct delayed_work *dw)
 {
 	return cancel_delayed_work(dw);
 }
+/* True while the work is known to the system (scheduled and not cancelled): what cancel_delayed_work(_sync) clears besides
+ * the pending bit, and the harness's observable for a cancel whose work already ran. */
+static inline bool sim_dwork_registered(struct delayed_work *dw)
+{
+	int k;
+
+	for (k = 0; k < sim_dwork_n; k++)
+		if (sim_dwork_all[k] == dw)
+			return true;
+	return false;
+}
+/* Run every work that is due now; what a work queues while it runs is due later and waits for the next tick. */
 static inline void sim_dwork_tick(void)
 {
-	struct delayed_work *dw = sim_dwork_slot;
+	struct delayed_work *due[SIM_NDWORK];
+	int k, n = 0;
 
-	if (dw && dw->pending && !time_after(dw->due, sim_jiffies)) {
-		dw->pending = false;
-		if (dw->work.func)
-			dw->work.func(&dw->work);
+	for (k = 0; k < sim_dwork_n; k++) {
+		struct delayed_work *dw = sim_dwork_all[k];
+
+		if (dw && dw->pending && !time_after(dw->due, sim_jiffies)) {
+			dw->pending = false;
+			due[n++] = dw;
+		}
 	}
+	for (k = 0; k < n; k++)
+		if (due[k]->work.func)
+			due[k]->work.func(&due[k]->work);
 }
 /* ktime: the virtual jiffies plus one microsecond per reading, so a spin loop ends and every stamp is different */
 extern u64 sim_ktime_calls;
