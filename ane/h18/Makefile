@@ -504,6 +504,9 @@ sim-mutation-wdnodrain:
 sim-mutation-wdnosettle:
 	$(call mutant,wdnosettle,s/if (ane->res_watchdog_settle) {/if (0) { \/* NEG: the settle window never runs *\//,NEG: the settle window never runs,pos)
 
+sim-mutation-resnofreemal:
+	$(call mutant,resnofreemal,s/ane_h18_mal_reset(ane);/\/* NEG: the reset keeps the dead firmware MALLOC blocks *\//,NEG: the reset keeps the dead firmware MALLOC blocks,pos)
+
 sim-mutation-wdglobalbroken:
 sim-mutation-wdglobalbroken:
 	$(call mutant,wdglobalbroken,s/^static void ane_h18_res_watchdog_work(struct work_struct \*work);/static bool ane_h18_neg_broken_any; \/* NEG: a quarantine anywhere refuses every open *\/\nstatic void ane_h18_res_watchdog_work(struct work_struct *work);/;s/if (!ane->live || ane->live_broken) {/if (!ane->live || ane->live_broken || ane_h18_neg_broken_any) {/;s/ane->res_watchdog_rings = 0;/ane->res_watchdog_rings = 0; ane_h18_neg_broken_any = true;/,NEG: a quarantine anywhere refuses every open,pos-dual-engine)
@@ -643,6 +646,7 @@ sim-all: sim-test sim-matvec-check sim-positive-reads sim-negative-reads sim-dt-
 	sim-mutation-wdnoserve \
 	sim-mutation-wdnodrain \
 	sim-mutation-wdnosettle \
+	sim-mutation-resnofreemal \
 	sim-mutation-pgnopremap \
 	sim-mutation-pgpremapmal \
 	sim-mutation-pgpremaptype \

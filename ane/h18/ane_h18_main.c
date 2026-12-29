@@ -2669,6 +2669,23 @@ static int ane_h18_core_start(struct ane_h18 *ane, unsigned int *msgs, bool *run
 	return 0;
 }
 
+/* The firmware a power cycle took down never gave its SHAREDMALLOC blocks back, and the new firmware starts
+ * empty and asks again. Keep them and the 16-block limit is spent after a few resets, mal_err sticks, and every
+ * later engine stays broken for good (lane w71): give them back once the firmware that owned them is gone, and
+ * clear the refusal with them. */
+static void ane_h18_mal_reset(struct ane_h18 *ane)
+{
+	unsigned int i;
+
+	for (i = 0; i < ane->hs_mal_n; i++)
+		ane_h18_hs_buf_free(ane, &ane->hs_mal[i]);
+	ane->hs_mal_n = 0;
+	ane->hs_mal_bytes = 0;
+	ane->mal_err = 0;
+	ane->mal_ring = NULL;
+	ane->mal_cursor = 0;
+}
+
 /* The firmware did not answer the unload: power-cycle the ANE domain through the PSD this module owns. The firmware resets with the domain, so the program and
  * the process are gone, and the core runs again so the RTKit exchange starts over without a reboot.
  * Returns 0 only when the domain is back and the core reported running. Callers that ignore the return keep the old
@@ -2692,6 +2709,8 @@ static int ane_h18_failpath_recover(struct ane_h18 *ane)
 	ane->rtk_ap_acked = false;
 	ane->rtk_iop_acked = false;
 	ane->rtk_iop_idle = false;
+	/* The prog path power-cycles for the same kind of wedge, so this is the one call both resets free them with. */
+	ane_h18_mal_reset(ane);
 	if (ane_h18_core_start(ane, &msgs, &running))
 		dev_err(ane->dev, "ane_h18 prog: the core did not start again after the power cycle\n");
 	else

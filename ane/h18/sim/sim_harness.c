@@ -48,6 +48,7 @@ int sim_hs_block_ok, sim_hs_wakes;
 static int sim_ipc_i = 1;
 int sim_db_writes, sim_hs_table, sim_s3_mode, sim_cmd_mode, sim_cmds_seen, sim_table_bad, sim_chan_req;
 int sim_fw_link;	/* the modelled firmware finished the channel step and answers ring commands; cleared when the domain loses power */
+u64 sim_mal_boot_size;	/* the firmware asks for this many bytes on the SHAREDMALLOC ring after every channel step, the way the wire firmware asks at start */
 u32 sim_pend_val;
 int sim_ack_writes, sim_cmd_blk_in_pool, sim_posted, sim_term_tick;
 u32 sim_ack_last;
@@ -840,6 +841,13 @@ void sim_s3_react(u32 v)
 
 		sm[0] = 0;	/* a MALLOC of 0x8000 bytes, mode 0: the firmware takes no command before it is answered */
 		sm[1] = 0x8000;
+		sm[2] = 0;
+	}
+	if (v == ANE_H18_HS_READY && sim_mal_boot_size && sim_n_dma > 1) {
+		u64 *sm = (u64 *)((u8 *)sim_dma[sim_ipc_i].va + 0xae00);
+
+		sm[0] = 0;	/* a MALLOC the firmware asks at start, every start: it answers commands without waiting for it */
+		sm[1] = sim_mal_boot_size;
 		sm[2] = 0;
 	}
 }
@@ -6136,12 +6144,15 @@ static void pos_timeout_recovery(void)
 	ane_h18_remove(&pdev);
 
 	/* The reset gives the wedged slots back: more rounds of timeout and open than the
-	 * table holds must not run out of slots (the 17th round returned -28 before #1085). */
+	 * table holds must not run out of slots (the 17th round returned -28 before #1085). The firmware asks
+	 * for 2 MiB at every start, the way the wire firmware does (lane w71): a reset that keeps the blocks the
+	 * dead firmware asked for spends the 16-block limit by round 16, and the refusal never clears. */
 	{
 		int round, ok = 1, frees = 0;
 		struct ane_h18 *ane2;
 
 		res_boot_live();
+		sim_mal_boot_size = 0x200000;
 		if (probe_now() || res_open(&f)) {
 			chk(false, "QC9f probe");
 			return;
@@ -6174,6 +6185,9 @@ static void pos_timeout_recovery(void)
 		chk(ok, "QC9f twenty rounds of timeout and open: every retain and every open succeeds");
 		chk(frees == (int)ane2->res_tab.nslots,
 		    "QC9f the reset gives the wedged slots back: no slot stays HELD or LIVE after twenty rounds");
+		chk(ane2->hs_mal_n <= 1 && !ane2->mal_err,
+		    "QC9f the reset gives the dead firmware's SHAREDMALLOC blocks back: twenty rounds of fresh requests do not spend the limit");
+		sim_mal_boot_size = 0;
 		res_close(&f);
 		ane_h18_remove(&pdev);
 	}
