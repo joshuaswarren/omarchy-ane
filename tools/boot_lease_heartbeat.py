@@ -16,15 +16,14 @@ MLX uses the AGX GPU: its counter measures the whole engine, not attribution
 of submissions to a particular library. Unobserved seconds earn no busy time;
 observed_s distinguishes a cold start or a gap from a measured idle hour.
 
-Every payload carries the device-tree identity of the machine it was emitted
-on (soc, board, model), so a consumer can attribute a heartbeat to the lab
-Mac that sent it — the 16-inch M1 Max (t6001, apple,j316c) or the 14-inch
-M2 Max (t6021, apple,j414c) — rather than to a mutable host name.
+Every payload carries the device-tree identity (SoC, board, and model).
+The lease file's host label is authoritative. Without a lease file, use
+--host or BOOT_LEASE_HOST to report a synthetic label.
 """
 
 import argparse
 import json
-import socket
+import os
 import time
 from collections import deque
 from itertools import pairwise
@@ -33,6 +32,7 @@ from typing import NamedTuple
 
 WINDOW_S = 3600
 MAX_GAP_S = 300
+DEFAULT_HOST = 'host-unknown'
 
 
 def counters(root=Path('/sys/class')):
@@ -133,12 +133,12 @@ def device_identity(root=Path('/')):
     return identity
 
 
-def heartbeat(samples, boot_id, lease_file=None, *, request=None, device=None):
+def heartbeat(samples, boot_id, lease_file=None, *, request=None, device=None, host=DEFAULT_HOST):
     if request is not None and lease_file is None:
         raise ValueError('a lease request requires a host lease file')
     now = time.time()
     payload = {'event': 'boot_lease_heartbeat', 'timestamp': now,
-               'host': socket.gethostname(), 'boot_id': boot_id,
+               'host': host, 'boot_id': boot_id,
                'window_s': WINDOW_S, 'engines': hourly(samples)}
     if device is not None:
         payload.update(device)
@@ -163,6 +163,8 @@ def heartbeat(samples, boot_id, lease_file=None, *, request=None, device=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--lease-file', type=Path, help='host-lease JSON state (read only)')
+    parser.add_argument('--host', default=os.getenv('BOOT_LEASE_HOST') or DEFAULT_HOST,
+                        help=f'host label without a lease file (default: BOOT_LEASE_HOST or {DEFAULT_HOST})')
     parser.add_argument('--lane', help='requesting lease lane')
     parser.add_argument('--acquired-at', type=float, help='acquired_at from the requesting lease')
     parser.add_argument('--interval', type=int, default=15, help='seconds between samples')
@@ -188,7 +190,7 @@ def main():
         # Retain the left endpoint of the interval crossing the cutoff.
         while samples[1][0] <= now - WINDOW_S:
             samples.popleft()
-        payload = heartbeat(samples, boot_id, args.lease_file, request=request, device=device)
+        payload = heartbeat(samples, boot_id, args.lease_file, request=request, device=device, host=args.host)
         print(json.dumps(payload), flush=True)
         if request is not None and not payload['lease_accepted']:
             raise SystemExit(1)
