@@ -333,6 +333,13 @@ int main(void)
 		assert(derive_layout(&d, 0x8000, secs, &layout) == -EFBIG);
 		secs[3] = UINT64_MAX - 0x10ULL; /* align_up wraps to 0 */
 		assert(derive_layout(&d, 0x8000, secs, &layout) == -EFBIG);
+		secs[2] = ANEP_CONST_BYTES;
+		secs[3] = ANEP_CONST_BYTES + 0x340;
+		assert(derive_layout(&d, 0x8000, secs, &layout) == 0);
+		assert(layout.text_const == 0);
+		secs[3] = 0x24c;
+		assert(derive_layout(&d, 0x8000, secs, &layout) == 0);
+		assert(layout.text_const == 0x280);
 		secs[3] = 0x140ULL;
 		assert(derive_layout(&d, UINT64_MAX - 0x10000000ULL, secs,
 				     &layout) == -EFBIG);

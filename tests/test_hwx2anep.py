@@ -11,8 +11,8 @@ Two static gates, no silicon:
 2. the loader's own shape conditions for a fixed-IOVA program
    (ane_h18_main.c, the hs_prog program path) hold:
      - section 2 exists with at least the 0x4000 byte const window;
-     - section 3 exists, its size is at most prog_text_const, the const copy
-       offset is 8 byte aligned and prog_text_const + 0x4000 <= 0x8000;
+     - native H18 section 3 holds the task stream and constants at their
+       compiled offsets, so the loader needs no second copy;
      - prog_iova_kern is only set when section 2 has bytes behind the const
        window;
      - the buffers are consecutive 16 KiB aligned allocations in file order,
@@ -30,14 +30,17 @@ ROOT = Path(__file__).resolve().parents[1]
 CONVERTER = ROOT / "tools" / "hwx2anep.py"
 FIXTURE_DIR = ROOT / "tests" / "fixtures"
 FIXTURE = FIXTURE_DIR / "h18-mul"
+sys.path.insert(0, str(ROOT / "tools"))
+import ane_chain
+import hwx2anep
 
-# Per-family loader expectations from each golden's HWX layout:
-#   text_bytes — the __TEXT/__text task stream size
-#   kern_tail  — bytes behind the section-2 const window (0 = no __KERN_0,
-#                so prog_iova_kern stays unset)
+# HWX file offset, task bytes, constant offset within __TEXT, kernel bytes.
+# The direct matvec capture has scratch before its IO and __TEXT at 0x8000.
 FAMILIES = {
-    "h18-mul": {"text_bytes": 0x13C, "kern_tail": 0},
-    "h18-elu": {"text_bytes": 0x128, "kern_tail": 0x80},
+    "h18-mul": (0x4000, 0x13C, 0x140, 0),
+    "h18-add": (0x4000, 0x13C, 0x140, 0),
+    "h18-elu": (0x4000, 0x128, 0x140, 0x80),
+    "h18-matvec": (0x8000, 0x330, 0x340, 0),
 }
 
 ANEP_MAGIC = 0x50454E41
@@ -46,12 +49,6 @@ ANEP_MAX_SECS = 9
 ANEP_MAX_IO = 8
 ANEP_MAX_BUF = 0x4000000
 CONST_BYTES = 0x4000
-
-# The loader's per-program parameters for this fixture (from the HWX: the
-# task stream sits at 0x30018000 and the const at 0x30018140).
-PROG_IOVA_TEXT = 0x30018000
-PROG_IOVA_BUFS = 0x30000000
-PROG_TEXT_CONST = 0x140
 
 
 def parse_anep(data):
@@ -121,21 +118,12 @@ def test_the_driver_parser_accepts_the_file(converted, family):
 
 def test_the_loader_shape_conditions_hold(converted, family):
     secs, ios = parse_anep(converted)
-    by_id = {sid: (size, off) for sid, size, off in secs}
-    assert 2 in by_id, "the loader needs section 2 for the const window"
-    assert 3 in by_id, "the loader needs section 3 for the task stream"
-    const_size = by_id[2][0]
-    text_size = by_id[3][0]
-    assert const_size >= CONST_BYTES, "section 2 is smaller than the const window"
-    assert text_size <= PROG_TEXT_CONST, \
-        "section 3 is larger than the const copy offset"
-    assert PROG_TEXT_CONST % 8 == 0, "the const copy offset must be 8 byte aligned"
-    assert PROG_TEXT_CONST + CONST_BYTES <= 0x8000, \
-        "the const copy does not fit the text region"
-    # prog_iova_kern is only valid when section 2 has bytes behind the const
-    # window: mul ships no __KERN_0 (kern_tail 0), elu's LUT does (0x80).
-    assert const_size == CONST_BYTES + FAMILIES[family]["kern_tail"], \
-        "unexpected bytes behind the const window"
+    _, _, const_offset, kern_tail = FAMILIES[family]
+    layout = ane_chain._resolve_layout(family, {}, secs, ios)
+    assert layout["text_const"] == 0
+    assert layout["kern_slot"] == bool(kern_tail)
+    assert len(_section(converted, 2)) == CONST_BYTES + kern_tail
+    assert len(_section(converted, 3)) == const_offset + CONST_BYTES
 
 
 def test_the_buffers_are_the_hwx_buffers_in_order(converted, family):
@@ -152,15 +140,40 @@ def test_the_buffers_are_the_hwx_buffers_in_order(converted, family):
 
 
 def test_the_text_region_holds_the_task_stream(converted, family):
-    secs, _ = parse_anep(converted)
-    text = [off for sid, _, off in secs if sid == 3][0]
-    size = [sz for sid, sz, _ in secs if sid == 3][0]
-    want = FAMILIES[family]["text_bytes"]
-    assert size == want, f"the {family} task stream is 0x{want:x} bytes"
+    start, stream_size, const_offset, _ = FAMILIES[family]
     hwx = (FIXTURE_DIR / family / "program-0.hwx").read_bytes()
-    # The task stream in the file must be byte-identical to the HWX's
-    # __TEXT/__text bytes.
-    assert converted[text:text + size] == hwx[0x4000:0x4000 + size]
+    text = _section(converted, 3)
+    assert text == hwx[start:start + const_offset + CONST_BYTES]
+    assert text[const_offset:] == _section(converted, 2)[:CONST_BYTES]
+    # The task descriptor must not count padding or constants as commands.
+    assert struct.unpack_from("<I", _section(converted, 7), 0x20)[0] == stream_size
+
+
+@pytest.mark.parametrize("family", ["h18-mul", "h18-add"])
+@pytest.mark.parametrize("dtype,width", [("float16", 2), ("float32", 4), ("int8", 1), ("uint8", 1)])
+def test_h18_tile_surfaces_match_dense_manifest(family, dtype, width):
+    d = FIXTURE_DIR / family
+    manifest = json.loads((d / "manifest.json").read_text())
+    for entry in manifest["inputs"] + manifest["outputs"]:
+        entry.update(dtype=dtype, logicalBytes=512 * width, allocationBytes=0x4000)
+    blob, plan = hwx2anep.build((d / "program-0.hwx").read_bytes(), manifest)
+    _, ios = parse_anep(blob)
+    assert [io[:3] for io in ios] == [(5, 0, 0x8000), (6, 0, 0x8000), (4, 1, 0x8000)]
+    assert [b["addr"] for b in plan["buffers"]] == [0x30000000, 0x30008000, 0x30010000]
+    assert [struct.unpack_from("<I", _section(blob, 1), 0x228 + i * 0x30)[0]
+            for i in range(3)] == [0x8000] * 3
+
+
+@pytest.mark.parametrize("subtype,dtype,logical", [
+    (9, "float16", 1024), (11, "float16", 1024), (10, "float16", 1025),
+    (10, "float16", 1022), (10, "unknown", 1024), (10, None, 1024),
+])
+def test_tile_match_requires_h18_and_an_exact_element_count(subtype, dtype, logical):
+    entry = {"index": 5, "name": "a", "allocationBytes": 0x4000,
+             "logicalBytes": logical, "dtype": dtype}
+    sections = {("__FVMLIB", "__const"): [{"addr": 0x30000000, "size": 0x8000}]}
+    with pytest.raises(ValueError, match="manifest says"):
+        hwx2anep.match_buffers([(0x30000000, "a")], [entry], [], sections, subtype)
 
 
 def test_print_plan_writes_nothing(tmp_path):
@@ -175,6 +188,8 @@ def test_print_plan_writes_nothing(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     assert not target.exists(), "--print-plan wrote a file"
     assert "text IOVA" in result.stdout, result.stdout
+    assert "text_const=0" in result.stdout
+    assert "const copy     0 bytes" in result.stdout
     # And it must not have created the file named by -o either.
     named = tmp_path / "also-not-written.bin"
     result = subprocess.run(
@@ -199,7 +214,8 @@ def test_a_size_mismatch_is_refused(tmp_path):
     """wAX's note: the HWX and the manifest must be cross-checked, not
     taken by position."""
     def shrink(manifest):
-        manifest["inputs"][0]["allocationBytes"] = 4096
+        # Neither the allocation nor the tensor's tile footprint matches.
+        manifest["inputs"][0].update(allocationBytes=4096, logicalBytes=128)
     manifest = _tampered_manifest(tmp_path, shrink)
     result = subprocess.run(
         [sys.executable, str(CONVERTER),
@@ -566,7 +582,21 @@ def test_h18_pack_keeps_subtarget_words(tmp_path):
     secs, ios = parse_anep(blob)
     by_id = {sid: (size, off) for sid, size, off in secs}
     stream = blob[by_id[3][1]:by_id[3][1] + by_id[3][0]]
-    assert stream == bytes(text), "an H18 pack's task stream was modified"
+    assert stream[:len(text)] == text, "an H18 pack's task stream was modified"
+
+
+def test_h18_rebases_embedded_const_once_and_keeps_weights_separate():
+    kern = struct.pack("<I", 0x30010000)
+    hwx, manifest, text, _, _ = _build_synthetic_h18g_hwx(subtype=10, kern_bytes=kern)
+    image = bytearray(hwx)
+    struct.pack_into("<II", image, 0x4280, 0x30010000, hwx2anep.H18_SUBTARGET_WORD)
+    blob, plan = hwx2anep.build(image, manifest, iova_base=0x40000000)
+    assert plan["const_copy_offset"] == 0
+    assert plan["const_addr"] == plan["text_addr"] + 0x280
+    assert plan["rebased_words"] == 1
+    const = struct.pack("<II", 0x40010000, hwx2anep.H18_SUBTARGET_WORD) + image[0x4288:0x8280]
+    assert _section(blob, 2) == const + kern
+    assert _section(blob, 3) == text.ljust(0x280, b"\0") + const
 
 
 def test_unsupported_subtype_is_refused(tmp_path):
@@ -750,9 +780,6 @@ def _section(blob, sid):
 
 @pytest.mark.parametrize("iova_base", [None, 0x40000000])
 def test_chunked_kern_pack_keeps_section_and_input_bytes(iova_base):
-    sys.path.insert(0, str(ROOT / "tools"))
-    import hwx2anep
-
     kern_addr = 0x30010000
     # Weight words deliberately look like relocatable addresses, and the
     # unaligned end requires padding between section 2 and the stream.
@@ -948,9 +975,6 @@ def test_parse_hwx_refuses_a_truncated_command_header():
     # a table whose last command ended 4 bytes short of command_bytes left
     # the next unpack_from touching bytes past the file -> struct.error
     # escaped instead of the module's ValueError refusals.
-    sys.path.insert(0, str(ROOT / "tools"))
-    import hwx2anep
-
     cmd = struct.pack("<2I", 0x99, 8)              # one valid unknown command
     table = cmd + b"\x00\x00\x00\x00"             # 4 bytes into the next header
     data = struct.pack("<8I", hwx2anep.HWX_MAGIC, 0, 10, 0, 2,
@@ -962,9 +986,6 @@ def test_parse_hwx_refuses_a_truncated_command_header():
 def test_iova_base_refuses_non_positive_unaligned_and_window_overflow(tmp_path):
     """Fixed-IOVA rebasing must match ane_h18_res_plan_ranges: positive 16 KiB-aligned
     base and the entire rebased window (buffers + text + const + kern) <= 0xe0000000."""
-    sys.path.insert(0, str(ROOT / "tools"))
-    import hwx2anep
-
     text = bytearray(bytes([0x00]) * 0x200)
     text[0x10:0x14] = struct.pack("<I", 0x30000000)   # input0's compiled addr
     text[0x40:0x44] = struct.pack("<I", 0x30010000)   # __kern_0's compiled addr

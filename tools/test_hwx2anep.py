@@ -114,7 +114,9 @@ def main():
         check("version", version, 1)
         check("nsec ids", [s[0] for s in secs], [1, 2, 3, 4, 5, 7])
         check("sec2 size", sec[2][2], 0x4000)
-        check("sec3 size", sec[3][2], 0x100)
+        check("sec3 size", sec[3][2], 0x1000 + 0x4000)
+        check("sec3 const", data[sec[3][3] + 0x1000:sec[3][3] + 0x5000],
+              data[sec[2][3]:sec[2][3] + 0x4000])
         check("sec offsets aligned", all(s[3] % 16 == 0 for s in secs), True)
         check("sec2 payload", data[sec[2][3]:sec[2][3] + 5], b"CONST")
         check("sec3 payload", data[sec[3][3]:sec[3][3] + 10], b"TASKSTREAM")
@@ -234,6 +236,7 @@ def main():
         data = out.read_bytes()
         magic, version, secs, ios = parse_anep(data)
         sec = {s[0]: s for s in secs}
+        check("h17 stream only", sec[3][2], 0x100)
         check("h17 io sizes", [(i[0], i[1], i[2]) for i in ios],
               [(4, 1, 0x4000), (5, 0, 0x4000)])
         # the device-proven H14 matvec slot order: kern at 1, out at 4, in at 5

@@ -80,8 +80,8 @@ Spec (JSON):
 Layout fields default to the emitter's own link layout, derived from
 the pack: bufs=0x30000000 with io surfaces laddered by aligned size,
 text at the ladder end, kern right behind the text mapping,
-text_const=0x140; kern_slot defaults to 1 when the pack's section 2
-holds bytes behind the 0x4000 const window.
+text_const=0 for section 3 with embedded constants and 0x140 otherwise.
+kern_slot defaults to 1 when section 2 holds bytes behind the 0x4000 const window.
 """
 
 import argparse
@@ -805,9 +805,12 @@ def _resolve_layout(name, prog, secs, ios):
     if kern_slot and not kern:
         raise ChainError("%s: pack has a kern surface, 'kern' is required"
                          % name)
+    # A section larger than 16 KiB leaves no room for a second 16 KiB
+    # const copy in the loader's 32 KiB window.
+    text_const = "0" if by_id.get(3, 0) > CONST_BYTES else "0x140"
     return dict(bufs=bufs,
                 text=text,
-                text_const=int(prog.get("text_const", "0x140"), 0),
+                text_const=int(prog.get("text_const", text_const), 0),
                 kern=kern, kern_slot=kern_slot)
 
 

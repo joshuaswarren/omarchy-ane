@@ -73,7 +73,7 @@ struct anep_io {
 
 /* Parse an ANEP pack: sections and io records, src/dst tables in io-table
  * order (dir 0 -> src, dir 1 -> dst), the io-surface ladder bytes, and
- * section sizes by id (2 = const window, 3 = kern). Returns 0, -EINVAL on
+ * section sizes by id (2 = const and weights, 3 = text). Returns 0, -EINVAL on
  * a malformed pack, or -E2BIG when src/dst overflow the call ABI. */
 static int anep_parse(const void *blob, uint64_t size,
 		      struct ane_h18res_dev *dev,
@@ -174,18 +174,18 @@ static int derive_layout(const struct ane_h18res_dev *dev, uint64_t io_ladder,
 	if (io_ladder > UINT64_MAX - RES_BUFS_BASE - 0x7fffULL)
 		return -EFBIG;
 	text = align_up(RES_BUFS_BASE + io_ladder, 0x8000);
-	/* The kernel appends the 0x4000 const window inside the text surface
-	 * at text_const and refuses (EINVAL) unless text_const >= sec 3's
-	 * size -- the const copy must not overwrite the task stream. 0x140
-	 * is the fixture-proven offset for streams that fit under it; the
-	 * q4sx packs (sec 3 ~0x24c) retain at 0x280, i.e. the stream rounded
-	 * up to 0x80. Check in 64-bit arithmetic before narrowing to u32. */
-	if (sec_size[3] > 0x8000ULL - ANEP_CONST_BYTES)
+	/* Only a stream of at most 16 KiB can take a 16 KiB const copy
+	 * in the loader's 32 KiB window. Larger H18 packs include it. */
+	if (sec_size[3] > ANEP_MAX_BLOB)
 		return -EFBIG;
-	text_const = sec_size[3] <= RES_TEXT_CONST ? RES_TEXT_CONST
-		: align_up(sec_size[3], 0x80);
-	if (text_const + ANEP_CONST_BYTES > 0x8000ULL)
-		return -EFBIG;
+	if (sec_size[3] > ANEP_CONST_BYTES) {
+		if (sec_size[2] < ANEP_CONST_BYTES)
+			return -EINVAL;
+		text_const = 0;
+	} else {
+		text_const = sec_size[3] <= RES_TEXT_CONST ? RES_TEXT_CONST
+			: align_up(sec_size[3], 0x80);
+	}
 	layout->bufs = RES_BUFS_BASE;
 	layout->text = text;
 	layout->text_const = (uint32_t)text_const;
