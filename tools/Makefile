@@ -137,6 +137,7 @@ test_libane_ioctl: test_libane_ioctl.c $(LIBANE_SRC) ../libane/ane.h \
 	../ane/src/uapi/drm/ane_accel.h
 	$(CC) $(CFLAGS) $(LIBDRM_CFLAGS) -ftrivial-auto-var-init=pattern \
 		-Wl,--wrap=open,--wrap=close,--wrap=ioctl,--wrap=mmap \
+		-Wl,--wrap=malloc,--wrap=calloc \
 		-o $@ test_libane_ioctl.c $(LIBANE_SRC) -lm
 
 # ABI-1 header/bind/tile memory-safety check against a fake DRM node, host-only.

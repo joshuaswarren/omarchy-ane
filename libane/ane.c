@@ -1464,6 +1464,20 @@ void ane_bo_destroy(struct ane_nn *nn, uint32_t handle)
 	}
 }
 
+static void ane_v1_batch_entry(struct drm_ane_submit *sub, const struct ane_nn *nn)
+{
+	const struct anec *anec = to_anec(nn);
+	int bdx;
+
+	sub->tsk_size = anec->tsk_size;
+	sub->td_count = anec->td_count;
+	sub->td_size = anec->td_size;
+	for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++)
+		sub->handles[bdx] = anec->tiles[bdx] ? nn->chans[bdx].handle : 0;
+	sub->btsp_handle = nn->btsp_chan.handle;
+	sub->pad = 0;
+}
+
 /* Batched exec on the M1 (ABI 1) surface: `batch` copies of this
  * program's submit in one DRM_IOCTL_ANE_SUBMIT_BATCH. The kernel runs
  * them back to back under one engine hold, so the per-call syscall +
@@ -1474,34 +1488,30 @@ void ane_bo_destroy(struct ane_nn *nn, uint32_t handle)
  * back to per-call submits. */
 static int ane_v1_exec_batch(struct ane_nn *nn, uint32_t batch)
 {
-	const struct anec *anec = to_anec(nn);
 	struct drm_ane_submit_batch args;
-	struct drm_ane_submit *subs;
+	struct drm_ane_submit local[ANE_M2_EXEC_LIST_MAX], *subs = local;
 	uint32_t b;
-	int bdx, ret, saved_errno = 0;
+	int ret, saved_errno = 0;
 
 	if (batch < 1 || batch > DRM_ANE_SUBMIT_BATCH_MAX)
 		return -EINVAL;
-	subs = calloc(batch, sizeof(*subs));
-	if (!subs)
-		return -ENOMEM;
-	for (b = 0; b < batch; b++) {
-		subs[b].tsk_size = anec->tsk_size;
-		subs[b].td_count = anec->td_count;
-		subs[b].td_size = anec->td_size;
-		for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
-			if (anec->tiles[bdx])
-				subs[b].handles[bdx] = nn->chans[bdx].handle;
-		}
-		subs[b].btsp_handle = nn->btsp_chan.handle;
+	/* Keep ane-run's batches (up to 16) on the stack, not the full 64. */
+	if (batch > ANE_M2_EXEC_LIST_MAX) {
+		subs = malloc(batch * sizeof(*subs));
+		if (!subs)
+			return -ENOMEM;
 	}
+	ane_v1_batch_entry(&subs[0], nn);
+	for (b = 1; b < batch; b++)
+		subs[b] = subs[0];
 	memset(&args, 0, sizeof(args));
 	args.submits_ptr = (uint64_t)(uintptr_t)subs;
 	args.count = batch;
 	ret = ioctl(nn->fd, DRM_IOCTL_ANE_SUBMIT_BATCH, &args);
 	if (ret)
 		saved_errno = errno;
-	free(subs);
+	if (subs != local)
+		free(subs);
 	if (ret &&
 	    (saved_errno == EINVAL || saved_errno == ENOTTY ||
 	     saved_errno == ENOSYS)) {
@@ -1529,72 +1539,43 @@ static int ane_v1_exec_list(struct ane_nn **nns,
 			    const uint32_t *nborrows, uint32_t n)
 {
 	struct drm_ane_submit_batch args;
-	struct drm_ane_submit *subs;
+	struct drm_ane_submit subs[ANE_M2_EXEC_LIST_MAX];
 	uint32_t k;
-	int ret, saved_errno = 0;
+	int ret;
 
-	if (!n || n > DRM_ANE_SUBMIT_BATCH_MAX)
+	if (!n || n > ANE_M2_EXEC_LIST_MAX || n > DRM_ANE_SUBMIT_BATCH_MAX)
 		return -EINVAL;
-	subs = calloc(n, sizeof(*subs));
-	if (!subs)
-		return -ENOMEM;
 	for (k = 0; k < n; k++) {
 		struct ane_nn *nn = nns[k];
-		const struct anec *anec;
 		uint32_t nb = nborrows ? nborrows[k] : 0;
 		uint32_t b;
-		int bdx;
 
 		if (!nn || nn->m2 || nn->v3 || nn->h18 ||
 		    nn->fd != nns[0]->fd ||
-		    (nb && !(borrows && borrows[k]))) {
-			free(subs);
+		    (nb && !(borrows && borrows[k])))
 			return -EOPNOTSUPP;
-		}
-		anec = to_anec(nn);
+		ane_v1_batch_entry(&subs[k], nn);
 		for (b = 0; b < nb; b++) {
 			uint32_t cnt = borrows[k][b].dir ? ane_dst_count(nn)
 							 : ane_src_count(nn);
 			uint32_t ch;
 
 			if (borrows[k][b].dir > 1 ||
-			    borrows[k][b].pos >= cnt) {
-				free(subs);
+			    borrows[k][b].pos >= cnt)
 				return -EINVAL;
-			}
 			ch = borrows[k][b].dir
 				? dst_bdx(nn, borrows[k][b].pos)
 				: src_bdx(nn, borrows[k][b].pos);
-			if (ch >= ANE_TILE_COUNT) {
-				free(subs);
+			if (ch >= ANE_TILE_COUNT)
 				return -EINVAL;
-			}
-		}
-		subs[k].tsk_size = anec->tsk_size;
-		subs[k].td_count = anec->td_count;
-		subs[k].td_size = anec->td_size;
-		for (bdx = 0; bdx < ANE_TILE_COUNT; bdx++) {
-			if (anec->tiles[bdx])
-				subs[k].handles[bdx] = nn->chans[bdx].handle;
-		}
-		for (b = 0; b < nb; b++) {
-			uint32_t ch = borrows[k][b].dir
-				? dst_bdx(nn, borrows[k][b].pos)
-				: src_bdx(nn, borrows[k][b].pos);
 			subs[k].handles[ch] = borrows[k][b].bo_handle;
 		}
-		subs[k].btsp_handle = nn->btsp_chan.handle;
 	}
 	memset(&args, 0, sizeof(args));
 	args.submits_ptr = (uint64_t)(uintptr_t)subs;
 	args.count = n;
 	ret = ioctl(nns[0]->fd, DRM_IOCTL_ANE_SUBMIT_BATCH, &args);
-	if (ret)
-		saved_errno = errno;
-	free(subs);
-	if (ret &&
-	    (saved_errno == EINVAL || saved_errno == ENOTTY ||
-	     saved_errno == ENOSYS)) {
+	if (ret && (errno == EINVAL || errno == ENOTTY || errno == ENOSYS)) {
 		for (k = 0; k < n; k++) {
 			ret = ane_exec_map(nns[k],
 					   borrows ? borrows[k] : NULL,
@@ -1602,8 +1583,6 @@ static int ane_v1_exec_list(struct ane_nn **nns,
 			if (ret)
 				break;
 		}
-	} else if (ret) {
-		errno = saved_errno;
 	}
 	return ret;
 }
