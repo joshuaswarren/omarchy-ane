@@ -112,6 +112,20 @@ def build_const_fold_heavy_mil(*, blocks: int = 120) -> str:
     return "\n".join(lines) + "\n"
 
 
+def build_relative_positions_mil(n: int) -> str:
+    """Two short position vectors broadcast to a live, over-budget attention grid."""
+    positions = ", ".join(map(str, range(n)))
+    return f"""program(1.3)
+{{
+    func main<ios18>() {{
+        tensor<int32, [{n}, 1]> q = const()[name = string("q"), val = tensor<int32, [{n}, 1]>([{positions}])];
+        tensor<int32, [1, {n}]> k = const()[name = string("k"), val = tensor<int32, [1, {n}]>([{positions}])];
+        tensor<int32, [{n}, {n}]> delta = sub(x = q, y = k)[name = string("delta")];
+    }} -> (delta);
+}}
+"""
+
+
 def run_once(mod, text: str):
     header, _ = mod.split_text(text)
     ops, rets, rep = mod.fold_program(text)
@@ -149,6 +163,7 @@ def main():
     workloads = {
         "transformer_24l_blobfile_transposes": build_transformer_block_mil(layers=24, const_chain=6),
         "const_fold_heavy_120_blocks": build_const_fold_heavy_mil(blocks=120),
+        "relative_positions_2048": build_relative_positions_mil(2048),
     }
     for name in ("fused.mil", "readout-mlp-input.mil", "state-block.mil"):
         p = fixtures_dir / name

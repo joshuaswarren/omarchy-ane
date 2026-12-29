@@ -4,6 +4,7 @@ no staged package needed. Parity is bit-exact through mil_eval.run_op."""
 
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -108,16 +109,41 @@ class TestConstFold:
         # zeros (2,3) vs zeros (1,3): broadcasting hides the shape break.
         assert fp.parity_check(mil(body), mil(folded))["out"] == float("inf")
 
-    def test_growth_cap_refuses(self):
-        body = ("        tensor<fp16, [1]> s = const()[name = string(\"s\"), "
-                "val = tensor<fp16, [1]>([1.0])];\n"
-                "        tensor<int32, [2]> sh = const()[name = string(\"sh\"), "
-                "val = tensor<int32, [2]>([128, 128])];\n"
-                "        tensor<fp16, [128, 128]> out = broadcast_to(x = s, shape = sh)"
-                "[name = string(\"out\")];\n")
-        ops, _, rep = fp.fold_program(mil(body, sig="", ret="out"), max_fold_elems=16)
+    @pytest.mark.parametrize("limit, result", [
+        (16, "tensor<fp16, [128, 128]> out = broadcast_to(x = s, shape = sh)"),
+        (0, "fp16 out = squeeze(x = s)"),
+    ])
+    def test_growth_cap_refuses(self, limit, result):
+        body = ('        tensor<fp16, [1]> s = const()[name = string("s"), '
+                'val = tensor<fp16, [1]>([1.0])];\n'
+                '        tensor<int32, [2]> sh = const()[name = string("sh"), '
+                'val = tensor<int32, [2]>([128, 128])];\n'
+                f'        {result}[name = string("out")];\n')
+        with patch.object(fp.mil_eval, "run_op", side_effect=AssertionError("over-budget evaluation")):
+            ops, rets, rep = fp.fold_program(mil(body, sig=""), max_fold_elems=limit)
         assert rep["folded_consts"] == 0
-        assert "broadcast_to" in kinds(ops)
+        assert result in fp.emit_text(ops, rets, "")
+
+    @pytest.mark.parametrize("dims, limit, folded", [
+        ("2, 3", 5, 0),
+        ("2, 3", 6, 1),
+        ("-1, 3", 5, 0),  # The actual size still matters for unknown extents.
+    ])
+    def test_broadcast_at_fold_limit_preserves_bits(self, dims, limit, folded):
+        text = mil(
+            '        tensor<fp16, [2, 1]> x = const()[name = string("x"), '
+            'val = tensor<fp16, [2, 1]>([-0.0, 2.0])];\n'
+            '        tensor<fp16, [1, 3]> y = const()[name = string("y"), '
+            'val = tensor<fp16, [1, 3]>([-1.0, 1.0, 0.5])];\n'
+            f'        tensor<fp16, [{dims}]> out = mul(x = x, y = y)[name = string("out")];\n',
+            sig="")
+        ops, rets, report = fp.fold_program(text, max_fold_elems=limit)
+        assert report["folded_consts"] == folded
+        emitted = fp.emit_text(ops, rets, fp.split_text(text)[0])
+        actual = fp._eval_text(emitted, np.random.default_rng(0))["out"]
+        expected = np.array([[0.0, -0.0, -0.0], [-2.0, 2.0, 1.0]])
+        assert actual.shape == expected.shape and actual.dtype == expected.dtype
+        assert actual.tobytes() == expected.tobytes()
 
     def test_folded_const_emits_parsable_literal(self):
         ops, rets, _ = fp.fold_program(mil(self.BODY))

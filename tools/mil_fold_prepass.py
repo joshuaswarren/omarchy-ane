@@ -175,44 +175,39 @@ def _emit_const(name, arr, dtype):
               const_val=np.asarray(arr))
 
 
+def _fold_inputs(op, byname, max_fold_elems):
+    if op.kind == "const" or op.const_val is not None:
+        return None
+    inputs = {}
+    for arg in op.tensor_arg_names():
+        if arg not in op.args:
+            continue
+        src = byname.get(op.args[arg])
+        if src is None or src.const_val is None:
+            return None
+        inputs[arg] = src.const_val
+    # Avoid materializing oversized broadcasts; unknown shapes still get the runtime check.
+    if prod(op.dims) > max_fold_elems and min(op.dims, default=0) >= 0:
+        return None
+    return inputs
+
+
 def pass_const_fold(ops, returns, max_fold_elems, cenv):
     if not cenv:
         return 0
     folded = 0
     byname = {o.name: o for o in ops}
-    data_arg_get = DATA_ARG.get
     literal = mil_eval.literal
     run_op = mil_eval.run_op
     for idx, op in enumerate(ops):
-        if op.kind == "const" or op.const_val is not None:
+        run_args = _fold_inputs(op, byname, max_fold_elems)
+        if not run_args:
             continue
-        inputs = {}
-        ok = True
-        op_args = op.args
-        for arg in data_arg_get(op.kind, ("x",)):
-            v = op_args.get(arg)
-            if v is None:
-                continue
-            src = byname.get(v)
-            if src is None or src.const_val is None:
-                ok = False
-                break
-            inputs[arg] = src.const_val
-        if not ok or not inputs:
-            continue
-        # build the run_op arg dict: data tensors resolved, the rest as literals
-        run_args = {}
-        bad = False
-        for k, v in op_args.items():
-            if k in inputs:
-                run_args[k] = inputs[k]
-            else:
-                try:
+        try:
+            for k, v in op.args.items():
+                if k not in run_args:
                     run_args[k] = literal(v, cenv, b"")
-                except (ValueError, KeyError):
-                    bad = True
-                    break
-        if bad:
+        except (ValueError, KeyError):
             continue
         try:
             out = run_op(op.kind, run_args)
