@@ -281,7 +281,11 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 		}
 		load->surface_count = fake_surface_count;
 		for (i = 0; i < fake_surface_count; i++) {
-			size_t e = 0x208 + (size_t)i * 0x30;
+			/* Also exercise a LOAD that reports input, output, input. */
+			static const uint32_t interleaved[] = { 0, 2, 1 };
+			uint32_t port = fake_mmap_fail && fake_surface_count == 3 ?
+					interleaved[i] : i;
+			size_t e = 0x208 + (size_t)port * 0x30;
 
 			fake_surface_dir[i] = rd_u32(gen, e + 0x10);
 			fake_surface_size[i] = rd_u64(gen, e + 0x20);
@@ -473,7 +477,7 @@ static void test_runtime_mode(const char *hwx_path, int minor, int mmap_fail,
 	struct ane_nn *nn;
 	uint8_t in0[32768];
 	uint8_t in1[32768];
-	uint8_t out[32768];
+	uint8_t out[32768], expected[32768];
 	void *inputs[] = { in0, in1 };
 	void *outputs[] = { out };
 	size_t i;
@@ -529,15 +533,27 @@ static void test_runtime_mode(const char *hwx_path, int minor, int mmap_fail,
 
 	prev_copy = fake_exec_copy_calls;
 	in0[0] ^= 0x7fu;
+	/* A misplaced output could overwrite an input and mask an XOR mismatch. */
+	for (i = 0; i < sizeof(expected); i++)
+		expected[i] = in0[i] ^ in1[i];
 	memset(out, 0, sizeof(out));
 	check_cond(ane_exec_staged(nn, inputs, outputs) == 0,
 		   "V3 staged call uses external surfaces even on an mmap-capable session");
 	check_cond(fake_exec_copy_calls == prev_copy + 1,
 		   "V3 staged call selects copy mode");
-	exact = 1;
-	for (i = 0; i < sizeof(out); i++)
-		exact &= out[i] == (uint8_t)(in0[i] ^ in1[i]);
-	check_cond(exact, "V3 staged output is written to the caller's buffer");
+	check_cond(!memcmp(out, expected, sizeof(out)),
+		   "V3 staged output is written to the caller's buffer");
+
+	/* Use the previous output as the next layer's input, swapping slots. */
+	inputs[0] = out;
+	outputs[0] = in0;
+	memcpy(expected, in0, sizeof(expected));
+	memset(in0, 0, sizeof(in0));
+	check_cond(ane_exec_staged(nn, inputs, outputs) == 0 &&
+		   fake_exec_copy_calls == prev_copy + 2,
+		   "V3 next layer submits once with the new staging buffers");
+	check_cond(!memcmp(in0, expected, sizeof(in0)),
+		   "V3 next layer consumes the previous output");
 
 	check_cond(ane_exec_batch(nn, 1) == 0, "V3 ane_exec_batch(1) succeeds");
 	check_cond(ane_exec_batch(nn, 2) == -ENOSYS, "V3 ane_exec_batch(2) -> -ENOSYS");

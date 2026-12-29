@@ -915,8 +915,7 @@ static struct ane_nn *ane_init_common(const char *path, int dev_id,
 
 	/* ABI 0 (ane_h18 resident-call, T8152): no submit ABI, but the
 	 * resident ioctls on the accel node drive it -- the h18 backend
-	 * retains the ANEP pack and maps the index path onto CALL_MULTI_IO.
-	 * */
+	 * retains the ANEP pack and submits its indexed surfaces. */
 	if (abi_major == 0) {
 		if (ports) {
 			ane_err("port tables are not used on the ABI-0 "

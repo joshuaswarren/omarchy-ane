@@ -257,11 +257,31 @@ static int res_retain_mem(int fd, const void *blob, uint64_t size,
 	return 0;
 }
 
-static int res_callm_io(struct ane_nn *nn, struct ane_h18res_dev *dev,
-			void *const *inputs, void *const *outputs)
+static int res_call_io(struct ane_nn *nn, struct ane_h18res_dev *dev,
+		       void *const *inputs, void *const *outputs)
 {
 	struct ane_h18_res_call_multi_io req;
 	uint32_t n_in = 0, n_out = 0, i;
+
+	/* The driver expands CALL_IO to the same 1:1 call. Never retry a
+	 * failed or short reply: the layer may already have executed. */
+	if (dev->nsrc == 1 && dev->ndst == 1) {
+		struct ane_h18_res_call_io one = {
+			.version = ANE_H18_RES_ABI_VERSION, .handle = dev->handle,
+			.in_surface_id = dev->src[0].id, .out_surface_id = dev->dst[0].id,
+			.in_len = dev->src[0].size, .out_len = dev->dst[0].size,
+			.in_ptr = (uintptr_t)inputs[0], .out_ptr = (uintptr_t)outputs[0],
+		};
+		int ret = ioctl(nn->fd, DRM_IOCTL_ANE_H18_ACCEL_CALL_IO, &one);
+
+		if (ret < 0)
+			return -errno;
+		if (ret || one.output_bytes != dev->dst[0].size)
+			return -EPROTO;
+		dev->latency_ns = one.latency_ns;
+		dev->digest = one.digest;
+		return 0;
+	}
 
 	memset(&req, 0, sizeof(req));
 	req.version = ANE_H18_RES_ABI_VERSION;
@@ -510,14 +530,14 @@ int ane_h18res_exec(struct ane_nn *nn)
 	for (i = 0; i < dev->nsrc; i++)
 		if (!dev->src[i].embedded && dev->in_stage[i])
 			n_in++;
-	/* Programs with io on both directions go through CALL_MULTI_IO so
+	/* Programs with bidirectional IO use CALL_IO or CALL_MULTI_IO so
 	 * staged inputs land and outputs come back. A program missing a
 	 * direction (or whose every input is embedded) cannot fill the
 	 * multi request's counts and keeps only its device-bound surfaces:
 	 * CALL_ONE (digest only; reads stay zeroed). */
 	if (!n_in || !dev->ndst)
 		return res_call_one(nn, dev);
-	return res_callm_io(nn, dev, dev->in_stage, dev->out_stage);
+	return res_call_io(nn, dev, dev->in_stage, dev->out_stage);
 }
 
 int ane_h18res_exec_staged(struct ane_nn *nn, void *const *inputs,
@@ -530,7 +550,7 @@ int ane_h18res_exec_staged(struct ane_nn *nn, void *const *inputs,
 	for (uint32_t i = 0; i < dev->nsrc; i++)
 		if (dev->src[i].embedded)
 			return -EOPNOTSUPP;
-	return res_callm_io(nn, dev, inputs, outputs);
+	return res_call_io(nn, dev, inputs, outputs);
 }
 
 uint64_t ane_h18res_src_size(struct ane_nn *nn, uint32_t idx)

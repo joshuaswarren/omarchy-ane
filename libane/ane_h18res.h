@@ -13,16 +13,16 @@
 // ane_h18 registers its accel driver as "ane_h18" with no .major, so the
 // node reports DRM version 0.0 and carries no submit ABI. What it does
 // register are the resident ioctls (ane/h18/ane_h18_res_uapi.h): RETAIN
-// keeps an ANEP pack's program in an engine slot, CALL_ONE / CALL_MULTI_IO
+// keeps an ANEP pack in an engine slot, CALL_ONE / CALL_IO / CALL_MULTI_IO
 // run it, FREE releases it. This backend adapts that surface to the
 // __ane_* index path so ane-run / ane-session drive the node unchanged.
 //
 // Mapping: the ANEP io table's dir==0 records in order are the src
 // positions __ane_send takes, dir==1 records the dst positions __ane_read
-// takes. __ane_send stages bytes; ane_exec issues one CALL_MULTI_IO naming
-// every non-embedded input surface and every output surface; __ane_read
-// copies out of the last exec's staging. Sends persist across execs like
-// the M1 channel contents do.
+// takes. __ane_send stages bytes; ane_exec uses CALL_IO (1:1) or
+// CALL_MULTI_IO for all non-embedded inputs and outputs. __ane_read copies
+// out of the last exec's staging. Sends persist across execs like the M1
+// channel contents do.
 //
 // Two kernel rules shape the open path:
 // - RETAIN by firmware basename (ioctl 2) is DRM_RENDER_ALLOW, but the
@@ -66,9 +66,8 @@ uint64_t ane_h18res_dst_size(struct ane_nn *nn, uint32_t idx);
 void ane_h18res_send(struct ane_nn *nn, void *from, uint32_t idx);
 void ane_h18res_read(struct ane_nn *nn, void *to, uint32_t idx);
 
-/* Last exec's device-side timing and output digest (CALL_MULTI_IO /
- * CALL_ONE outputs), for receipts and cross-engine parity probes; 0 on a
- * non-h18 nn or before the first exec. */
+/* Last exec's device-side timing and output digest, for receipts and
+ * cross-engine parity probes; 0 on a non-h18 nn or before the first exec. */
 uint64_t ane_h18res_last_latency_ns(struct ane_nn *nn);
 uint64_t ane_h18res_last_digest(struct ane_nn *nn);
 
