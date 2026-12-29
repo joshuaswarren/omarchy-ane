@@ -15,6 +15,11 @@ Use driver busy time, not queue depth, lock ownership or process lifetime.
 MLX uses the AGX GPU: its counter measures the whole engine, not attribution
 of submissions to a particular library. Unobserved seconds earn no busy time;
 observed_s distinguishes a cold start or a gap from a measured idle hour.
+
+Every payload carries the device-tree identity of the machine it was emitted
+on (soc, board, model), so a consumer can attribute a heartbeat to the lab
+Mac that sent it — the 16-inch M1 Max (t6001, apple,j316c) or the 14-inch
+M2 Max (t6021, apple,j414c) — rather than to a mutable host name.
 """
 
 import argparse
@@ -101,13 +106,42 @@ class LeaseRequest(NamedTuple):
     acquired_at: float
 
 
-def heartbeat(samples, boot_id, lease_file=None, *, request=None):
+def device_identity(root=Path('/')):
+    """SoC, board and model of the machine, from its booted device tree.
+
+    compatible is a NUL-separated list, most specific first: the board is its
+    apple,jNNN row, the SoC its apple,tNNNN row. Missing or unreadable fields
+    stay None instead of raising: a heartbeat must still emit on a host whose
+    device tree cannot be read, or it cannot report the problem.
+    """
+    tree = root / 'proc/device-tree'
+    identity = {'soc': None, 'board': None, 'model': None}
+    try:
+        compatible = (tree / 'compatible').read_bytes().decode(errors='replace').split('\0')
+    except OSError:
+        compatible = []
+    for entry in compatible:
+        if entry.startswith('apple,t') and entry[len('apple,t'):].isdigit():
+            identity['soc'] = entry[len('apple,'):]
+        elif entry.startswith('apple,j') and identity['board'] is None:
+            identity['board'] = entry
+    try:
+        model = (tree / 'model').read_bytes().split(b'\0')[0].decode(errors='replace').strip()
+        identity['model'] = model or None
+    except OSError:
+        pass
+    return identity
+
+
+def heartbeat(samples, boot_id, lease_file=None, *, request=None, device=None):
     if request is not None and lease_file is None:
         raise ValueError('a lease request requires a host lease file')
     now = time.time()
     payload = {'event': 'boot_lease_heartbeat', 'timestamp': now,
                'host': socket.gethostname(), 'boot_id': boot_id,
                'window_s': WINDOW_S, 'engines': hourly(samples)}
+    if device is not None:
+        payload.update(device)
     if lease_file is not None:
         state = json.loads(lease_file.read_text())
         lease = state.get('lease')
@@ -133,6 +167,8 @@ def main():
     parser.add_argument('--acquired-at', type=float, help='acquired_at from the requesting lease')
     parser.add_argument('--interval', type=int, default=15, help='seconds between samples')
     parser.add_argument('--once', action='store_true', help='exit after one measured interval')
+    parser.add_argument('--root', type=Path, default=Path('/'),
+                        help='system root for /proc and /sys reads (integration tests)')
     args = parser.parse_args()
     if not 0 < args.interval < MAX_GAP_S:
         parser.error(f'--interval must be between 1 and {MAX_GAP_S - 1} seconds')
@@ -141,17 +177,18 @@ def main():
         if args.lease_file is None or not (args.lane or '').strip() or args.acquired_at is None:
             parser.error('--lane, --acquired-at and --lease-file are required together for a request')
         request = LeaseRequest(args.lane, args.acquired_at)
-    boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    boot_id = (args.root / 'proc/sys/kernel/random/boot_id').read_text().strip()
+    device = device_identity(args.root)
     samples = deque(recorded_ane(boot_id, time.clock_gettime(time.CLOCK_BOOTTIME)))
-    samples.append((time.clock_gettime(time.CLOCK_BOOTTIME), counters()))
+    samples.append((time.clock_gettime(time.CLOCK_BOOTTIME), counters(args.root / 'sys/class')))
     while True:
         time.sleep(args.interval)
         now = time.clock_gettime(time.CLOCK_BOOTTIME)
-        samples.append((now, counters()))
+        samples.append((now, counters(args.root / 'sys/class')))
         # Retain the left endpoint of the interval crossing the cutoff.
         while samples[1][0] <= now - WINDOW_S:
             samples.popleft()
-        payload = heartbeat(samples, boot_id, args.lease_file, request=request)
+        payload = heartbeat(samples, boot_id, args.lease_file, request=request, device=device)
         print(json.dumps(payload), flush=True)
         if request is not None and not payload['lease_accepted']:
             raise SystemExit(1)

@@ -15,6 +15,33 @@ spec.loader.exec_module(hb)
 
 NS = 1_000_000_000
 
+# The two lab Macs the boot lease heartbeat must report for (G05), by their
+# canonical host-lease names and device-tree identities: jw16 is the 16-inch
+# M1 Max (T6001), m2 the 14-inch M2 Max (T6021).
+LAB_DEVICES = [
+    ('jw16', '16-inch M1 Max', 't6001', 'apple,j316c', 'Apple MacBook Pro (16-inch, M1 Max, 2021)'),
+    ('m2', '14-inch M2 Max', 't6021', 'apple,j414c', 'Apple MacBook Pro (14-inch, M2 Max, 2023)'),
+]
+
+
+def fixture_root(tmp_path, board=None, soc=None, model=None):
+    """A minimal booted-machine root: boot_id plus, optionally, the device tree."""
+    root = tmp_path / 'root'
+    boot = root / 'proc/sys/kernel/random'
+    boot.mkdir(parents=True)
+    (boot / 'boot_id').write_text('boot-id')
+    if board is not None:
+        tree = root / 'proc/device-tree'
+        tree.mkdir(parents=True)
+        (tree / 'compatible').write_bytes(
+            f'{board}\0apple,{soc}\0apple,arm-platform\0'.encode())
+        (tree / 'model').write_bytes(model.encode() + b'\0')
+    return root
+
+
+def run_clock(times, wall):
+    return Mock(clock_gettime=Mock(side_effect=times), time=Mock(return_value=wall), sleep=lambda s: None)
+
 
 def test_heartbeat_weights_only_the_preceding_hour_per_engine(tmp_path):
     # At t=3720 the cutoff is 120, halfway through a busy interval. The
@@ -71,22 +98,24 @@ def test_inactive_lease_is_not_a_collision(tmp_path, monkeypatch, lease):
 
 
 def test_cli_stops_after_one_collision_on_handoff(tmp_path, monkeypatch, capsys):
+    root = fixture_root(tmp_path)
     state = tmp_path / 'host.json'
-    (tmp_path / 'boot_id').write_text('boot-id')
-    monkeypatch.setattr(hb, 'Path', lambda path: tmp_path / Path(path).name)
-    monkeypatch.setattr('sys.argv', ['heartbeat', '--lease-file', str(state),
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--root', str(root),
+                                     '--lease-file', str(state),
                                      '--lane', 'boot', '--acquired-at', '100'])
     monkeypatch.setattr(hb, 'recorded_ane', lambda *args: [])
-    monkeypatch.setattr(hb, 'counters', dict)
+    monkeypatch.setattr(hb, 'counters', lambda *args: {})
 
     grants = iter([100, 120])
+    walls = iter([115, 130])
 
     def tick(seconds):
         lease = {'lane': 'boot', 'acquired_at': next(grants), 'until': 200}
         state.write_text(json.dumps({'host': 'board', 'lease': lease}))
 
-    monkeypatch.setattr(hb, 'time', Mock(clock_gettime=Mock(side_effect=[0, 0, 15, 30]),
-                                         time=Mock(side_effect=[115, 130]), sleep=tick))
+    clock = Mock(clock_gettime=Mock(side_effect=[0, 0, 15, 30]), sleep=tick)
+    clock.time = lambda: next(walls)
+    monkeypatch.setattr(hb, 'time', clock)
     with pytest.raises(SystemExit) as exc:
         hb.main()
     assert exc.value.code == 1
@@ -125,14 +154,76 @@ def test_recorder_is_boot_scoped_and_ignores_locks_and_duplicates(tmp_path):
     assert hb.hourly(samples)['ane0']['real_work_busy_pct'] == 0.0
 
 
-def test_once_logs_measured_interval(monkeypatch, capsys):
-    monkeypatch.setattr('sys.argv', ['heartbeat', '--once'])
+def test_once_logs_measured_interval(tmp_path, monkeypatch, capsys):
+    root = fixture_root(tmp_path)
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--once', '--root', str(root)])
     monkeypatch.setattr(hb, 'recorded_ane', lambda *args: [])
     monkeypatch.setattr(hb, 'counters', Mock(side_effect=[{'mlx0': 0}, {'mlx0': 9 * NS}]))
     monkeypatch.setattr(hb, 'time', Mock(clock_gettime=Mock(side_effect=[100, 100, 115]),
-                                         time=Mock(return_value=12345)))
-    monkeypatch.setattr(hb, 'Path', Mock(return_value=Mock(read_text=lambda: 'boot-id')))
+                                         time=Mock(return_value=12345), sleep=lambda s: None))
     hb.main()
     payload = json.loads(capsys.readouterr().out)
     assert payload['event'] == 'boot_lease_heartbeat'
     assert payload['engines']['mlx0']['real_work_busy_pct'] == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize('host,name,soc,board,model', LAB_DEVICES, ids=[d[1] for d in LAB_DEVICES])
+def test_device_identity_from_the_booted_tree(tmp_path, host, name, soc, board, model):
+    root = fixture_root(tmp_path, board=board, soc=soc, model=model)
+    assert hb.device_identity(root) == {'soc': soc, 'board': board, 'model': model}
+
+
+def test_device_identity_survives_a_missing_or_partial_tree(tmp_path):
+    root = fixture_root(tmp_path)
+    assert hb.device_identity(root) == {'soc': None, 'board': None, 'model': None}
+    tree = root / 'proc/device-tree'
+    tree.mkdir(parents=True)
+    (tree / 'compatible').write_bytes(b'apple,t6021\0apple,arm-platform\0')
+    assert hb.device_identity(root) == {'soc': 't6021', 'board': None, 'model': None}
+
+
+@pytest.mark.parametrize('host,name,soc,board,model', LAB_DEVICES, ids=[d[1] for d in LAB_DEVICES])
+def test_lab_device_heartbeat_is_healthy_without_collisions(tmp_path, monkeypatch, capsys,
+                                                            host, name, soc, board, model):
+    """End to end on each lab Mac's identity: the sole owner's requested heartbeat
+    is a healthy boot_lease_heartbeat — lease accepted, zero boot lane collisions —
+    and the payload attributes itself to the device, not just a host name."""
+    root = fixture_root(tmp_path, board=board, soc=soc, model=model)
+    state = tmp_path / f'{host}.json'
+    grant = {'lane': 'w-ane', 'acquired_at': 100.0, 'until': 200.0}
+    state.write_text(json.dumps({'host': host, 'lease': grant, 'cooldown': None, 'quarantined': {}}))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--root', str(root), '--lease-file', str(state),
+                                     '--lane', 'w-ane', '--acquired-at', '100.0', '--once'])
+    monkeypatch.setattr(hb, 'recorded_ane', lambda *args: [])
+    monkeypatch.setattr(hb, 'counters', lambda *args: {})
+    monkeypatch.setattr(hb, 'time', run_clock([0, 0, 15], 150))
+    hb.main()
+    payload = json.loads(capsys.readouterr().out)
+    assert payload['event'] == 'boot_lease_heartbeat'
+    assert payload['lease_active'] is True
+    assert payload['lease_accepted'] is True
+    assert payload['boot_lane_collisions'] == 0
+    assert (payload['host'], payload['soc'], payload['board'], payload['model']) == (host, soc, board, model)
+
+
+@pytest.mark.parametrize('host,name,soc,board,model', LAB_DEVICES, ids=[d[1] for d in LAB_DEVICES])
+def test_competing_lane_on_a_lab_device_is_rejected_without_healthy_status(
+        tmp_path, monkeypatch, capsys, host, name, soc, board, model):
+    """The healthy rows above only mean anything because a second lane's grant on
+    the same device is still rejected and counted as one collision."""
+    root = fixture_root(tmp_path, board=board, soc=soc, model=model)
+    state = tmp_path / f'{host}.json'
+    state.write_text(json.dumps({'host': host, 'lease': {'lane': 'w-owner', 'acquired_at': 100.0, 'until': 200.0}}))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--root', str(root), '--lease-file', str(state),
+                                     '--lane', 'w-contender', '--acquired-at', '110.0', '--once'])
+    monkeypatch.setattr(hb, 'recorded_ane', lambda *args: [])
+    monkeypatch.setattr(hb, 'counters', lambda *args: {})
+    monkeypatch.setattr(hb, 'time', run_clock([0, 0, 15], 150))
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload['event'] == 'boot_lease_rejected'
+    assert payload['lease_accepted'] is False
+    assert payload['boot_lane_collisions'] == 1
+    assert (payload['soc'], payload['board']) == (soc, board)
