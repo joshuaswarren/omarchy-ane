@@ -1,13 +1,12 @@
 """Refusal pins for ane_burst_time: a bare NaN/Infinity or negative gap_s
 must refuse the receipt by name, not print a "gap nan s" verdict row."""
 import json
-import os
 import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import ane_burst_time as bt  # noqa: E402
 
 
