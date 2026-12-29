@@ -1,0 +1,228 @@
+# make -C ane/h18 sim-all on the agent branch (origin/main 701bd092 + this change), 2026-12-29T02:14Z, host worker-j3, cc (Debian 12.2.0-14+deb12u1) 12.2.0
+exit: 0
+mutant verdicts OK: 120  BAD: 0
+
+## the watchdog and dual-engine mutation controls
+SIM-MUT-wdnoarm OK: mutant FAILS the harness
+SIM-MUT-wdnoarm-spec OK: mutant FAILS the harness
+SIM-MUT-wdnoring OK: mutant FAILS the harness
+SIM-MUT-wdnorecover OK: mutant FAILS the harness
+SIM-MUT-wdnocancel OK: mutant FAILS the harness
+SIM-MUT-wdnorearm OK: mutant FAILS the harness
+SIM-MUT-wdrefusalbroken OK: mutant FAILS the harness
+SIM-MUT-wdglobalbroken OK: mutant FAILS the harness
+SIM-MUT-wdnoserve OK: mutant FAILS the harness
+SIM-MUT-wdnodrain OK: mutant FAILS the harness
+SIM-MUT-wdnosettle OK: mutant FAILS the harness
+
+## the checks each one fails (its own mode)
+### wdnoarm (mode pos)
+  RP5 failed DESTROY_PROGRAM marks slot HELD (surfaces + fixed range kept, module pinned, no engine reset, B still runs)
+  QC8h refusal on retry: no destroy, slot HELD, engine live
+  WD1a the unanswered terminate quarantines the engine as before and arms the watchdog on the pending command
+  WD1d the first two ticks ring once each, the firmware does not answer, the cursor does not move
+  WD1e the third ring is answered: TERMINATE taken, nothing else on the ring, its settle window runs as the delay of the next tick
+  WD1e2 after the settle DESTROY_PROGRAM is submitted with a budget of its own; the engine is still broken until it answers
+  WD1f the destroy is taken and its settle window runs before the surfaces go: nothing is freed yet
+  WD1g after the settle the slot's surfaces are freed, the slot is FREE, the engine is live again, the pin stays
+  WD1h the resident session reopens after the watchdog recovered the engine: no -ESHUTDOWN (#1085)
+  WD1h retain after the recovery
+  WD1i a new program retains and calls cleanly after the watchdog's recovery
+  WD1j clean remove; the module pin taken at the quarantine stays (only a reboot drops it)
+  WD2a a terminate the firmware never answers quarantines the engine and arms the watchdog
+  WD2b two ticks: two rings, the budget of 2 reached
+  WD2c the next tick spends the budget: no ring, one line, the engine broken, the command still pending
+  WD2d after the budget nothing rings and nothing is logged any more
+  WD2e a refused open still returns -ESHUTDOWN at once and arms the watchdog again with a fresh budget
+  WD2f the watchdog armed again rings on its next tick
+  WD2h the tick of an engine that is no longer broken exits without ringing
+  WD4a the unanswered terminate quarantines the engine
+  WD4b a refusal on the watchdog's ring: no destroy, the slot HELD and pinned, the engine live again
+  WD4c nothing rings after the refusal
+  WD4d the engine is live again: the open succeeds
+  WD4e a new program retains
+  WD4f and calls
+  WD5a the unanswered terminate quarantines the engine
+  WD5b a wrong reply on the watchdog's ring: the engine stays broken, nothing is pending any more
+  WD5c nothing rings later; a refused open has nothing to arm
+  WD7b the unanswered free quarantines the engine and arms the watchdog
+  WD7c two rings later the terminate is answered and, after its settle, the destroy is submitted; the slot is still HELD
+  WD7c the destroy is taken and, after its settle, the slot is freed and the engine live again
+  WD7d the resident session reopens: no -ESHUTDOWN
+  WD8a an unanswered destroy after an answered terminate arms the watchdog on the destroy
+  WD8b the destroy answered on the watchdog's second ring: its settle window runs before the surfaces go
+  WD8b after the settle the slot is freed and the engine live again
+  WD8c the resident session reopens: no -ESHUTDOWN
+  WD9a the hung call's finish event is posted on the caller's unanswered ring, after the caller gave up
+  WD9b the first tick takes the late event and gives its slot back, then the answered terminate settles
+  WD9c the engine is live again
+  WD9d the session reopens and a new program retains
+  WD9e with distinct ids, the new call's hang takes the normal recovery, not the protocol-confusion path
+  WD9a the hung call's finish event is posted on the caller's unanswered ring, after the caller gave up
+  WD9b the first tick takes the late event and gives its slot back, then the answered terminate settles
+  WD9c the engine is live again
+  WD9d the session reopens and a new program retains with the hung one's ids
+  WD9e with the ids reused, the new call does not succeed on the stale event: it hangs, recovers, the engine stays live
+  WD10a the caller's ring is unanswered and nothing has asked for memory yet
+  WD10b the watchdog's first ring gets a MALLOC request for 0x8000 bytes instead of an answer: nobody is waiting on this engine any more
+  WD10c the next tick serves the request first, then its ring is answered and the terminate settles
+  WD10d the engine is live again
+  WD10e the session reopens: no -ESHUTDOWN
+  WD10f clean remove: the firmware's buffer went with the engine
+  DE0 ANE0 (debugfs/ane) is quarantined with its watchdog armed
+  DE1 ANE1 probes and boots live on the re-pointed bus while ANE0 stays attached, quarantined, its watchdog armed
+  DE1b every ring ANE0's watchdog made during ANE1's boot landed on the parked doorbell; ANE1 booted with no bus fault
+  DE3 ANE1 calls while ANE0 is broken, with the digest a healthy engine gives for the same program
+  DE4 three watchdog ticks on ANE0 ring only ANE0's parked doorbell, and its serve step touches only parked registers: ANE1's ring, state and lock are untouched
+  DE4b ANE0's own open still refuses with -ESHUTDOWN at once, with the bus on ANE1: the watchdog has not rung its way out
+  DE6 ANE1 tears down cleanly and leaves ANE0's quarantine, its armed watchdog and its pin alone
+  DE7 removing ANE0 cancels its watchdog: the work is no longer pending or known, no ring after the remove
+
+### wdnoarm-spec (mode resident-spec)
+  an unanswered recovery unload quarantines the engine and arms the watchdog; the open refuses while the unload is pending
+  the watchdog rings the pending unload again and the engine returns to service once the firmware answers, after the settle windows an unload keeps
+  the open after the recovered timeout returns 0, not -ESHUTDOWN (#1085)
+
+### wdnoring (mode pos)
+  WD1d the first two ticks ring once each, the firmware does not answer, the cursor does not move
+  WD1e the third ring is answered: TERMINATE taken, nothing else on the ring, its settle window runs as the delay of the next tick
+  WD1e2 after the settle DESTROY_PROGRAM is submitted with a budget of its own; the engine is still broken until it answers
+  WD1f the destroy is taken and its settle window runs before the surfaces go: nothing is freed yet
+  WD1g after the settle the slot's surfaces are freed, the slot is FREE, the engine is live again, the pin stays
+  WD1h the resident session reopens after the watchdog recovered the engine: no -ESHUTDOWN (#1085)
+  WD1h retain after the recovery
+  WD1i a new program retains and calls cleanly after the watchdog's recovery
+  WD1j clean remove; the module pin taken at the quarantine stays (only a reboot drops it)
+  WD2b two ticks: two rings, the budget of 2 reached
+  WD2c the next tick spends the budget: no ring, one line, the engine broken, the command still pending
+  WD2d after the budget nothing rings and nothing is logged any more
+  WD2e a refused open still returns -ESHUTDOWN at once and arms the watchdog again with a fresh budget
+  WD2f the watchdog armed again rings on its next tick
+  WD2h the tick of an engine that is no longer broken exits without ringing
+  WD4b a refusal on the watchdog's ring: no destroy, the slot HELD and pinned, the engine live again
+  WD4c nothing rings after the refusal
+  WD4d the engine is live again: the open succeeds
+  WD4e a new program retains
+  WD4f and calls
+  WD5b a wrong reply on the watchdog's ring: the engine stays broken, nothing is pending any more
+  WD5c nothing rings later; a refused open has nothing to arm
+  WD7c two rings later the terminate is answered and, after its settle, the destroy is submitted; the slot is still HELD
+  WD7c the destroy is taken and, after its settle, the slot is freed and the engine live again
+  WD7d the resident session reopens: no -ESHUTDOWN
+  WD8b the destroy answered on the watchdog's second ring: its settle window runs before the surfaces go
+  WD8b after the settle the slot is freed and the engine live again
+  WD8c the resident session reopens: no -ESHUTDOWN
+  WD9b the first tick takes the late event and gives its slot back, then the answered terminate settles
+  WD9c the engine is live again
+  WD9d the session reopens and a new program retains
+  WD9e with distinct ids, the new call's hang takes the normal recovery, not the protocol-confusion path
+  WD9b the first tick takes the late event and gives its slot back, then the answered terminate settles
+  WD9c the engine is live again
+  WD9d the session reopens and a new program retains with the hung one's ids
+  WD9e with the ids reused, the new call does not succeed on the stale event: it hangs, recovers, the engine stays live
+  WD10b the watchdog's first ring gets a MALLOC request for 0x8000 bytes instead of an answer: nobody is waiting on this engine any more
+  WD10c the next tick serves the request first, then its ring is answered and the terminate settles
+  WD10d the engine is live again
+  WD10e the session reopens: no -ESHUTDOWN
+  WD10f clean remove: the firmware's buffer went with the engine
+  DE3 ANE1 calls while ANE0 is broken, with the digest a healthy engine gives for the same program
+  DE4 three watchdog ticks on ANE0 ring only ANE0's parked doorbell, and its serve step touches only parked registers: ANE1's ring, state and lock are untouched
+  DE4b ANE0's own open still refuses with -ESHUTDOWN at once, with the bus on ANE1: the watchdog has not rung its way out
+  DE7 removing ANE0 cancels its watchdog: the work is no longer pending or known, no ring after the remove
+
+### wdnorecover (mode pos)
+  WD1g after the settle the slot's surfaces are freed, the slot is FREE, the engine is live again, the pin stays
+  WD1h the resident session reopens after the watchdog recovered the engine: no -ESHUTDOWN (#1085)
+  WD1h retain after the recovery
+  WD1i a new program retains and calls cleanly after the watchdog's recovery
+  WD7c the destroy is taken and, after its settle, the slot is freed and the engine live again
+  WD7d the resident session reopens: no -ESHUTDOWN
+  WD8b after the settle the slot is freed and the engine live again
+  WD8c the resident session reopens: no -ESHUTDOWN
+  WD9c the engine is live again
+  WD9d the session reopens and a new program retains
+  WD9e with distinct ids, the new call's hang takes the normal recovery, not the protocol-confusion path
+  WD9c the engine is live again
+  WD9d the session reopens and a new program retains with the hung one's ids
+  WD9e with the ids reused, the new call does not succeed on the stale event: it hangs, recovers, the engine stays live
+  WD10d the engine is live again
+  WD10e the session reopens: no -ESHUTDOWN
+  DE3 ANE1 calls while ANE0 is broken, with the digest a healthy engine gives for the same program
+
+### wdnocancel (mode pos)
+  WD2g remove with the watchdog armed cancels it: the work is no longer pending or known, no ring after the remove
+  DE7 removing ANE0 cancels its watchdog: the work is no longer pending or known, no ring after the remove
+
+### wdnorearm (mode pos)
+  WD2e a refused open still returns -ESHUTDOWN at once and arms the watchdog again with a fresh budget
+  WD2f the watchdog armed again rings on its next tick
+  WD2h the tick of an engine that is no longer broken exits without ringing
+
+### wdrefusalbroken (mode pos)
+  WD1g after the settle the slot's surfaces are freed, the slot is FREE, the engine is live again, the pin stays
+  WD1h the resident session reopens after the watchdog recovered the engine: no -ESHUTDOWN (#1085)
+  WD1h retain after the recovery
+  WD1i a new program retains and calls cleanly after the watchdog's recovery
+  WD4b a refusal on the watchdog's ring: no destroy, the slot HELD and pinned, the engine live again
+  WD4d the engine is live again: the open succeeds
+  WD4e a new program retains
+  WD4f and calls
+  WD7c the destroy is taken and, after its settle, the slot is freed and the engine live again
+  WD7d the resident session reopens: no -ESHUTDOWN
+  WD8b after the settle the slot is freed and the engine live again
+  WD8c the resident session reopens: no -ESHUTDOWN
+  WD9c the engine is live again
+  WD9d the session reopens and a new program retains
+  WD9e with distinct ids, the new call's hang takes the normal recovery, not the protocol-confusion path
+  WD9c the engine is live again
+  WD9d the session reopens and a new program retains with the hung one's ids
+  WD9e with the ids reused, the new call does not succeed on the stale event: it hangs, recovers, the engine stays live
+  WD10d the engine is live again
+  WD10e the session reopens: no -ESHUTDOWN
+  DE3 ANE1 calls while ANE0 is broken, with the digest a healthy engine gives for the same program
+
+### wdglobalbroken (mode pos-dual-engine)
+  DE2 ANE1's resident open returns 0 at once while ANE0 is quarantined: no simulated wait, no ring on either engine
+  DE3 ANE1 retains while ANE0 is broken
+  DE3 ANE1 calls while ANE0 is broken, with the digest a healthy engine gives for the same program
+  DE4 three watchdog ticks on ANE0 ring only ANE0's parked doorbell, and its serve step touches only parked registers: ANE1's ring, state and lock are untouched
+  DE5 ANE1 still answers a call after ANE0's watchdog rang
+
+### wdnoserve (mode pos)
+  WD10c the next tick serves the request first, then its ring is answered and the terminate settles
+  WD10d the engine is live again
+  WD10e the session reopens: no -ESHUTDOWN
+  WD10f clean remove: the firmware's buffer went with the engine
+
+### wdnodrain (mode pos)
+  WD9b the first tick takes the late event and gives its slot back, then the answered terminate settles
+  WD9e with distinct ids, the new call's hang takes the normal recovery, not the protocol-confusion path
+  WD9b the first tick takes the late event and gives its slot back, then the answered terminate settles
+  WD9e with the ids reused, the new call does not succeed on the stale event: it hangs, recovers, the engine stays live
+
+### wdnosettle (mode pos)
+  WD1e2 after the settle DESTROY_PROGRAM is submitted with a budget of its own; the engine is still broken until it answers
+  WD1f the destroy is taken and its settle window runs before the surfaces go: nothing is freed yet
+  WD1g after the settle the slot's surfaces are freed, the slot is FREE, the engine is live again, the pin stays
+  WD1h the resident session reopens after the watchdog recovered the engine: no -ESHUTDOWN (#1085)
+  WD1h retain after the recovery
+  WD1i a new program retains and calls cleanly after the watchdog's recovery
+  WD1j clean remove; the module pin taken at the quarantine stays (only a reboot drops it)
+  WD7c two rings later the terminate is answered and, after its settle, the destroy is submitted; the slot is still HELD
+  WD7c the destroy is taken and, after its settle, the slot is freed and the engine live again
+  WD7d the resident session reopens: no -ESHUTDOWN
+  WD8b after the settle the slot is freed and the engine live again
+  WD8c the resident session reopens: no -ESHUTDOWN
+  WD9c the engine is live again
+  WD9d the session reopens and a new program retains
+  WD9e with distinct ids, the new call's hang takes the normal recovery, not the protocol-confusion path
+  WD9c the engine is live again
+  WD9d the session reopens and a new program retains with the hung one's ids
+  WD9e with the ids reused, the new call does not succeed on the stale event: it hangs, recovers, the engine stays live
+  WD10d the engine is live again
+  WD10e the session reopens: no -ESHUTDOWN
+  WD10f clean remove: the firmware's buffer went with the engine
+  DE3 ANE1 calls while ANE0 is broken, with the digest a healthy engine gives for the same program
+
+## positive controls
+      1 SIM-TEST: all positive controls PASS

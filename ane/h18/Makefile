@@ -470,6 +470,44 @@ sim-mutation-chackalways:
 sim-mutation-chnostartgate:
 	$(call mutant,chnostartgate,s/if (seq\[i\].start_only \&\& !hs_start)/if (0 \/* NEG: start commands always *\/)/,NEG: start commands always,pos)
 
+# the resident call timeout watchdog (goal G05, issue #1085): each control breaks one duty and the
+# WD checks, or the resident-spec check CI runs, must fail. The last one adds a module-global quarantine
+# flag and runs the dual-engine check alone (mode pos-dual-engine): DE2 must then fail, since ANE1's open
+# would be refused for ANE0's wedge.
+sim-mutation-wdnoarm:
+	$(call mutant,wdnoarm,s/ane_h18_res_watchdog_arm_unload(ane$(COMMA) slot$(COMMA) t_ret$(COMMA) d_ret);/\/* NEG: the watchdog is never armed *\//,NEG: the watchdog is never armed,pos)
+
+sim-mutation-wdnoarm-spec:
+	$(call mutant,wdnoarm-spec,s/ane_h18_res_watchdog_arm_unload(ane$(COMMA) slot$(COMMA) t_ret$(COMMA) d_ret);/\/* NEG: the watchdog is never armed *\//,NEG: the watchdog is never armed,resident-spec)
+
+sim-mutation-wdnoring:
+	$(call mutant,wdnoring,s/writel(BIT(ane->io_ring.bit)$(COMMA) ane->doorbell);/\/* NEG: the watchdog never rings *\//,NEG: the watchdog never rings,pos)
+
+sim-mutation-wdnorecover:
+	$(call mutant,wdnorecover,/^static void ane_h18_res_watchdog_recovered/$(COMMA)/^}/s/ane->live_broken = false;/ane->live_broken = true; \/* NEG: a recovered engine stays broken *\//,NEG: a recovered engine stays broken,pos)
+
+sim-mutation-wdnocancel:
+	$(call mutant,wdnocancel,s/cancel_delayed_work_sync(&ane->res_watchdog);/\/* NEG: the watchdog outlives remove *\//,NEG: the watchdog outlives remove,pos)
+
+sim-mutation-wdnorearm:
+	$(call mutant,wdnorearm,s/ane_h18_res_watchdog_rearm(ane);/\/* NEG: a refused open arms nothing *\//,NEG: a refused open arms nothing,pos)
+
+sim-mutation-wdrefusalbroken:
+	$(call mutant,wdrefusalbroken,s/ane->live_broken = false;/ane->live_broken = ane->live_broken; \/* NEG: a refusal keeps the engine broken *\//,NEG: a refusal keeps the engine broken,pos)
+
+sim-mutation-wdnoserve:
+	$(call mutant,wdnoserve,/^static bool ane_h18_res_watchdog_serve/$(COMMA)/^}/s/ane_h18_chan_poll(ane$(COMMA) 1$(COMMA) &digest$(COMMA) &last_pend);/\/* NEG: the tick serves nothing *\//,NEG: the tick serves nothing,pos)
+
+sim-mutation-wdnodrain:
+	$(call mutant,wdnodrain,/^static bool ane_h18_res_watchdog_serve/$(COMMA)/^}/s/ane_h18_prog_t2h(ane$(COMMA) &ane->t2h_cursor$(COMMA) &fin);/\/* NEG: the tick drains nothing *\//,NEG: the tick drains nothing,pos)
+
+sim-mutation-wdnosettle:
+	$(call mutant,wdnosettle,s/if (ane->res_watchdog_settle) {/if (0) { \/* NEG: the settle window never runs *\//,NEG: the settle window never runs,pos)
+
+sim-mutation-wdglobalbroken:
+sim-mutation-wdglobalbroken:
+	$(call mutant,wdglobalbroken,s/^static void ane_h18_res_watchdog_work(struct work_struct \*work);/static bool ane_h18_neg_broken_any; \/* NEG: a quarantine anywhere refuses every open *\/\nstatic void ane_h18_res_watchdog_work(struct work_struct *work);/;s/if (!ane->live || ane->live_broken) {/if (!ane->live || ane->live_broken || ane_h18_neg_broken_any) {/;s/ane->res_watchdog_rings = 0;/ane->res_watchdog_rings = 0; ane_h18_neg_broken_any = true;/,NEG: a quarantine anywhere refuses every open,pos-dual-engine)
+
 # prog_kern_slot is ignored when building LOAD_PROGRAM slot 1
 sim-mutation-pgkernslot:
 	$(call mutant,pgkernslot,s/bool use_kern = prog_kern_slot/bool use_kern = false \&\& prog_kern_slot \/* NEG: kern slot off *\//,NEG: kern slot off,pos)
@@ -594,6 +632,17 @@ sim-all: sim-test sim-matvec-check sim-positive-reads sim-negative-reads sim-dt-
 	sim-mutation-chnowrap \
 	sim-mutation-chnosnap \
 	sim-mutation-chsnaplim \
+	sim-mutation-wdnoarm \
+	sim-mutation-wdnoarm-spec \
+	sim-mutation-wdnoring \
+	sim-mutation-wdnorecover \
+	sim-mutation-wdnocancel \
+	sim-mutation-wdnorearm \
+	sim-mutation-wdrefusalbroken \
+	sim-mutation-wdglobalbroken \
+	sim-mutation-wdnoserve \
+	sim-mutation-wdnodrain \
+	sim-mutation-wdnosettle \
 	sim-mutation-pgnopremap \
 	sim-mutation-pgpremapmal \
 	sim-mutation-pgpremaptype \
@@ -657,5 +706,5 @@ clean:
 	rm -f sim/sim_h18 sim/sim_dt_pmp sim/sim_dt_lifecycle
 
 .PHONY: sim-mutation-retainmemnocap sim-matvec-check sim-dt-pmp sim-dt-lifecycle sim-positive-reads sim-positive-reads-single sim-negative-reads sim-mutation-nopwrstateid sim-mutation-novotecheck sim-mutation-nopdattach sim-mutation-pgpremapmal sim-mutation-pgnopremap sim-mutation-pgpremaptype sim-mutation-pgnodartinst sim-mutation-pgdartrec sim-mutation-pgnomaskcheck sim-mutation-pgnodartpost sim-mutation-pgdartcap sim-mutation-pgearlylen sim-mutation-pgkernslot sim-mutation-pgkernsize sim-mutation-pgkernslotgate sim-mutation-resnooverlap sim-mutation-resnogen sim-mutation-resfreeonfail sim-mutation-resnoexcl sim-mutation-resnomatchid sim-mutation-resdestroylen sim-mutation-resnodupprog sim-mutation-resrollshort sim-mutation-resionotailzero sim-mutation-resionobounds sim-mutation-resionoverflag sim-mutation-resionodir sim-mutation-resiocopyonerr sim-mutation-resioembed sim-mutation-pmcnoraise sim-mutation-pmcnodrop sim-mutation-pmcnogate sim-mutation-pgnoparse sim-mutation-pgnobounds sim-mutation-pgnostartgate sim-mutation-pgblock sim-mutation-pgcookie sim-mutation-pgiovaoff sim-mutation-pgslot sim-mutation-pgouttype sim-mutation-pgnosecdata sim-mutation-pgnoindata sim-mutation-pgnogiveback sim-mutation-pgnostamp sim-mutation-pgnooutdump sim-mutation-pgonecall sim-mutation-pgnodoorbell sim-mutation-pgunloadtimeout sim-mutation-pgemptyslot sim-mutation-chsnaplim sim-mutation-chsnaptxt sim-mutation-chnostartgate sim-mutation-chnocap sim-mutation-chackalways sim-mutation-chnotext sim-mutation-chnoserve sim-mutation-chnofreeans sim-mutation-chnoipiack sim-mutation-chnosnap sim-mutation-chsnapw sim-mutation-chnowrap sim-mutation-chnoverlap sim-mutation-chnoinit sim-mutation-chnos3 sim-mutation-chnovalid sim-mutation-chs3skip sim-mutation-chnoack sim-mutation-chnobell sim-mutation-hsnowake sim-mutation-hsnohigh sim-mutation-hsnofree sim-mutation-hsbys7 sim-mutation-hsnoreqgate sim-mutation-hsnolimit sim-mutation-hsowndom sim-mutation-hsmask sim-mutation-noqueue sim-mutation-noshutfail sim-mutation-nostate6 sim-mutation-nostop sim-mutation-noackstate sim-mutation-mapgate sim-mutation-nofail sim-mutation-noundomap sim-mutation-norpmput sim-mutation-nocredit sim-mutation-wronghalf sim-mutation-nover sim-mutation-dartgate sim-mutation-hellogate sim-negative-boot sim-mutation-noconfirmboot sim-mutation-nopreflight sim-mutation-nohalt default modules sim-test sim-negative-psd-never sim-negative-psd-wrong sim-negative-dt sim-negative-args \
-	sim-mutation-noconfirm sim-mutation-nowindow sim-mutation-noundo sim-mutation-noack sim-mutation-nogate sim-mutation-nodomaingate sim-mutation-nosnapguard sim-dt-align-check sim-all clean
+	sim-mutation-noconfirm sim-mutation-nowindow sim-mutation-noundo sim-mutation-noack sim-mutation-nogate sim-mutation-nodomaingate sim-mutation-nosnapguard sim-mutation-wdnoarm sim-mutation-wdnoarm-spec sim-mutation-wdnoring sim-mutation-wdnorecover sim-mutation-wdnocancel sim-mutation-wdnorearm sim-mutation-wdrefusalbroken sim-mutation-wdglobalbroken sim-mutation-wdnoserve sim-mutation-wdnodrain sim-mutation-wdnosettle sim-dt-align-check sim-all clean
 endif
