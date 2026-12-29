@@ -5416,6 +5416,17 @@ static void pos_watchdog(void)
 	msleep(res_watchdog_ms);
 	chk(ane->res_watchdog_armed && ane->res_watchdog_rings == 1 && sim_db_writes == db + 5,
 	    "WD2f the watchdog armed again rings on its next tick");
+	/* WD2h: an in-place reset elsewhere (on open) clears live_broken while the watchdog is still armed with one ring spent:
+	 * the next wedge, of another slot and command, starts a fresh budget, and the stale tick exits without ringing. */
+	ane->live_broken = false;
+	ane_h18_res_watchdog_arm(ane, 1, ANE_H18_CSNE_DESTROY_PROGRAM, 0x0c);
+	chk(ane->res_watchdog_armed && ane->res_watchdog_rings == 0 && ane->res_watchdog_op == ANE_H18_CSNE_DESTROY_PROGRAM &&
+	    ane->res_watchdog_idx == 1 && log_count("cmd 0x201 unanswered, rung again every 100ms up to 2 times") == 1,
+	    "WD2h a wedge of another command while the watchdog is still armed starts a fresh budget");
+	msleep(res_watchdog_ms);
+	chk(!ane->res_watchdog_armed && ane->res_watchdog_op == 0 && sim_db_writes == db + 5,
+	    "WD2h the tick of an engine that is no longer broken exits without ringing");
+	ane->live_broken = true;
 	sim_prog_mode = 0;
 	sim_res_fail_op = 0;
 	sim_res_fail_ack = 0;

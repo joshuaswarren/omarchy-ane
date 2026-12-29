@@ -390,6 +390,8 @@ sim-h18 positive controls:
   WD2d after the budget nothing rings and nothing is logged any more         PASS
   WD2e a refused open still returns -ESHUTDOWN at once and arms the watchdog again with a fresh budget PASS
   WD2f the watchdog armed again rings on its next tick                       PASS
+  WD2h a wedge of another command while the watchdog is still armed starts a fresh budget PASS
+  WD2h the tick of an engine that is no longer broken exits without ringing  PASS
   WD2g remove with the watchdog armed cancels it: the work is no longer pending or known, no ring after the remove PASS
   WD3a res_watchdog_ms=0: the quarantine without the watchdog, not one watchdog line PASS
   WD3b nothing rings later, a refused open does not arm anything             PASS

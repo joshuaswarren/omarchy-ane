@@ -1,4 +1,4 @@
-# make -C ane/h18 sim-all on the agent branch (origin/main 701bd092 + this change), 2026-12-29T01:26Z, host worker-j3, cc (Debian 12.2.0-14+deb12u1) 12.2.0
+# make -C ane/h18 sim-all on the agent branch (origin/main 701bd092 + this change), 2026-12-29T01:41Z, host worker-j3, cc (Debian 12.2.0-14+deb12u1) 12.2.0
 exit: 0
 mutant verdicts OK: 117  BAD: 0
 
@@ -30,6 +30,7 @@ SIM-MUT-wdglobalbroken OK: mutant FAILS the harness
   WD2d after the budget nothing rings and nothing is logged any more
   WD2e a refused open still returns -ESHUTDOWN at once and arms the watchdog again with a fresh budget
   WD2f the watchdog armed again rings on its next tick
+  WD2h the tick of an engine that is no longer broken exits without ringing
   WD4a the unanswered terminate quarantines the engine
   WD4b a refusal on the watchdog's ring: no destroy, the slot HELD and pinned, the engine live again
   WD4c nothing rings after the refusal
@@ -72,6 +73,7 @@ SIM-MUT-wdglobalbroken OK: mutant FAILS the harness
   WD2d after the budget nothing rings and nothing is logged any more
   WD2e a refused open still returns -ESHUTDOWN at once and arms the watchdog again with a fresh budget
   WD2f the watchdog armed again rings on its next tick
+  WD2h the tick of an engine that is no longer broken exits without ringing
   WD4b a refusal on the watchdog's ring: no destroy, the slot HELD and pinned, the engine live again
   WD4c nothing rings after the refusal
   WD4d the engine is live again: the open succeeds
@@ -106,6 +108,7 @@ SIM-MUT-wdglobalbroken OK: mutant FAILS the harness
 ### wdnorearm (mode pos)
   WD2e a refused open still returns -ESHUTDOWN at once and arms the watchdog again with a fresh budget
   WD2f the watchdog armed again rings on its next tick
+  WD2h the tick of an engine that is no longer broken exits without ringing
 
 ### wdrefusalbroken (mode pos)
   WD1f the destroy is taken: the slot's surfaces are freed, the slot is FREE, the engine is live again, the pin stays

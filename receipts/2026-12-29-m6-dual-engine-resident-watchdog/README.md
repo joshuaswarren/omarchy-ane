@@ -26,6 +26,11 @@ A per-engine **resident call timeout watchdog** (`struct ane_h18.res_watchdog`, 
   the verbs asked for. While an engine is broken every verb refuses before the ring (checked), so the
   watchdog is the ring's only user. `ane_h18_remove` cancels the work after the teardown sweep.
   The module pin is kept: only a reboot drops it.
+- The budget is per command. A tick of an engine that is no longer broken exits without ringing, and
+  the next wedge starts a fresh budget whether the watchdog was idle or still watching another
+  command. That is what makes the watchdog and an in-place engine reset on open (#1098, the
+  dead-firmware route) compose in either merge order: the reset runs under the same `res_lock` and
+  clears `live_broken`, so the tick cannot interleave with it and exits on its next run.
 - Module parameters, checked at probe before any bus access: `res_watchdog_ms` (period, default
   1000; 0 disables, which is the behaviour before this change; else 100 to 60000) and
   `res_watchdog_tries` (rings per command, default 60, 1 to 600).
@@ -48,7 +53,8 @@ series; `sim_h18 resident-spec` (coreglass-hw-spec workflow, the required `ane-s
   not `ESHUTDOWN`, and a new program runs. The pin stays.
 - WD2: the budget stops the rings after `res_watchdog_tries` and logs one line; a refused open
   re-arms the watchdog without ringing; remove cancels the work (not pending, not known to the
-  system, no ring after).
+  system, no ring after); with `live_broken` cleared while the watchdog is still armed, the next
+  wedge of another command starts a fresh budget and the stale tick exits without ringing.
 - WD3: `res_watchdog_ms=0` reproduces the old behaviour exactly (the pre-existing QC8f/QC8g shape).
 - WD4/WD5: a refusal on a watchdog ring makes the engine live again with the slot HELD; a wrong
   reply keeps it broken with nothing pending, so a refused open cannot arm anything.

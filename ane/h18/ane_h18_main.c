@@ -4467,20 +4467,24 @@ static void ane_h18_res_watchdog_queue(struct ane_h18 *ane)
 	schedule_delayed_work(&ane->res_watchdog, msecs_to_jiffies(res_watchdog_ms));
 }
 
-/* With res_lock held. Watch the command still pending at the IO cursor for slot idx; an idle watchdog gets a fresh budget. */
+/* With res_lock held. Watch the command still pending at the IO cursor for slot idx. The budget is per command: an idle
+ * watchdog, or one still watching another command (its tick exits on its own once live_broken is cleared by someone else,
+ * a reset on open say), starts afresh. */
 static void ane_h18_res_watchdog_arm(struct ane_h18 *ane, unsigned int idx, u16 op, u32 len)
 {
+	bool fresh = !ane->res_watchdog_armed || ane->res_watchdog_op != op || ane->res_watchdog_idx != idx;
+
 	if (!res_watchdog_ms)
 		return;
 	ane->res_watchdog_op = op;
 	ane->res_watchdog_len = len;
 	ane->res_watchdog_idx = idx;
-	if (!ane->res_watchdog_armed) {
-		ane->res_watchdog_armed = true;
+	if (fresh) {
 		ane->res_watchdog_rings = 0;
 		dev_info(ane->dev, "ane_h18 resident call watchdog: cmd %#x unanswered, rung again every %ums up to %u times\n",
 			 op, res_watchdog_ms, res_watchdog_tries);
 	}
+	ane->res_watchdog_armed = true;
 	ane_h18_res_watchdog_queue(ane);
 }
 
