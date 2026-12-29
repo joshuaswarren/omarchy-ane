@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Offline checks for tools/omarchy-ane-probe. Needs dtc and fdtoverlay.
 
-The T8103 and T6021 fixtures are a minimal stock tree (the nodes the shipped
-overlay targets) with packaging/dt/<soc>-ane.dts applied by fdtoverlay, then
-unpacked the way the kernel shows it in /proc/device-tree. So the ANE, DART,
-mailbox and power-domain shapes are the shipped ones, not test inventions.
-Their root nodes come from LAB_MACS, the lab Mac registry: the lab machines
-by device tree identity (board compatible, model, board device tree name).
-With ANE_DTBS set (tools/asahi-dtbs, as CI sets it) the 13-inch M1 case also
-runs on the real t8103-j293.dtb.
+The T8103, T6001 and T6021 fixtures are a minimal stock tree (the nodes the
+shipped overlay targets) with packaging/dt/<soc>-ane.dts applied by
+fdtoverlay, then unpacked the way the kernel shows it in /proc/device-tree.
+So the ANE, DART, mailbox and power-domain shapes are the shipped ones, not
+test inventions. Their root nodes come from LAB_MACS, the lab Mac registry:
+the lab machines by device tree identity (board compatible, model, board
+device tree name). With ANE_DTBS set (tools/asahi-dtbs, as CI sets it) each
+overlay case (13-inch M1, 16-inch M1 Max, 14-inch M2 Max) also runs on the
+Mac's real linux-asahi board device tree.
 The first T8140 tree is synthetic: it carries the ADT node kinds AneAllSoc
 recorded for H17/H18 (ane,t8132exclave and iop-ane,ascwrap-v8) to show that
 unknown generations are reported, not lost. The Neo (T8140) and M5 (T8142,
@@ -32,16 +33,42 @@ spec = spec_from_loader("probe", SourceFileLoader("probe", str(TOOL)))
 probe = module_from_spec(spec)
 spec.loader.exec_module(probe)
 
-# Lab Mac registry: the lab machines the reachability checks model, by device tree
-# identity only (root compatible, model string, board device tree name; no host
-# names, addresses or serials). "13-inch M1" is the T8103 reference Mac: apple,j293,
-# the board device tree t8103-j293.dtb. The T8103 and T6021 fixtures below take their
-# root node from their row, so a row and its fixture cannot drift apart.
+# Lab Mac registry: the lab machines by device tree identity only (root compatible,
+# model string, board device tree name; no host names, addresses or serials). The
+# board device tree is the kernel tree's name for the Mac, <soc>-<board>.dtb. The
+# T8103, T6001 and T6021 fixtures below take their root node from their row, so a
+# row and its fixture cannot drift apart. Three rows have a shipped overlay and a
+# reachability case (ANE_OVERLAYS). "Mac mini M6" is identity only: its ANE node is
+# the aurora kernel's own (README, "Chip coverage"), this repo's T8152 overlay is
+# data-only and never installed, and no case models it.
 LAB_MACS = {
     "13-inch M1": {"soc": "t8103", "board": "apple,j293", "model": "Apple MacBook Pro (13-inch, M1, 2020)",
                    "dtb": "t8103-j293"},
+    "16-inch M1 Max": {"soc": "t6001", "board": "apple,j316c",
+                       "model": "Apple MacBook Pro (16-inch, M1 Max, 2021)", "dtb": "t6001-j316c"},
     "14-inch M2 Max": {"soc": "t6021", "board": "apple,j414c",
                        "model": "Apple MacBook Pro (14-inch, M2 Max, 2023)", "dtb": "t6021-j414c"},
+    "Mac mini M6": {"soc": "t8152", "board": "apple,j873g", "model": "Apple Mac mini (M6)",
+                    "dtb": "t8152-j873g"},
+}
+
+# The registry Macs with a shipped overlay: the packaging/dt file, the driver that
+# binds the node, and the node as the probe reports it with the overlay applied to
+# the Mac's board tree (stock, the tree has no ANE node). The same values hold for
+# the minimal fixture, whose nodes are the overlay's own.
+ANE_OVERLAYS = {
+    "13-inch M1": {"overlay": "t8103-ane.dts", "driver": "ane", "device": "26bc04000.ane",
+                   "node": "/soc/ane@26bc04000", "compatible": ["apple,t8103-ane"],
+                   "engine": "0x26bc04000+0x24000", "reg_windows": 1, "iommus": 3, "power_domains": 5,
+                   "mboxes": []},
+    "16-inch M1 Max": {"overlay": "t6001-ane.dts", "driver": "ane", "device": "284000000.ane",
+                       "node": "/soc/ane@284000000", "compatible": ["apple,t6000-ane"],
+                       "engine": "0x285c04000+0x24000", "reg_windows": 3, "iommus": 3, "power_domains": 6,
+                       "mboxes": []},
+    "14-inch M2 Max": {"overlay": "t6021-ane.dts", "driver": "ane_t6021", "device": "284000000.ane",
+                       "node": "/soc/ane@284000000", "compatible": ["apple,t6021-ane"],
+                       "engine": "0x284000000+0x2000000", "reg_windows": 3, "iommus": 3, "power_domains": 8,
+                       "mboxes": ["/soc/mailbox@285408000"]},
 }
 
 
@@ -59,6 +86,15 @@ BASE = {
     power-management@23b700000 { #address-cells = <1>; #size-cells = <1>;
       power-controller@470 { #power-domain-cells = <0>; label = "ane_sys"; };
       power-controller@c000 { #power-domain-cells = <0>; label = "ane_sys_cpu"; };
+    };
+  };
+'''),
+    "t6001": stock_tree(LAB_MACS["16-inch M1 Max"], '''  soc { #address-cells = <2>; #size-cells = <2>; ranges;
+    interrupt-controller@28e100000 { interrupt-controller; #interrupt-cells = <4>; };
+    power-management@28e080000 { #address-cells = <1>; #size-cells = <1>;
+      power-controller@268 { #power-domain-cells = <0>; };
+      power-controller@2c8 { #power-domain-cells = <0>; };
+      power-controller@2e0 { #power-domain-cells = <0>; };
     };
   };
 '''),
@@ -235,66 +271,118 @@ def test_t8103_overlay_tree():
         assert (r["verdict"], r["reason"], r["nodes"]) == ("not-exposed", "the device tree has no ANE node", []), r
 
 
-def test_m1_13inch_reachability():
-    """The 13-inch M1 (LAB_MACS["13-inch M1"]: apple,j293 on T8103, board device tree
-    t8103-j293). Its board tree as the kernel ships it gives the OS no ANE; with the
-    shipped packaging/dt/t8103-ane.dts the engine is reachable and the ane driver
-    binds. The minimal fixture always runs. The real linux-asahi t8103-j293.dtb
-    (tools/asahi-dtbs; ANE_DTBS, as CI sets it) runs the same two checks when present,
-    and its root must declare exactly the registry row."""
-    mac = LAB_MACS["13-inch M1"]
-    assert (mac["soc"], mac["board"], mac["dtb"]) == ("t8103", "apple,j293", "t8103-j293"), mac
-    assert "13-inch, M1" in mac["model"], mac
-    # Well-formed rows: one board token each, read by the probe's own parser, and a board
-    # device tree named for its SoC.
-    assert probe.board_tokens(mac) == {"j293"}, mac
+def boot(blob, tmp, name):
+    """A flattened device tree as a booted machine shows it: /proc/device-tree, nothing else."""
+    root = Path(tmp, name)
+    unpack_fdt(blob, root / "sys/firmware/devicetree/base")
+    (root / "proc").mkdir()
+    os.symlink("../sys/firmware/devicetree/base", root / "proc/device-tree")
+    return root
+
+
+def test_lab_macs():
+    """The registry rows are well-formed: one board token each, read by the probe's own
+    board_tokens parser, and a board device tree named for its SoC. Every overlay case
+    (ANE_OVERLAYS) names a registry Mac. The Mac mini M6 row is the M6's own identity:
+    the booted tree declares apple,j873g apple,t8152 apple,arm-platform and the model
+    "Apple Mac mini (M6)", which is also the root of the aurora-wip board device tree
+    t8152-j873g.dts."""
     for name, row in LAB_MACS.items():
         [token] = probe.board_tokens(row)
         assert row["dtb"] == f"{row['soc']}-{token}", name
-    tables = REPO / "data/ane-soc"  # the shipped tables: T8103 has none, because a driver binds it
-    identity = (mac["soc"], mac["board"], mac["model"])
-    reachable = ("reachable", "/soc/ane@26bc04000: enabled, with reg, iommus and power-domains")
+    assert set(ANE_OVERLAYS) == {"13-inch M1", "16-inch M1 Max", "14-inch M2 Max"}
+    assert set(ANE_OVERLAYS) <= set(LAB_MACS)
+    m6 = LAB_MACS["Mac mini M6"]
+    assert (m6["soc"], m6["board"], m6["model"], m6["dtb"]) == (
+        "t8152", "apple,j873g", "Apple Mac mini (M6)", "t8152-j873g"), m6
+
+
+def reachability_case(name, tmp):
+    """One registry Mac with a shipped overlay (ANE_OVERLAYS[name]). The minimal fixture
+    boots as the row's identity and is not-exposed as stock, then reachable with the
+    shipped overlay and the node's driver bound; a driven SoC keeps no data file. The
+    real linux-asahi board device tree (tools/asahi-dtbs; ANE_DTBS, as CI sets it)
+    runs the same two checks when present, and its root must declare exactly the
+    registry row. The case fails on a wrong or missing row, and on a different board
+    hiding under the row's board device tree name."""
+    mac, want = LAB_MACS[name], ANE_OVERLAYS[name]
+    soc, identity = mac["soc"], (mac["soc"], mac["board"], mac["model"])
+    tables = REPO / "data/ane-soc"  # the shipped tables
+    reachable = ("reachable", f"{want['node']}: enabled, with reg, iommus and power-domains")
     bare = ("not-exposed", "the device tree has no ANE node")
 
-    def boot(blob, tmp, name):
-        root = Path(tmp, name)
-        unpack_fdt(blob, root / "sys/firmware/devicetree/base")
-        (root / "proc").mkdir()
-        os.symlink("../sys/firmware/devicetree/base", root / "proc/device-tree")
-        return root
+    def node(n, bound):
+        assert (n["path"], n["compatible"], n["status"], n["engine"], n["reg_windows"]) == (
+            want["node"], want["compatible"], "okay", want["engine"], want["reg_windows"]), n
+        assert (len(n["iommus"]), len(n["power_domains"]), n["mboxes"]) == (
+            want["iommus"], want["power_domains"],
+            [{"path": p, "status": "okay"} for p in want["mboxes"]]), n
+        assert n["exclave_props"] == [], n
+        if bound:
+            assert (n["device"], n["driver"]) == (want["device"], want["driver"]), n
 
+    root = fixture(tmp, soc)
+    system(root, want["driver"], want["device"])
+    doc = run_probe(root, tables, "--max-kib", "0")
+    assert (doc["soc"], doc["board"], doc["model"]) == identity  # read back from the booted tree
+    r = doc["reachability"]
+    assert (r["verdict"], r["reason"], r["soc_table_exclave"]) == (*reachable, None), r
+    [n] = r["nodes"]
+    node(n, bound=True)
+    # A driven SoC keeps no data file: data/ane-soc holds data-only chips only.
+    assert doc["soc_table"]["table"] is None and f"no {soc}.json" in doc["soc_table"]["reason"], doc["soc_table"]
+    r = run_probe(boot(Path(tmp, f"{soc}-base.dtb").read_bytes(), tmp, "stock"), tables, "--max-kib", "0")
+    assert (r["reachability"]["verdict"], r["reachability"]["reason"], r["reachability"]["nodes"]) == (*bare, [])
+
+    if not os.environ.get("ANE_DTBS"):
+        return
+    board = Path(os.environ["ANE_DTBS"]) / f"{mac['dtb']}.dtb"
+    dtbo, merged = Path(tmp, "board.dtbo"), Path(tmp, "board.dtb")
+    dtb((REPO / "packaging/dt" / want["overlay"]).read_text(), dtbo, "-@")
+    subprocess.run(["fdtoverlay", "-i", str(board), "-o", str(merged), str(dtbo)], check=True)
+    doc = run_probe(boot(board.read_bytes(), tmp, "board-stock"), tables, "--max-kib", "0")
+    assert (doc["soc"], doc["board"], doc["model"]) == identity, doc  # the real tree names the registry row
+    r = doc["reachability"]
+    assert (r["verdict"], r["reason"], r["nodes"]) == (*bare, []), r
+    doc = run_probe(boot(merged.read_bytes(), tmp, "board-overlay"), tables, "--max-kib", "0")
+    assert (doc["soc"], doc["board"], doc["model"]) == identity, doc
+    assert (doc["reachability"]["verdict"], doc["reachability"]["reason"]) == reachable, doc["reachability"]
+    [n] = doc["reachability"]["nodes"]
+    node(n, bound=False)
+
+
+def test_m1_13inch_reachability():
+    """The 13-inch M1 (LAB_MACS["13-inch M1"]: apple,j293 on T8103, board device tree
+    t8103-j293): reachability_case, with packaging/dt/t8103-ane.dts and the ane driver."""
+    mac = LAB_MACS["13-inch M1"]
+    assert (mac["soc"], mac["board"], mac["dtb"]) == ("t8103", "apple,j293", "t8103-j293"), mac
+    assert "13-inch, M1" in mac["model"], mac
     with tempfile.TemporaryDirectory() as tmp:
-        root = fixture(tmp, "t8103")
-        system(root, "ane", "26bc04000.ane")
-        doc = run_probe(root, tables, "--max-kib", "0")
-        assert (doc["soc"], doc["board"], doc["model"]) == identity  # read back from the booted tree
-        r = doc["reachability"]
-        assert (r["verdict"], r["reason"]) == reachable, r
-        [n] = r["nodes"]
-        assert (n["compatible"], n["engine"], n["mboxes"], len(n["iommus"])) == (
-            ["apple,t8103-ane"], "0x26bc04000+0x24000", [], 3), n
-        assert (n["device"], n["driver"], r["soc_table_exclave"]) == ("26bc04000.ane", "ane", None), n
-        # A driven SoC keeps no data file: data/ane-soc holds data-only chips only.
-        assert doc["soc_table"]["table"] is None and "no t8103.json" in doc["soc_table"]["reason"], doc["soc_table"]
-        r = run_probe(boot(Path(tmp, "t8103-base.dtb").read_bytes(), tmp, "stock"), tables, "--max-kib", "0")
-        assert (r["reachability"]["verdict"], r["reachability"]["reason"], r["reachability"]["nodes"]) == (*bare, [])
+        reachability_case("13-inch M1", tmp)
 
-        if not os.environ.get("ANE_DTBS"):
-            return
-        board = Path(os.environ["ANE_DTBS"]) / f"{mac['dtb']}.dtb"
-        dtbo, merged = Path(tmp, "j293.dtbo"), Path(tmp, "j293.dtb")
-        dtb((REPO / "packaging/dt/t8103-ane.dts").read_text(), dtbo, "-@")
-        subprocess.run(["fdtoverlay", "-i", str(board), "-o", str(merged), str(dtbo)], check=True)
-        doc = run_probe(boot(board.read_bytes(), tmp, "board-stock"), tables, "--max-kib", "0")
-        assert (doc["soc"], doc["board"], doc["model"]) == identity, doc  # the real tree names the registry row
-        r = doc["reachability"]
-        assert (r["verdict"], r["reason"], r["nodes"]) == (*bare, []), r
-        doc = run_probe(boot(merged.read_bytes(), tmp, "board-overlay"), tables, "--max-kib", "0")
-        assert (doc["soc"], doc["board"], doc["model"]) == identity, doc
-        assert (doc["reachability"]["verdict"], doc["reachability"]["reason"]) == reachable, doc["reachability"]
-        [n] = doc["reachability"]["nodes"]
-        assert (n["path"], n["compatible"], n["status"], n["engine"], n["mboxes"], len(n["iommus"])) == (
-            "/soc/ane@26bc04000", ["apple,t8103-ane"], "okay", "0x26bc04000+0x24000", [], 3), n
+
+def test_m1max_16inch_reachability():
+    """The 16-inch M1 Max (LAB_MACS["16-inch M1 Max"]: apple,j316c on T6001, board device
+    tree t6001-j316c): reachability_case, with packaging/dt/t6001-ane.dts (the node
+    /soc/ane@284000000, apple,t6000-ane: the engine, DVFS and PTD windows, six power
+    domains, three ANE DARTs, no mailbox) and the ane driver, which binds the T600x."""
+    mac = LAB_MACS["16-inch M1 Max"]
+    assert (mac["soc"], mac["board"], mac["dtb"]) == ("t6001", "apple,j316c", "t6001-j316c"), mac
+    assert "16-inch, M1 Max" in mac["model"], mac
+    with tempfile.TemporaryDirectory() as tmp:
+        reachability_case("16-inch M1 Max", tmp)
+
+
+def test_m2max_14inch_reachability():
+    """The 14-inch M2 Max (LAB_MACS["14-inch M2 Max"]: apple,j414c on T6021, board device
+    tree t6021-j414c): reachability_case, with packaging/dt/t6021-ane.dts (the node
+    /soc/ane@284000000, apple,t6021-ane: three reg windows, eight power domains, three
+    ANE DARTs, the ANE mailbox) and the ane_t6021 driver."""
+    mac = LAB_MACS["14-inch M2 Max"]
+    assert (mac["soc"], mac["board"], mac["dtb"]) == ("t6021", "apple,j414c", "t6021-j414c"), mac
+    assert "14-inch, M2 Max" in mac["model"], mac
+    with tempfile.TemporaryDirectory() as tmp:
+        reachability_case("14-inch M2 Max", tmp)
 
 
 def test_t6021_overlay_tree_and_table_diff():
