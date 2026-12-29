@@ -41,6 +41,12 @@ def lab_registry():
 def _lab_devices(registry):
     by_board = {row['board']: (name, row['soc'], row['board'], row['model'])
                 for name, row in registry.items()}
+    missing = set(by_board) - set(LEASE_HOSTS)
+    extra = set(LEASE_HOSTS) - set(by_board)
+    if missing or extra:
+        raise AssertionError(
+            'LEASE_HOSTS boards must equal the lab Mac registry: '
+            f'missing {sorted(missing)}, extra {sorted(extra)}')
     return [(host, *by_board[board]) for board, host in LEASE_HOSTS.items()]
 
 
@@ -209,12 +215,14 @@ def test_once_logs_measured_interval(tmp_path, monkeypatch, capsys,
     assert payload['host'] == expected
 
 
-@pytest.mark.parametrize('soc,board', [('t8103', 'apple,j293'), ('t8152', 'apple,j873g')])
-def test_g05_devices_are_registry_rows(soc, board):
-    row = next(row for row in lab_registry().values() if row['board'] == board)
-    assert row['soc'] == soc
-    assert row['dtb'] == f"{soc}-{board.removeprefix('apple,')}"
-    assert board in LEASE_HOSTS
+def test_lease_hosts_cover_every_registry_board():
+    """Dropping a lab Mac from LEASE_HOSTS must fail, not shrink the suite."""
+    registry = lab_registry()
+    by_board = {row['board']: row for row in registry.values()}
+    assert set(LEASE_HOSTS) == set(by_board)
+    for board, row in by_board.items():
+        assert row['dtb'] == f"{row['soc']}-{board.removeprefix('apple,')}"
+    assert (by_board['apple,j293']['soc'], by_board['apple,j873g']['soc']) == ('t8103', 't8152')
 
 
 @pytest.mark.parametrize('host,name,soc,board,model', LAB_DEVICES, ids=[d[1] for d in LAB_DEVICES])
