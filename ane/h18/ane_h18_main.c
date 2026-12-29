@@ -521,6 +521,7 @@ struct ane_h18 {
 	struct apple_clpc_ane *clpc;
 	unsigned int clpc_depth;
 	bool res_open;
+	bool res_recovering;	/* one timeout-wedge reset in flight; a second open does not wait, it is refused */
 	struct mutex res_lock;
 	struct dentry *res_dir;
 	struct dentry *res_file;
@@ -2668,9 +2669,28 @@ static int ane_h18_core_start(struct ane_h18 *ane, unsigned int *msgs, bool *run
 	return 0;
 }
 
+/* The firmware a power cycle took down never gave its SHAREDMALLOC blocks back, and the new firmware starts
+ * empty and asks again. Keep them and the 16-block limit is spent after a few resets, mal_err sticks, and every
+ * later engine stays broken for good (lane w71): give them back once the firmware that owned them is gone, and
+ * clear the refusal with them. */
+static void ane_h18_mal_reset(struct ane_h18 *ane)
+{
+	unsigned int i;
+
+	for (i = 0; i < ane->hs_mal_n; i++)
+		ane_h18_hs_buf_free(ane, &ane->hs_mal[i]);
+	ane->hs_mal_n = 0;
+	ane->hs_mal_bytes = 0;
+	ane->mal_err = 0;
+	ane->mal_ring = NULL;
+	ane->mal_cursor = 0;
+}
+
 /* The firmware did not answer the unload: power-cycle the ANE domain through the PSD this module owns. The firmware resets with the domain, so the program and
- * the process are gone, and the core runs again so the RTKit exchange starts over without a reboot. */
-static void ane_h18_failpath_recover(struct ane_h18 *ane)
+ * the process are gone, and the core runs again so the RTKit exchange starts over without a reboot.
+ * Returns 0 only when the domain is back and the core reported running. Callers that ignore the return keep the old
+ * side effects (prog_cleaned set once the domain came up, even if the core did not report running). */
+static int ane_h18_failpath_recover(struct ane_h18 *ane)
 {
 	unsigned int msgs = 0;
 	bool running = false;
@@ -2682,18 +2702,21 @@ static void ane_h18_failpath_recover(struct ane_h18 *ane)
 	msleep(100);
 	if (ane_h18_psd_up(ane, "recover")) {
 		dev_err(ane->dev, "ane_h18 prog: the ANE domain did not come back up, the program may still be resident\n");
-		return;
+		return -EIO;
 	}
 	ane->domain_down = false;
 	ane->rtk_ap_on = false;
 	ane->rtk_ap_acked = false;
 	ane->rtk_iop_acked = false;
 	ane->rtk_iop_idle = false;
+	/* The prog path power-cycles for the same kind of wedge, so this is the one call both resets free them with. */
+	ane_h18_mal_reset(ane);
 	if (ane_h18_core_start(ane, &msgs, &running))
 		dev_err(ane->dev, "ane_h18 prog: the core did not start again after the power cycle\n");
 	else
 		dev_info(ane->dev, "ane_h18 prog: the ANE domain is back up, the firmware was reset and the RTKit exchange started again\n");
 	ane->prog_cleaned = true;
+	return running ? 0 : -EIO;
 }
 
 /* One program on the IO ring after START: allocate the section and buffer surfaces from the file, LOAD_PROGRAM, CREATE_PROCESS, PROCEDURE_CALL, wait for the
@@ -3380,15 +3403,29 @@ static int ane_h18_handshake(struct ane_h18 *ane)
 		dev_err(ane->dev, "ane_h18 handshake: no 42 bit DMA mask: %d\n", ret);
 		return ret;
 	}
-	ret = ane_h18_hs_alloc(ane, &ane->hs_pool, ANE_H18_HS_POOL_SIZE, "POOL");
-	if (!ret)
+	/* A re-handshake after a resident power-cycle recovery reuses the surfaces the first boot allocated: the
+	 * firmware is the same, so it asks for the same sizes. They are zeroed first, a fresh firmware reads every
+	 * unlisted byte of the init block as zero, and nothing device-side references them yet. */
+	if (ane->hs_pool.va && (ane->hs_pool.size < ANE_H18_HS_POOL_SIZE ||
+				(ane->hs_ipc.va && ane->hs_ipc.size < ipc_size) ||
+				(heap_size && ane->hs_heap.va && ane->hs_heap.size < heap_size))) {
+		dev_err(ane->dev, "ane_h18 handshake: the kept surfaces do not fit the sizes the firmware asks for now\n");
+		return -E2BIG;
+	}
+	if (!ane->hs_pool.va)
+		ret = ane_h18_hs_alloc(ane, &ane->hs_pool, ANE_H18_HS_POOL_SIZE, "POOL");
+	if (!ret && !ane->hs_ipc.va)
 		ret = ane_h18_hs_alloc(ane, &ane->hs_ipc, ipc_size, "IPC");
-	if (!ret && heap_size)
+	if (!ret && heap_size && !ane->hs_heap.va)
 		ret = ane_h18_hs_alloc(ane, &ane->hs_heap, heap_size, "HEAP");
 	if (ret) {
 		ane_h18_hs_free(ane);
 		return ret;
 	}
+	memset(ane->hs_pool.va, 0, ane->hs_pool.size);
+	memset(ane->hs_ipc.va, 0, ane->hs_ipc.size);
+	if (heap_size && ane->hs_heap.va)
+		memset(ane->hs_heap.va, 0, ane->hs_heap.size);
 	blk = ane->hs_pool.va;
 	/* The block layout of ane_t6021_boot.h, which macOS shares on the T8152. Everything not listed stays zero. */
 	ane_h18_hs_put(ane, blk, 0x00, 8, s->fw_seg[0].iova);		/* firmware surface */
@@ -5593,12 +5630,71 @@ static int ane_h18_parse_hex_u64(const char *s, u64 *out)
 	return 0;
 }
 
-/* The exclusive resident session, shared by the debugfs fd and the accel node */
+/* A power-cycle resets the firmware empty: it does not know the channels, the rings or the programs any more.
+ * The reset is only done once the boot handshake ran again, which publishes the init block, takes the channel
+ * table and puts the host-to-firmware rings back host owned (chan_step). Returns 0 only then. */
+static int ane_h18_res_power_reset(struct ane_h18 *ane)
+{
+	int ret = ane_h18_failpath_recover(ane);
+
+	if (ret)
+		return ret;
+	ret = ane_h18_handshake(ane);
+	if (ret)
+		dev_err(ane->dev, "ane_h18 resident: the reset core did not handshake (%d), the engine stays wedged\n", ret);
+	return ret;
+}
+
+/* After a reset that worked the firmware holds no program, so every slot's surfaces are host memory nothing
+ * device-side references: give them back without a TERMINATE or DESTROY_PROGRAM the fresh firmware would not
+ * understand. A slot whose unmap leaks stays HELD; the rest turn FREE, so a reset does not lose a slot for good. */
+static void ane_h18_res_reclaim_slots(struct ane_h18 *ane)
+{
+	struct ane_h18_iova_range leaked[ANE_H18_SLOT_MAX_RANGES];
+	unsigned int i, nleaked;
+
+	for (i = 0; i < ane->res_tab.nslots; i++) {
+		struct ane_h18_res_slot *slot = &ane->res_tab.slots[i];
+
+		if (slot->state == ANE_H18_SLOT_FREE)
+			continue;
+		nleaked = 0;
+		if (ane_h18_res_free_slot_surfaces(ane, slot, leaked, &nleaked))
+			ane_h18_res_mark_free(slot);
+		else
+			ane_h18_res_mark_held(slot, leaked, nleaked);
+	}
+}
+
+/* The exclusive resident session, shared by the debugfs fd and the accel node.
+ * A timeout that left the engine wedged (issue #1085) used to refuse every later open with -ESHUTDOWN until reboot.
+ * The open is the dispatch of that session: power-cycle once, the same reset an unanswered prog unload runs, and
+ * claim the engine when the core reports running. The caller then does not see -ESHUTDOWN, and not -1080. A reset
+ * whose domain does not come back, or whose core does not report running, keeps the wedge. */
 static int ane_h18_res_claim(struct ane_h18 *ane)
 {
 	int ret = 0;
 
 	mutex_lock(&ane->res_lock);
+	if (ane->live && ane->live_broken && !ane->res_open && !ane->res_recovering) {
+		ane->res_recovering = true;
+		/* The power cycle destroys the pending command the watchdog is watching. Stop it here, under the lock:
+		 * a tick already queued exits at once on res_watchdog_armed, and nothing re-arms a command the reset
+		 * firmware never saw. */
+		ane_h18_res_watchdog_stop(ane);
+		mutex_unlock(&ane->res_lock);
+		if (!ane_h18_res_power_reset(ane)) {
+			mutex_lock(&ane->res_lock);
+			if (ane->live) {
+				ane_h18_res_reclaim_slots(ane);
+				ane->live_broken = false;
+				dev_err(ane->dev, "ane_h18 resident open: timeout wedge reset, subsequent opens allowed\n");
+			}
+		} else {
+			mutex_lock(&ane->res_lock);
+		}
+		ane->res_recovering = false;
+	}
 	if (!ane->live || ane->live_broken) {
 		dev_err_ratelimited(ane->dev,
 			"ane_h18 resident open refused: %s (last prog=%#x proc=%#x)\n",
@@ -5612,6 +5708,7 @@ static int ane_h18_res_claim(struct ane_h18 *ane)
 		ane->res_open = true;
 		ane->res_reply_len = 0;
 		ane->res_reply[0] = '\0';
+		ret = 0;
 	}
 	mutex_unlock(&ane->res_lock);
 	return ret;

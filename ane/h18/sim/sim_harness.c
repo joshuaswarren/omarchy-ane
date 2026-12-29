@@ -47,6 +47,8 @@ int sim_hs_mode;	/* 0 the firmware answers the wake word, 1 it never answers */
 int sim_hs_block_ok, sim_hs_wakes;
 static int sim_ipc_i = 1;
 int sim_db_writes, sim_hs_table, sim_s3_mode, sim_cmd_mode, sim_cmds_seen, sim_table_bad, sim_chan_req;
+int sim_fw_link;	/* the modelled firmware finished the channel step and answers ring commands; cleared when the domain loses power */
+u64 sim_mal_boot_size;	/* the firmware asks for this many bytes on the SHAREDMALLOC ring after every channel step, the way the wire firmware asks at start */
 u32 sim_pend_val;
 int sim_ack_writes, sim_cmd_blk_in_pool, sim_posted, sim_term_tick;
 u32 sim_ack_last;
@@ -807,15 +809,45 @@ void sim_usleep_hook(void)
 }
 
 /* SCRATCH3 = READY from the host: the modelled firmware clears it (mode 0) or never does (mode 1). */
+/* The modelled firmware loses power: every program, the channel handshake and the core are gone. The next
+ * power-on presents the boot-time scratch request again, and no doorbell is answered until the channel step
+ * completes again (sim_s3_react). Called on a PSD slot transition to state 6 and on the runtime-PM put that
+ * drops the kernel power domain. */
+void sim_fw_power_off(void)
+{
+	static const u32 scr0[8] = { 8, 0xc440, 0x100, 0xf00000, 0, 0x100090, 0, ANE_H18_HS_READY };
+
+	memset(sim_fw_progs, 0, sizeof(sim_fw_progs));
+	sim_fw_sync_flags();
+	sim_fw_link = 0;
+	if (sim_scr_model)
+		memcpy(sim_scr, scr0, sizeof(scr0));
+	sim_core_running = 0;
+	sim_cpu_status = 0xa;
+	sim_sleeping = 0;
+	sim_iop_ack_state = 0x20;
+	sim_idle_sent = 0;
+	sim_posted = 0;
+}
+
 void sim_s3_react(u32 v)
 {
-	if (v == ANE_H18_HS_READY && sim_s3_mode == 0)
+	if (v == ANE_H18_HS_READY && sim_s3_mode == 0) {
 		sim_scr[3] = 0;
+		sim_fw_link = 1;	/* the channel step is done: the firmware takes ring commands again */
+	}
 	if (v == ANE_H18_HS_READY && (sim_chan_req == 2 || sim_chan_req == 3) && sim_n_dma > 1) {
 		u64 *sm = (u64 *)((u8 *)sim_dma[sim_ipc_i].va + 0xae00);
 
 		sm[0] = 0;	/* a MALLOC of 0x8000 bytes, mode 0: the firmware takes no command before it is answered */
 		sm[1] = 0x8000;
+		sm[2] = 0;
+	}
+	if (v == ANE_H18_HS_READY && sim_mal_boot_size && sim_n_dma > 1) {
+		u64 *sm = (u64 *)((u8 *)sim_dma[sim_ipc_i].va + 0xae00);
+
+		sm[0] = 0;	/* a MALLOC the firmware asks at start, every start: it answers commands without waiting for it */
+		sm[1] = sim_mal_boot_size;
 		sm[2] = 0;
 	}
 }
@@ -853,6 +885,8 @@ void sim_db_react(u32 v)
 	}
 	if (v != BIT(1) || sim_n_dma < 3)
 		return;
+	if (!sim_fw_link)
+		return;	/* no channels yet, or the domain was power-cycled and not handshook again */
 	if (sim_chan_req == 2 && !(((u64 *)((u8 *)sim_dma[sim_ipc_i].va + 0xae00))[0] & 1))
 		return;	/* the firmware still waits for its memory */
 	ring = (u64 *)((u8 *)sim_dma[sim_ipc_i].va + 0x8800);
@@ -1105,6 +1139,7 @@ static void reset_all(void)
 	sim_unmap_short_iova = 0;
 	sim_owner_module.refs = 0;
 	sim_db_writes = sim_hs_table = sim_s3_mode = sim_cmd_mode = sim_cmds_seen = sim_table_bad = sim_chan_req = 0;
+	sim_fw_link = 0;
 	sim_pend_val = 0;
 	sim_ack_writes = 0;
 	sim_cmd_blk_in_pool = sim_posted = sim_term_tick = 0;
@@ -2540,9 +2575,9 @@ static void pos_boot(void)
 					    "PG18 read_dart=1 with hs_prog: the DART exception state (five words, eight bitmap words, at most eight stream records) is read before LOAD_PROGRAM and after the call, never written");
 				}
 				if (pass == 26)
-					chk(ret == -EIO && sim_prog_n == 2 && sim_prog_ops[0] == 0x200 && sim_prog_ops[1] == 0x202 && sim_prog_loaded && live == 0 &&
+					chk(ret == -EIO && sim_prog_n == 2 && sim_prog_ops[0] == 0x200 && sim_prog_ops[1] == 0x202 && !sim_prog_loaded && live == 0 &&
 					    log_count("did not answer the unload") == 1 && log_count("RESULT stage=boot soc=t8152 verdict=FAIL") == 1,
-					    "PG17 CREATE_PROCESS not answered: FAIL, no destroy can go out (the timed-out slot is not ours) and the domain is power-cycled, the stop still runs");
+					    "PG17 CREATE_PROCESS not answered: FAIL, no destroy can go out (the timed-out slot is not ours) and the domain is power-cycled, the stop still runs; the power cycle wipes the program the modelled firmware held");
 				if (pass == 25)
 					chk(ret == 0 && ok && sim_t2h_posted == 2 && sim_t2h_back == 2 && log_count("PROCEDURE_CALL finished after") == 1 && log_count("is not in a buffer the firmware was given") == 0 && log_count("IO_T2H slot 0 header=0x") == 1,
 					    "PG16 an IO_T2H slot whose length is written before its address is not consumed until the address is there: both events are read after publication, the call finishes");
@@ -6040,6 +6075,124 @@ static void resident_spec(void)
 	}
 }
 
+/* Issue #1085: an unanswered resident-call timeout marks the engine broken. The next
+ * resident open is the dispatch of that session: it power-cycles the domain, and when
+ * the core reports running the open returns 0 — not -ESHUTDOWN and not -1080. */
+static void pos_timeout_recovery(void)
+{
+	struct file f;
+	char h[32], rep[128], cmd[96];
+	int opened;
+
+	res_boot_live();
+	if (probe_now() || res_open(&f)) {
+		chk(false, "QC9 probe and open");
+		return;
+	}
+	res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h));
+	h[16] = '\0';
+	snprintf(cmd, sizeof(cmd), "call %s\n", h);
+	sim_prog_mode = 3;
+	sim_res_fail_op = 0x203;
+	sim_res_fail_ack = 0xffff;
+	cmd_retries = 0;
+	chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO,
+	    "QC9a a timed-out call whose terminate is unanswered returns -EIO");
+	sim_prog_mode = 0;
+	sim_res_fail_op = 0;
+	sim_res_fail_ack = 0;
+	chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -ESHUTDOWN,
+	    "QC9b the still-open session stays refused while the engine is wedged");
+	res_close(&f);
+	opened = res_open(&f);
+	chk(opened == 0 && opened != -1080,
+	    "QC9c subsequent resident open after the timeout does not return -1080");
+	chk(log_count("subsequent opens allowed") == 1,
+	    "QC9c the open reset the wedge before claiming the session");
+	res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h));
+	h[16] = '\0';
+	snprintf(cmd, sizeof(cmd), "call %s\n", h);
+	chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="),
+	    "QC9d a new program retains and calls after the timeout reset");
+	res_close(&f);
+	ane_h18_remove(&pdev);
+
+	/* A power-on failure leaves the wedge. The open returns -ESHUTDOWN, not -1080. */
+	res_boot_live();
+	if (probe_now() || res_open(&f)) {
+		chk(false, "QC9e probe");
+		return;
+	}
+	res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h));
+	h[16] = '\0';
+	snprintf(cmd, sizeof(cmd), "call %s\n", h);
+	sim_prog_mode = 3;
+	sim_res_fail_op = 0x203;
+	sim_res_fail_ack = 0xffff;
+	chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO, "QC9e wedge before a failed reset");
+	sim_prog_mode = 0;
+	sim_res_fail_op = 0;
+	sim_res_fail_ack = 0;
+	res_close(&f);
+	sim_rpm_get_fail = 1;
+	opened = res_open(&f);
+	sim_rpm_get_fail = 0;
+	chk(opened == -ESHUTDOWN && opened != -1080,
+	    "QC9e a failed domain reset still refuses the open, and not with -1080");
+	if (!opened)
+		res_close(&f);
+	ane_h18_remove(&pdev);
+
+	/* The reset gives the wedged slots back: more rounds of timeout and open than the
+	 * table holds must not run out of slots (the 17th round returned -28 before #1085). The firmware asks
+	 * for 2 MiB at every start, the way the wire firmware does (lane w71): a reset that keeps the blocks the
+	 * dead firmware asked for spends the 16-block limit by round 16, and the refusal never clears. */
+	{
+		int round, ok = 1, frees = 0;
+		struct ane_h18 *ane2;
+
+		res_boot_live();
+		sim_mal_boot_size = 0x200000;
+		if (probe_now() || res_open(&f)) {
+			chk(false, "QC9f probe");
+			return;
+		}
+		ane2 = platform_get_drvdata(&pdev);
+		for (round = 0; round < 20 && ok; round++) {
+			if (res_cmd(&f, "retain sim.bin 0 0 0 0 0\n", h, sizeof(h)) < 0) {
+				ok = 0;
+				break;
+			}
+			h[16] = '\0';
+			snprintf(cmd, sizeof(cmd), "call %s\n", h);
+			sim_prog_mode = 3;
+			sim_res_fail_op = 0x203;
+			sim_res_fail_ack = 0xffff;
+			if (res_cmd(&f, cmd, rep, sizeof(rep)) != -EIO)
+				ok = 0;
+			sim_prog_mode = 0;
+			sim_res_fail_op = 0;
+			sim_res_fail_ack = 0;
+			res_close(&f);
+			if (res_open(&f)) {
+				ok = 0;
+				break;
+			}
+		}
+		for (round = 0; round < (int)ane2->res_tab.nslots; round++)
+			if (ane2->res_tab.slots[round].state == ANE_H18_SLOT_FREE)
+				frees++;
+		chk(ok, "QC9f twenty rounds of timeout and open: every retain and every open succeeds");
+		chk(frees == (int)ane2->res_tab.nslots,
+		    "QC9f the reset gives the wedged slots back: no slot stays HELD or LIVE after twenty rounds");
+		chk(ane2->hs_mal_n <= 1 && !ane2->mal_err,
+		    "QC9f the reset gives the dead firmware's SHAREDMALLOC blocks back: twenty rounds of fresh requests do not spend the limit");
+		sim_mal_boot_size = 0;
+		res_close(&f);
+		ane_h18_remove(&pdev);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = argc > 1 ? argv[1] : "pos";
@@ -6059,7 +6212,11 @@ int main(int argc, char **argv)
 		pos_accel();
 		pos_quiet_and_pmc_bypass();
 		pos_watchdog();
+		pos_timeout_recovery();
 		printf("%s\n", fails ? "SIM-TEST: FAILED" : "SIM-TEST: all positive controls PASS");
+	} else if (!strcmp(mode, "pos-timeout-recovery")) {
+		pos_timeout_recovery();
+		printf("%s\n", fails ? "SIM-TEST: FAILED" : "SIM-TEST: timeout recovery PASS");
 	} else if (!strcmp(mode, "resident-spec")) {
 		resident_spec();
 	} else if (!strcmp(mode, "pos-dual-engine")) {
@@ -6109,7 +6266,7 @@ int main(int argc, char **argv)
 		pos_prog_parse();
 		pos_prog_bounds();
 	} else {
-		fprintf(stderr, "usage: sim_h18 [pos|resident-spec|pos-dual-engine|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads|pos-progparse|pos-resident-streams]\n");
+		fprintf(stderr, "usage: sim_h18 [pos|pos-timeout-recovery|resident-spec|pos-dual-engine|neg-psd-never|neg-psd-wrong|neg-dt|neg-boot|neg-args|pos-reads-single|pos-reads|neg-reads|pos-progparse|pos-resident-streams]\n");
 		return 2;
 	}
 	return fails ? 1 : 0;

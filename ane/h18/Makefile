@@ -408,7 +408,7 @@ sim-mutation-pgnodoorbell:
 
 # an unload command the firmware never answers is followed by the power cycle of the domain
 sim-mutation-pgunloadtimeout:
-	$(call mutant,pgunloadtimeout,s/ane_h18_failpath_recover(ane);/(void)0; \/* NEG: no recovery after an unanswered unload *\//,NEG: no recovery after an unanswered unload,pos)
+	$(call mutant,pgunloadtimeout,s/^[[:space:]]*ane_h18_failpath_recover(ane);/(void)0; \/* NEG: no recovery after an unanswered unload *\//,NEG: no recovery after an unanswered unload,pos)
 
 # a never written IO_T2H slot counts as an event
 sim-mutation-pgemptyslot:
@@ -503,6 +503,9 @@ sim-mutation-wdnodrain:
 
 sim-mutation-wdnosettle:
 	$(call mutant,wdnosettle,s/if (ane->res_watchdog_settle) {/if (0) { \/* NEG: the settle window never runs *\//,NEG: the settle window never runs,pos)
+
+sim-mutation-resnofreemal:
+	$(call mutant,resnofreemal,s/ane_h18_mal_reset(ane);/\/* NEG: the reset keeps the dead firmware MALLOC blocks *\//,NEG: the reset keeps the dead firmware MALLOC blocks,pos)
 
 sim-mutation-wdglobalbroken:
 sim-mutation-wdglobalbroken:
@@ -643,6 +646,7 @@ sim-all: sim-test sim-matvec-check sim-positive-reads sim-negative-reads sim-dt-
 	sim-mutation-wdnoserve \
 	sim-mutation-wdnodrain \
 	sim-mutation-wdnosettle \
+	sim-mutation-resnofreemal \
 	sim-mutation-pgnopremap \
 	sim-mutation-pgpremapmal \
 	sim-mutation-pgpremaptype \
