@@ -4,8 +4,12 @@
 """MIL routing, crop/pad, constant-fold and transpose pre-pass for HWX compilation.
 
 Reads a MIL program, rewrites the op list, and writes a MIL program with the
-same signature and returns. Static routing and constant-pad cropping run before
-constant-fold, transpose and dead-code passes iterate to a fixpoint.
+same signature and returns. Identity views, static routing and constant-pad
+cropping run before constant-fold, transpose and dead-code passes iterate to
+a fixpoint.
+
+  views        bypass same-type float casts and static same-shape reshapes
+               so a following matmul can absorb an exposed transpose.
 
   const-fold   an op whose tensor inputs are all inline const literals is
                evaluated once on the host (tools/mil_eval.run_op, float64)
@@ -317,6 +321,54 @@ def _concat_layout(op, shapes, cenv):
     return (axis, lanes) if width == op.dims[axis] else None
 
 
+def _tensor_shapes(ops, signature):
+    shapes = {o.name: (o.dtype, o.dims) for o in ops}
+    for decl in signature:
+        match = re.fullmatch(r"tensor<(\w+),\s*\[([\d,\s]+)\]>\s+(\w+)", decl)
+        if match:
+            dtype, dims, name = match.groups()
+            shapes[name] = dtype, [int(d) for d in dims.split(",")]
+    return shapes
+
+
+def _identity_view(op, shapes, cenv):
+    if not op.dims or min(op.dims) <= 0:
+        return False
+    if shapes.get(op.args.get("x")) != (op.dtype, op.dims):
+        return False
+    if op.kind == "reshape":
+        return _static_index(op.args.get("shape", ""), cenv, (len(op.dims),)) == op.dims
+    token = op.args.get("dtype")
+    dtype = cenv.get(token)
+    return op.dtype in ("fp16", "fp32") and (
+        token == f'string("{op.dtype}")' or isinstance(dtype, str) and dtype == op.dtype)
+
+
+def _forward_args(op, aliases):
+    bypassed = 0
+    for arg, value in op.args.items():
+        if value in aliases:
+            op.args[arg] = aliases[value]
+            op.dirty = True
+            bypassed += 1
+    return bypassed
+
+
+def pass_identity_views(ops, cenv, signature):
+    """Forward direct SSA uses. DCE retains views needed by returns or tuple operands."""
+    if not any(o.kind in ("cast", "reshape") for o in ops):
+        return 0
+    shapes = _tensor_shapes(ops, signature)
+    aliases = {}
+    bypassed = 0
+    for op in ops:
+        if aliases:
+            bypassed += _forward_args(op, aliases)
+        if op.kind in ("cast", "reshape") and _identity_view(op, shapes, cenv):
+            aliases[op.name] = op.args["x"]
+    return bypassed
+
+
 def pass_slice_concat(ops, cenv, signature, used_names):
     """Route static slices around concat, and join adjacent windows without concat.
 
@@ -325,12 +377,7 @@ def pass_slice_concat(ops, cenv, signature, used_names):
     """
     if not any(o.kind == "concat" for o in ops):
         return ops, 0, 0
-    shapes = {o.name: (o.dtype, o.dims) for o in ops}
-    for decl in signature:
-        match = re.fullmatch(r"tensor<(\w+),\s*\[([\d,\s]+)\]>\s+(\w+)", decl)
-        if match:
-            dtype, dims, name = match.groups()
-            shapes[name] = dtype, [int(d) for d in dims.split(",")]
+    shapes = _tensor_shapes(ops, signature)
     byname = {}
     layouts = {}
     out = []
@@ -452,12 +499,7 @@ def pass_crop_pad(ops, returns, cenv, signature):
             refs = re.findall(r"\w+", token) if token.startswith(("(", "[")) else (token,)
             uses.update(ref for ref in refs if ref in pads)
 
-    shapes = {o.name: (o.dtype, o.dims) for o in ops}
-    for decl in signature:
-        match = re.fullmatch(r"tensor<(\w+),\s*\[([\d,\s]+)\]>\s+(\w+)", decl)
-        if match:
-            dtype, dims, name = match.groups()
-            shapes[name] = dtype, [int(d) for d in dims.split(",")]
+    shapes = _tensor_shapes(ops, signature)
     used = set(shapes) | set(returns)
     used.update(m.group(1) for o in ops if (m := NAME_ATTR.search(o.attrs)))
     vectors = {}
@@ -533,22 +575,22 @@ def pass_crop_pad(ops, returns, cenv, signature):
     return out, removed, trimmed, elements
 
 
-def pass_transpose(ops, returns, cenv, used_names, *, _names_seeded=False):
-    """Returns (new_ops, counts, lost_returns).
+def _reserve_names(ops, used_names):
+    name_search = NAME_ATTR.search
+    for op in ops:
+        used_names.add(op.name)
+        if m := name_search(op.attrs):
+            used_names.add(m.group(1))
 
-    counts = (eliminated, merged_pairs, flag_absorbed, pushed_through).
-    lost_returns maps a returned name that was eliminated to
-    (resolved_name, decl) so fold_program can re-bind it.
-    """
+
+def pass_transpose(ops, returns, cenv, used_names, *, _names_seeded=False):
+    """Returns (new_ops, (eliminated, merged_pairs, flag_absorbed, pushed_through), returns_rebound)."""
     if not any(o.kind == "transpose" for o in ops):
-        return ops, (0, 0, 0, 0), {}
+        return ops, (0, 0, 0, 0), 0
     byname = {o.name: o for o in ops}
     if not _names_seeded:
-        used_names.update(byname)
         used_names.update(returns)
-        for op in ops:
-            if m := NAME_ATTR.search(op.attrs):
-                used_names.add(m.group(1))
+        _reserve_names(ops, used_names)
 
     def fresh(base):
         name = base
@@ -562,11 +604,21 @@ def pass_transpose(ops, returns, cenv, used_names, *, _names_seeded=False):
     elim, merged, absorbed, pushed = 0, 0, 0, 0
     new_ops = []
     alias = {}
-    lost = {}
     perm_cache = {}
     id_perms = {}
     lasttwo_perms = {}
-    data_arg_get = DATA_ARG.get
+    pinned = set(returns)
+    for op in ops:
+        for value in op.args.values():
+            if value.startswith(("(", "[")):
+                pinned.update(_IDENT_RE.findall(value))
+
+    def bind_alias(op, target):
+        alias[op.name] = target
+        # Keep the source live before DCE for uses that _forward_args cannot rewrite.
+        if op.name in pinned:
+            new_ops.append(Op(op.name, "cast", op.dtype, op.dims,
+                              {"x": target, "dtype": f'string("{op.dtype}")'}, op.attrs, decl=op.decl))
 
     def get_perm(op):
         p = op.args.get("perm")
@@ -582,27 +634,10 @@ def pass_transpose(ops, returns, cenv, used_names, *, _names_seeded=False):
         perm_cache[p] = val
         return val
 
-    def resolve(name):
-        if name not in alias:
-            return name
-        cur = name
-        for _ in range(32):
-            nxt = alias.get(cur)
-            if nxt is None:
-                break
-            cur = nxt
-        alias[name] = cur
-        return cur
-
     for op in ops:
-        # rewrite data args through existing aliases first
+        # SSA order ensures each alias already points at its final source.
         if alias:
-            op_args = op.args
-            for arg in data_arg_get(op.kind, ("x",)):
-                v = op_args.get(arg)
-                if v in alias:
-                    op_args[arg] = resolve(v)
-                    op.dirty = True
+            _forward_args(op, alias)
         kind = op.kind
         if kind == "transpose":
             perm = get_perm(op)
@@ -613,8 +648,7 @@ def pass_transpose(ops, returns, cenv, used_names, *, _names_seeded=False):
                     idp = list(range(plen))
                     id_perms[plen] = idp
                 if perm == idp:
-                    alias[op.name] = op.args["x"]  # identity perm: pure alias
-                    lost[op.name] = (op.args["x"], op.decl, op.dtype)
+                    bind_alias(op, op.args["x"])
                     elim += 1
                     continue
             src = byname.get(op.args["x"])
@@ -628,8 +662,7 @@ def pass_transpose(ops, returns, cenv, used_names, *, _names_seeded=False):
                         idp = list(range(clen))
                         id_perms[clen] = idp
                     if combo == idp:
-                        alias[op.name] = src.args["x"]  # inverse pair: both vanish
-                        lost[op.name] = (src.args["x"], op.decl, op.dtype)
+                        bind_alias(op, src.args["x"])
                         merged += 1
                         elim += 1
                         continue
@@ -692,8 +725,8 @@ def pass_transpose(ops, returns, cenv, used_names, *, _names_seeded=False):
                                        if not NAME_ATTR.fullmatch(attr))
                     inner = Op(inner_name, kind, op.dtype, inner_dims,
                                dict(op.args), ", ".join(inner_attrs))
-                    inner.args["x"] = resolve(tx.args["x"])
-                    inner.args["y"] = resolve(ty.args["x"])
+                    inner.args["x"] = tx.args["x"]
+                    inner.args["y"] = ty.args["x"]
                     new_ops.append(inner)
                     byname[inner.name] = inner
                     t = Op(op.name, "transpose", op.dtype, op.dims,
@@ -704,7 +737,7 @@ def pass_transpose(ops, returns, cenv, used_names, *, _names_seeded=False):
                     continue
         new_ops.append(op)
         byname[op.name] = op
-    return new_ops, (elim, merged, absorbed, pushed), lost
+    return new_ops, (elim, merged, absorbed, pushed), len(alias.keys() & set(returns))
 
 
 def pass_dce(ops, returns):
@@ -729,6 +762,23 @@ def pass_dce(ops, returns):
     return kept, len(ops) - len(kept)
 
 
+def _fold_static_routes(ops, returns, cenv, signature, used_names, report):
+    bypassed = pass_identity_views(ops, cenv, signature)
+    if bypassed:
+        report["identity_view_uses_bypassed"] = bypassed
+    ops, sliced, joined = pass_slice_concat(ops, cenv, signature, used_names)
+    report.update(slices_routed=sliced, adjacent_slices_joined=joined)
+    if bypassed or sliced or joined:
+        ops, report["dce_removed"] = pass_dce(ops, returns)
+    ops, removed, trimmed, elements = pass_crop_pad(ops, returns, cenv, signature)
+    report.update(pads_bypassed=removed, pads_trimmed=trimmed, pad_elements_elided=elements)
+    if removed or trimmed:
+        # Do not evaluate the dead pad in constant-fold's next pass.
+        ops, dropped = pass_dce(ops, returns)
+        report["dce_removed"] += dropped
+    return ops
+
+
 def fold_program(text, *, max_fold_elems=8192, max_iters=8):
     ops, returns = parse_ops(text)
     cenv = eval_literal_consts(ops)
@@ -739,27 +789,14 @@ def fold_program(text, *, max_fold_elems=8192, max_iters=8):
               "matmul_flags_absorbed": 0, "elementwise_pushed": 0, "dce_removed": 0,
               "ops_before": len(ops)}
     if max_iters > 0:
-        ops, sliced, joined = pass_slice_concat(ops, cenv, signature, used_names)
-        report.update(slices_routed=sliced, adjacent_slices_joined=joined)
-        if sliced or joined:
-            ops, report["dce_removed"] = pass_dce(ops, returns)
-        ops, removed, trimmed, elements = pass_crop_pad(ops, returns, cenv, signature)
-        report.update(pads_bypassed=removed, pads_trimmed=trimmed, pad_elements_elided=elements)
-        if removed or trimmed:
-            # Do not evaluate the dead pad in constant-fold's next pass.
-            ops, dropped = pass_dce(ops, returns)
-            report["dce_removed"] += dropped
-    name_search = NAME_ATTR.search
-    for op in ops:
-        used_names.add(op.name)
-        if m := name_search(op.attrs):
-            used_names.add(m.group(1))
-    lost = {}
+        ops = _fold_static_routes(ops, returns, cenv, signature, used_names, report)
+    _reserve_names(ops, used_names)
     for it in range(max_iters):
         folded = pass_const_fold(ops, returns, max_fold_elems, cenv)
-        ops, (elim, merged, absorbed, pushed), round_lost = pass_transpose(
+        ops, (elim, merged, absorbed, pushed), rebound = pass_transpose(
             ops, returns, cenv, used_names, _names_seeded=True)
-        lost.update(round_lost)
+        if rebound:
+            report["returns_rebound"] = report.get("returns_rebound", 0) + rebound
         report["folded_consts"] += folded
         report["transposes_eliminated"] += elim
         report["transpose_pairs_merged"] += merged
@@ -772,18 +809,6 @@ def fold_program(text, *, max_fold_elems=8192, max_iters=8):
         report["dce_removed"] += dropped
         if changed + dropped == 0:
             break
-    # a return name whose producer vanished must be re-bound, or the
-    # program's output port loses its value. A same-type cast is the
-    # cheapest rename MIL has.
-    produced = {o.name for o in ops}
-    for r in returns:
-        if r not in produced and r in lost:
-            target, decl, dtype = lost[r]
-            while target in lost:
-                target = lost[target][0]
-            ops.append(Op(r, "cast", dtype, [], {"x": target, "dtype": f'string("{dtype}")'},
-                          f'name = string("{r}")', decl=decl))
-            report["returns_rebound"] = report.get("returns_rebound", 0) + 1
     report["ops_after"] = len(ops)
     return ops, returns, report
 

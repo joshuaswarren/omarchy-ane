@@ -171,11 +171,22 @@ def main():
             workloads[f"fixture_{p.stem}"] = p.read_text()
 
     cases = {}
+    verified_rewrites = {}
     for name, text in workloads.items():
         out_b, rep_b = run_once(base, text)
         out_a, rep_a = run_once(candidate, text)
-        assert out_b == out_a, f"Emitted MIL mismatch on {name}"
-        assert rep_b == rep_a, f"Report mismatch on {name}: {rep_b} != {rep_a}"
+        if name in ("fixture_fused", "fixture_readout-mlp-input") and not hasattr(base, "pass_identity_views"):
+            # Only the beta/decay reshapes and their two shape constants disappear.
+            assert rep_a == {**rep_b, "identity_view_uses_bypassed": 2,
+                             "dce_removed": rep_b["dce_removed"] + 4, "ops_after": rep_b["ops_after"] - 4}
+            assert base.parse_ops(out_b)[1] == candidate.parse_ops(out_a)[1]
+            diffs = candidate.parity_check(out_b, out_a)
+            assert all(diff == 0 for diff in diffs.values()), diffs
+            verified_rewrites[name] = {"ops_before": rep_b["ops_after"], "ops_after": rep_a["ops_after"],
+                                       "max_abs_diff": diffs}
+        else:
+            assert out_b == out_a, f"Emitted MIL mismatch on {name}"
+            assert rep_b == rep_a, f"Report mismatch on {name}: {rep_b} != {rep_a}"
         if name == "transformer_24l_blobfile_transposes":
             assert rep_a["matmul_flags_absorbed"] == 2 * 24
             diffs = candidate.parity_check(text, out_a)
@@ -196,7 +207,8 @@ def main():
         "python": platform.python_version(),
         "order": "ABBA",
         "rounds": args.rounds,
-        "bit_exact_mil_and_report": True,
+        "bit_exact_mil_and_report": not verified_rewrites,
+        "verified_rewrites": verified_rewrites,
         "suite_total": abba(lambda: run_all(base), lambda: run_all(candidate), args.rounds),
         "cases": cases,
     }, indent=2))
