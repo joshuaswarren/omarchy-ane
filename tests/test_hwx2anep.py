@@ -117,7 +117,7 @@ def test_the_driver_parser_accepts_the_file(converted, family):
 
 
 def test_the_loader_shape_conditions_hold(converted, family):
-    secs, ios = parse_anep(converted)
+    secs, ios = ane_chain.parse_anep(converted)
     _, _, const_offset, kern_tail = FAMILIES[family]
     layout = ane_chain._resolve_layout(family, {}, secs, ios)
     assert layout["text_const"] == 0
@@ -243,7 +243,7 @@ def test_a_missing_buffer_is_refused(tmp_path):
 
 def _build_synthetic_h18g_hwx(subtype=11, kern_seg="__KERN_0",
                               kern_sec="__kern_0", two_inputs=False,
-                              text_bytes=None, kern_bytes=None):
+                              text_bytes=None, kern_bytes=None, const_offset=0x280):
     """Build a minimal H18G HWX with __TEXT/__text, __TEXT/__const, weights, and two IO surfaces."""
     if text_bytes is None:
         text_bytes = bytes([0x42]) * 0x200
@@ -272,15 +272,16 @@ def _build_synthetic_h18g_hwx(subtype=11, kern_seg="__KERN_0",
         return bytes(buf)
 
     text_off = 0x4000
-    const_off = text_off + 0x280
+    const_off = text_off + const_offset
     kern_off = 0x10000
     cmds = (
         seg_cmd("__TEXT", [
             ("__text", 0x30008000, len(text_bytes), text_off),
-            ("__const", 0x30008280, len(const_bytes), const_off),
+            ("__const", 0x30008000 + const_offset, len(const_bytes), const_off),
         ], len(text_bytes) + len(const_bytes))
         + seg_cmd(kern_seg, [
-            (kern_sec, 0x30010000, len(kern_bytes), kern_off),
+            (kern_sec, 0x30018000 if const_offset > CONST_BYTES else 0x30010000,
+             len(kern_bytes), kern_off),
         ], len(kern_bytes))
         + seg_cmd("__FVMLIB", [
             ("__const", 0x30000000, 0x4000, 0),
@@ -308,6 +309,83 @@ def _build_synthetic_h18g_hwx(subtype=11, kern_seg="__KERN_0",
                      "allocationBytes": 0x4000}],
     }
     return bytes(image), manifest, text_bytes, const_bytes, kern_bytes
+
+
+@pytest.mark.parametrize("subtype", [9, 11])
+def test_legacy_stream_at_copy_limit(subtype):
+    hwx, manifest, stream, const, kern = _build_synthetic_h18g_hwx(
+        subtype=subtype, text_bytes=b"T" * CONST_BYTES, const_offset=CONST_BYTES)
+    blob, plan = hwx2anep.build(hwx, manifest)
+    assert _section(blob, 2) == const + kern
+    assert _section(blob, 3) == stream
+    assert plan["const_copy_offset"] == CONST_BYTES
+    layout = ane_chain._resolve_layout("limit", {"text_const": hex(CONST_BYTES)},
+                                       *ane_chain.parse_anep(blob))
+    assert layout["text_const"] == CONST_BYTES
+
+
+@pytest.mark.parametrize("subtype,h18g", [(9, False), (10, False), (11, False), (10, True)])
+@pytest.mark.parametrize("length", [0x4200, 0x4240])
+def test_long_stream_keeps_constants_and_weights(tmp_path, subtype, h18g, length):
+    hwx, manifest, stream, const, kern = _build_synthetic_h18g_hwx(
+        subtype=subtype, text_bytes=b"T" * length, const_offset=0x4240)
+    blob, plan = hwx2anep.build(hwx, manifest, h18g=h18g, iova_base=0x30000000)
+    assert _section(blob, 2) == const + kern
+    assert _section(blob, 3) == stream.ljust(0x4240, b"\0") + const
+    assert struct.unpack_from("<I", _section(blob, 7), 0x20)[0] == len(stream)
+    assert plan["const_addr"] == plan["text_addr"] + 0x4240
+    assert plan["const_copy_offset"] == 0
+    path = tmp_path / "long.anep"
+    path.write_bytes(blob)
+    for secs, ios in (ane_chain.parse_anep(blob), ane_chain.read_anep_metadata(path)):
+        layout = ane_chain._resolve_layout("long", {}, secs, ios)
+        assert layout["text_const"] == 0
+        assert layout["kern"] == plan["kern_addr"] == layout["text"] + 0x10000
+
+
+def test_long_h18g_tile_uses_packer_copy_offset(tmp_path):
+    import ane_shexp_build as build
+
+    hwx, manifest, *_ = _build_synthetic_h18g_hwx(
+        subtype=10, text_bytes=b"T" * 0x4200, const_offset=0x4240)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "program-0.hwx").write_bytes(hwx)
+    (out / "manifest.json").write_text(json.dumps(manifest))
+    opts = build.pack_tile(build.PACKER, tmp_path, 0x30000000, tmp_path / "tile.anep")
+    assert opts[-1] == build.plan_opts(build.PACKER, tmp_path, 0x30000000)[-1] == "0x0"
+
+
+@pytest.mark.parametrize("damage", ["stream_only", "corrupt_tail", "tasks_in_tail",
+                                    "short_const", "short_descriptor"])
+def test_large_text_requires_verified_constants(tmp_path, damage):
+    hwx, manifest, *_ = _build_synthetic_h18g_hwx(
+        subtype=10, text_bytes=b"T" * 0x4200, const_offset=0x4240)
+    blob = bytearray(hwx2anep.build(hwx, manifest)[0])
+    secs, _ = parse_anep(blob)
+    offsets = {sid: off for sid, _, off in secs}
+    if damage == "stream_only":  # Legacy H17/H18G: no constants in section 3.
+        struct.pack_into("<Q", blob, 0x68, 0x4200)
+    elif damage == "corrupt_tail":
+        blob[offsets[3] + 0x823f] ^= 1
+    elif damage == "tasks_in_tail":
+        struct.pack_into("<I", blob, offsets[7] + 0x20, 0x8240)
+    elif damage == "short_const":
+        struct.pack_into("<Q", blob, 0x48, CONST_BYTES - 1)
+    else:
+        struct.pack_into("<Q", blob, 0xc8, 0x23)
+    path = tmp_path / "bad.anep"
+    path.write_bytes(blob)
+    for secs, ios in (parse_anep(blob), ane_chain.parse_anep(blob),
+                      ane_chain.read_anep_metadata(path)):
+        with pytest.raises(ane_chain.ChainError, match="constant"):
+            ane_chain._resolve_layout("bad", {}, secs, ios)
+
+
+def test_long_stream_refuses_overlapping_constant_offset():
+    hwx, manifest, *_ = _build_synthetic_h18g_hwx(subtype=9, text_bytes=b"T" * 0x4200)
+    with pytest.raises(ValueError, match="overlap"):
+        hwx2anep.build(hwx, manifest)
 
 
 def test_h18g_kern_port_collision_is_refused(tmp_path):

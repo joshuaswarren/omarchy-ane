@@ -25,8 +25,8 @@ ane_h18_prog_parse):
 
 Section ids follow the loader's expectations, not the T6021 builder's:
 id 2 carries the const (first 0x4000 bytes) and, behind it, the weights;
-id 3 carries the task stream. Native H18 packs include the following
-__const window at its compiled offset in section 3. Use text_const=0
+id 3 carries the task stream. Native H18 packs and streams over 16 KiB
+include __const at its compiled offset in section 3. Use text_const=0
 for these packs. Buffers keep their manifest ids in HWX reference order.
 
 Supported HWX subtypes: 9 (H17 - the T6050/T814x ANE generation), 10 (H18),
@@ -301,7 +301,10 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
     # as section 2 after relocation, never scan it as instructions.
     sec3 = bytearray(image[text["offset"]:text["offset"] + text["size"]])
     const_offset = const["addr"] - text["addr"]
-    inline_const = subtype == H18_SUBTYPE and not h18g and const_offset >= len(sec3)
+    # The loader's separate 16 KiB copy must fit in the first 32 KiB.
+    if const_offset < len(sec3):
+        raise ValueError("__TEXT/__const overlaps the task stream")
+    inline_const = (subtype == H18_SUBTYPE and not h18g) or const_offset > CONST_BYTES
     text_size = const_offset + CONST_BYTES if inline_const else len(sec3)
     if text_size > ANEP_MAX_BUF:
         raise ValueError("section 3 is larger than the loader allows")
