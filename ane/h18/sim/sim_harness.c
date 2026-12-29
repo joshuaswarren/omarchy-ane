@@ -59,6 +59,8 @@ struct delayed_work *sim_dwork_all[SIM_NDWORK];
 int sim_dwork_n;
 u64 sim_parked_db_pa;
 unsigned int sim_parked_db_rings;
+u64 sim_parked_pend_pa, sim_parked_ack_pa;
+unsigned int sim_parked_ack_writes;
 u32 sim_cmd_ops[16];
 u32 sim_prop[8][3];	/* CH_PROPERTY_WRITE blocks seen: arg at +8, id at +0xc, value at +0x10 */
 int sim_nprops;
@@ -139,6 +141,10 @@ static u32 sim_res_fail_prog;
 static u16 sim_res_fail_ack;
 static int sim_res_fail_n;		/* with sim_res_fail_op set: the fail applies this many times, then the firmware answers the next ring (0 = every time) */
 static enum { SIM_TERM_OK, SIM_TERM_REFUSED, SIM_TERM_WRONG_ID } sim_term_reply;
+int sim_late_fin;			/* post the hung call's finish event on the next unanswered ring of a TERMINATE */
+int sim_mal_before_answer;		/* post a MALLOC request on this ring (1 = the caller's, 2 = the watchdog's first) of a pending TERMINATE, and answer nothing until it is served */
+int sim_mal_wait;			/* set while the firmware waits for that memory */
+unsigned int sim_fail_rings;		/* rings of the pending command since the test last zeroed it */
 static u32 sim_res_spoof_prog, sim_res_spoof_proc;	/* nonzero: stamp wrong resident prog/proc into IO_T2H events */
 static u32 sim_res_dup_prog;				/* nonzero: force next LOAD_PROGRAM to return this duplicate prog_id */
 static int sim_res_malformed_create;			/* nonzero: next CREATE_PROCESS leaves proc_id at 0xffffffff */
@@ -311,11 +317,37 @@ static u8 *sim_buf_va(u64 iova)
 
 /* The firmware's side of LOAD_PROGRAM, CREATE_PROCESS, PROCEDURE_CALL, TERMINATE_PROCESS and DESTROY_PROGRAM. Returns the acknowledgement for +6: 0 ok, 3 refused by
  * the mode, 4 an id it does not know, 5 a program with a live process, 7 an address that is not in a buffer the host allocated. A call posts two IO_T2H events. */
+/* The hung call's finish event lands now, after the caller gave up on it: posted on IO_T2H the way PROCEDURE_CALL posts it, for the
+ * process the unload block names. sim_late_fin asks for it on the next unanswered ring of a TERMINATE. */
+static void sim_post_finish(const u8 *blk)
+{
+	u64 *ring = (u64 *)((u8 *)sim_dma[sim_ipc_i].va + 0xb000);
+	u8 *pool = sim_dma[sim_ipc_i - 1].va;
+	unsigned int sl = sim_t2h_posted % 0x40;
+	u8 *ev = pool + 0x1000 + sl * 0x40;
+	u32 seq = (u32)(sim_t2h_posted + 1), k = 0x300, st = 1, prog, proc;
+	u64 cookie = 0xADD0;
+
+	memcpy(&prog, blk + 8, 4);
+	memcpy(&proc, blk + 0xc, 4);
+	memset(ev, 0, 0x28);
+	memcpy(ev, &seq, 4);
+	memcpy(ev + 4, &k, 4);
+	memcpy(ev + 8, &cookie, 8);
+	memcpy(ev + 0x10, &prog, 4);
+	memcpy(ev + 0x14, &proc, 4);
+	memcpy(ev + 0x1c, &st, 4);
+	ring[sl * 8 + 1] = 0x28;
+	ring[sl * 8] = sim_dma[sim_ipc_i - 1].iova + 0x1000 + sl * 0x40;
+	sim_t2h_posted++;
+}
+
 static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 {
 	u32 prog = 0, proc = 0, v;
 	u64 cookie, a, s;
 	int i, n;
+	bool served = false;
 
 	if (sim_prog_n < (int)ARRAY_SIZE(sim_prog_ops))
 		sim_prog_ops[sim_prog_n] = op;
@@ -325,9 +357,38 @@ static u16 sim_prog_cmd(u16 op, u8 *blk, u64 cmd_len)
 	if (sim_prog_n <= (int)ARRAY_SIZE(sim_prog_ids))
 		sim_prog_ids[sim_prog_n - 1] = prog;
 	if (sim_res_fail_op == op && (!sim_res_fail_prog || sim_res_fail_prog == prog)) {
-		if (sim_res_fail_n > 0 && --sim_res_fail_n == 0)
-			sim_res_fail_op = 0;	/* unanswered this many rings; the next one is answered */
-		return sim_res_fail_ack ? sim_res_fail_ack : 3;
+		if (op == 0x203) {
+			if (sim_late_fin) {
+				sim_late_fin = 0;
+				sim_post_finish(blk);
+			}
+			sim_fail_rings++;
+			if (sim_mal_before_answer && sim_fail_rings == (unsigned int)sim_mal_before_answer) {
+				/* a MALLOC on the SHAREDMALLOC ring before the answer, in the slot the host's cursor is at: the firmware takes
+				 * no command before it has its memory */
+				u64 *sm = (u64 *)((u8 *)sim_dma[sim_ipc_i].va + 0xae00);
+
+				sm[0] = 0;
+				sm[1] = 0x8000;
+				sm[2] = 0;
+				sim_mal_before_answer = 0;
+				sim_mal_wait = 1;
+			}
+			if (sim_mal_wait) {
+				u64 *sm = (u64 *)((u8 *)sim_dma[sim_ipc_i].va + 0xae00);
+
+				if (!(sm[0] & 1))
+					return 0xffff;	/* still waiting for its memory */
+				sim_mal_wait = 0;
+				sim_res_fail_op = 0;	/* served: this ring is answered like any other */
+				served = true;
+			}
+		}
+		if (!served) {
+			if (sim_res_fail_n > 0 && --sim_res_fail_n == 0)
+				sim_res_fail_op = 0;	/* unanswered this many rings; the next one is answered */
+			return sim_res_fail_ack ? sim_res_fail_ack : 3;
+		}
 	}
 	/* After any dropped rings, model a reply that does not release the process. */
 	if (op == 0x203 && sim_term_reply != SIM_TERM_OK) {
@@ -995,6 +1056,9 @@ static void reset_all(void)
 	sim_dwork_n = 0;
 	sim_parked_db_pa = 0;
 	sim_parked_db_rings = 0;
+	sim_parked_pend_pa = 0;
+	sim_parked_ack_pa = 0;
+	sim_parked_ack_writes = 0;
 	memset(&ane_h18_pmc, 0, sizeof(ane_h18_pmc));
 	hs_prog_calls = 1;
 	hs_prog_reuse = false;
@@ -1010,6 +1074,10 @@ static void reset_all(void)
 	sim_term_reply = SIM_TERM_OK;
 	sim_res_fail_prog = 0;
 	sim_res_fail_ack = 0;
+	sim_late_fin = 0;
+	sim_mal_before_answer = 0;
+	sim_mal_wait = 0;
+	sim_fail_rings = 0;
 	sim_res_spoof_prog = 0;
 	sim_res_spoof_proc = 0;
 	sim_res_dup_prog = 0;
@@ -5283,6 +5351,10 @@ static struct ane_h18 *sim_park_ane0_boot_ane1(struct ane_h18 *ane0)
 	memcpy(sim_log, keep.log, sizeof(sim_log));
 	sim_parked_db_pa = (u64)(uintptr_t)ane0->doorbell;
 	sim_parked_db_rings = 0;
+	/* the watchdog's serve step acknowledges ANE0's interrupt and reads its pending word: parked the same way */
+	sim_parked_pend_pa = ane0->ipi_pending ? (u64)(uintptr_t)ane0->ipi_pending : 0;
+	sim_parked_ack_pa = ane0->ipi_ack ? (u64)(uintptr_t)ane0->ipi_ack : 0;
+	sim_parked_ack_writes = 0;
 	owned_fw = true;
 	fw_path = "auto";
 	if (probe_now())
@@ -5304,8 +5376,8 @@ static void pos_watchdog(void)
 	struct file f, f2;
 	char h[32], rep[128], cmd[96];
 	struct ane_h18 *ane;
-	unsigned int cursor, k;
-	int live0, db;
+	unsigned int cursor, k, reuse, stays;
+	int live0, live1, db, ret;
 	unsigned long j0;
 
 	/* WD1: cmd_retries=0 (the default), the caller's terminate unanswered, the firmware answers the third watchdog ring. */
@@ -5320,6 +5392,7 @@ static void pos_watchdog(void)
 	ane = platform_get_drvdata(&pdev);
 	live0 = res_live_dma();
 	chk(res_cmd(&f, retain, h, sizeof(h)) == 17, "WD1 retain");
+	live1 = res_live_dma();
 	h[16] = '\0';
 	snprintf(cmd, sizeof(cmd), "call %s\n", h);
 	cursor = ane->io_ring.cursor;
@@ -5348,27 +5421,38 @@ static void pos_watchdog(void)
 	    ane->io_ring.cursor == (cursor + 1) % ane->io_ring.slots,
 	    "WD1d the first two ticks ring once each, the firmware does not answer, the cursor does not move");
 	msleep(res_watchdog_ms);
-	chk(ane->live_broken && ane->res_watchdog_armed && ane->res_watchdog_rings == 0 &&
+	chk(ane->live_broken && ane->res_watchdog_armed && ane->res_watchdog_rings == 3 &&
+	    ane->res_watchdog_op == ANE_H18_CSNE_TERMINATE_PROCESS && ane->res_watchdog_settle && sim_db_writes == db + 5 &&
+	    ane->io_ring.cursor == (cursor + 2) % ane->io_ring.slots &&
+	    log_count("cmd 0x203 answered after 3 rings, 10ms of settle before the next step") == 1,
+	    "WD1e the third ring is answered: TERMINATE taken, nothing else on the ring, its settle window runs as the delay of the next tick");
+	msleep(res_watchdog_ms);
+	chk(ane->live_broken && ane->res_watchdog_armed && ane->res_watchdog_rings == 0 && !ane->res_watchdog_settle &&
 	    ane->res_watchdog_op == ANE_H18_CSNE_DESTROY_PROGRAM && sim_db_writes == db + 6 &&
 	    sim_prog_ops[sim_prog_n - 2] == 0x203 && sim_prog_ops[sim_prog_n - 1] == 0x201 &&
-	    ane->io_ring.cursor == (cursor + 2) % ane->io_ring.slots &&
-	    log_count("cmd 0x203 answered after 3 rings, DESTROY_PROGRAM submitted") == 1,
-	    "WD1e the third ring is answered: TERMINATE taken, DESTROY_PROGRAM submitted with a budget of its own, the engine still broken until it answers");
+	    ane->io_ring.cursor == (cursor + 2) % ane->io_ring.slots,
+	    "WD1e2 after the settle DESTROY_PROGRAM is submitted with a budget of its own; the engine is still broken until it answers");
 	msleep(res_watchdog_ms);
-	chk(!ane->live_broken && !ane->res_watchdog_armed && ane->res_watchdog_op == 0 && sim_db_writes == db + 6 &&
-	    ane->res_tab.slots[0].state == ANE_H18_SLOT_FREE && res_live_dma() == live0 &&
-	    ane->io_ring.cursor == (cursor + 3) % ane->io_ring.slots && sim_owner_module.refs >= 1 &&
+	chk(ane->live_broken && ane->res_watchdog_armed && ane->res_watchdog_op == ANE_H18_CSNE_DESTROY_PROGRAM &&
+	    ane->res_watchdog_settle && sim_db_writes == db + 6 && res_live_dma() == live1 &&
+	    ane->io_ring.cursor == (cursor + 3) % ane->io_ring.slots &&
+	    log_count("cmd 0x201 answered after 0 rings, 10ms of settle before the next step") == 1,
+	    "WD1f the destroy is taken and its settle window runs before the surfaces go: nothing is freed yet");
+	msleep(res_watchdog_ms);
+	chk(!ane->live_broken && !ane->res_watchdog_armed && ane->res_watchdog_op == 0 && !ane->res_watchdog_settle &&
+	    sim_db_writes == db + 6 && ane->res_tab.slots[0].state == ANE_H18_SLOT_FREE && res_live_dma() == live0 &&
+	    sim_owner_module.refs >= 1 && ane->io_ring.cursor == (cursor + 3) % ane->io_ring.slots &&
 	    log_count("watchdog: recovered the engine, cmd 0x201 answered after 0 rings, slot 0 freed") == 1,
-	    "WD1f the destroy is taken: the slot's surfaces are freed, the slot is FREE, the engine is live again, the pin stays");
+	    "WD1g after the settle the slot's surfaces are freed, the slot is FREE, the engine is live again, the pin stays");
 	sim_prog_mode = 0;
 	sim_res_fail_op = 0;
 	sim_res_fail_ack = 0;
 	res_close(&f);
-	chk(res_open(&f) == 0, "WD1g the resident session reopens after the watchdog recovered the engine: no -ESHUTDOWN (#1085)");
-	chk(res_cmd(&f, retain, h, sizeof(h)) == 17, "WD1g retain after the recovery");
+	chk(res_open(&f) == 0, "WD1h the resident session reopens after the watchdog recovered the engine: no -ESHUTDOWN (#1085)");
+	chk(res_cmd(&f, retain, h, sizeof(h)) == 17, "WD1h retain after the recovery");
 	h[16] = '\0';
 	snprintf(cmd, sizeof(cmd), "call %s\n", h);
-	chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="), "WD1h a new program retains and calls cleanly after the watchdog's recovery");
+	chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="), "WD1i a new program retains and calls cleanly after the watchdog's recovery");
 	if (strstr(rep, "digest=")) {
 		snprintf(ref_digest, sizeof(ref_digest), "%s", strstr(rep, "digest="));
 		*strchr(ref_digest, '\n') = '\0';
@@ -5376,7 +5460,7 @@ static void pos_watchdog(void)
 	res_close(&f);
 	ane_h18_remove(&pdev);
 	chk(res_live_dma() == 0 && res_live_iomaps() == 0 && sim_owner_module.refs >= 1,
-	    "WD1i clean remove; the module pin taken at the quarantine stays (only a reboot drops it)");
+	    "WD1j clean remove; the module pin taken at the quarantine stays (only a reboot drops it)");
 
 	/* WD2: the budget. The firmware never answers: res_watchdog_tries rings, then the watchdog stops and the engine stays
 	 * broken; a refused open arms it again with a fresh budget, without ringing itself. */
@@ -5588,6 +5672,7 @@ static void pos_watchdog(void)
 	snprintf(cmd, sizeof(cmd), "call %s\n", h);
 	chk(res_cmd(&f, cmd, rep, sizeof(rep)) > 0 && strstr(rep, "digest="), "WD7a the program runs");
 	snprintf(cmd, sizeof(cmd), "free %s\n", h);
+	live1 = res_live_dma();
 	sim_res_fail_op = 0x203;
 	sim_res_fail_ack = 0xffff;
 	sim_res_fail_n = 2;	/* the free's ring and one watchdog ring */
@@ -5597,9 +5682,14 @@ static void pos_watchdog(void)
 	    "WD7b the unanswered free quarantines the engine and arms the watchdog");
 	for (k = 0; k < 3; k++)
 		msleep(res_watchdog_ms);
+	chk(ane->live_broken && ane->res_watchdog_armed && ane->res_tab.slots[0].state == ANE_H18_SLOT_HELD && res_live_dma() == live1 &&
+	    sim_db_writes == db + 4 && log_count("cmd 0x203 answered after 2 rings, 10ms of settle before the next step") == 1,
+	    "WD7c two rings later the terminate is answered and, after its settle, the destroy is submitted; the slot is still HELD");
+	for (k = 0; k < 2; k++)
+		msleep(res_watchdog_ms);
 	chk(!ane->live_broken && !ane->res_watchdog_armed && ane->res_tab.slots[0].state == ANE_H18_SLOT_FREE &&
-	    res_live_dma() == live0 && sim_db_writes == db + 4 && log_count("watchdog: recovered the engine") == 1,
-	    "WD7c two rings later the terminate is answered, the destroy taken, the slot freed, the engine live again");
+	    res_live_dma() == live0 && sim_db_writes == db + 4 && log_count("watchdog: recovered the engine, cmd 0x201 answered after 0 rings") == 1,
+	    "WD7c the destroy is taken and, after its settle, the slot is freed and the engine live again");
 	sim_res_fail_op = 0;
 	sim_res_fail_ack = 0;
 	res_close(&f);
@@ -5626,11 +5716,16 @@ static void pos_watchdog(void)
 	chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && ane->live_broken && ane->res_watchdog_armed &&
 	    ane->res_watchdog_op == ANE_H18_CSNE_DESTROY_PROGRAM && sim_db_writes == db + 3 && sim_prog_ops[sim_prog_n - 1] == 0x201,
 	    "WD8a an unanswered destroy after an answered terminate arms the watchdog on the destroy");
+	live1 = res_live_dma();
 	for (k = 0; k < 2; k++)
 		msleep(res_watchdog_ms);
+	chk(ane->live_broken && ane->res_watchdog_armed && ane->res_watchdog_settle && res_live_dma() == live1 &&
+	    sim_db_writes == db + 5 && log_count("cmd 0x201 answered after 2 rings, 10ms of settle before the next step") == 1,
+	    "WD8b the destroy answered on the watchdog's second ring: its settle window runs before the surfaces go");
+	msleep(res_watchdog_ms);
 	chk(!ane->live_broken && !ane->res_watchdog_armed && ane->res_tab.slots[0].state == ANE_H18_SLOT_FREE &&
-	    res_live_dma() == live0 && sim_db_writes == db + 5 && log_count("watchdog: recovered the engine, cmd 0x201 answered after 2 rings") == 1,
-	    "WD8b the destroy answered on the watchdog's second ring: the slot freed, the engine live again");
+	    res_live_dma() == live0 && sim_db_writes == db + 5 && log_count("watchdog: recovered the engine, cmd 0x201 answered after 2 rings, slot 0 freed") == 1,
+	    "WD8b after the settle the slot is freed and the engine live again");
 	sim_prog_mode = 0;
 	sim_res_fail_op = 0;
 	sim_res_fail_ack = 0;
@@ -5638,6 +5733,96 @@ static void pos_watchdog(void)
 	chk(res_open(&f) == 0, "WD8c the resident session reopens: no -ESHUTDOWN");
 	res_close(&f);
 	ane_h18_remove(&pdev);
+
+	/* WD9: the hung call's finish event lands after the caller gave up. The watchdog's serve step takes it and gives its slot
+	 * back while the unload is pending, so the next session never sees it: with distinct ids a hanging call takes the normal
+	 * recovery, not the protocol-confusion path; with the ids reused for the new program, a hanging call does not succeed. */
+	for (reuse = 0; reuse < 2; reuse++) {
+		res_boot_live();
+		if (probe_now() || res_open(&f)) {
+			chk(false, "WD9 probe and open");
+			goto out;
+		}
+		ane = platform_get_drvdata(&pdev);
+		res_cmd(&f, retain, h, sizeof(h));
+		h[16] = '\0';
+		snprintf(cmd, sizeof(cmd), "call %s\n", h);
+		sim_prog_mode = 3;
+		sim_res_fail_op = 0x203;
+		sim_res_fail_ack = 0xffff;
+		sim_res_fail_n = 1;	/* the caller's ring unanswered, the watchdog's first ring answered */
+		sim_late_fin = 1;
+		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && ane->live_broken && ane->res_watchdog_armed && sim_t2h_posted == 1,
+		    "WD9a the hung call's finish event is posted on the caller's unanswered ring, after the caller gave up");
+		msleep(res_watchdog_ms);
+		chk(log_count("a late finish event was taken and its slot given back") == 1 && ane->res_watchdog_settle &&
+		    ane->res_watchdog_op == ANE_H18_CSNE_TERMINATE_PROCESS && sim_t2h_back >= 1,
+		    "WD9b the first tick takes the late event and gives its slot back, then the answered terminate settles");
+		for (k = 0; k < 3; k++)
+			msleep(res_watchdog_ms);
+		chk(!ane->live_broken && !ane->res_watchdog_armed && ane->res_tab.slots[0].state == ANE_H18_SLOT_FREE,
+		    "WD9c the engine is live again");
+		res_close(&f);
+		if (reuse) {
+			sim_fw_next_prog--;	/* the firmware gives the next program the hung one's ids */
+			sim_fw_next_proc--;
+		}
+		chk(res_open(&f) == 0 && res_cmd(&f, retain, h, sizeof(h)) == 17,
+		    reuse ? "WD9d the session reopens and a new program retains with the hung one's ids"
+			  : "WD9d the session reopens and a new program retains");
+		h[16] = '\0';
+		snprintf(cmd, sizeof(cmd), "call %s\n", h);
+		sim_res_fail_op = 0;	/* this call hangs too (mode 3), but its unload is answered */
+		sim_res_fail_ack = 0;
+		stays = log_count("engine stays live");
+		ret = res_cmd(&f, cmd, rep, sizeof(rep));
+		chk(ret == -EIO && !ane->live_broken && log_count("engine stays live") == stays + 1,
+		    reuse ? "WD9e with the ids reused, the new call does not succeed on the stale event: it hangs, recovers, the engine stays live"
+			  : "WD9e with distinct ids, the new call's hang takes the normal recovery, not the protocol-confusion path");
+		sim_prog_mode = 0;
+		res_close(&f);
+		ane_h18_remove(&pdev);
+	}
+
+	/* WD10: the firmware asks for memory before it answers the pending terminate, and answers nothing until it has it. The
+	 * watchdog's serve step answers the MALLOC, so the next ring is answered and the engine recovers. */
+	res_boot_live();
+	if (probe_now() || res_open(&f)) {
+		chk(false, "WD10 probe and open");
+		goto out;
+	}
+	ane = platform_get_drvdata(&pdev);
+	res_cmd(&f, retain, h, sizeof(h));
+	h[16] = '\0';
+	snprintf(cmd, sizeof(cmd), "call %s\n", h);
+	sim_prog_mode = 3;
+	sim_res_fail_op = 0x203;
+	sim_res_fail_ack = 0xffff;
+	sim_mal_before_answer = 2;	/* the request comes on the watchdog's first ring, after the caller is gone */
+	sim_fail_rings = 0;
+	db = sim_db_writes;
+	chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && ane->live_broken && ane->res_watchdog_armed && !sim_mal_wait &&
+	    log_count("fw MALLOC") == 0 && sim_db_writes == db + 2,
+	    "WD10a the caller's ring is unanswered and nothing has asked for memory yet");
+	msleep(res_watchdog_ms);
+	chk(sim_mal_wait && log_count("fw MALLOC") == 0 && ane->hs_mal_n == 0 && !ane->res_watchdog_settle && sim_db_writes == db + 3,
+	    "WD10b the watchdog's first ring gets a MALLOC request for 0x8000 bytes instead of an answer: nobody is waiting on this engine any more");
+	msleep(res_watchdog_ms);
+	chk(log_count("fw MALLOC 0x8000 bytes") == 1 && ane->hs_mal_n == 1 && !sim_mal_wait && ane->res_watchdog_settle &&
+	    sim_db_writes == db + 5,
+	    "WD10c the next tick serves the request first, then its ring is answered and the terminate settles");
+	for (k = 0; k < 3; k++)
+		msleep(res_watchdog_ms);
+	chk(!ane->live_broken && !ane->res_watchdog_armed && ane->res_tab.slots[0].state == ANE_H18_SLOT_FREE,
+	    "WD10d the engine is live again");
+	sim_prog_mode = 0;
+	sim_res_fail_op = 0;
+	sim_res_fail_ack = 0;
+	res_close(&f);
+	chk(res_open(&f) == 0, "WD10e the session reopens: no -ESHUTDOWN");
+	res_close(&f);
+	ane_h18_remove(&pdev);
+	chk(res_live_dma() == 0 && res_live_iomaps() == 0, "WD10f clean remove: the firmware's buffer went with the engine");
 
 	/* DE: the dual-engine check runs from its own mode too (pos-dual-engine), see pos_dual_engine. */
 out:
@@ -5704,8 +5889,9 @@ static void pos_dual_engine(const char *ref_digest)
 	for (k = 0; k < 3; k++)
 		msleep(res_watchdog_ms);
 	chk(sim_parked_db_rings == parked + 3 && ane->res_watchdog_rings == parked + 3 && ane->live_broken && ane->res_watchdog_armed &&
-	    !ane1->live_broken && ane1->res_open && !ane1->res_watchdog_armed && sim_db_writes == db && sim_faults == 0,
-	    "DE4 three watchdog ticks on ANE0 ring only ANE0's parked doorbell: ANE1's ring, state and lock are untouched");
+	    !ane1->live_broken && ane1->res_open && !ane1->res_watchdog_armed && sim_db_writes == db && sim_faults == 0 &&
+	    sim_parked_ack_writes == 0,
+	    "DE4 three watchdog ticks on ANE0 ring only ANE0's parked doorbell, and its serve step touches only parked registers: ANE1's ring, state and lock are untouched");
 	j0 = sim_jiffies;
 	chk(res_open_ane(ane, &f) == -ESHUTDOWN && sim_jiffies == j0 && sim_parked_db_rings == parked + 3 && sim_db_writes == db,
 	    "DE4b ANE0's own open still refuses with -ESHUTDOWN at once, with the bus on ANE1: the watchdog has not rung its way out");
@@ -5839,10 +6025,10 @@ static void resident_spec(void)
 		chk(res_cmd(&f, cmd, rep, sizeof(rep)) == -EIO && ane->live_broken && ane->res_watchdog_armed &&
 		    res_open(&f2) == -ESHUTDOWN,
 		    "an unanswered recovery unload quarantines the engine and arms the watchdog; the open refuses while the unload is pending");
-		for (k = 0; k < 3; k++)
+		for (k = 0; k < 5; k++)
 			msleep(res_watchdog_ms);
 		chk(!ane->live_broken && !ane->res_watchdog_armed && log_count("watchdog: recovered the engine") == 1,
-		    "the watchdog rings the pending unload again and the engine returns to service once the firmware answers");
+		    "the watchdog rings the pending unload again and the engine returns to service once the firmware answers, after the settle windows an unload keeps");
 		res_close(&f);
 		chk(res_open(&f) == 0, "the open after the recovered timeout returns 0, not -ESHUTDOWN (#1085)");
 		sim_prog_mode = 0;

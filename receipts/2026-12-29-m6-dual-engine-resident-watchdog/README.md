@@ -13,16 +13,25 @@ A per-engine **resident call timeout watchdog** (`struct ane_h18.res_watchdog`, 
   probe left the slot HELD, the module pinned and `live_broken` set, and every later open returned
   `ESHUTDOWN` until reboot. Nothing ever rang the pending command again.
 - Now: that quarantine is unchanged, and the pending command is handed to the watchdog. Every
-  `res_watchdog_ms` a tick takes the answer if the firmware has returned the slot, else rings the
-  doorbell once and tries again, up to `res_watchdog_tries` rings per command. An answered
-  TERMINATE submits DESTROY (taken on a later tick); an answered DESTROY frees the slot's surfaces,
-  marks the slot FREE and clears `live_broken`, so the next open returns 0. A refusal keeps the slot
-  HELD and the pin but clears `live_broken` (the channel answered), as the caller's own path does.
-  A wrong reply, or a spent budget, leaves the engine broken until reboot. A refused open of a
-  broken engine arms the watchdog again with a fresh budget, so a firmware that answers late is
-  caught whenever the user retries; the open itself still returns `ESHUTDOWN` while the unload is
-  pending.
-- The tick never sleeps under `res_lock` and never puts a command on the ring other than the unload
+  `res_watchdog_ms` tick serves the engine the way every other wait in this driver does
+  (`ane_h18_prog_settle`: interrupt acknowledgement, SHAREDMALLOC, IO_T2H), takes the answer if the
+  firmware has returned the slot, else rings the doorbell once and tries again, up to
+  `res_watchdog_tries` rings per command. An answered TERMINATE is followed by the settle window an
+  unload keeps, then DESTROY (taken on a later tick), then the same window, then the slot's
+  surfaces are freed, the slot marked FREE and `live_broken` cleared, so the next open returns 0.
+  A refusal keeps the slot HELD and the pin but clears `live_broken` (the channel answered), as the
+  caller's own path does. A wrong reply, or a spent budget, leaves the engine broken until reboot.
+  A refused open of a broken engine arms the watchdog again with a fresh budget, so a firmware that
+  answers late is caught whenever the user retries; the open itself still returns `ESHUTDOWN` while
+  the unload is pending.
+- Why the serve step and the windows matter (review round 1, lane w71): a tick that only reads the
+  command slot breaks the case this is for. A firmware that asks for memory before it answers
+  waits for it and answers nothing; the hung call's finish event, if it lands late, sits in
+  `IO_T2H` for the next session to misread (a hang then looks like protocol confusion, and with ids
+  the firmware reuses, a call that never finished returns success); and the surfaces must not go
+  the instant DESTROY is acknowledged. A tick still never sleeps under `res_lock`: the settle
+  window is the delay of the next tick.
+- A tick never sleeps under `res_lock` and never puts a command on the ring other than the unload
   the verbs asked for. While an engine is broken every verb refuses before the ring (checked), so the
   watchdog is the ring's only user. `ane_h18_remove` cancels the work after the teardown sweep.
   The module pin is kept: only a reboot drops it.
@@ -61,6 +70,13 @@ series; `sim_h18 resident-spec` (coreglass-hw-spec workflow, the required `ane-s
 - WD6: the parameter bounds are refused at probe before any bus access.
 - WD7/WD8: the `free` verb's unanswered unload, and an unanswered DESTROY after an answered
   TERMINATE, are owned the same way.
+- WD9: the hung call's finish event lands after the caller gave up. The first watchdog tick takes it
+  and gives its slot back. The next session's hanging call then takes the normal recovery, both with
+  distinct ids and with the firmware reusing the hung program's ids for the new one (where the
+  stale event would otherwise have made the call "succeed").
+- WD10: the firmware posts a SHAREDMALLOC request on the watchdog's first ring instead of an
+  answer. The next tick serves it first, then its ring is answered, and the engine recovers; the
+  firmware's buffer goes with the engine at remove.
 - DE (the dual-engine tree, `debugfs/ane` + `debugfs/ane1`): ANE0 is quarantined with its watchdog
   ringing; ANE1 is brought up on the same bus while ANE0 stays attached. ANE0's watchdog rang 5
   times during ANE1's boot and ANE1 booted with no bus fault (every ring landed on ANE0's parked
@@ -68,10 +84,12 @@ series; `sim_h18 resident-spec` (coreglass-hw-spec workflow, the required `ane-s
   ANE1 retains and calls with the digest a healthy engine gives for the same program, three more
   watchdog ticks on ANE0 change nothing on ANE1, ANE1 tears down cleanly and leaves ANE0's
   quarantine alone, and removing ANE0 cancels its watchdog.
-- Eight mutation controls (`make sim-all`, 117 controls discriminate, 0 do not): never armed (pos and
-  resident-spec modes), never rings, recovered engine kept broken, cancel removed, re-arm removed,
-  refusal kept broken, and a module-global quarantine flag run against the dual-engine check alone:
-  that one fails exactly at DE2, ANE1's open refused for ANE0's wedge.
+- Eleven mutation controls (`make sim-all`, 120 controls discriminate, 0 do not): never armed (pos
+  and resident-spec modes), never rings, recovered engine kept broken, cancel removed, re-arm
+  removed, refusal kept broken, a module-global quarantine flag run against the dual-engine check
+  alone (fails exactly at DE2, ANE1's open refused for ANE0's wedge), and for round 1: the tick
+  serves nothing (fails exactly at WD10c-f), drains nothing (fails exactly at WD9b and WD9e), and
+  the settle window never runs (fails at the settle checks).
 
 Evidence: `data/sim-pos.txt`, `data/sim-resident-spec.txt`, `data/sim-pos-dual-engine.txt`,
 `data/sim-all-verdicts.txt`, hashed in `data/SHA256SUMS`.

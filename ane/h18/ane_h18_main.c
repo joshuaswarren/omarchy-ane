@@ -164,8 +164,10 @@ static unsigned int cmd_retries;
 module_param(cmd_retries, uint, 0444);
 MODULE_PARM_DESC(cmd_retries, "keep_alive=1: extra doorbell rings for an unanswered resident TERMINATE_PROCESS or DESTROY_PROGRAM, 0 to 2, each with another hs_wait_ms budget. Default 0: the M6 firmware answered none of nine rings after a wedged call (#1085).");
 
-/* The resident call timeout watchdog never sleeps under res_lock: one tick is a slot read and, while the firmware stays
- * silent, one doorbell ring. Each arming gets a bounded number of rings; a refused open of the broken engine arms it again. */
+/* The resident call timeout watchdog never sleeps under res_lock: one tick serves the engine (interrupt ack, SHAREDMALLOC,
+ * IO_T2H), reads the slot and, while the firmware stays silent, rings once. The settle windows an unload keeps between its
+ * steps are the delay of the next tick, not a sleep. Each command gets a bounded number of rings; a refused open of the
+ * broken engine arms the watchdog again. */
 #define ANE_H18_RES_WATCHDOG_MS_MIN 100U
 #define ANE_H18_RES_WATCHDOG_MS_MAX 60000U
 #define ANE_H18_RES_WATCHDOG_TRIES_MAX 600U
@@ -535,6 +537,7 @@ struct ane_h18 {
 	u32 res_watchdog_len;			/* its ring length word */
 	unsigned int res_watchdog_idx;		/* its slot in res_tab */
 	unsigned int res_watchdog_rings;	/* doorbell rings since the last arming */
+	unsigned long res_watchdog_settle;	/* jiffies deadline of the settle window after an answered step, 0 = none: the window ane_h18_res_unload sleeps is the delay of the next tick */
 	struct drm_device *accel_dev;	/* CONFIG_DRM_ACCEL: the /dev/accel/accelN minor, set while live or bound at stage=dt */
 	u64 stats_jobs, stats_busy_ns;	/* ane_stats producer counters: resident calls and their engine-measured ns */
 };
@@ -4453,18 +4456,34 @@ static int ane_h18_res_unload_cmd(struct ane_h18 *ane, u16 op, u32 len, const u8
  * HELD at the IO cursor, live_broken refused every later open with ESHUTDOWN, and nothing rang the pending command again. On
  * the M6 the firmware behind a hung call answered no ring at all (measured 2026-12-27: 34 rings over 28 minutes), which is why
  * cmd_retries defaults to 0 and why this watchdog does not claim that board; it is for a firmware that answers late. After the
- * caller has its error the watchdog owns the pending command: every res_watchdog_ms a tick takes the answer if the slot came
- * back, else rings the doorbell once and tries again, up to res_watchdog_tries rings per command. A tick never sleeps and never
- * puts a command on the ring other than the unload the verbs asked for: TERMINATE_PROCESS, then DESTROY_PROGRAM once the terminate
- * answered. An answered destroy tears the slot down and the engine returns to service; a refusal keeps the slot HELD and the
- * module pin but the channel answered, so the engine is live again, as in the caller's own path; a reply that is not the answer
- * to the pending command, or a spent budget, leaves the engine broken until reboot. While the engine is broken every verb
- * refuses before the ring, so the watchdog is the only user of it; remove cancels the work. The module pin stays: only a reboot
- * drops it (ane_h18_pin_module). */
+ * caller has its error the watchdog owns the pending command: every res_watchdog_ms a tick serves the engine the way every
+ * wait in this driver does (ane_h18_prog_settle: interrupt acknowledgement, SHAREDMALLOC, IO_T2H), takes the answer if the slot
+ * came back, else rings the doorbell once and tries again, up to res_watchdog_tries rings per command. Serving matters for the
+ * case this is for: a firmware that asks for memory before it answers gets it, and the hung call's finish event, if it lands
+ * late, is taken here and not by the next session. A tick never sleeps under res_lock and never puts a command on the ring
+ * other than the unload the verbs asked for: TERMINATE_PROCESS, then, after the settle window an unload keeps, DESTROY_PROGRAM
+ * once the terminate answered, and, after the same window, the teardown. An answered destroy tears the slot down and the engine
+ * returns to service; a refusal keeps the slot HELD and the module pin but the channel answered, so the engine is live again,
+ * as in the caller's own path; a reply that is not the answer to the pending command, or a spent budget, leaves the engine
+ * broken until reboot. While the engine is broken every verb refuses before the ring, so the watchdog is the only user of it;
+ * remove cancels the work. The module pin stays: only a reboot drops it (ane_h18_pin_module). */
+
+static void ane_h18_res_watchdog_queue_at(struct ane_h18 *ane, unsigned int ms)
+{
+	schedule_delayed_work(&ane->res_watchdog, msecs_to_jiffies(ms));
+}
 
 static void ane_h18_res_watchdog_queue(struct ane_h18 *ane)
 {
-	schedule_delayed_work(&ane->res_watchdog, msecs_to_jiffies(res_watchdog_ms));
+	ane_h18_res_watchdog_queue_at(ane, res_watchdog_ms);
+}
+
+/* With res_lock held. The watchdog stops: nothing is watched any more. */
+static void ane_h18_res_watchdog_stop(struct ane_h18 *ane)
+{
+	ane->res_watchdog_armed = false;
+	ane->res_watchdog_op = 0;
+	ane->res_watchdog_settle = 0;
 }
 
 /* With res_lock held. Watch the command still pending at the IO cursor for slot idx. The budget is per command: an idle
@@ -4481,6 +4500,7 @@ static void ane_h18_res_watchdog_arm(struct ane_h18 *ane, unsigned int idx, u16 
 	ane->res_watchdog_idx = idx;
 	if (fresh) {
 		ane->res_watchdog_rings = 0;
+		ane->res_watchdog_settle = 0;
 		dev_info(ane->dev, "ane_h18 resident call watchdog: cmd %#x unanswered, rung again every %ums up to %u times\n",
 			 op, res_watchdog_ms, res_watchdog_tries);
 	}
@@ -4507,22 +4527,82 @@ static void ane_h18_res_watchdog_rearm(struct ane_h18 *ane)
 	ane_h18_res_watchdog_arm(ane, ane->res_watchdog_idx, ane->res_watchdog_op, ane->res_watchdog_len);
 }
 
+/* With res_lock held. The terminate of slot idx was answered and has settled: destroy the program, with a budget of its own.
+ * 0 = the destroy is pending and watched, else the watchdog stopped and the engine stays broken. */
+static int ane_h18_res_watchdog_destroy(struct ane_h18 *ane, struct ane_h18_res_slot *slot)
+{
+	u8 cmd[ANE_H18_PROG_BLOCK];
+	int sret;
+
+	if (!slot)
+		return -ENOENT;
+	memset(cmd, 0, sizeof(cmd));
+	memcpy(cmd + 8, &slot->prog_id, 4);
+	sret = ane_h18_cmd_submit(ane, &ane->io_ring, ANE_H18_CSNE_DESTROY_PROGRAM, 0x0c, false, 0, cmd + 8, 4);
+	if (sret)
+		return sret;
+	ane->res_watchdog_op = ANE_H18_CSNE_DESTROY_PROGRAM;
+	ane->res_watchdog_len = 0x0c;
+	ane->res_watchdog_rings = 0;
+	ane_h18_res_watchdog_queue(ane);
+	return 0;
+}
+
+/* With res_lock held. The destroy of slot idx was answered and has settled: the slot tears down like a free and the engine
+ * returns to service. rings = the rings its destroy cost. */
+static void ane_h18_res_watchdog_recovered(struct ane_h18 *ane, struct ane_h18_res_slot *slot,
+					   unsigned int idx, unsigned int rings)
+{
+	struct ane_h18_iova_range leaked[ANE_H18_SLOT_MAX_RANGES];
+	unsigned int nleaked = 0;
+
+	ane_h18_res_watchdog_stop(ane);
+	ane->live_broken = false;
+	if (!slot) {
+		dev_err(ane->dev, "ane_h18 resident call watchdog: cmd %#x answered after %u rings but slot %u is gone; engine live again, nothing freed\n",
+			ANE_H18_CSNE_DESTROY_PROGRAM, rings, idx);
+		return;
+	}
+	if (!ane_h18_res_free_slot_surfaces(ane, slot, leaked, &nleaked)) {
+		ane_h18_res_mark_held(slot, leaked, nleaked);
+		dev_err(ane->dev, "ane_h18 resident call watchdog: recovered the engine, cmd %#x answered after %u rings, surfaces retained (slot %u HELD, module pinned)\n",
+			ANE_H18_CSNE_DESTROY_PROGRAM, rings, idx);
+	} else {
+		ane_h18_res_mark_free(slot);
+		dev_err(ane->dev, "ane_h18 resident call watchdog: recovered the engine, cmd %#x answered after %u rings, slot %u freed (module pinned until reboot)\n",
+			ANE_H18_CSNE_DESTROY_PROGRAM, rings, idx);
+	}
+}
+
+/* With res_lock held. Serve the engine the way every wait in this driver does (ane_h18_prog_settle): acknowledge a pending
+ * interrupt, answer a SHAREDMALLOC request (a firmware that waits for memory answers nothing), and drain IO_T2H, so the hung
+ * call's finish event, if it lands late, is taken here and not by the next session. True when such an event was taken. */
+static bool ane_h18_res_watchdog_serve(struct ane_h18 *ane)
+{
+	u64 digest = 0;
+	u32 last_pend = 0;
+	bool fin = false;
+
+	ane_h18_chan_poll(ane, 1, &digest, &last_pend);
+	ane_h18_prog_t2h(ane, &ane->t2h_cursor, &fin);
+	if (fin)
+		dev_info(ane->dev, "ane_h18 resident call watchdog: a late finish event was taken and its slot given back\n");
+	return fin;
+}
+
 static void ane_h18_res_watchdog_work(struct work_struct *work)
 {
 	struct ane_h18 *ane = container_of(to_delayed_work(work), struct ane_h18, res_watchdog);
-	struct ane_h18_iova_range leaked[ANE_H18_SLOT_MAX_RANGES];
 	struct ane_h18_res_slot *slot;
-	unsigned int nleaked = 0, idx, rings;
+	unsigned int idx, rings;
 	u16 op;
 	u32 len;
-	u8 cmd[ANE_H18_PROG_BLOCK];
-	int ret, sret;
+	int ret;
 
 	mutex_lock(&ane->res_lock);
 	if (!ane->res_watchdog_armed || !ane->live || !ane->live_broken) {
 		/* cancelled, or the engine is going down: nothing is pending for this watchdog any more */
-		ane->res_watchdog_armed = false;
-		ane->res_watchdog_op = 0;
+		ane_h18_res_watchdog_stop(ane);
 		mutex_unlock(&ane->res_lock);
 		return;
 	}
@@ -4531,6 +4611,30 @@ static void ane_h18_res_watchdog_work(struct work_struct *work)
 	op = ane->res_watchdog_op;
 	len = ane->res_watchdog_len;
 	rings = ane->res_watchdog_rings;
+	ane_h18_res_watchdog_serve(ane);
+
+	if (ane->res_watchdog_settle) {
+		/* the previous step was answered; its settle window, the one ane_h18_res_unload keeps, runs as this delay */
+		if (time_after(ane->res_watchdog_settle, jiffies)) {
+			ane_h18_res_watchdog_queue_at(ane, jiffies_to_msecs(ane->res_watchdog_settle - jiffies));
+			mutex_unlock(&ane->res_lock);
+			return;
+		}
+		ane->res_watchdog_settle = 0;
+		if (op == ANE_H18_CSNE_TERMINATE_PROCESS) {
+			ret = ane_h18_res_watchdog_destroy(ane, slot);
+			if (ret) {
+				ane_h18_res_watchdog_stop(ane);
+				dev_err(ane->dev, "ane_h18 resident call watchdog: DESTROY_PROGRAM not submitted after the answered TERMINATE (%d); engine broken until reboot\n",
+					ret);
+			}
+		} else {
+			ane_h18_res_watchdog_recovered(ane, slot, idx, rings);
+		}
+		mutex_unlock(&ane->res_lock);
+		return;
+	}
+
 	ret = ane_h18_cmd_take(ane, &ane->io_ring, op, len);
 	if (ret == -ETIMEDOUT) {
 		if (rings >= res_watchdog_tries) {
@@ -4551,60 +4655,26 @@ static void ane_h18_res_watchdog_work(struct work_struct *work)
 		}
 	}
 	if (ret == -EPROTO) {
-		ane->res_watchdog_armed = false;
-		ane->res_watchdog_op = 0;
+		ane_h18_res_watchdog_stop(ane);
 		dev_err(ane->dev, "ane_h18 resident call watchdog: the reply on ring %u is not the answer to cmd %#x; engine broken until reboot\n",
 			rings, op);
 		mutex_unlock(&ane->res_lock);
 		return;
 	}
-	if (op == ANE_H18_CSNE_TERMINATE_PROCESS) {
-		if (ret || !slot) {
-			/* refused: the process could not be released; the channel answered, so the engine is live again, the slot HELD */
-			ane->res_watchdog_armed = false;
-			ane->res_watchdog_op = 0;
-			ane->live_broken = false;
-			dev_err(ane->dev, "ane_h18 resident call watchdog: cmd %#x refused after %u rings (slot %u HELD, module pinned); engine live again\n",
-				op, rings, idx);
-			mutex_unlock(&ane->res_lock);
-			return;
-		}
-		/* the process is gone: destroy the program, and take that answer on a later tick with a budget of its own */
-		memset(cmd, 0, sizeof(cmd));
-		memcpy(cmd + 8, &slot->prog_id, 4);
-		sret = ane_h18_cmd_submit(ane, &ane->io_ring, ANE_H18_CSNE_DESTROY_PROGRAM, 0x0c, false, 0, cmd + 8, 4);
-		if (sret) {
-			ane->res_watchdog_armed = false;
-			ane->res_watchdog_op = 0;
-			dev_err(ane->dev, "ane_h18 resident call watchdog: DESTROY_PROGRAM not submitted after the answered TERMINATE (%d); engine broken until reboot\n",
-				sret);
-			mutex_unlock(&ane->res_lock);
-			return;
-		}
-		dev_info(ane->dev, "ane_h18 resident call watchdog: cmd %#x answered after %u rings, DESTROY_PROGRAM submitted\n", op, rings);
-		ane->res_watchdog_op = ANE_H18_CSNE_DESTROY_PROGRAM;
-		ane->res_watchdog_len = 0x0c;
-		ane->res_watchdog_rings = 0;
-		ane_h18_res_watchdog_queue(ane);
+	if (ret) {
+		/* refused: the channel answered, so the engine is live again; the slot stays HELD and pinned, no destroy goes out after a refused terminate */
+		ane_h18_res_watchdog_stop(ane);
+		ane->live_broken = false;
+		dev_err(ane->dev, "ane_h18 resident call watchdog: cmd %#x refused after %u rings (slot %u HELD, module pinned); engine live again\n",
+			op, rings, idx);
 		mutex_unlock(&ane->res_lock);
 		return;
 	}
-	/* DESTROY_PROGRAM answered */
-	ane->res_watchdog_armed = false;
-	ane->res_watchdog_op = 0;
-	ane->live_broken = false;
-	if (ret || !slot) {
-		dev_err(ane->dev, "ane_h18 resident call watchdog: cmd %#x refused after %u rings (slot %u HELD, module pinned); engine live again\n",
-			op, rings, idx);
-	} else if (!ane_h18_res_free_slot_surfaces(ane, slot, leaked, &nleaked)) {
-		ane_h18_res_mark_held(slot, leaked, nleaked);
-		dev_err(ane->dev, "ane_h18 resident call watchdog: recovered the engine, cmd %#x answered after %u rings, surfaces retained (slot %u HELD, module pinned)\n",
-			op, rings, idx);
-	} else {
-		ane_h18_res_mark_free(slot);
-		dev_err(ane->dev, "ane_h18 resident call watchdog: recovered the engine, cmd %#x answered after %u rings, slot %u freed (module pinned until reboot)\n",
-			op, rings, idx);
-	}
+	/* answered: keep the settle window an unload keeps after this step before the next one, as the delay of the next tick */
+	ane->res_watchdog_settle = jiffies + msecs_to_jiffies(hs_settle_ms);
+	dev_info(ane->dev, "ane_h18 resident call watchdog: cmd %#x answered after %u rings, %ums of settle before the next step\n",
+		 op, rings, hs_settle_ms);
+	ane_h18_res_watchdog_queue_at(ane, hs_settle_ms);
 	mutex_unlock(&ane->res_lock);
 }
 
@@ -6385,8 +6455,7 @@ static void ane_h18_remove(struct platform_device *pdev)
 			ane_h18_res_teardown_all(ane);
 			/* the sweep may have armed the watchdog on an unanswered unload: the ring goes away below, so stop it
 			 * (armed=false first, under the lock, so a tick that already started does not queue another) */
-			ane->res_watchdog_armed = false;
-			ane->res_watchdog_op = 0;
+			ane_h18_res_watchdog_stop(ane);
 			mutex_unlock(&ane->res_lock);
 			cancel_delayed_work_sync(&ane->res_watchdog);
 			ane_h18_live_shutdown(ane);

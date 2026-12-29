@@ -378,12 +378,14 @@ sim-h18 positive controls:
   WD1b while broken, an open refuses with -ESHUTDOWN at once: no wait, no ring PASS
   WD1c while broken, free and retain refuse with -ESHUTDOWN before the ring: the watchdog is the ring's only user PASS
   WD1d the first two ticks ring once each, the firmware does not answer, the cursor does not move PASS
-  WD1e the third ring is answered: TERMINATE taken, DESTROY_PROGRAM submitted with a budget of its own, the engine still broken until it answers PASS
-  WD1f the destroy is taken: the slot's surfaces are freed, the slot is FREE, the engine is live again, the pin stays PASS
-  WD1g the resident session reopens after the watchdog recovered the engine: no -ESHUTDOWN (#1085) PASS
-  WD1g retain after the recovery                                             PASS
-  WD1h a new program retains and calls cleanly after the watchdog's recovery PASS
-  WD1i clean remove; the module pin taken at the quarantine stays (only a reboot drops it) PASS
+  WD1e the third ring is answered: TERMINATE taken, nothing else on the ring, its settle window runs as the delay of the next tick PASS
+  WD1e2 after the settle DESTROY_PROGRAM is submitted with a budget of its own; the engine is still broken until it answers PASS
+  WD1f the destroy is taken and its settle window runs before the surfaces go: nothing is freed yet PASS
+  WD1g after the settle the slot's surfaces are freed, the slot is FREE, the engine is live again, the pin stays PASS
+  WD1h the resident session reopens after the watchdog recovered the engine: no -ESHUTDOWN (#1085) PASS
+  WD1h retain after the recovery                                             PASS
+  WD1i a new program retains and calls cleanly after the watchdog's recovery PASS
+  WD1j clean remove; the module pin taken at the quarantine stays (only a reboot drops it) PASS
   WD2a a terminate the firmware never answers quarantines the engine and arms the watchdog PASS
   WD2b two ticks: two rings, the budget of 2 reached                         PASS
   WD2c the next tick spends the budget: no ring, one line, the engine broken, the command still pending PASS
@@ -412,11 +414,29 @@ sim-h18 positive controls:
   WD6 the upper bounds probe live                                            PASS
   WD7a the program runs                                                      PASS
   WD7b the unanswered free quarantines the engine and arms the watchdog      PASS
-  WD7c two rings later the terminate is answered, the destroy taken, the slot freed, the engine live again PASS
+  WD7c two rings later the terminate is answered and, after its settle, the destroy is submitted; the slot is still HELD PASS
+  WD7c the destroy is taken and, after its settle, the slot is freed and the engine live again PASS
   WD7d the resident session reopens: no -ESHUTDOWN                           PASS
   WD8a an unanswered destroy after an answered terminate arms the watchdog on the destroy PASS
-  WD8b the destroy answered on the watchdog's second ring: the slot freed, the engine live again PASS
+  WD8b the destroy answered on the watchdog's second ring: its settle window runs before the surfaces go PASS
+  WD8b after the settle the slot is freed and the engine live again          PASS
   WD8c the resident session reopens: no -ESHUTDOWN                           PASS
+  WD9a the hung call's finish event is posted on the caller's unanswered ring, after the caller gave up PASS
+  WD9b the first tick takes the late event and gives its slot back, then the answered terminate settles PASS
+  WD9c the engine is live again                                              PASS
+  WD9d the session reopens and a new program retains                         PASS
+  WD9e with distinct ids, the new call's hang takes the normal recovery, not the protocol-confusion path PASS
+  WD9a the hung call's finish event is posted on the caller's unanswered ring, after the caller gave up PASS
+  WD9b the first tick takes the late event and gives its slot back, then the answered terminate settles PASS
+  WD9c the engine is live again                                              PASS
+  WD9d the session reopens and a new program retains with the hung one's ids PASS
+  WD9e with the ids reused, the new call does not succeed on the stale event: it hangs, recovers, the engine stays live PASS
+  WD10a the caller's ring is unanswered and nothing has asked for memory yet PASS
+  WD10b the watchdog's first ring gets a MALLOC request for 0x8000 bytes instead of an answer: nobody is waiting on this engine any more PASS
+  WD10c the next tick serves the request first, then its ring is answered and the terminate settles PASS
+  WD10d the engine is live again                                             PASS
+  WD10e the session reopens: no -ESHUTDOWN                                   PASS
+  WD10f clean remove: the firmware's buffer went with the engine             PASS
   DE0 ANE0 (debugfs/ane) is quarantined with its watchdog armed              PASS
   DE1 ANE1 probes and boots live on the re-pointed bus while ANE0 stays attached, quarantined, its watchdog armed PASS
   ANE0 watchdog rings during ANE1's boot: 0
@@ -424,7 +444,7 @@ sim-h18 positive controls:
   DE2 ANE1's resident open returns 0 at once while ANE0 is quarantined: no simulated wait, no ring on either engine PASS
   DE3 ANE1 retains while ANE0 is broken                                      PASS
   DE3 ANE1 calls while ANE0 is broken, with the digest a healthy engine gives for the same program PASS
-  DE4 three watchdog ticks on ANE0 ring only ANE0's parked doorbell: ANE1's ring, state and lock are untouched PASS
+  DE4 three watchdog ticks on ANE0 ring only ANE0's parked doorbell, and its serve step touches only parked registers: ANE1's ring, state and lock are untouched PASS
   DE4b ANE0's own open still refuses with -ESHUTDOWN at once, with the bus on ANE1: the watchdog has not rung its way out PASS
   DE5 ANE1 still answers a call after ANE0's watchdog rang                   PASS
   DE6 ANE1 tears down cleanly and leaves ANE0's quarantine, its armed watchdog and its pin alone PASS

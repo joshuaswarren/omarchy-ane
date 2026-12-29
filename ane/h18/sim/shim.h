@@ -490,10 +490,18 @@ static inline void sim_event(int write, u64 pa, u32 val)
 
 static inline bool sim_in(u64 pa, u64 base, u32 size) { return pa >= base && pa < base + size; }
 
+extern u64 sim_parked_pend_pa;		/* the parked engine's interrupt-pending register: reads 0, nothing is pending for it */
+extern u64 sim_parked_ack_pa;		/* the parked engine's interrupt-ack register: a write is counted, not delivered */
+extern unsigned int sim_parked_ack_writes;
+
 static inline u32 bus_read(u64 pa)
 {
 	u32 off, v = 0xdeadbeef;
-	int gi, i = sim_psd_of(pa, &off);
+	int gi, i;
+
+	if (sim_parked_pend_pa && pa == sim_parked_pend_pa)
+		return 0;
+	i = sim_psd_of(pa, &off);
 
 	for (gi = 0; gi < 2; gi++) {
 		if (sim_gate_pa[gi] && pa >= sim_gate_pa[gi] && pa < sim_gate_pa[gi] + 0x1000) {
@@ -610,6 +618,10 @@ static inline void bus_write(u64 pa, u32 v)
 
 	if (sim_parked_db_pa && pa == sim_parked_db_pa) {
 		sim_parked_db_rings++;
+		return;
+	}
+	if (sim_parked_ack_pa && pa == sim_parked_ack_pa) {
+		sim_parked_ack_writes++;
 		return;
 	}
 	i = sim_psd_of(pa, &off);
@@ -1205,6 +1217,7 @@ static inline void iommu_domain_free(struct iommu_domain *dom) { sim_iorec(SIM_I
 extern unsigned long sim_jiffies;
 #define jiffies sim_jiffies
 static inline unsigned long msecs_to_jiffies(unsigned int ms) { return ms; }
+static inline unsigned int jiffies_to_msecs(unsigned long j) { return (unsigned int)j; }
 static inline bool time_after(unsigned long a, unsigned long b) { return (long)(b - a) < 0; }
 extern void sim_usleep_hook(void);
 

@@ -21,6 +21,6 @@
   missing finish times out and unload probe recovers the engine              PASS
   resident timeout is one hs_wait_ms per submission (+1 sim sleep tick)      PASS
   an unanswered recovery unload quarantines the engine and arms the watchdog; the open refuses while the unload is pending PASS
-  the watchdog rings the pending unload again and the engine returns to service once the firmware answers PASS
+  the watchdog rings the pending unload again and the engine returns to service once the firmware answers, after the settle windows an unload keeps PASS
   the open after the recovered timeout returns 0, not -ESHUTDOWN (#1085)     PASS
 resident-spec rc=0

@@ -6,7 +6,7 @@
   DE2 ANE1's resident open returns 0 at once while ANE0 is quarantined: no simulated wait, no ring on either engine PASS
   DE3 ANE1 retains while ANE0 is broken                                      PASS
   DE3 ANE1 calls while ANE0 is broken, with the digest a healthy engine gives for the same program PASS
-  DE4 three watchdog ticks on ANE0 ring only ANE0's parked doorbell: ANE1's ring, state and lock are untouched PASS
+  DE4 three watchdog ticks on ANE0 ring only ANE0's parked doorbell, and its serve step touches only parked registers: ANE1's ring, state and lock are untouched PASS
   DE4b ANE0's own open still refuses with -ESHUTDOWN at once, with the bus on ANE1: the watchdog has not rung its way out PASS
   DE5 ANE1 still answers a call after ANE0's watchdog rang                   PASS
   DE6 ANE1 tears down cleanly and leaves ANE0's quarantine, its armed watchdog and its pin alone PASS
