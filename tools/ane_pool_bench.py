@@ -12,7 +12,8 @@ transport the path speaks.
 ane_chain spec model); --mode pool runs the same jobs through
 EnginePool's work-conserving pull queue. Both retain the program once
 per engine and report wall seconds and the per-engine split, so the
-pair makes the static-vs-pull delta visible on real firmware.
+pair makes the static-vs-pull delta visible on real firmware. Both
+measure through ioctl completion without copying outputs to Python bytes.
 
     ane_pool_bench.py --engine /sys/kernel/debug/ane/resident \
         --engine /sys/kernel/debug/ane1/resident \
@@ -166,8 +167,9 @@ def main():
             retain_s.append(time.perf_counter() - t0)
 
         def submit(session, engine_idx, job):
-            latency, digest, outs = session.call_multi(
-                handles[engine_idx], job["inputs"], job["outputs"])
+            latency, digest, _ = session.call_multi(
+                handles[engine_idx], job["inputs"], job["outputs"],
+                copy_outputs=False)
             return latency, digest
 
         warm_job = {"inputs": [(in_id, b"\x00" * in_len)
@@ -198,6 +200,7 @@ def main():
             session.close()
     print(json.dumps({
         "fw": args.fw, "mode": args.mode, "runs": rows,
+        "copy_outputs": False,
         "retain_s": [round(r, 3) for r in retain_s],
         "layout": {k: hex(v) for k, v in layout.items()},
     }))

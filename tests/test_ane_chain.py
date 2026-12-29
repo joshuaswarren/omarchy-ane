@@ -1796,6 +1796,48 @@ def test_call_multi_buckets_keep_exact_wire_lengths(resident):
     assert len(res._plans) == 2
 
 
+def test_call_multi_shorter_readonly_views_keep_scratch_capacity():
+    dev = FakeDev()
+    res = Resident("eng0", dev).open()
+    buffers = []
+    for n in (16, 4, 12):
+        payload = bytes([n]) * n
+        data = memoryview(payload).cast("H")
+        res.call_multi(1, [(5, data)], [(4, n)], bucket_bytes=16)
+        req, ins, _ = dev.ioctls[-1]
+        assert ins == [(5, payload)]
+        buffers.append(dev.mem[struct.unpack_from("<Q", req, 32)[0]])
+        assert len(buffers[-1]) == 16
+    assert buffers[0] is buffers[1] is buffers[2]
+
+
+@pytest.mark.parametrize("resident", [Resident, ane_chain.AccelResident])
+def test_dual_pool_reuses_private_buffers_without_exposing_them(resident):
+    from ane_engine_pool import EnginePool
+
+    overlap = threading.Barrier(2, timeout=5)
+
+    class DualDev(FakeDev):
+        def ioctl(self, fd, req, buf):
+            overlap.wait()
+            super().ioctl(fd, ane_chain.ANE_H18_IOC_CALL_MULTI_IO, buf)
+
+    sessions = [resident(name, DualDev()).open() for name in ("e0", "e1")]
+
+    def submit(session, engine, job):
+        return session.call_multi(1, [(5, bytes([job]))], [(4, 8)],
+                                  copy_outputs=job not in (2, 3))
+
+    result = EnginePool(sessions).run(iter(range(6)), submit)
+    for job, (ns, digest, outputs) in enumerate(result.results):
+        assert (ns, digest) == (4242, 0xdeadbeef)
+        assert outputs == ([] if job in (2, 3) else [bytes([job ^ 4]) * 8])
+    pins = [[outs[0][1] for _, _, outs in s.dev.ioctls] for s in sessions]
+    for first, second, third in pins:
+        assert first is second is third
+    assert pins[0][0] is not pins[1][0]
+
+
 def test_call_multi_bucket_keys_isolate_surfaces_and_exact_calls():
     dev = FakeDev()
     res = Resident("eng0", dev).open()

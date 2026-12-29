@@ -410,17 +410,22 @@ class _ResidentSession:
                 self.fd = None
             self._plans.clear()
 
-    def call_multi(self, handle, inputs, outputs, flags=0, *, bucket_bytes=None):
-        """Optionally round cached surface sizes to bucket_bytes, not wire lengths."""
+    def call_multi(self, handle, inputs, outputs, flags=0, *, bucket_bytes=None,
+                   copy_outputs=True):
+        """Optionally round cached surface sizes to bucket_bytes, not wire lengths.
+        With copy_outputs=False the driver still writes every output, but
+        return (latency_ns, digest, []) without snapshotting the buffers."""
         with self._call_lock:
             args = (self.dev, self.fd, self._multi_ioctl, handle, inputs, outputs, self._plans)
             try:
-                out = _call_multi_io(*args, flags=flags, bucket_bytes=bucket_bytes)
+                out = _call_multi_io(*args, flags=flags, bucket_bytes=bucket_bytes,
+                                     copy_outputs=copy_outputs)
             except OSError as exc:
                 if exc.errno != errno.EINVAL or flags != CALL_F_NODIGEST:
                     raise
                 # Older drivers reject NODIGEST. Retry once with a fresh plan.
-                out = _call_multi_io(*args, bucket_bytes=bucket_bytes)
+                out = _call_multi_io(*args, bucket_bytes=bucket_bytes,
+                                     copy_outputs=copy_outputs)
             self._last_call_ns = time.monotonic_ns()
             return out
 
@@ -651,16 +656,18 @@ def _pack_multi_descriptors(dev, req, inputs, scratch, variable_outputs):
         nbytes = _input_nbytes(d)
         if isinstance(d, memoryview) and (d.readonly or not d.c_contiguous):
             mem = scratch[i]
-            if mem is None:
+            # Keep the high-water allocation across shorter bucket hits.
+            # A contiguous read-only view can copy straight into scratch.
+            if mem is None or len(mem) < nbytes:
                 mem = scratch[i] = bytearray(nbytes)
-            mem[:] = d.tobytes()
+            memoryview(mem)[:nbytes] = d.cast("B") if d.c_contiguous else d.tobytes()
         struct.pack_into("<IIQ", req, 24 + i * 16, sid, nbytes, dev.pin(mem))
     for i, (_, n) in enumerate(variable_outputs):
         struct.pack_into("<I", req, 24 + 8 * 16 + i * 16 + 4, n)
 
 
 def _call_multi_io(dev, fd, nr, handle, inputs, outputs, plans=None, *,
-                   flags=0, bucket_bytes=None):
+                   flags=0, bucket_bytes=None, copy_outputs=True):
     """inputs [(surface_id, bytes)]; outputs [(surface_id, len)] ->
     (latency_ns, digest, [bytes]).
 
@@ -692,6 +699,8 @@ def _call_multi_io(dev, fd, nr, handle, inputs, outputs, plans=None, *,
             plans.pop(next(iter(plans)))
         plans[key] = plan
     latency, digest = struct.unpack_from("<QQ", req, 280)
+    if not copy_outputs:
+        return latency, digest, []
     if bucket_bytes is not None:
         return latency, digest, [bytes(memoryview(m)[:n])
                                  for m, (_, n) in zip(out_bufs, outputs)]

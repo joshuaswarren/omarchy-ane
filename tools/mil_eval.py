@@ -156,8 +156,25 @@ def run_op(op, a):
     if op == "gelu":
         return _gelu(a)
     if op == "gather":
-        return np.take(a["x"], np.asarray(a["indices"], dtype=np.int64),
-                       axis=int(np.asarray(a["axis"]).item()))
+        x = a["x"]
+        indices = np.asarray(a["indices"], dtype=np.int64)
+        axis = int(np.asarray(a.get("axis", 0)).item())
+        batch = int(np.asarray(a.get("batch_dims", 0)).item())
+        if batch == 0:
+            return np.take(x, indices, axis=axis)
+        if axis < 0:
+            axis += x.ndim
+        if not 0 < batch <= axis < x.ndim or batch > indices.ndim:
+            raise ValueError("gather needs batch_dims <= axis and indices rank")
+        if x.shape[:batch] != indices.shape[:batch]:
+            raise ValueError("gather batch dimensions must match")
+        # Keep batch coordinates paired. Broadcast the index list over the
+        # other x axes, then restore just the non-batch index dimensions.
+        tail = indices.shape[batch:]
+        shape = (indices.shape[:batch] + (1,) * (axis - batch)
+                 + (math.prod(tail),) + (1,) * (x.ndim - axis - 1))
+        selected = np.take_along_axis(x, indices.reshape(shape), axis=axis)
+        return selected.reshape(x.shape[:axis] + tail + x.shape[axis + 1:])
     if op == "squeeze":
         axes = a.get("axes")
         return np.squeeze(a["x"], axis=None if axes is None else
