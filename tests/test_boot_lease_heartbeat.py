@@ -1,5 +1,6 @@
 """Boot lease telemetry from mocked driver counters, with no device access."""
 
+import ast
 import importlib.util
 import json
 from collections import deque
@@ -9,19 +10,47 @@ from unittest.mock import Mock
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'tools' / 'boot_lease_heartbeat.py'
+REGISTRY = Path(__file__).resolve().parents[1] / 'tools' / 'test_ane_probe.py'
 spec = importlib.util.spec_from_file_location('boot_lease_heartbeat', SCRIPT)
 hb = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hb)
 
 NS = 1_000_000_000
 
-# The two lab Macs the boot lease heartbeat must report for (G05), by their
-# canonical host-lease names and device-tree identities: jw16 is the 16-inch
-# M1 Max (T6001), m2 the 14-inch M2 Max (T6021).
-LAB_DEVICES = [
-    ('jw16', '16-inch M1 Max', 't6001', 'apple,j316c', 'Apple MacBook Pro (16-inch, M1 Max, 2021)'),
-    ('m2', '14-inch M2 Max', 't6021', 'apple,j414c', 'Apple MacBook Pro (14-inch, M2 Max, 2023)'),
-]
+# Synthetic lease labels, keyed by device-tree board rather than a hostname.
+LEASE_HOSTS = {
+    'apple,j293': 'host-a',
+    'apple,j316c': 'host-b',
+    'apple,j414c': 'host-c',
+    'apple,j873g': 'host-d',
+}
+
+
+def lab_registry():
+    """The lab Mac registry, read as data so this file does not import the probe."""
+    tree = ast.parse(REGISTRY.read_text())
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id == 'LAB_MACS':
+                return ast.literal_eval(node.value)
+    raise AssertionError('LAB_MACS missing from the lab Mac registry')
+
+
+def _lab_devices(registry):
+    by_board = {row['board']: (name, row['soc'], row['board'], row['model'])
+                for name, row in registry.items()}
+    missing = set(by_board) - set(LEASE_HOSTS)
+    extra = set(LEASE_HOSTS) - set(by_board)
+    if missing or extra:
+        raise AssertionError(
+            'LEASE_HOSTS boards must equal the lab Mac registry: '
+            f'missing {sorted(missing)}, extra {sorted(extra)}')
+    return [(host, *by_board[board]) for board, host in LEASE_HOSTS.items()]
+
+
+LAB_DEVICES = _lab_devices(lab_registry())
 
 
 def fixture_root(tmp_path, board=None, soc=None, model=None):
@@ -154,9 +183,27 @@ def test_recorder_is_boot_scoped_and_ignores_locks_and_duplicates(tmp_path):
     assert hb.hourly(samples)['ane0']['real_work_busy_pct'] == 0.0
 
 
-def test_once_logs_measured_interval(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('env_host, cli_host, lease_host, expected', [
+    (None, None, None, 'host-unknown'),
+    ('host-a', None, None, 'host-a'),
+    ('host-a', 'host-b', None, 'host-b'),
+    ('host-a', 'host-b', 'host-c', 'host-c'),
+])
+def test_once_logs_measured_interval(tmp_path, monkeypatch, capsys,
+                                     env_host, cli_host, lease_host, expected):
     root = fixture_root(tmp_path)
-    monkeypatch.setattr('sys.argv', ['heartbeat', '--once', '--root', str(root)])
+    args = ['heartbeat', '--once', '--root', str(root)]
+    if env_host is None:
+        monkeypatch.delenv('BOOT_LEASE_HOST', raising=False)
+    else:
+        monkeypatch.setenv('BOOT_LEASE_HOST', env_host)
+    if cli_host is not None:
+        args.extend(['--host', cli_host])
+    if lease_host is not None:
+        state = tmp_path / 'lease.json'
+        state.write_text(json.dumps({'host': lease_host, 'lease': None}))
+        args.extend(['--lease-file', str(state)])
+    monkeypatch.setattr('sys.argv', args)
     monkeypatch.setattr(hb, 'recorded_ane', lambda *args: [])
     monkeypatch.setattr(hb, 'counters', Mock(side_effect=[{'mlx0': 0}, {'mlx0': 9 * NS}]))
     monkeypatch.setattr(hb, 'time', Mock(clock_gettime=Mock(side_effect=[100, 100, 115]),
@@ -165,6 +212,17 @@ def test_once_logs_measured_interval(tmp_path, monkeypatch, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload['event'] == 'boot_lease_heartbeat'
     assert payload['engines']['mlx0']['real_work_busy_pct'] == pytest.approx(0.25)
+    assert payload['host'] == expected
+
+
+def test_lease_hosts_cover_every_registry_board():
+    """Dropping a lab Mac from LEASE_HOSTS must fail, not shrink the suite."""
+    registry = lab_registry()
+    by_board = {row['board']: row for row in registry.values()}
+    assert set(LEASE_HOSTS) == set(by_board)
+    for board, row in by_board.items():
+        assert row['dtb'] == f"{row['soc']}-{board.removeprefix('apple,')}"
+    assert (by_board['apple,j293']['soc'], by_board['apple,j873g']['soc']) == ('t8103', 't8152')
 
 
 @pytest.mark.parametrize('host,name,soc,board,model', LAB_DEVICES, ids=[d[1] for d in LAB_DEVICES])
@@ -185,9 +243,7 @@ def test_device_identity_survives_a_missing_or_partial_tree(tmp_path):
 @pytest.mark.parametrize('host,name,soc,board,model', LAB_DEVICES, ids=[d[1] for d in LAB_DEVICES])
 def test_lab_device_heartbeat_is_healthy_without_collisions(tmp_path, monkeypatch, capsys,
                                                             host, name, soc, board, model):
-    """End to end on each lab Mac's identity: the sole owner's requested heartbeat
-    is a healthy boot_lease_heartbeat — lease accepted, zero boot lane collisions —
-    and the payload attributes itself to the device, not just a host name."""
+    """The lease owner emits a healthy heartbeat attributed to the booted device."""
     root = fixture_root(tmp_path, board=board, soc=soc, model=model)
     state = tmp_path / f'{host}.json'
     grant = {'lane': 'w-ane', 'acquired_at': 100.0, 'until': 200.0}
