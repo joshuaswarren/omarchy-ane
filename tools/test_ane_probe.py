@@ -5,6 +5,10 @@ The T8103 and T6021 fixtures are a minimal stock tree (the nodes the shipped
 overlay targets) with packaging/dt/<soc>-ane.dts applied by fdtoverlay, then
 unpacked the way the kernel shows it in /proc/device-tree. So the ANE, DART,
 mailbox and power-domain shapes are the shipped ones, not test inventions.
+Their root nodes come from LAB_MACS, the lab Mac registry: the lab machines
+by device tree identity (board compatible, model, board device tree name).
+With ANE_DTBS set (tools/asahi-dtbs, as CI sets it) the 13-inch M1 case also
+runs on the real t8103-j293.dtb.
 The first T8140 tree is synthetic: it carries the ADT node kinds AneAllSoc
 recorded for H17/H18 (ane,t8132exclave and iop-ane,ascwrap-v8) to show that
 unknown generations are reported, not lost. The Neo (T8140) and M5 (T8142,
@@ -28,30 +32,45 @@ spec = spec_from_loader("probe", SourceFileLoader("probe", str(TOOL)))
 probe = module_from_spec(spec)
 spec.loader.exec_module(probe)
 
+# Lab Mac registry: the lab machines the reachability checks model, by device tree
+# identity only (root compatible, model string, board device tree name; no host
+# names, addresses or serials). "13-inch M1" is the T8103 reference Mac: apple,j293,
+# the board device tree t8103-j293.dtb. The T8103 and T6021 fixtures below take their
+# root node from their row, so a row and its fixture cannot drift apart.
+LAB_MACS = {
+    "13-inch M1": {"soc": "t8103", "board": "apple,j293", "model": "Apple MacBook Pro (13-inch, M1, 2020)",
+                   "dtb": "t8103-j293"},
+    "14-inch M2 Max": {"soc": "t6021", "board": "apple,j414c",
+                       "model": "Apple MacBook Pro (14-inch, M2 Max, 2023)", "dtb": "t6021-j414c"},
+}
+
+
+def stock_tree(mac, body):
+    """The root node of one registry Mac (its board, SoC and model) around a minimal
+    stock body."""
+    board, soc, model = mac["board"], mac["soc"], mac["model"]
+    return (f'/dts-v1/;\n/ {{ compatible = "{board}", "apple,{soc}", "apple,arm-platform"; '
+            f'model = "{model}";\n  #address-cells = <2>; #size-cells = <2>;\n{body}}};\n')
+
+
 BASE = {
-    "t8103": '''/dts-v1/;
-/ { compatible = "apple,j293", "apple,t8103", "apple,arm-platform"; model = "Apple MacBook Pro (13-inch, M1, 2020)";
-  #address-cells = <2>; #size-cells = <2>;
-  soc { #address-cells = <2>; #size-cells = <2>; ranges;
+    "t8103": stock_tree(LAB_MACS["13-inch M1"], '''  soc { #address-cells = <2>; #size-cells = <2>; ranges;
     interrupt-controller@23b100000 { interrupt-controller; #interrupt-cells = <3>; };
     power-management@23b700000 { #address-cells = <1>; #size-cells = <1>;
       power-controller@470 { #power-domain-cells = <0>; label = "ane_sys"; };
       power-controller@c000 { #power-domain-cells = <0>; label = "ane_sys_cpu"; };
     };
   };
-};''',
-    "t6021": '''/dts-v1/;
-/ { compatible = "apple,j414c", "apple,t6021", "apple,arm-platform"; model = "Apple MacBook Pro (14-inch, M2 Max, 2023)";
-  #address-cells = <2>; #size-cells = <2>;
-  reserved-memory { #address-cells = <2>; #size-cells = <2>; ranges; };
+'''),
+    "t6021": stock_tree(LAB_MACS["14-inch M2 Max"], '''  reserved-memory { #address-cells = <2>; #size-cells = <2>; ranges; };
   soc { #address-cells = <2>; #size-cells = <2>; ranges;
     interrupt-controller@28e100000 { interrupt-controller; #interrupt-cells = <4>; };
     power-management@28e080000 { #address-cells = <1>; #size-cells = <1>;
 %s
     };
   };
-};''' % "\n".join(f'      power-controller@{a} {{ #power-domain-cells = <0>; }};'
-                  for a in ("2c8", "2e0", "4000", "4008", "4010", "4018", "4020", "4028", "4030")),
+''' % "\n".join(f'      power-controller@{a} {{ #power-domain-cells = <0>; }};'
+                  for a in ("2c8", "2e0", "4000", "4008", "4010", "4018", "4020", "4028", "4030"))),
     "t8140": '''/dts-v1/;
 / { compatible = "apple,j700", "apple,t8140", "apple,arm-platform"; model = "synthetic t8140";
   #address-cells = <2>; #size-cells = <2>;
@@ -214,6 +233,68 @@ def test_t8103_overlay_tree():
         unpack_fdt(Path(tmp, "t8103-base.dtb").read_bytes(), stock / "sys/firmware/devicetree/base")
         r = run_probe(stock, tables, "--max-kib", "0")["reachability"]
         assert (r["verdict"], r["reason"], r["nodes"]) == ("not-exposed", "the device tree has no ANE node", []), r
+
+
+def test_m1_13inch_reachability():
+    """The 13-inch M1 (LAB_MACS["13-inch M1"]: apple,j293 on T8103, board device tree
+    t8103-j293). Its board tree as the kernel ships it gives the OS no ANE; with the
+    shipped packaging/dt/t8103-ane.dts the engine is reachable and the ane driver
+    binds. The minimal fixture always runs. The real linux-asahi t8103-j293.dtb
+    (tools/asahi-dtbs; ANE_DTBS, as CI sets it) runs the same two checks when present,
+    and its root must declare exactly the registry row."""
+    mac = LAB_MACS["13-inch M1"]
+    assert (mac["soc"], mac["board"], mac["dtb"]) == ("t8103", "apple,j293", "t8103-j293"), mac
+    assert "13-inch, M1" in mac["model"], mac
+    # Well-formed rows: one board token each, read by the probe's own parser, and a board
+    # device tree named for its SoC.
+    assert probe.board_tokens(mac) == {"j293"}, mac
+    for name, row in LAB_MACS.items():
+        [token] = probe.board_tokens(row)
+        assert row["dtb"] == f"{row['soc']}-{token}", name
+    tables = REPO / "data/ane-soc"  # the shipped tables: T8103 has none, because a driver binds it
+    identity = (mac["soc"], mac["board"], mac["model"])
+    reachable = ("reachable", "/soc/ane@26bc04000: enabled, with reg, iommus and power-domains")
+    bare = ("not-exposed", "the device tree has no ANE node")
+
+    def boot(blob, tmp, name):
+        root = Path(tmp, name)
+        unpack_fdt(blob, root / "sys/firmware/devicetree/base")
+        (root / "proc").mkdir()
+        os.symlink("../sys/firmware/devicetree/base", root / "proc/device-tree")
+        return root
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = fixture(tmp, "t8103")
+        system(root, "ane", "26bc04000.ane")
+        doc = run_probe(root, tables, "--max-kib", "0")
+        assert (doc["soc"], doc["board"], doc["model"]) == identity  # read back from the booted tree
+        r = doc["reachability"]
+        assert (r["verdict"], r["reason"]) == reachable, r
+        [n] = r["nodes"]
+        assert (n["compatible"], n["engine"], n["mboxes"], len(n["iommus"])) == (
+            ["apple,t8103-ane"], "0x26bc04000+0x24000", [], 3), n
+        assert (n["device"], n["driver"], r["soc_table_exclave"]) == ("26bc04000.ane", "ane", None), n
+        # A driven SoC keeps no data file: data/ane-soc holds data-only chips only.
+        assert doc["soc_table"]["table"] is None and "no t8103.json" in doc["soc_table"]["reason"], doc["soc_table"]
+        r = run_probe(boot(Path(tmp, "t8103-base.dtb").read_bytes(), tmp, "stock"), tables, "--max-kib", "0")
+        assert (r["reachability"]["verdict"], r["reachability"]["reason"], r["reachability"]["nodes"]) == (*bare, [])
+
+        if not os.environ.get("ANE_DTBS"):
+            return
+        board = Path(os.environ["ANE_DTBS"]) / f"{mac['dtb']}.dtb"
+        dtbo, merged = Path(tmp, "j293.dtbo"), Path(tmp, "j293.dtb")
+        dtb((REPO / "packaging/dt/t8103-ane.dts").read_text(), dtbo, "-@")
+        subprocess.run(["fdtoverlay", "-i", str(board), "-o", str(merged), str(dtbo)], check=True)
+        doc = run_probe(boot(board.read_bytes(), tmp, "board-stock"), tables, "--max-kib", "0")
+        assert (doc["soc"], doc["board"], doc["model"]) == identity, doc  # the real tree names the registry row
+        r = doc["reachability"]
+        assert (r["verdict"], r["reason"], r["nodes"]) == (*bare, []), r
+        doc = run_probe(boot(merged.read_bytes(), tmp, "board-overlay"), tables, "--max-kib", "0")
+        assert (doc["soc"], doc["board"], doc["model"]) == identity, doc
+        assert (doc["reachability"]["verdict"], doc["reachability"]["reason"]) == reachable, doc["reachability"]
+        [n] = doc["reachability"]["nodes"]
+        assert (n["path"], n["compatible"], n["status"], n["engine"], n["mboxes"], len(n["iommus"])) == (
+            "/soc/ane@26bc04000", ["apple,t8103-ane"], "okay", "0x26bc04000+0x24000", [], 3), n
 
 
 def test_t6021_overlay_tree_and_table_diff():
