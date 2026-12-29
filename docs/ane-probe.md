@@ -144,16 +144,23 @@ python3 tools/test_ane_probe.py
 
 The T8103 and T6021 fixtures are minimal stock trees with the shipped
 `packaging/dt/<soc>-ane.dts` applied by `fdtoverlay`. So the node shapes are
-the ones the overlays ship. The first T8140 fixture is synthetic. It has an
-`ane,t8132exclave` node and an `iop-ane,ascwrap-v8` node. The reachability
-tests cover a stock M1 tree (no ANE node) and the T8103 and T6021 overlay
-trees (`reachable`), and a Neo as the aurora tree boots it (no ANE node, an
-`adt` phram region), then with the shipped
+the ones the overlays ship. Their root nodes come from `LAB_MACS`, the lab
+Mac registry in the test file: the lab machines by device tree identity
+(board compatible, model, board device tree name), the 13-inch M1
+(`apple,j293`, `t8103-j293`) and the 14-inch M2 Max (`apple,j414c`). The
+first T8140 fixture is synthetic. It has an `ane,t8132exclave` node and an
+`iop-ane,ascwrap-v8` node. The reachability tests cover the 13-inch M1
+(`test_m1_13inch_reachability`: a stock tree, no ANE node; then `reachable`
+with the shipped overlay and the `ane` driver bound), the T8103 and T6021
+overlay trees (`reachable`), and a Neo as the aurora tree boots it (no ANE
+node, an `adt` phram region), then with the shipped
 `packaging/dt/t8140-ane-dataonly.dts`, then with those nodes enabled, then
 with `exclave-assigned`. Two M5 trees carry the node shapes of
 `data/ane-soc/t8142.json` and of the two-die T6050 j775d
 (`receipts/2026-10-01-ane-every-soc/adt-27.0.txt`). They read the shipped
-tables. The tests need `dtc` and `fdtoverlay`.
+tables. With `ANE_DTBS` set (`tools/asahi-dtbs`, as CI sets it) the 13-inch
+M1 case also runs on the real `t8103-j293.dtb`. The tests need `dtc` and
+`fdtoverlay`.
 
 ## Packaging
 

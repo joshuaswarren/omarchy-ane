@@ -1,0 +1,26 @@
+  resident default timeout is 1000 ms                                        PASS
+  resident watchdog defaults: a 1000 ms period, 60 rings per command         PASS
+  resident occupancy: default 16, host hard limit 160                        PASS
+  resident occupancy: at most 16 calls per burst                             PASS
+  over-limit resident table clamped at probe                                 PASS
+  resident timeout outside 10..5000 refused before writes                    PASS
+  resident timeout outside 10..5000 refused before writes                    PASS
+  default resident table has 16 slots                                        PASS
+  resident positive control completes                                        PASS
+  call: elapsed=10 ms budget=10 ms
+  missing finish times out and unload probe recovers the engine              PASS
+  resident timeout is one hs_wait_ms per submission (+1 sim sleep tick)      PASS
+  default resident table has 16 slots                                        PASS
+  resident positive control completes                                        PASS
+  calln: elapsed=2000 ms budget=2000 ms
+  missing finish times out and unload probe recovers the engine              PASS
+  resident timeout is one hs_wait_ms per submission (+1 sim sleep tick)      PASS
+  default resident table has 16 slots                                        PASS
+  resident positive control completes                                        PASS
+  callm: elapsed=10000 ms budget=10000 ms
+  missing finish times out and unload probe recovers the engine              PASS
+  resident timeout is one hs_wait_ms per submission (+1 sim sleep tick)      PASS
+  an unanswered recovery unload quarantines the engine and arms the watchdog; the open refuses while the unload is pending PASS
+  the watchdog rings the pending unload again and the engine returns to service once the firmware answers, after the settle windows an unload keeps PASS
+  the open after the recovered timeout returns 0, not -ESHUTDOWN (#1085)     PASS
+resident-spec rc=0

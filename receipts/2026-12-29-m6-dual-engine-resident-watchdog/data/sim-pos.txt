@@ -1,0 +1,453 @@
+sim-h18 positive controls:
+  P1 dt: probe returns 0                                                     PASS
+  P1 dt: RESULT PASS dt-windows-match                                        PASS
+  P1 dt: zero bus accesses                                                   PASS
+  P1 dt: nothing mapped                                                      PASS
+  P2 psd (idle slots): probe returns 0                                       PASS
+  P2 psd: RESULT PASS psd-read-only                                          PASS
+  P2 psd: zero bus writes                                                    PASS
+  P2 psd: zero faults                                                        PASS
+  P2 psd: one read per slot (VALID only, it is not valid)                    PASS
+  P2 psd: no ASC, IORVBAR or mailbox read                                    PASS
+  P2 psd: both slots reported not-valid                                      PASS
+  P2 psd: two windows mapped and released on remove                          PASS
+  P2b psd: a valid slot also reads STATUS and reports P0-run                 PASS
+  P2b psd: still zero writes                                                 PASS
+  P3 power without confirm_power: REFUSED, -EPERM                            PASS
+  P3 power without confirm_power: no write and no ASC read                   PASS
+  P3 power without confirm_power: windows released                           PASS
+  P4 power slot 30 only: PASS                                                PASS
+  P4 power: writes are exactly REQUEST=0 on slot 30, then REQUEST=6 on slot 30 PASS
+  P4 power: slot 31 never touched                                            PASS
+  P4 power: zero faults (no ASC read before the acknowledge)                 PASS
+  P4 power: ASC reads sit after the first write and before the rail-gate write PASS
+  P4 power: two ASC reads, two IORVBAR reads                                 PASS
+  P4 power: no mailbox read without read_mbox                                PASS
+  P4 power: CPU_CONTROL not read by default, ASC window never written        PASS
+  P4 power: every write was logged before it                                 PASS
+  P4 power: every read was logged                                            PASS
+  P4 power: write logged before the acknowledge line                         PASS
+  P4 power: slot 30 ends at state 6                                          PASS
+  P4 power: all windows released on remove                                   PASS
+  P5 power two slots: 30 on, 31 on, then 31 off, 30 off                      PASS
+  P6 keep_on: one write, the slot stays at state 0                           PASS
+  P8 read_ctrl: CPU_CONTROL read once, logged before, ASC window never written PASS
+  P7 read_mbox: three mailbox reads                                          PASS
+  P7 read_mbox: channel 12 status at 0x316000620                             PASS
+  P7 read_mbox: channel 24 status at 0x316000c20                             PASS
+  P7 read_mbox: channel 25 status at 0x316000ca0                             PASS
+  B1 boot: PASS core-ran-and-stopped                                         PASS
+  B1 boot: writes are exactly PSD 30 and 31 on, CONTROL=16 (0x10), CONTROL=0, PSD 31 and 30 off PASS
+  B1 boot: zero faults                                                       PASS
+  B1 boot: both messages logged with their raw words                         PASS
+  B1 boot: running seen, two messages, core stopped at the end               PASS
+  B1 boot: the RUN write comes after the preflight reads                     PASS
+  B1 boot: both CPU_CONTROL writes logged before                             PASS
+  B1 boot: IORVBAR and the mailbox are never written                         PASS
+  B1 boot: windows released on remove after a clean stop                     PASS
+  B2 boot: at most 8 messages are read                                       PASS
+  B3 boot: a message on candidate channel 12 is read                         PASS
+  D1 boot read_dart: PASS                                                    PASS
+  D1 boot read_dart: twelve DART reads, no DART write                        PASS
+  D1 boot read_dart: zero faults (the DART block was read with both slots on) PASS
+  D1 boot read_dart: DART reads sit after PSD slot 31 on and before the RUN write PASS
+  D1 boot read_dart: each read is logged before it is done                   PASS
+  D1 boot read_dart: the DART mapping is released on remove                  PASS
+  D2 boot: no DART access without read_dart                                  PASS
+  A1 boot: the alias bank is not read without alias_mbox                     PASS
+  A2 boot alias_mbox: a message on the alias channel is read and logged raw  PASS
+  A2 boot alias_mbox: the status word at window + 0x10c20 is read, the mailbox is never written PASS
+  H1 boot rtkit_hello: PASS                                                  PASS
+  H1 boot rtkit_hello: HELLO_REPLY version 12 and the EPMAP reply go to TX (+0x10) only, never to RX PASS
+  H1 boot rtkit_hello: two replies of four words, each logged before         PASS
+  H1 boot rtkit_hello: both messages decoded and logged, zero faults         PASS
+  R1 boot rtkit_start: PASS                                                  PASS
+  R1 boot rtkit_start: HELLO_REPLY, two EPMAP replies, STARTEP ep 1, AP power ON, STARTEP ep 0x20, in that order and nothing else PASS
+  R1 boot rtkit_start: endpoint 0x20 discovered, the AP power acknowledgement seen, zero faults PASS
+  Q1 boot rtkit_start with one TX slot returning each poll: the six messages go out in order, a message that finds no slot is queued and sent later PASS
+  R2 boot rtkit_start: an IOP acknowledgement for state 0x10 gets no AP power ON and no application endpoint start PASS
+  R3 boot rtkit_hello alone: three replies, no STARTEP, no power state message PASS
+  R4 boot rtkit_stop: AP power QUIESCED then IOP power SLEEP follow the boot messages and the core stops after the IOP acknowledgement PASS
+  R4 boot rtkit_stop: both acknowledgements seen                             PASS
+  R6 boot rtkit_stop=2: AP power OFF then IOP power OFF, the core stops after the IOP acknowledgement PASS
+  R8 boot rtkit_stop: an unanswered shutdown is FAIL rtkit-shutdown-incomplete even when the core stopped PASS
+  R7 boot rtkit_stop=3 is refused before any write                           PASS
+  R5 boot rtkit_stop: no shutdown answer gives FAIL core-not-stopped, AP QUIESCED sent once, no IOP SLEEP PASS
+  S1 boot read_scratch: three phases of eight SCRATCH reads, no write, zero faults PASS
+  S1 boot read_scratch: the addresses engine + 0x18a0024 to +0x18a0040 are logged before each read, in the phases pre, apon and end PASS
+  S1 boot read_scratch: the first SCRATCH read comes before the RUN write    PASS
+  S2 boot: no SCRATCH access without read_scratch                            PASS
+  HS1 handshake=1: PASS, the firmware's table address is seen, core stopped, no fault PASS
+  HS1 handshake=1: the init block holds firmware iova, IPC and HEAP iovas, config size, SCRATCH3 and ordinal, pool iova, count 0x40, template word 4 PASS
+  HS1 handshake=1: exactly three SCRATCH writes, S0 then S1 then S7, all after RUN PASS
+  HS1 handshake=1: three surfaces (pool, IPC, HEAP) from the DMA API with a 42 bit mask, all freed after the stop PASS
+  HS1 handshake=1: the firmware segments go into the default domain, no domain allocated or attached PASS
+  HS1 handshake=1: the handshake runs before the shutdown, which still completes PASS
+  HS1 handshake=1: the table dump starts at the address the firmware published PASS
+  HS1 handshake=1: the shutdown message comes after the wake word            PASS
+  HS2 handshake=1: no answer gives FAIL handshake-no-table-address, the core still stopped cleanly and the surfaces freed PASS
+  HS3 handshake=1 without rtkit_stop is refused before any write             PASS
+  HS4 handshake=1: SCRATCH0 at 0x21 or above: no allocation, no SCRATCH write, clean stop, FAIL PASS
+  HS5 handshake=1: the HEAP allocation fails: surfaces freed, no SCRATCH write, clean stop, FAIL PASS
+  HS6 handshake=1 without a default DMA domain: FAIL before RUN              PASS
+  HS7 handshake=1: a HEAP request above the limit is refused before any allocation PASS
+  HS7 handshake=1: an IPC request above the limit is refused before any allocation PASS
+  HS8 handshake=1: READY again without a new table address is not an answer  PASS
+  HS9 handshake=1: SCRATCH7 not yet READY: no allocation, no SCRATCH write, clean stop, FAIL PASS
+  HS10 wake_sleeping=1 with the core in the post-shutdown state (0xe): RUN, then IOP power ON (0x20) wakes it, the handshake and the stop pass PASS
+  CH1 hs_chan=1: table of 8 rings checked, SCRATCH3 written once, firmware cleared it, no doorbell, snapshot with the pending address logged before its read PASS
+  CH1 hs_chan=1: no command surface allocated, no doorbell write             PASS
+  CH2 hs_cmds=1: PRINT_ENABLE then CONFIG_GET on the IO ring, two doorbell writes PASS
+  CH2 hs_cmds=1: the reply is read, both acknowledged with 0, the doorbell comes after SCRATCH3 PASS
+  CH2 hs_cmds=1: the command block lives inside the pool surface at +0x400 (no fourth surface), as the vendor driver does PASS
+  CH3 SCRATCH3 never cleared: FAIL, no command, the stop still runs          PASS
+  CH4 no answer to PRINT_ENABLE: FAIL after one command, the stop still runs PASS
+  CH5 a failing acknowledgement (+6 = 2) is a FAIL, CONFIG_GET is not sent   PASS
+  CH6 hs_cmds=1 without hs_chan=1 is refused before any write                PASS
+  CH7 a ring outside the surface: FAIL, nothing written (no SCRATCH3, no ring slot, no doorbell) PASS
+  CH7 another ring outside the surface: FAIL, nothing written                PASS
+  CH8 a ring that overlaps the table entries: FAIL, nothing written          PASS
+  CH8 a ring that overlaps another ring: FAIL, nothing written               PASS
+  CH9 a ring address near 2^64 that wraps the old bound check: FAIL, nothing written PASS
+  CH10 a request nobody answered on the SHAREDMALLOC ring, the IO slot and the console text a record points to show up after the failed command (the record that holds inline text is counted, not printed) PASS
+  CH11 a firmware MALLOC on the SHAREDMALLOC ring is answered (header = dma | 1, ordinal 1): the command that waited for it completes PASS
+  CH11 the firmware's later FREE is answered (header 1), the buffer it returned is freed, nothing is left allocated after the stop PASS
+  CH11 two command doorbells and two SHAREDMALLOC doorbells (bit 5), each address logged before the write PASS
+  CH12 a freed MALLOC slot is reused: the second request of the same size gets ordinal 1 again, not 2 PASS
+  CH16 a change snapshot prints 4 nonzero lines of a ring and no terminal text, the explicit snapshot prints all 6 and the text PASS
+  CH13 a console that changes at every poll gives at most 6 change snapshots per wait (6 + 5 in this run, 10 + 5 without the cap), not one per check PASS
+  CH14 hs_start=1: PRINT_ENABLE, START, CONFIG_GET, RESOURCE_INFO_GET in the kext's order, the 100 byte reply logged in 16 byte lines PASS
+  CH15 hs_start=1 without hs_cmds=1 is refused before any write              PASS
+  PG1 hs_prog=1: LOAD_PROGRAM, CREATE_PROCESS, PROCEDURE_CALL, TERMINATE_PROCESS, DESTROY_PROGRAM in that order after the four start commands, the firmware holds nothing afterwards PASS
+  PG2 the ids come back from the replies, the sections and buffers reach the firmware (it checked every IOVA), the output buffer is read back and logged PASS
+  PG3 both IO_T2H events are read, logged and given back with the doorbell of that ring PASS
+  PG4 nine surfaces for the program, all freed after the core stopped, the file requested once and released once PASS
+  PG5 hs_prog=1 without hs_start=1 is refused before any write and before the file is requested PASS
+  PG6 a file with a wrong magic is refused before any write or allocation, and released PASS
+  PG7 a file that cannot be loaded is refused before any write               PASS
+  PG8 LOAD_PROGRAM refused by the firmware (acknowledgement 3): FAIL, no further program command, the stop still runs, surfaces freed PASS
+  PG9 a call without a finish event: FAIL, the unload is tried anyway and answered so nothing stays resident, the stop still runs PASS
+  PG10 CREATE_PROCESS refused: the program is destroyed, no call             PASS
+  PG11 a LOAD_PROGRAM reply without a program id is a FAIL, nothing is created PASS
+  PG16 an IO_T2H slot whose length is written before its address is not consumed until the address is there: both events are read after publication, the call finishes PASS
+  PG17 CREATE_PROCESS not answered: FAIL, no destroy can go out (the timed-out slot is not ours) and the domain is power-cycled, the stop still runs PASS
+  PG18 read_dart=1 with hs_prog: the DART exception state (five words, eight bitmap words, at most eight stream records) is read before LOAD_PROGRAM and after the call, never written PASS
+  PG19 hs_premap=1: PREMAP_BUFFER (0x20d, type 2, one pool of the request size, the pool size as second value) goes before LOAD_PROGRAM and is answered, the program runs after it PASS
+  PG20 dart_inst=0xf: instances 1 to 3 are mapped and read, before LOAD_PROGRAM and after the call (five registers and the records of streams 0, 10, 11, 13 and 15 each), no write PASS
+  PG21 PREMAP_BUFFER refused by the firmware (acknowledgement 3): logged, the program runs anyway PASS
+  PG22 hs_premap=1 without hs_prog=1 is refused before any write             PASS
+  PG22 dart_inst without read_dart=1 is refused before any write             PASS
+  PG22 dart_inst with a bit above instance 3 is refused before any write     PASS
+  PG23 a malformed PREMAP_BUFFER answer (wrong id) is a protocol FAIL, not a refusal: no LOAD_PROGRAM follows PASS
+  PR1 hs_props=1: PRINT_ENABLE, START, CONFIG_GET, property 0x10a4, RESOURCE_INFO_GET, properties 0x10a6, 0xa1, 0x10aa, 0x1209 (id at +0xc, value at +0x10), then the program PASS
+  PR2 a refused property write is logged and the sequence goes on to the program PASS
+  PR3 hs_props=1 without hs_start=1 is refused before any write              PASS
+  PR4 hs_props=2 sends 0xa1 = 1 and the other four as hs_props=1             PASS
+  PR5 hs_props=3 is refused before any write                                 PASS
+  PO1 hs_prog_calls=2 prog_out_words=20: the sequence runs twice, each pass loads, calls once and unloads, four IO_T2H events read and given back PASS
+  PO2 each call logs 'call N/M finished in X ns' with a nonzero X, in order, plus the ms line PASS
+  PO3 after each call the first 20 words of the output buffer only are logged, 16 words a line, the last line short, no input buffer PASS
+  PO4 prog_out_words without hs_prog=1 is refused before any write           PASS
+  PO4 hs_prog_calls above 1000 is refused before any write                   PASS
+  PO5 prog_out_words=16 with the finish event arriving five yields after the ack, no sleep in between: the timed spin stamps a real ns latency, no no-latency line PASS
+  PG43 prog_iova_bufs/text: the section 3 and buffer aliases map at the fixed IOVAs, the call finishes and every alias unmaps at free PASS
+  PG44 a prog_iova_bufs base at or past 0xe0000000 (or one whose buffers overflow it) is refused by the fixed-IOVA bound PASS
+  PG45 a failed alias page map rolls back the pages of that buffer already mapped and fails the sequence PASS
+  PG46 owned_fw=1 together with hs_prog=1 is refused before any write or file load PASS
+  PG47 owned_fw=1: the pinned payload stages, both segments map at the fixed TEXT/DATA IOVAs (owned image), and the handshake surfaces free before the owned ranges unmap PASS
+  PG48 hs_settle_ms=1001 with hs_prog=1 is refused before any write, file load or allocation PASS
+  PG49 prog_iova_kern with a section 2 of exactly 0x4000 bytes: the empty tail is logged, the boot FAILs, no kern alias maps and nothing leaks PASS
+  PG50 owned_fw=1 with no iommus in the node: the early map refusal is FAIL owned-map-failed, the staged image goes back, nothing pinned PASS
+  PG51 a short unmap of the 0x40000000 alias keeps that buffer allocated (leaked, never freed) and pins the module, the rest of the run frees clean PASS
+  PG52 an unanswered DESTROY_PROGRAM power-cycles the domain (runtime PM put then get) and the recovery cleans the program: the stop still runs, the boot never reports core-not-stopped PASS
+  PG53 a psd_up failure during the recovery leaves domain_down set: the boot FAILs domain-down-after-recover, the module is pinned, and no MMIO access of any ANE window (not even the post-failure snapshot's IPI pending read) happens after the failed get PASS
+  PG54 a DART0 read refusal with owned_fw=1 frees the staged owned image (nothing leaks, no window left mapped) and FAILs dart-read-refused PASS
+  PG55 a core that never reports STOPPED after RUN was cleared pins the module: the surfaces and the power reference stay, reboot required PASS
+  PU1 hs_prog_reuse=1 hs_prog_calls=3: LOAD_PROGRAM and CREATE_PROCESS once, three PROCEDURE_CALLs, one TERMINATE_PROCESS and DESTROY_PROGRAM, nothing leaks PASS
+  PU2 each reused call logs its ns and ms latency lines, in order            PASS
+  PU3 under reuse only the first and the last call dump words: call 1 holds its result, call 3 (left unwritten by the model) reads zeros, so the buffer was cleared PASS
+  PU5 every reused call logs one digest of its whole output buffer: calls 2 and 3 (zeros) match each other and differ from call 1 PASS
+  PU4 hs_prog_reuse=1 without hs_prog=1 is refused before any write          PASS
+  KS1 prog_kern_slot=1 with prog_iova_kern=0x30020000: LOAD_PROGRAM slot 1 (sec 2) points at pg_kern.iova with size-0x4000 and the weights tail behind the const window, then unmaps clean PASS
+  KS2 prog_kern_slot=0 with prog_iova_kern=0x30020000: LOAD_PROGRAM slot 1 keeps pg_sec[s2] and full section 2 size PASS
+  KS3 prog_kern_slot=1 without prog_iova_kern is refused before any write, file load or allocation PASS
+  KS4 prog_kern_slot=1 without hs_prog=1 is refused before any write, file load or allocation PASS
+  PG64 prog_iova_*: every fixed alias drops the dma api translation so only the declared window is reachable, rebuilds it before the dma free, nothing stays mapped PASS
+  H2 boot alias_mbox without rtkit_hello: messages logged, nothing written   PASS
+  H3 boot rtkit_hello: an unknown type gets no reply (only the EPMAP is answered) PASS
+  H3 boot rtkit_hello: a message for another endpoint gets no reply (only the EPMAP is answered) PASS
+  H3 boot rtkit_hello: firmware versions 13 to 14 get no HELLO reply (only the EPMAP is answered) PASS
+  H3 boot rtkit_hello: no inbox credit, nothing written                      PASS
+  H4 boot alias_mbox: the alias STATUS word is read and logged before the RUN write PASS
+  K1 boot map_fw (kernel-powered): PASS                                      PASS
+  K1 boot map_fw: no PSD write, one runtime PM get and put                   PASS
+  K1 boot map_fw: alloc, attach, two maps, then two unmaps, detach and free after the clean stop PASS
+  K1 boot map_fw: TEXT maps 0x100014e8000 at 0x10000000000 read only, DATA 0x100030c4000 at 0x100000c4000 read and write PASS
+  K1 boot map_fw: the attach and both maps come before the RUN write         PASS
+  K1 boot map_fw: the DART words are read before and after the map           PASS
+  K1 boot map_fw: zero faults, HELLO and EPMAP decoded                       PASS
+  K2 boot kernel-powered without map_fw: PASS, no PSD write, no iommu call   PASS
+  B4 boot: no RUNNING bit gives PASS core-never-reported-running             PASS
+  PG12 the good program file is accepted with its six sections and three buffers PASS
+  PG13 refused: a section size of zero                                       PASS
+  PG13 refused: a section over the buffer limit                              PASS
+  PG13 refused: a section offset near 2^64                                   PASS
+  PG13 refused: a section size that runs past the end                        PASS
+  PG13 refused: a section offset that is not 16 byte aligned                 PASS
+  PG13 refused: a section offset inside the tables                           PASS
+  PG13 refused: a section id of zero                                         PASS
+  PG13 refused: two sections with one id                                     PASS
+  PG13 refused: seventeen buffers                                            PASS
+  PG13 refused: no sections                                                  PASS
+  PG13 refused: ten sections                                                 PASS
+  PG13 refused: a buffer direction of 3                                      PASS
+  PG13 refused: initial data larger than its buffer                          PASS
+  PG13 refused: initial data offset near 2^64                                PASS
+  PG13 refused: a buffer of zero bytes                                       PASS
+  PG13 refused: two buffers with one id                                      PASS
+  PG13 refused: a wrong size in the header                                   PASS
+  PG13 refused: version 2                                                    PASS
+  PG14 a file shorter than its header or tables is refused                   PASS
+  PG15 three buffers of 160 MiB with the sections are within the 640 MiB limit PASS
+  PG15 four buffers of 160 MiB with sections are over the 640 MiB limit and refused PASS
+  PG16a the minimal valid program file is accepted with every field round tripped PASS
+  PG16b two sections that touch exactly (one ends where the next starts) are accepted: touching is not overlapping PASS
+  PG16c refused, "two sections overlap": a section that starts at the previous section's first byte PASS
+  PG16c refused, "two sections overlap": a section that starts inside the previous section PASS
+  PG16c refused, "a section record is out of range": a section that starts one byte before the previous section ends PASS
+  PG16c refused, "a section record is out of range": a section that encloses the previous section PASS
+  PG16c refused, "a section record is out of range": a section that runs one byte past the file end PASS
+  PG16c refused, "a section record is out of range": a section whose size is 2^64 - 1 PASS
+  PG16c refused, "a section record is out of range": a section whose offset is 2^64 - 1 PASS
+  PG16c refused, "a section record is out of range": a section whose offset is 8 but not 16 byte aligned PASS
+  PG16c refused, "a section record is out of range": a section whose size is zero PASS
+  PG16c refused, "two sections with the same id": a second section with the first section's id PASS
+  PG16c refused, "a section record is out of range": a section id of 10      PASS
+  PG16c refused, "a buffer's initial data overlaps a section": a buffer whose initial data starts inside section 1 PASS
+  PG16c refused, "a buffer's initial data overlaps a section": a buffer whose initial data ends inside section 2 PASS
+  PG16c refused, "a buffer's initial data overlaps a section": a buffer whose initial data starts exactly at a section's first byte PASS
+  PG16c refused, "a buffer record is out of range": a buffer whose initial data starts inside the record tables PASS
+  PG16c refused, "a buffer record is out of range": a buffer whose initial data starts one byte before the tables end PASS
+  PG16c refused, "a buffer record is out of range": a buffer whose initial data runs one byte past the file end PASS
+  PG16c refused, "a buffer record is out of range": a buffer whose initial data size is 2^64 - 1 PASS
+  PG16c refused, "a buffer record is out of range": a buffer whose initial data offset is 2^64 - 1 PASS
+  PG16c refused, "a buffer record is out of range": a buffer whose initial data is larger than the buffer PASS
+  PG16c refused, "a buffer record is out of range": a zero filled buffer with a nonzero data offset PASS
+  PG16c refused, "a buffer record is out of range": a zero filled buffer with the data offset 2^64 - 1 PASS
+  PG16c refused, "two buffers with the same id": a second buffer with the first buffer's id PASS
+  PG16c refused, "a buffer record is out of range": a buffer direction of 3  PASS
+  PG16c refused, "a buffer record is out of range": a buffer of zero bytes   PASS
+  PG16d an output buffer with its own initial data right behind the input's data is accepted PASS
+  PG16e refused, "two buffers' initial data overlap": a second buffer whose data shares one byte with the first PASS
+  PG16f a zero filled input no longer clashes with the output's initial data PASS
+  PG16g refused, "the size in the header is not the file size": a file truncated by one byte PASS
+  PG16h refused, "not an ANEP version 1 file": a wrong magic                 PASS
+  RP1a keep_alive=1 boots live and exposes root-only 0600 debugfs resident   PASS
+  RP1b exclusive per-open session: first open succeeds, second concurrent open returns -EBUSY PASS
+  RP1c retain A returns 16-hex handle + newline                              PASS
+  RP1c0 debugfs retain fetches its firmware and returns its reply with res_lock released PASS
+  RP1d retain B returns distinct 16-hex handle                               PASS
+  RP1e exact wire order: two LOAD/CREATEs, four calls without reload, two TERMINATE/DESTROYs PASS
+  RP1f non-LIFO: distinct FW IDs + digests, free A before B then call B, clean rmmod with zero DMA leak PASS
+  RP2 middle-first free + slot reuse bumps generation: stale handle B returns -ENOENT, D runs clean PASS
+  RP3a resident retain with kern_slot=1 binds LOAD_PROGRAM slot 1 to pg_kern (size-0x4000, weights tail) PASS
+  RP3b overlapping fixed IOVAs refused (-EBUSY) and self-overlap (-EINVAL) BEFORE any IOMMU map or LOAD_PROGRAM PASS
+  RP3c LOAD_PROGRAM slot 1 (pg_kern) is bound per-program (A=0x30020000, B=0x30120000), never re-pointed PASS
+  RP3d disjoint bare-hex fixed-IOVA weighted pair switches without reload; freeing A keeps B live and frees A's range for reuse PASS
+  RP4 16 host slots cap at -ENOSPC, middle slot reusable, close() tears down all LIVE slots and releases session PASS
+  RP4b zero DMA leak after close() teardown and rmmod                        PASS
+  RP4c max_resident=0 falls back to the 16-slot default at probe, 17th retain -ENOSPC PASS
+  RP4d max_resident=24 admits 24 retains and the 25th fails -ENOSPC          PASS
+  RP4e max_resident over the 160 hard max clamps at probe                    PASS
+  RP5 failed DESTROY_PROGRAM marks slot HELD (surfaces + fixed range kept, module pinned, no engine reset, B still runs) PASS
+  RP6 short alias unmap on free leaks that page, pins module, keeps range reserved in HELD slot (-EBUSY) PASS
+  RP7c 64-char basename and non-[A-Za-z0-9._-] characters are refused (-EINVAL) PASS
+  RP7a input validation + CREATE_PROCESS refusal sends DESTROY_PROGRAM and frees candidate cleanly PASS
+  RP7b keep_alive=1 without hs_start=1 is refused before any write           PASS
+  RP7d keep_alive=1 + owned_fw=1 + fw_path=auto boots live, runs resident call, and unmaps cleanly on rmmod PASS
+  RP8 wrong-resident finish event (B's prog/proc on call A) is rejected by peek and t2h: -EIO, HELD, pinned PASS
+  RP9 short partial-map rollback keeps pages leaked, pins module, holds range (-EBUSY), other slots work PASS
+  RP10a duplicate LIVE prog_id quarantines engine without DESTROY_PROGRAM, leaves A intact PASS
+  RP10b malformed CREATE_PROCESS (~0u) quarantines engine without guessing DESTROY_PROGRAM PASS
+  RP11a priming 1024B CALL_IO succeeds with zeroed output surface and zero bounce leak PASS
+  RP11b 512B id5 -> 16 KiB id4 CALL_IO zeroes input tail + output, returns 512B gold + zero padding + exact digest PASS
+  RP11c partial out_len=512 copies exact 512B without overrun, switches handle B with zero reloads PASS
+  RP11d CALL_IO rejects bad cmd (-ENOTTY), ABI/bounds/dir (-EINVAL), bad handle (-ENOENT) without issuing firmware call PASS
+  RP11e arg/in_ptr full+partial -EFAULT and -ENOMEM abort before PROCEDURE_CALL with zero bounce leak PASS
+  RP11f partial out_ptr copy_to_user -EFAULT stops before argp copy-back with zero bounce leak PASS
+  RP11f2 partial argp copy_to_user -EFAULT surfaces error cleanly even after partial metadata write PASS
+  RP11g firmware refusal (-EIO) never copies output or mutates caller struct PASS
+  RP11h same-fd retain + CALL_IO + free closes and removes cleanly with zero DMA/bounce leak PASS
+  RP11i unmatched finish on CALL_IO returns -EIO without copying output, quarantines engine (-ESHUTDOWN) PASS
+  RP11j0 an embedded-input program retains (the refusal is at the call)      PASS
+  RP11j CALL_IO refuses an embedded input (-EINVAL) with no command and no overwrite of the file's bytes PASS
+  RP11j2 legacy call refuses an embedded-input program with -EOPNOTSUPP and no PROCEDURE_CALL (#780) PASS
+  RP11j3 the refused program frees cleanly (ok)                              PASS
+  RP11j4 remove after the refusals leaves zero DMA and kv leaks              PASS
+  RP12a retain multi-IO program with 2 MiB noncontiguous scratch succeeds    PASS
+  RP12a2 2 MiB scratch allocated via dma_alloc_noncontiguous, <=1 MiB via coherent PASS
+  RP12b0 CALL_MULTI_IO allocates and copies user payloads with res_lock released PASS
+  RP12b CALL_MULTI_IO copies 2 inputs, zeroes tails+scratch, preserves preloaded const, returns 2 outputs PASS
+  RP12c CALL_MULTI_IO rejects duplicate/nonzero-unused/zero-count/nonzero-pad with -EINVAL PASS
+  RP12d noncontiguous SG + multi-IO free/rmmod leaves zero DMA and bounce leaks PASS
+  RP13 retain fetches firmware with res_lock released; an engine broken meanwhile gets -ESHUTDOWN, no LOAD_PROGRAM, blob released PASS
+  PMC1a default pmc_floor=-1 on t8152 arms PMC with zero writes while idle   PASS
+  PMC1b active call raises agent1 floor to 0x37 (DCS=7 SOC=3) and enables rail0/1 BIT(1), DISP untouched PASS
+  PMC1c default 100 ms idle hold keeps floor hot immediately after call      PASS
+  PMC1d after idle hold expires, agent1 floor and rail0/1 enable return to 0 PASS
+  PMC1e rmmod balances PMC iomaps and leaves registers at 0                  PASS
+  PMC2 pmc_hold_ms=0 raises to 0x37 during call and drops back to 0 before call returns PASS
+  PMC3 pmc_floor=0 performs zero PMC mappings or accesses                    PASS
+  PMC4a default pmc_floor=-1 is active for t8152 only, off for t8132         PASS
+  PMC4b pmc_floor=1 on t8132 is refused with -EINVAL before any MMIO         PASS
+  PMC5a preserves upper bits [31:8] and other agents' rail bits during raise PASS
+  PMC5b idle drop clears only floors and newly-set rail BIT(1), keeping pre-existing bits PASS
+  PMC5c rmmod restores only owned floor/CLPC bits and preserves other agents' rail bits PASS
+  PMC6 firmware refusal on CALL still releases pmc.active and returns floor to 0 PASS
+  SEL1a an ANE1 node (asc 0x481600000) binds the complete t8152-ane1 row     PASS
+  SEL1b the engine select is logged and dt verifies all ANE1 windows         PASS
+  SEL1c stage=boot with owned_fw=0 on ANE1 degrades to dt (accel node registered) before any bus access PASS
+  SEL1d stage=boot owned_fw=1 fw_path=auto keep_alive=1 boots ANE1 live, publishes debugfs/ane1/resident, runs resident call, and cleans up PASS
+  SEL1e1 engine_mask=1 skips ANE1 with -ENODEV before any bus access         PASS
+  SEL1e2 engine_mask=2 skips ANE0 with -ENODEV before any bus access         PASS
+  SEL1e3 engine_mask=7 (out-of-range bits) is refused with -EINVAL before any bus access PASS
+  SEL2 the ANE0 node still binds the complete t8152 row                      PASS
+  SEL3 keep_alive on ANE0 publishes the resident session under the legacy debugfs/ane name PASS
+  ACCEL1a keep_alive registers a DRIVER_COMPUTE_ACCEL minor bound to the resident ane PASS
+  ACCEL1b one session across front-ends: accel open gets -EBUSY while the debugfs fd holds it PASS
+  ACCEL1c accel claims the session: a debugfs open then gets -EBUSY          PASS
+  ACCEL1d RETAIN ioctl loads the program and returns a handle                PASS
+  ACCEL1d0 RETAIN ioctl fetches its firmware with res_lock released          PASS
+  ACCEL1e CALL_ONE ioctl runs the program and reports latency + digest       PASS
+  ACCEL1f FREE ioctl tears the program down                                  PASS
+  ACCEL1g remove unregisters the accel node with zero DMA leak               PASS
+  ACCEL1h an ioctl and postclose on the still-open fd hit -ENODEV/skip after remove, not the freed ane PASS
+  ACCEL2a RETAIN refuses version 0 before any bus write                      PASS
+  ACCEL2b RETAIN refuses nonzero flags                                       PASS
+  ACCEL2c RETAIN refuses kern_slot > 1                                       PASS
+  ACCEL2d CALL_ONE and FREE refuse an unknown handle                         PASS
+  ACCEL3h RETAIN_MEM refuses an unprivileged caller with -EPERM before any copy, and is not render-allowed PASS
+  ACCEL3a RETAIN_MEM retains ANEP directly from userspace with zero firmware lookup or kv leak PASS
+  ACCEL3b CALL_ONE executes handle retained via RETAIN_MEM                   PASS
+  ACCEL3c FREE tears down handle retained via RETAIN_MEM                     PASS
+  ACCEL3d RETAIN_MEM rejects zero prog_size with -EINVAL                     PASS
+  ACCEL3e RETAIN_MEM rejects oversized prog_size with -EINVAL                PASS
+  ACCEL3f RETAIN_MEM surfaces -EFAULT on copy_from_user failure with zero kv leak PASS
+  ACCEL3g remove after RETAIN_MEM leaves zero DMA and kv leaks               PASS
+  ACCEL4a first RETAIN                                                       PASS
+  ACCEL4b second RETAIN returns a distinct handle                            PASS
+  ACCEL4c CALLM runs both programs in one burst: done=2, latency+digest reported PASS
+  ACCEL4d CALLM batch digest is the xor of the per-program hashes            PASS
+  ACCEL4e CALLM rejects n=0                                                  PASS
+  ACCEL4f CALLM rejects n > ANE_H18_RES_CALLM_MAX                            PASS
+  ACCEL4g CALLM rejects nonzero flags                                        PASS
+  ACCEL4h CALLM rejects nonzero reserved0                                    PASS
+  ACCEL4i CALLM refuses an unknown handle                                    PASS
+  ACCEL4j CALLM rejects a repeated slot in one burst                         PASS
+  ACCEL4k FREE first handle                                                  PASS
+  ACCEL4l FREE second handle                                                 PASS
+  ACCEL4m remove after CALLM leaves zero DMA leaks                           PASS
+  QC1a default quiet_calls=true resident call succeeds and returns digest    PASS
+  QC1b quiet_calls=true emits zero per-call doorbell/snapshot/IO_T2H log spam PASS
+  QC2 quiet_calls=false restores per-call doorbell, reply, and IO_T2H logging PASS
+  QC3a pmc_bypass=true drops held floor and performs zero PMC raise during call PASS
+  QC3b clearing pmc_bypass resumes DCS=7/SOC=3 floor raising on subsequent calls PASS
+  QC4 delayed finish: backoff yields to usleep_range and still catches the event PASS
+  QC7a calln 3 submits three PROCEDURE_CALLs on one process and reports n=3  PASS
+  QC7b calln 0 is rejected                                                   PASS
+  QC7c a batch over the cap is rejected                                      PASS
+  QC7d the same program still answers a plain call after a batch             PASS
+  QC5a timed-out call runs the unload probe: -EIO, TERMINATE+DESTROY answered, no pin PASS
+  QC5b the dead slot's handle is gone after the recovery unload              PASS
+  QC5c engine stays live: a new program retains and calls cleanly after the recovery PASS
+  QC6a unanswered recovery terminate: -EIO after both retries, slot HELD, module pinned, engine broken PASS
+  QC6b broken engine refuses every later call and retain with -ESHUTDOWN     PASS
+  QC8 probe refuses more than two retries before ringing                     PASS
+  QC8a a terminate answered on the second ring: one retry, TERMINATE then DESTROY answered, slot torn down, no pin, engine live PASS
+  QC8a2 CALL, retried TERMINATE and DESTROY consume exactly three ring slots PASS
+  QC8b the recovered slot's handle is gone                                   PASS
+  QC8c the resident session reopens after the recovered timeout (#1085)      PASS
+  QC8d a new program retains and calls cleanly after the recovered timeout   PASS
+  QC8e a destroy answered on the second ring: one retry, the slot torn down, no pin, engine live PASS
+  QC8f cmd_retries=0: the unanswered terminate is not rung again, slot HELD, module pinned, engine broken PASS
+  QC8g after cmd_retries=0 the broken engine still refuses with -ESHUTDOWN   PASS
+  QC8h refusal on retry: no destroy, slot HELD, engine live                  PASS
+  QC8i wrong reply on retry: no destroy, slot HELD, engine broken            PASS
+  WD1 retain                                                                 PASS
+  WD1a the unanswered terminate quarantines the engine as before and arms the watchdog on the pending command PASS
+  WD1b while broken, an open refuses with -ESHUTDOWN at once: no wait, no ring PASS
+  WD1c while broken, free and retain refuse with -ESHUTDOWN before the ring: the watchdog is the ring's only user PASS
+  WD1d the first two ticks ring once each, the firmware does not answer, the cursor does not move PASS
+  WD1e the third ring is answered: TERMINATE taken, nothing else on the ring, its settle window runs as the delay of the next tick PASS
+  WD1e2 after the settle DESTROY_PROGRAM is submitted with a budget of its own; the engine is still broken until it answers PASS
+  WD1f the destroy is taken and its settle window runs before the surfaces go: nothing is freed yet PASS
+  WD1g after the settle the slot's surfaces are freed, the slot is FREE, the engine is live again, the pin stays PASS
+  WD1h the resident session reopens after the watchdog recovered the engine: no -ESHUTDOWN (#1085) PASS
+  WD1h retain after the recovery                                             PASS
+  WD1i a new program retains and calls cleanly after the watchdog's recovery PASS
+  WD1j clean remove; the module pin taken at the quarantine stays (only a reboot drops it) PASS
+  WD2a a terminate the firmware never answers quarantines the engine and arms the watchdog PASS
+  WD2b two ticks: two rings, the budget of 2 reached                         PASS
+  WD2c the next tick spends the budget: no ring, one line, the engine broken, the command still pending PASS
+  WD2d after the budget nothing rings and nothing is logged any more         PASS
+  WD2e a refused open still returns -ESHUTDOWN at once and arms the watchdog again with a fresh budget PASS
+  WD2f the watchdog armed again rings on its next tick                       PASS
+  WD2h a wedge of another command while the watchdog is still armed starts a fresh budget PASS
+  WD2h the tick of an engine that is no longer broken exits without ringing  PASS
+  WD2g remove with the watchdog armed cancels it: the work is no longer pending or known, no ring after the remove PASS
+  WD3a res_watchdog_ms=0: the quarantine without the watchdog, not one watchdog line PASS
+  WD3b nothing rings later, a refused open does not arm anything             PASS
+  WD4a the unanswered terminate quarantines the engine                       PASS
+  WD4b a refusal on the watchdog's ring: no destroy, the slot HELD and pinned, the engine live again PASS
+  WD4c nothing rings after the refusal                                       PASS
+  WD4d the engine is live again: the open succeeds                           PASS
+  WD4e a new program retains                                                 PASS
+  WD4f and calls                                                             PASS
+  WD5a the unanswered terminate quarantines the engine                       PASS
+  WD5b a wrong reply on the watchdog's ring: the engine stays broken, nothing is pending any more PASS
+  WD5c nothing rings later; a refused open has nothing to arm                PASS
+  WD6 probe refuses a res_watchdog_ms outside 0 or 100..60000 before any bus access PASS
+  WD6 probe refuses a res_watchdog_ms outside 0 or 100..60000 before any bus access PASS
+  WD6 probe refuses a res_watchdog_ms outside 0 or 100..60000 before any bus access PASS
+  WD6 probe refuses a res_watchdog_tries outside 1..600 before any bus access PASS
+  WD6 probe refuses a res_watchdog_tries outside 1..600 before any bus access PASS
+  WD6 the upper bounds probe live                                            PASS
+  WD7a the program runs                                                      PASS
+  WD7b the unanswered free quarantines the engine and arms the watchdog      PASS
+  WD7c two rings later the terminate is answered and, after its settle, the destroy is submitted; the slot is still HELD PASS
+  WD7c the destroy is taken and, after its settle, the slot is freed and the engine live again PASS
+  WD7d the resident session reopens: no -ESHUTDOWN                           PASS
+  WD8a an unanswered destroy after an answered terminate arms the watchdog on the destroy PASS
+  WD8b the destroy answered on the watchdog's second ring: its settle window runs before the surfaces go PASS
+  WD8b after the settle the slot is freed and the engine live again          PASS
+  WD8c the resident session reopens: no -ESHUTDOWN                           PASS
+  WD9a the hung call's finish event is posted on the caller's unanswered ring, after the caller gave up PASS
+  WD9b the first tick takes the late event and gives its slot back, then the answered terminate settles PASS
+  WD9c the engine is live again                                              PASS
+  WD9d the session reopens and a new program retains                         PASS
+  WD9e with distinct ids, the new call's hang takes the normal recovery, not the protocol-confusion path PASS
+  WD9a the hung call's finish event is posted on the caller's unanswered ring, after the caller gave up PASS
+  WD9b the first tick takes the late event and gives its slot back, then the answered terminate settles PASS
+  WD9c the engine is live again                                              PASS
+  WD9d the session reopens and a new program retains with the hung one's ids PASS
+  WD9e with the ids reused, the new call does not succeed on the stale event: it hangs, recovers, the engine stays live PASS
+  WD10a the caller's ring is unanswered and nothing has asked for memory yet PASS
+  WD10b the watchdog's first ring gets a MALLOC request for 0x8000 bytes instead of an answer: nobody is waiting on this engine any more PASS
+  WD10c the next tick serves the request first, then its ring is answered and the terminate settles PASS
+  WD10d the engine is live again                                             PASS
+  WD10e the session reopens: no -ESHUTDOWN                                   PASS
+  WD10f clean remove: the firmware's buffer went with the engine             PASS
+  DE0 ANE0 (debugfs/ane) is quarantined with its watchdog armed              PASS
+  DE1 ANE1 probes and boots live on the re-pointed bus while ANE0 stays attached, quarantined, its watchdog armed PASS
+  ANE0 watchdog rings during ANE1's boot: 0
+  DE1b every ring ANE0's watchdog made during ANE1's boot landed on the parked doorbell; ANE1 booted with no bus fault PASS
+  DE2 ANE1's resident open returns 0 at once while ANE0 is quarantined: no simulated wait, no ring on either engine PASS
+  DE3 ANE1 retains while ANE0 is broken                                      PASS
+  DE3 ANE1 calls while ANE0 is broken, with the digest a healthy engine gives for the same program PASS
+  DE4 three watchdog ticks on ANE0 ring only ANE0's parked doorbell, and its serve step touches only parked registers: ANE1's ring, state and lock are untouched PASS
+  DE4b ANE0's own open still refuses with -ESHUTDOWN at once, with the bus on ANE1: the watchdog has not rung its way out PASS
+  DE5 ANE1 still answers a call after ANE0's watchdog rang                   PASS
+  DE6 ANE1 tears down cleanly and leaves ANE0's quarantine, its armed watchdog and its pin alone PASS
+  DE7 removing ANE0 cancels its watchdog: the work is no longer pending or known, no ring after the remove PASS
+SIM-TEST: all positive controls PASS
+pos rc=0
