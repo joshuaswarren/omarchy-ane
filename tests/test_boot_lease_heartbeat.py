@@ -27,6 +27,13 @@ LEASE_HOSTS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def receipt_log(tmp_path, monkeypatch):
+    # No replay, even through the real CLI, may append to live receipts.
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
+    return tmp_path / 'state/omarchy-ane-g05/zero-collisions.jsonl'
+
+
 def lab_registry():
     return json.loads(REGISTRY.read_text())
 
@@ -91,7 +98,7 @@ def test_heartbeat_weights_only_the_preceding_hour_per_engine(tmp_path):
 
 
 @pytest.mark.parametrize('host,name,soc,board,model', LAB_DEVICES, ids=[d[1] for d in LAB_DEVICES])
-def test_planted_overlap_in_lab_heartbeat(tmp_path, monkeypatch, capsys,
+def test_planted_overlap_in_lab_heartbeat(tmp_path, monkeypatch, capsys, receipt_log,
                                          host, name, soc, board, model):
     root = fixture_root(tmp_path, board=board, soc=soc, model=model)
     state = tmp_path / f'{host}.json'
@@ -120,7 +127,10 @@ def test_planted_overlap_in_lab_heartbeat(tmp_path, monkeypatch, capsys,
     monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--as-of', '150'])
     monkeypatch.setattr('sys.stdin', StringIO('\n'.join(map(json.dumps, [payload, prior]))))
     hb.main()
-    devices = json.loads(capsys.readouterr().out)['devices']
+    feed = json.loads(capsys.readouterr().out)
+    assert feed['multi_lane_collisions'] == 1
+    assert not receipt_log.exists()
+    devices = feed['devices']
     assert devices[name]['boot_lane_collisions_by_engine_pair'] == {
         'ane0:ane1': 0, 'ane0:mlx3': 1, 'ane1:mlx3': 0,
     }
@@ -499,7 +509,7 @@ def test_collect_checks_the_local_grant_on_each_heartbeat(tmp_path, monkeypatch,
     proc.terminate.assert_called_once()
 
 
-def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys):
+def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys, receipt_log):
     """One measured hour per lab Mac, all using the same anonymous host label."""
     monkeypatch.setattr(hb, 'time', Mock(time=Mock(return_value=5000)))
     lines = []
@@ -522,6 +532,9 @@ def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys)
     feed = json.loads(capsys.readouterr().out)
     assert feed['goal'] == 'G05'
     assert feed['window_s'] == 3600
+    assert type(feed['multi_lane_collisions']) is int
+    assert feed['multi_lane_collisions'] == 0
+    assert json.loads(receipt_log.read_text()) == feed
     assert feed['boot_lane_collisions'] == 0
     assert set(feed['devices']) == set(expected)
     for name, (soc, board, ratio) in expected.items():
@@ -533,6 +546,24 @@ def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys)
         assert row['boot_lane_collisions_by_engine_pair'] == {
             'ane0:ane1': 0, 'ane0:mlx0': 0, 'ane1:mlx0': 0,
         }
+
+
+def test_g05_receipts_preserve_only_zero_hours(monkeypatch, capsys, receipt_log):
+    samples = [(t, {'ane0': 0, 'ane1': 0, 'mlx0': 0}) for t in (0, 60)]
+    beats = [hb.heartbeat(samples, 'boot', device=mac) for mac in lab_registry().values()]
+    reports = []
+    for end, count in [(3600, 0), (7200, 5), (10800, 0)]:
+        beats[0][hb.PAIR_COUNTS]['ane0:ane1'] = 2 if count else 0
+        beats[0][hb.PAIR_COUNTS]['ane0:mlx0'] = 1 if count else 0
+        beats[1][hb.PAIR_COUNTS]['ane0:mlx0'] = 2 if count else 0
+        lines = [json.dumps(dict(beat, timestamp=end)) for beat in beats]
+        monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--as-of', str(end)])
+        monkeypatch.setattr('sys.stdin', StringIO('\n'.join(lines)))
+        hb.main()
+        report = json.loads(capsys.readouterr().out)
+        assert report['multi_lane_collisions'] == count
+        reports.append(report)
+    assert list(map(json.loads, receipt_log.read_text().splitlines())) == [reports[0], reports[2]]
 
 
 def test_g05_counts_all_in_window_denials_without_replacing_measurements(tmp_path, monkeypatch):
@@ -553,6 +584,7 @@ def test_g05_counts_all_in_window_denials_without_replacing_measurements(tmp_pat
                       dict(denied, lease_active=False, boot_lane_collisions=0)])
     feed = hb.g05_feed(beats, now=5000)
     assert feed['boot_lane_collisions'] == 8
+    assert feed['multi_lane_collisions'] == 0  # a denied grant never overlapped an owner
     for row in feed['devices'].values():
         assert row['boot_lane_collisions'] == 2
         assert row['heartbeat_timestamp'] == 4999
