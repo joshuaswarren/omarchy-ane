@@ -329,6 +329,7 @@ def test_collect_sampler_to_hourly_feed(tmp_path, monkeypatch, capsys, host, nam
     hb.main()
     row = json.loads(capsys.readouterr().out)['devices'][name]
     assert row['heartbeat_timestamp'] == beat['timestamp']
+    assert row['real_work_busy_percent'] == 0.0
     assert row['real_work_busy_ratio'] == 0.0
 
 
@@ -589,12 +590,13 @@ def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys,
     assert feed['multi_lane_collisions'] == 0
     assert json.loads(receipt_log.read_text()) == feed
     assert feed['boot_lane_collisions'] == 0
-    assert set(feed['devices']) == set(expected)
+    assert set(feed['devices']) == set(cases)
     for name, (soc, board, pct) in expected.items():
         row = feed['devices'][name]
         assert (row['soc'], row['board']) == (soc, board)
         assert row['heartbeat_timestamp'] == 5000
-        assert row['real_work_busy_pct'] == pct == max(cases[name].values())
+        assert row['real_work_busy_percent'] == pct == max(cases[name].values())
+        assert row['real_work_busy_pct'] == pct
         assert row['real_work_busy_ratio'] == pct / 100
         assert row['boot_lane_collisions'] == 0
         assert row['boot_lane_collisions_by_engine_pair'] == {
@@ -750,6 +752,7 @@ def test_g05_missing_heartbeat_leaves_other_devices_intact(tmp_path, monkeypatch
     hb.main()
     devices = json.loads(capsys.readouterr().out)['devices']
     for _, name, _, board, _ in LAB_DEVICES:
+        assert devices[name]['real_work_busy_percent'] == (None if board == missing else 1.0)
         assert devices[name]['real_work_busy_pct'] == (None if board == missing else 1.0)
         assert devices[name]['real_work_busy_ratio'] == (None if board == missing else 0.01)
 
@@ -810,6 +813,7 @@ def test_g05_live_pipe_accepts_a_heartbeat_written_after_reader_start(monkeypatc
     hb.main()
     feed = json.loads(capsys.readouterr().out)
     assert feed['timestamp'] == 5015
+    assert feed['devices']['Mac mini M6']['real_work_busy_percent'] == 0.25
     assert feed['devices']['Mac mini M6']['real_work_busy_pct'] == 0.25
     assert feed['devices']['Mac mini M6']['real_work_busy_ratio'] == 0.0025
 

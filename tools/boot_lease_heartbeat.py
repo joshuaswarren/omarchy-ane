@@ -48,10 +48,11 @@ for the per-host collector configuration.
 On the collector, run once per hour:
     python3 tools/boot_lease_heartbeat.py --g05-feed logs/*.jsonl
 This prints one G05 dashboard snapshot from heartbeat logs (stdin if no
-files). Each Mac's real_work_busy_pct comes directly from the busiest
-observed engine in its latest hourly heartbeat. real_work_busy_ratio is
-that percentage divided by 100, not a sum of possibly concurrent work.
-Both are null without a measurement in the hour and 0.0 for measured idle.
+files). Each Mac's real_work_busy_percent is the busiest observed engine's
+percentage in its latest hourly heartbeat. real_work_busy_pct remains an
+alias for existing readers. real_work_busy_ratio is that percentage divided
+by 100, not a sum of possibly concurrent work. All three are null without a
+measurement in the hour and 0.0 for measured idle.
 Use the pair counts from that same snapshot, never the sum of successive
 heartbeats. Missing or pre-detector snapshots have null pair counts.
 multi_lane_collisions totals the detected cross-lane overlaps across
@@ -509,7 +510,8 @@ def g05_feed(heartbeats, now=None):
         devices[name] = {'soc': mac['soc'], 'board': mac['board'],
                          'reachability': 'reachable' if reachable else 'unreachable',
                          'last_seen_timestamp': seen[mac['board']] if reachable else None,
-                         'heartbeat_timestamp': timestamp, 'real_work_busy_pct': pct,
+                         'heartbeat_timestamp': timestamp,
+                         'real_work_busy_percent': pct, 'real_work_busy_pct': pct,
                          'real_work_busy_ratio': pct / 100 if pct is not None else None,
                          'boot_lane_collisions': collisions, PAIR_COUNTS: counts}
     return {'goal': 'G05', 'event': 'hourly_real_work_busy_ratio', 'timestamp': now,
