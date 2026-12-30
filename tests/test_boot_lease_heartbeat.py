@@ -27,6 +27,13 @@ LEASE_HOSTS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def receipt_log(tmp_path, monkeypatch):
+    # No replay, even through the real CLI, may append to live receipts.
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
+    return tmp_path / 'state/omarchy-ane-g05/zero-collisions.jsonl'
+
+
 def lab_registry():
     return json.loads(REGISTRY.read_text())
 
@@ -91,7 +98,7 @@ def test_heartbeat_weights_only_the_preceding_hour_per_engine(tmp_path):
 
 
 @pytest.mark.parametrize('host,name,soc,board,model', LAB_DEVICES, ids=[d[1] for d in LAB_DEVICES])
-def test_planted_overlap_in_lab_heartbeat(tmp_path, monkeypatch, capsys,
+def test_planted_overlap_in_lab_heartbeat(tmp_path, monkeypatch, capsys, receipt_log,
                                          host, name, soc, board, model):
     root = fixture_root(tmp_path, board=board, soc=soc, model=model)
     state = tmp_path / f'{host}.json'
@@ -120,7 +127,10 @@ def test_planted_overlap_in_lab_heartbeat(tmp_path, monkeypatch, capsys,
     monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--as-of', '150'])
     monkeypatch.setattr('sys.stdin', StringIO('\n'.join(map(json.dumps, [payload, prior]))))
     hb.main()
-    devices = json.loads(capsys.readouterr().out)['devices']
+    feed = json.loads(capsys.readouterr().out)
+    assert feed['multi_lane_collisions'] == 1
+    assert not receipt_log.exists()
+    devices = feed['devices']
     assert devices[name]['boot_lane_collisions_by_engine_pair'] == {
         'ane0:ane1': 0, 'ane0:mlx3': 1, 'ane1:mlx3': 0,
     }
@@ -499,22 +509,27 @@ def test_collect_checks_the_local_grant_on_each_heartbeat(tmp_path, monkeypatch,
     proc.terminate.assert_called_once()
 
 
-def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys):
+def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys, receipt_log):
     """One measured hour per lab Mac, all using the same anonymous host label."""
     monkeypatch.setattr(hb, 'time', Mock(time=Mock(return_value=5000)))
     lines = []
     expected = {}
-    # Concurrent work must not be summed. Include an idle Mac, an MLX
-    # leader and a second ANE leader, all with a full hour of coverage.
-    cases = [((0, 0, 0), 0.0), ((25, 0, 10), 0.25), ((20, 0, 50), 0.5), ((75, 100, 0), 1.0)]
-    for (_, name, soc, board, model), (rates, ratio) in zip(LAB_DEVICES, cases, strict=True):
+    # Concurrent work must not be summed. 55% also detects a lossy
+    # round trip through the ratio (0.55 * 100 != 55).
+    cases = {
+        '13-inch M1': {'ane0': 55, 'ane1': 0, 'mlx0': 10},
+        '16-inch M1 Max': {'ane0': 0, 'ane1': 0, 'mlx0': 0},
+        '14-inch M2 Max': {'ane0': 20, 'ane1': 0, 'mlx0': 50},
+        'Mac mini M6': {'ane0': 75, 'ane1': 100, 'mlx0': 0},
+    }
+    for _, name, soc, board, model in LAB_DEVICES:
+        rates = cases[name]
         root = fixture_root(tmp_path / board, board, soc, model)
-        samples = [(t, {engine: t * NS * pct // 100
-                        for engine, pct in zip(('ane0', 'ane1', 'mlx0'), rates)})
+        samples = [(t, {engine: t * NS * pct // 100 for engine, pct in rates.items()})
                    for t in range(0, 3601, 60)]
         beat = hb.heartbeat(samples, 'boot', device=hb.device_identity(root))
         lines.append(json.dumps(beat))
-        expected[name] = (soc, board, ratio)
+        expected[name] = (soc, board, max(e['real_work_busy_pct'] for e in beat['engines'].values()))
 
     monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed'])
     monkeypatch.setattr('sys.stdin', StringIO('\n'.join(lines)))
@@ -522,13 +537,17 @@ def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys)
     feed = json.loads(capsys.readouterr().out)
     assert feed['goal'] == 'G05'
     assert feed['window_s'] == 3600
+    assert type(feed['multi_lane_collisions']) is int
+    assert feed['multi_lane_collisions'] == 0
+    assert json.loads(receipt_log.read_text()) == feed
     assert feed['boot_lane_collisions'] == 0
     assert set(feed['devices']) == set(expected)
-    for name, (soc, board, ratio) in expected.items():
+    for name, (soc, board, pct) in expected.items():
         row = feed['devices'][name]
         assert (row['soc'], row['board']) == (soc, board)
         assert row['heartbeat_timestamp'] == 5000
-        assert row['real_work_busy_ratio'] == ratio
+        assert row['real_work_busy_pct'] == pct == max(cases[name].values())
+        assert row['real_work_busy_ratio'] == pct / 100
         assert row['boot_lane_collisions'] == 0
         assert row['boot_lane_collisions_by_engine_pair'] == {
             'ane0:ane1': 0, 'ane0:mlx0': 0, 'ane1:mlx0': 0,
@@ -542,7 +561,7 @@ def g05_beat(name, timestamp):
 
 
 @pytest.mark.parametrize('missing', lab_registry())
-def test_g05_ci_fails_for_the_same_mac_unreachable_two_hours(monkeypatch, capsys, missing):
+def test_g05_ci_fails_for_the_same_mac_unreachable_two_hours(monkeypatch, capsys, missing, receipt_log):
     # Dispatch a little late. Neither a stale beat at the open boundary nor
     # a recovery in the partial hour should change the two completed hours.
     monkeypatch.setattr(hb, 'time', run_clock([], 10900))
@@ -568,6 +587,7 @@ def test_g05_ci_fails_for_the_same_mac_unreachable_two_hours(monkeypatch, capsys
     assert exc.value.code == 1
     output = capsys.readouterr()
     assert output.err.strip() == f'G05: unreachable for two consecutive hours: {missing}'
+    assert not receipt_log.exists()  # the CI replay has no collision telemetry
     devices = json.loads(output.out)['devices']
     assert set(devices) == set(lab_registry())
     for name, row in devices.items():
@@ -600,6 +620,24 @@ def test_g05_gate_reports_every_silent_mac(capsys):
     assert all(name in output.err for name in lab_registry())
 
 
+def test_g05_receipts_preserve_only_zero_hours(monkeypatch, capsys, receipt_log):
+    samples = [(t, {'ane0': 0, 'ane1': 0, 'mlx0': 0}) for t in (0, 60)]
+    beats = [hb.heartbeat(samples, 'boot', device=mac) for mac in lab_registry().values()]
+    reports = []
+    for end, count in [(3600, 0), (7200, 5), (10800, 0)]:
+        beats[0][hb.PAIR_COUNTS]['ane0:ane1'] = 2 if count else 0
+        beats[0][hb.PAIR_COUNTS]['ane0:mlx0'] = 1 if count else 0
+        beats[1][hb.PAIR_COUNTS]['ane0:mlx0'] = 2 if count else 0
+        lines = [json.dumps(dict(beat, timestamp=end)) for beat in beats]
+        monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--as-of', str(end)])
+        monkeypatch.setattr('sys.stdin', StringIO('\n'.join(lines)))
+        hb.main()
+        report = json.loads(capsys.readouterr().out)
+        assert report['multi_lane_collisions'] == count
+        reports.append(report)
+    assert list(map(json.loads, receipt_log.read_text().splitlines())) == [reports[0], reports[2]]
+
+
 def test_g05_counts_all_in_window_denials_without_replacing_measurements(tmp_path, monkeypatch):
     monkeypatch.setattr(hb, 'time', run_clock([], 5000))
     beats = []
@@ -618,6 +656,7 @@ def test_g05_counts_all_in_window_denials_without_replacing_measurements(tmp_pat
                       dict(denied, lease_active=False, boot_lane_collisions=0)])
     feed = hb.g05_feed(beats, now=5000)
     assert feed['boot_lane_collisions'] == 8
+    assert feed['multi_lane_collisions'] == 0  # a denied grant never overlapped an owner
     for row in feed['devices'].values():
         assert row['boot_lane_collisions'] == 2
         assert row['heartbeat_timestamp'] == 4999
@@ -663,6 +702,7 @@ def test_g05_missing_heartbeat_leaves_other_devices_intact(tmp_path, monkeypatch
     hb.main()
     devices = json.loads(capsys.readouterr().out)['devices']
     for _, name, _, board, _ in LAB_DEVICES:
+        assert devices[name]['real_work_busy_pct'] == (None if board == missing else 1.0)
         assert devices[name]['real_work_busy_ratio'] == (None if board == missing else 0.01)
 
 
@@ -680,6 +720,7 @@ def test_g05_only_latest_valid_hourly_snapshot_counts(monkeypatch, capsys):
     monkeypatch.setattr('sys.stdin', StringIO('\n'.join(map(json.dumps, rows)) + '\n{"event":'))
     hb.main()
     devices = json.loads(capsys.readouterr().out)['devices']
+    assert devices[name]['real_work_busy_pct'] == 2.5
     assert devices[name]['real_work_busy_ratio'] == 0.025
     assert devices[name]['heartbeat_timestamp'] == 4999
     assert all(d['real_work_busy_ratio'] is None for n, d in devices.items() if n != name)
@@ -721,15 +762,18 @@ def test_g05_live_pipe_accepts_a_heartbeat_written_after_reader_start(monkeypatc
     hb.main()
     feed = json.loads(capsys.readouterr().out)
     assert feed['timestamp'] == 5015
+    assert feed['devices']['Mac mini M6']['real_work_busy_pct'] == 0.25
     assert feed['devices']['Mac mini M6']['real_work_busy_ratio'] == 0.0025
 
 
 def test_g05_all_missing_or_stale_still_emits_every_mac():
     device = next(iter(lab_registry().values()))
-    stale = dict(hb.heartbeat([(0, {})], 'boot', device=device), timestamp=100)
+    stale = dict(hb.heartbeat([(0, {'ane0': 0}), (60, {'ane0': 36 * NS})], 'boot', device=device),
+                 timestamp=100)
     for rows in ([], [stale]):
         devices = hb.g05_feed(rows, now=5000)['devices']
         assert set(devices) == set(lab_registry())
+        assert all(d['real_work_busy_pct'] is None for d in devices.values())
         assert all(d['real_work_busy_ratio'] is None for d in devices.values())
 
 

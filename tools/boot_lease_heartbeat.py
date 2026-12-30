@@ -46,11 +46,17 @@ for the per-host collector configuration.
 On the collector, run once per hour:
     python3 tools/boot_lease_heartbeat.py --g05-feed logs/*.jsonl
 This prints one G05 dashboard snapshot from heartbeat logs (stdin if no
-files). Each Mac's real_work_busy_ratio is the busiest engine's fraction
-of the trailing hour, not a sum of possibly concurrent work. A Mac with
-no measurement in the hour has a null ratio; a measured idle Mac has 0.0.
+files). Each Mac's real_work_busy_pct comes directly from the busiest
+observed engine in its latest hourly heartbeat. real_work_busy_ratio is
+that percentage divided by 100, not a sum of possibly concurrent work.
+Both are null without a measurement in the hour and 0.0 for measured idle.
 Use the pair counts from that same snapshot, never the sum of successive
 heartbeats. Missing or pre-detector snapshots have null pair counts.
+multi_lane_collisions totals the detected cross-lane overlaps across
+those snapshots. A zero means none detected, not full fleet coverage.
+For each zero, append the same JSON line as a receipt to
+$XDG_STATE_HOME/omarchy-ane-g05/zero-collisions.jsonl (default state
+directory: ~/.local/state). Set XDG_STATE_HOME separately for replays.
 
 Reachability is independent of utilization: a matching heartbeat, even
 without engine counters, means reachable. For CI, supply both hours:
@@ -471,23 +477,26 @@ def g05_feed(heartbeats, now=None):
         valid = (pct for pct in pcts if type(pct) in (int, float) and 0 <= pct <= 100)
         pct = max(valid, default=None)
         if pct is not None:
-            latest[board] = (timestamp, pct / 100, pair_counts(beat))
+            latest[board] = (timestamp, pct, pair_counts(beat))
 
     now = time.time() if now is None else now
     devices = {}
     for name, mac in registry.items():
-        timestamp, ratio, counts = latest.get(mac['board'], (None, None, None))
+        timestamp, pct, counts = latest.get(mac['board'], (None, None, None))
         if timestamp is not None and timestamp <= now - WINDOW_S:
-            timestamp = ratio = counts = None
+            timestamp = pct = counts = None
         collisions = sum(now - WINDOW_S < t <= now for t in denials[mac['board']])
         reachable = seen.get(mac['board'], -math.inf) > now - WINDOW_S
         devices[name] = {'soc': mac['soc'], 'board': mac['board'],
                          'reachability': 'reachable' if reachable else 'unreachable',
                          'last_seen_timestamp': seen[mac['board']] if reachable else None,
-                         'heartbeat_timestamp': timestamp, 'real_work_busy_ratio': ratio,
+                         'heartbeat_timestamp': timestamp, 'real_work_busy_pct': pct,
+                         'real_work_busy_ratio': pct / 100 if pct is not None else None,
                          'boot_lane_collisions': collisions, PAIR_COUNTS: counts}
     return {'goal': 'G05', 'event': 'hourly_real_work_busy_ratio', 'timestamp': now,
             'window_s': WINDOW_S, 'devices': devices,
+            'multi_lane_collisions': sum(sum(row[PAIR_COUNTS].values()) for row in devices.values()
+                                         if row[PAIR_COUNTS] is not None),
             'boot_lane_collisions': sum(row['boot_lane_collisions'] for row in devices.values())}
 
 
@@ -523,6 +532,17 @@ def g05_gate(heartbeats, now=None):
     if failures:
         print('G05: unreachable for two consecutive hours: ' + ', '.join(failures), file=sys.stderr)
         raise SystemExit(1)
+
+
+def emit_g05_feed(report):
+    line = json.dumps(report, allow_nan=False)
+    print(line)
+    if report['multi_lane_collisions'] == 0:
+        state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
+        receipts = state / 'omarchy-ane-g05' / 'zero-collisions.jsonl'
+        receipts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with receipts.open('a', encoding='utf-8') as log:
+            log.write(line + '\n')
 
 
 def emit(payload):
@@ -564,10 +584,13 @@ def main():
         if args.as_of is not None and not math.isfinite(args.as_of):
             parser.error('--as-of must be finite')
         beats = read_heartbeats(args.g05_feed)
+        # CI inputs and replays must not append zero-collision receipts.
         if args.g05_gate:
             return g05_gate(beats, args.as_of)
-        report = g05_ci_input if args.g05_ci_input else g05_feed
-        print(json.dumps(report(beats, args.as_of), allow_nan=False))
+        if args.g05_ci_input:
+            print(json.dumps(g05_ci_input(beats, args.as_of), allow_nan=False))
+            return
+        emit_g05_feed(g05_feed(beats, args.as_of))
         return
     if args.g05_gate or args.g05_ci_input:
         parser.error('--g05-gate and --g05-ci-input require --g05-feed')
