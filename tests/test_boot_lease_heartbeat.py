@@ -398,7 +398,55 @@ def test_probe_keeps_pair_history_until_reboot(tmp_path, monkeypatch, capsys):
     ]
 
 
-@pytest.mark.parametrize('status,board,error', [(255, 'apple,j414c', 'probe failed'),
+@pytest.mark.parametrize('lost,retry', [(None, 'timed out'), (255, 'probe failed')],
+                         ids=['timeout', 'ssh-exit-255'])
+def test_probe_drops_an_unreachable_sample_and_keeps_the_observed_hour(
+        tmp_path, monkeypatch, capsys, lost, retry):
+    name = '14-inch M2 Max'
+    mac = lab_registry()[name]
+    root = fixture_root(tmp_path, mac['board'], mac['soc'], mac['model'])
+    stats = root / 'sys/class/drm/card0/device/agx_stats'
+    stats.parent.mkdir(parents=True)
+    lease = tmp_path / 'host-c.json'
+    lease.write_text(json.dumps({'host': 'host-c', 'lease': None}))
+    # (uptime, busy seconds) or a lost probe; the observer gives up on the third loss in a row.
+    samples = iter([(0, 0), (60, 30), 'lost', 'lost', (220, 30), 'lost', (280, 60)])
+    run = hb.subprocess.run
+
+    def read_files(cmd, **kwargs):
+        item = next(samples, 'lost')
+        if item == 'lost':
+            if lost is None:
+                raise hb.subprocess.TimeoutExpired(cmd, 20)
+            return hb.subprocess.CompletedProcess(cmd, lost, stdout='', stderr='ssh: connection closed')
+        uptime, busy = item
+        (root / 'proc/uptime').write_text(f'{uptime}.00 10.00\n')
+        stats.write_text(f'jobs 4\nbusy_ns {busy * NS}\n')
+        files = cmd[cmd.index('100') + 1:]
+        result = run(['head', '-v', '-n', '100', *[str(root) + p for p in files]], **kwargs)
+        result.stdout = result.stdout.replace(str(root), '')
+        return result
+
+    monkeypatch.setattr(hb.subprocess, 'run', read_files)
+    monkeypatch.setattr(hb, 'time', run_clock([], 5000))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', name, 'alias', '--transport', 'probe',
+                                     '--lease-file', str(lease), '--interval', '60'])
+    with pytest.raises(SystemExit, match=retry):
+        hb.main()
+    captured = capsys.readouterr()
+    rows = [json.loads(line) for line in captured.out.splitlines()]
+    assert [row['engines']['mlx0'] for row in rows] == [
+        {'real_work_busy_pct': 30 / 36, 'observed_s': 60},
+        {'real_work_busy_pct': 30 / 36, 'observed_s': 220},
+        {'real_work_busy_pct': 60 / 36, 'observed_s': 280},
+    ]
+    # Two losses before the second row and one before the third kept the earlier
+    # samples. The good sample between them reset the count, so the observer
+    # gave up only after two further losses.
+    assert captured.err.count('sample dropped, retrying in 60 s') == 5
+
+
+@pytest.mark.parametrize('status,board,error', [(2, 'apple,j414c', 'probe failed'),
                                                 (0, 'apple,j316c', 'expected a heartbeat'),
                                                 (1, 'apple,j414c', 'incomplete heartbeat')])
 def test_probe_refuses_failed_wrong_or_unmeasured_mac(monkeypatch, capsys, status, board, error):
