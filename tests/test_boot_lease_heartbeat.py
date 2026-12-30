@@ -85,6 +85,79 @@ def test_heartbeat_weights_only_the_preceding_hour_per_engine(tmp_path):
     }
     for engine in payload['engines'].values():
         assert isinstance(engine['real_work_busy_pct'], float)
+    assert payload['boot_lane_collisions_by_engine_pair'] == {
+        'ane0:ane1': 0, 'ane0:mlx3': 0, 'ane1:mlx3': 0,
+    }
+
+
+@pytest.mark.parametrize('host,name,soc,board,model', LAB_DEVICES, ids=[d[1] for d in LAB_DEVICES])
+def test_planted_overlap_in_lab_heartbeat(tmp_path, monkeypatch, capsys,
+                                         host, name, soc, board, model):
+    root = fixture_root(tmp_path, board=board, soc=soc, model=model)
+    state = tmp_path / f'{host}.json'
+    owner = {'lane': 'gpu', 'engine': 'mlx3', 'acquired_at': 100, 'until': 200}
+    overlap = {'lane': 'neural', 'engine': 'ane0', 'acquired_at': 120, 'until': 140}
+    snapshot = json.dumps({'host': host, 'lease': owner, 'leases': [owner, overlap]})
+    state.write_text(snapshot)
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--root', str(root), '--lease-file', str(state),
+                                     '--lane', 'gpu', '--acquired-at', '100', '--once'])
+    monkeypatch.setattr(hb, 'recorded_ane', lambda *args: [])
+    monkeypatch.setattr(hb, 'counters', lambda *args: {'mlx3': 0, 'ane1': 0, 'ane0': 0})
+    monkeypatch.setattr(hb, 'time', run_clock([0, 0, 15], 150))
+    hb.main()
+    payload = json.loads(capsys.readouterr().out)
+    # The overlap ended before this beat. The duplicate owner in the
+    # history isn't a second grant, nor was the owner's request rejected.
+    assert payload['boot_lane_collisions_by_engine_pair'] == {
+        'ane0:ane1': 0, 'ane0:mlx3': 1, 'ane1:mlx3': 0,
+    }
+    assert payload['lease_accepted'] is True
+    assert payload['boot_lane_collisions'] == 0
+    assert state.read_text() == snapshot
+
+    # The collector should use this snapshot, not sum overlapping hours.
+    prior = dict(payload, timestamp=145)
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--as-of', '150'])
+    monkeypatch.setattr('sys.stdin', StringIO('\n'.join(map(json.dumps, [payload, prior]))))
+    hb.main()
+    devices = json.loads(capsys.readouterr().out)['devices']
+    assert devices[name]['boot_lane_collisions_by_engine_pair'] == {
+        'ane0:ane1': 0, 'ane0:mlx3': 1, 'ane1:mlx3': 0,
+    }
+    assert all(row['boot_lane_collisions_by_engine_pair'] is None
+               for other, row in devices.items() if other != name)
+
+
+def test_hourly_collisions_count_only_cross_lane_overlap_in_this_boot():
+    # At 4000 the cutoff is 400. The first overlap straddles that cutoff.
+    owner = {'lane': 'a', 'engine': 'ane0', 'acquired_at': 200, 'until': 900}
+    other = {'lane': 'b', 'engine': 'mlx0', 'acquired_at': 300, 'until': 401}
+    state = {'host': 'board', 'lease': owner, 'leases': [
+        other, {**other, 'acquired_at': 500, 'until': 600},
+        {**other, 'acquired_at': 250, 'until': 400},  # aged out
+        {**other, 'acquired_at': 900, 'until': 950},  # touching handoff
+        {**other, 'lane': 'a'},                       # same lane
+        {**other, 'lane': 'c', 'host': 'elsewhere'},
+        {**other, 'lane': 'd', 'boot_id': 'previous'},
+        {**other, 'lane': 'e', 'acquired_at': 700, 'until': 700},
+    ]}
+    assert hb.CollisionWindow().hourly(state, 'boot', {}, 4000) == {'ane0:mlx0': 2}
+
+
+def test_live_grants_are_counted_once_then_age_out():
+    window = hb.CollisionWindow()
+    engines = {'ane0': 0, 'mlx0': 0}
+    owner = {'lane': 'ane0', 'acquired_at': 100, 'until': 500}
+    other = {'lane': 'mlx0', 'acquired_at': 110, 'until': 500}
+    state = {'host': 'board', 'lease': owner, 'leases': [other]}
+    assert window.hourly(state, 'boot', engines, 105) == {'ane0:mlx0': 0}
+    assert window.hourly(state, 'boot', engines, 120) == {'ane0:mlx0': 1}
+    assert window.hourly(state, 'boot', engines, 130) == {'ane0:mlx0': 1}
+    # Both disappeared after the last observation. A new grant after
+    # that is not a second collision despite the original expiry at 500.
+    state = {'host': 'board', 'lease': {**owner, 'acquired_at': 135}}
+    assert window.hourly(state, 'boot', engines, 150) == {'ane0:mlx0': 1}
+    assert window.hourly(state, 'boot', engines, 130 + hb.WINDOW_S) == {'ane0:mlx0': 0}
 
 
 @pytest.mark.parametrize('contender', [hb.LeaseRequest('boot', 100.5),
@@ -286,6 +359,35 @@ def test_max_probe_reads_literal_files_and_starts_over_after_boot(tmp_path, monk
     assert hb.g05_feed([beat], now=5000)['devices'][name]['real_work_busy_ratio'] == 0.01
 
 
+def test_probe_keeps_pair_history_until_reboot(tmp_path, monkeypatch, capsys):
+    lease = tmp_path / 'host-c.json'
+    grants = [{'lane': 'a', 'engine': 'ane0', 'acquired_at': 100, 'until': 200},
+              {'lane': 'b', 'engine': 'mlx0', 'acquired_at': 110, 'until': 190}]
+    samples = iter([('one', 10), ('one', 20), ('one', 30), ('two', 10), ('two', 20)])
+
+    def read_files(cmd, **kwargs):
+        boot, uptime = next(samples, (None, None))
+        if not boot:
+            raise hb.subprocess.TimeoutExpired(cmd, 20)
+        active = grants if (boot, uptime) == ('one', 20) else []
+        lease.write_text(json.dumps({'host': 'host-c', 'lease': None, 'leases': active}))
+        stdout = ('==> /proc/device-tree/compatible <==\napple,j414c\0apple,t6021\0\n'
+                  f'==> /proc/sys/kernel/random/boot_id <==\n{boot}\n==> /proc/uptime <==\n{uptime} 0\n'
+                  '==> /sys/class/drm/card0/device/agx_stats <==\nbusy_ns 0\n')
+        return hb.subprocess.CompletedProcess(cmd, 1, stdout=stdout)
+
+    monkeypatch.setattr(hb.subprocess, 'run', read_files)
+    monkeypatch.setattr(hb, 'time', run_clock([], 150))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', '14-inch M2 Max', 'alias',
+                                     '--transport', 'probe', '--lease-file', str(lease)])
+    with pytest.raises(SystemExit, match='probe timed out'):
+        hb.main()
+    rows = list(map(json.loads, capsys.readouterr().out.splitlines()))
+    assert [row['boot_lane_collisions_by_engine_pair'] for row in rows] == [
+        {'ane0:mlx0': 1}, {'ane0:mlx0': 1}, {},
+    ]
+
+
 @pytest.mark.parametrize('status,board,error', [(255, 'apple,j414c', 'probe failed'),
                                                 (0, 'apple,j316c', 'expected a heartbeat'),
                                                 (1, 'apple,j414c', 'incomplete heartbeat')])
@@ -346,6 +448,33 @@ def test_collect_stalled_sampler_releases_ssh_for_restart(monkeypatch):
     proc.terminate.assert_called_once()
 
 
+def test_collect_tracks_local_overlap_through_handoff_and_reboot(tmp_path, monkeypatch, capsys):
+    name = 'Mac mini M6'
+    samples = [(t, {'ane0': 0, 'ane1': 0}) for t in (0, 15)]
+    beat = hb.heartbeat(samples, 'boot', device=lab_registry()[name])
+    lease = tmp_path / 'lease.json'
+    owner = {'lane': 'a', 'engine': 'ane0', 'acquired_at': 100, 'until': 200}
+    other = {'lane': 'b', 'engine': 'ane1', 'acquired_at': 120, 'until': 140}
+
+    def stream():
+        lease.write_text(json.dumps({'host': 'host-d', 'lease': owner, 'leases': [other]}))
+        yield json.dumps(dict(beat, timestamp=115))  # before the overlap, despite delivery at 160
+        yield json.dumps(dict(beat, timestamp=130))
+        lease.write_text(json.dumps({'host': 'host-d', 'lease': None}))
+        yield json.dumps(dict(beat, timestamp=145))
+        yield json.dumps(dict(beat, timestamp=155, boot_id='new-boot'))
+
+    proc = mock_ssh(monkeypatch, stream())
+    proc.wait.return_value = 0
+    monkeypatch.setattr(hb, 'time', Mock(time=Mock(return_value=160)))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', name, 'alias', '--lease-file', str(lease)])
+    hb.main()
+    rows = list(map(json.loads, capsys.readouterr().out.splitlines()))
+    assert [row['boot_lane_collisions_by_engine_pair']['ane0:ane1'] for row in rows] == [0, 1, 1, 0]
+    device = hb.g05_feed(rows[:-1], now=150)['devices'][name]
+    assert device['boot_lane_collisions_by_engine_pair'] == {'ane0:ane1': 1}
+
+
 def test_collect_checks_the_local_grant_on_each_heartbeat(tmp_path, monkeypatch, capsys):
     name = 'Mac mini M6'
     beat = hb.heartbeat([(0, {})], 'boot', device=lab_registry()[name])
@@ -401,6 +530,9 @@ def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys)
         assert row['heartbeat_timestamp'] == 5000
         assert row['real_work_busy_ratio'] == ratio
         assert row['boot_lane_collisions'] == 0
+        assert row['boot_lane_collisions_by_engine_pair'] == {
+            'ane0:ane1': 0, 'ane0:mlx0': 0, 'ane1:mlx0': 0,
+        }
 
 
 def test_g05_counts_all_in_window_denials_without_replacing_measurements(tmp_path, monkeypatch):
@@ -433,6 +565,21 @@ def test_g05_no_closed_interval_is_not_measured_idle():
         beat = hb.heartbeat(samples, 'boot', device=mac)
         row = hb.g05_feed([beat], now=beat['timestamp'])['devices']['16-inch M1 Max']
         assert row['real_work_busy_ratio'] is None
+        assert row['boot_lane_collisions_by_engine_pair'] is None
+
+
+@pytest.mark.parametrize('bad_counts', [None, 1, {'ane0:mlx0': -1}, {'ane0:mlx0': True},
+                                        {'ane0': 1}, {'mlx0:ane0': 1}])
+def test_g05_missing_or_invalid_counts_do_not_hide_busy_ratio(bad_counts):
+    device = lab_registry()['13-inch M1']
+    beat = hb.heartbeat([(0, {'ane0': 0}), (15, {'ane0': 0})], 'boot', device=device)
+    if bad_counts is None:
+        del beat['boot_lane_collisions_by_engine_pair']  # pre-detector heartbeat
+    else:
+        beat['boot_lane_collisions_by_engine_pair'] = bad_counts
+    row = hb.g05_feed([beat], now=beat['timestamp'])['devices']['13-inch M1']
+    assert row['boot_lane_collisions_by_engine_pair'] is None
+    assert row['real_work_busy_ratio'] == 0.0
 
 
 @pytest.mark.parametrize('missing', LEASE_HOSTS)
@@ -460,7 +607,7 @@ def test_g05_only_latest_valid_hourly_snapshot_counts(monkeypatch, capsys):
     _, name, soc, board, _ = LAB_DEVICES[0]
     beat = hb.heartbeat([(0, {'mlx0': 0}), (90, {'mlx0': 90 * NS})],
                         'boot', device={'soc': soc, 'board': board})
-    idle = dict(beat, timestamp=5000, engines={'mlx0': {'real_work_busy_pct': 0.0}})
+    idle = dict(beat, timestamp=5000, engines={'mlx0': {'real_work_busy_pct': 0.0, 'observed_s': 90}})
     rows = [dict(beat, timestamp=4999), dict(idle, timestamp=4998),
             dict(idle, event='boot_lease_rejected'), dict(idle, lease_accepted=False),
             dict(idle, soc='t9999'), dict(idle, window_s=60), dict(idle, timestamp=5001)]
@@ -473,11 +620,21 @@ def test_g05_only_latest_valid_hourly_snapshot_counts(monkeypatch, capsys):
     assert all(d['real_work_busy_ratio'] is None for n, d in devices.items() if n != name)
 
 
+@pytest.mark.parametrize('duration', [None, 0, -1, True, '60', float('nan'), float('inf')])
+def test_g05_unobserved_sample_cannot_replace_a_measurement(duration):
+    device = lab_registry()['14-inch M2 Max']
+    beat = hb.heartbeat([(0, {'mlx0': 0}), (60, {'mlx0': 36 * NS})], 'boot', device=device)
+    bad = dict(beat, timestamp=5000, engines={'mlx0': {'real_work_busy_pct': 0, 'observed_s': duration}})
+    row = hb.g05_feed([dict(beat, timestamp=4999), bad], now=5000)['devices']['14-inch M2 Max']
+    assert row['heartbeat_timestamp'] == 4999
+    assert row['real_work_busy_ratio'] == 0.01
+
+
 @pytest.mark.parametrize('bad_pct', [999, -1, None, True, 'busy', float('nan'), float('inf')])
 def test_g05_corrupt_percentage_cannot_hide_a_measurement(bad_pct):
     device = lab_registry()['13-inch M1']
     beat = hb.heartbeat([(0, {'ane0': 0}), (180, {'ane0': 180 * NS})], 'boot', device=device)
-    bad = dict(beat, timestamp=5000, engines={'ane0': {'real_work_busy_pct': bad_pct}})
+    bad = dict(beat, timestamp=5000, engines={'ane0': {'real_work_busy_pct': bad_pct, 'observed_s': 180}})
     feed = hb.g05_feed([bad, dict(beat, timestamp=4999)], now=5000)
     row = feed['devices']['13-inch M1']
     assert row['heartbeat_timestamp'] == 4999
