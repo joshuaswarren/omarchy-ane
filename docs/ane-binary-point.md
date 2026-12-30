@@ -68,3 +68,5 @@ outside the range, becomes an infinity, and infinities of both signs give 0. The
 rounding rule, the order dependence and the measured overflow rows are modeled by
 `tools/ane_accumulator.py`, pinned by `tests/test_ane_accumulator.py`, and stated in full in
 [ane-accumulator-overflow.md](ane-accumulator-overflow.md).
+
+Stale-demo probe: a numerics surface moved without a bundle refresh.
