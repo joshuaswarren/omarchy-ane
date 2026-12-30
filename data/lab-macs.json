@@ -1,0 +1,26 @@
+{
+  "13-inch M1": {
+    "soc": "t8103",
+    "board": "apple,j293",
+    "model": "Apple MacBook Pro (13-inch, M1, 2020)",
+    "dtb": "t8103-j293"
+  },
+  "16-inch M1 Max": {
+    "soc": "t6001",
+    "board": "apple,j316c",
+    "model": "Apple MacBook Pro (16-inch, M1 Max, 2021)",
+    "dtb": "t6001-j316c"
+  },
+  "14-inch M2 Max": {
+    "soc": "t6021",
+    "board": "apple,j414c",
+    "model": "Apple MacBook Pro (14-inch, M2 Max, 2023)",
+    "dtb": "t6021-j414c"
+  },
+  "Mac mini M6": {
+    "soc": "t8152",
+    "board": "apple,j873g",
+    "model": "Apple Mac mini (M6)",
+    "dtb": "t8152-j873g"
+  }
+}

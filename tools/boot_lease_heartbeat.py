@@ -19,13 +19,23 @@ observed_s distinguishes a cold start or a gap from a measured idle hour.
 Every payload carries the device-tree identity (SoC, board, and model).
 The lease file's host label is authoritative. Without a lease file, use
 --host or BOOT_LEASE_HOST to report a synthetic label.
+
+On the collector, run once per hour:
+    python3 tools/boot_lease_heartbeat.py --g05-feed logs/*.jsonl
+This prints one G05 dashboard snapshot from heartbeat logs (stdin if no
+files). Each Mac's real_work_busy_ratio is the busiest engine's fraction
+of the trailing hour, not a sum of possibly concurrent work. A Mac with
+no heartbeat in the hour has a null ratio; a measured idle Mac has 0.0.
 """
 
 import argparse
 import json
+import math
 import os
+import sys
 import time
 from collections import deque
+from contextlib import nullcontext
 from itertools import pairwise
 from pathlib import Path
 from typing import NamedTuple
@@ -160,8 +170,69 @@ def heartbeat(samples, boot_id, lease_file=None, *, request=None, device=None, h
     return payload
 
 
+def read_heartbeats(paths):
+    """Stream JSONL, tolerating a missing host log or a partially written line."""
+    for path in paths or [None]:
+        try:
+            with path.open(errors='replace') if path else nullcontext(sys.stdin) as lines:
+                for line in lines:
+                    try:
+                        yield json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+        except FileNotFoundError:
+            continue
+
+
+def g05_feed(heartbeats, now=None):
+    """Use each board's newest hourly measurement, never average overlapping windows."""
+    registry = json.loads((Path(__file__).resolve().parents[1] / 'data/lab-macs.json').read_text())
+    by_board = {mac['board']: mac['soc'] for mac in registry.values()}
+    latest = {}
+    for beat in heartbeats:
+        if (not isinstance(beat, dict) or beat.get('event') != 'boot_lease_heartbeat'
+                or beat.get('lease_accepted') is False or beat.get('window_s') != WINDOW_S):
+            continue
+        board = beat.get('board')
+        if not isinstance(board, str) or board not in by_board or beat.get('soc') != by_board[board]:
+            continue
+        # A piped producer may start writing after this reader starts.
+        timestamp = beat.get('timestamp')
+        end = time.time() if now is None else now
+        if type(timestamp) not in (int, float) or not end - WINDOW_S < timestamp <= end:
+            continue
+        if board in latest and timestamp <= latest[board][0]:
+            continue
+        engines = beat.get('engines')
+        if not isinstance(engines, dict):
+            continue
+        # hourly() already charges unobserved seconds as zero. Never scale
+        # the percentage up by coverage or give credit for holding a lease.
+        pcts = (engine.get('real_work_busy_pct') for engine in engines.values() if isinstance(engine, dict))
+        valid = (pct for pct in pcts if type(pct) in (int, float) and 0 <= pct <= 100)
+        # An explicit empty counter set earns zero; a corrupt reading
+        # must not supersede the last usable measurement.
+        pct = max(valid, default=None if engines else 0.0)
+        if pct is not None:
+            latest[board] = (timestamp, pct / 100)
+
+    now = time.time() if now is None else now
+    devices = {}
+    for name, mac in registry.items():
+        timestamp, ratio = latest.get(mac['board'], (None, None))
+        if timestamp is not None and timestamp <= now - WINDOW_S:
+            timestamp = ratio = None
+        devices[name] = {'soc': mac['soc'], 'board': mac['board'],
+                         'heartbeat_timestamp': timestamp, 'real_work_busy_ratio': ratio}
+    return {'goal': 'G05', 'event': 'hourly_real_work_busy_ratio', 'timestamp': now,
+            'window_s': WINDOW_S, 'devices': devices}
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--g05-feed', nargs='*', type=Path, metavar='JSONL',
+                        help='report all lab Macs from heartbeat logs or stdin, without sampling')
+    parser.add_argument('--as-of', type=float, help='Unix timestamp for replaying --g05-feed (default: now)')
     parser.add_argument('--lease-file', type=Path, help='host-lease JSON state (read only)')
     parser.add_argument('--host', default=os.getenv('BOOT_LEASE_HOST') or DEFAULT_HOST,
                         help=f'host label without a lease file (default: BOOT_LEASE_HOST or {DEFAULT_HOST})')
@@ -172,6 +243,15 @@ def main():
     parser.add_argument('--root', type=Path, default=Path('/'),
                         help='system root for /proc and /sys reads (integration tests)')
     args = parser.parse_args()
+    if args.g05_feed is not None:
+        if args.lease_file is not None or args.lane is not None or args.acquired_at is not None:
+            parser.error('--g05-feed reads heartbeat logs, not lease requests')
+        if args.as_of is not None and not math.isfinite(args.as_of):
+            parser.error('--as-of must be finite')
+        print(json.dumps(g05_feed(read_heartbeats(args.g05_feed), args.as_of), allow_nan=False))
+        return
+    if args.as_of is not None:
+        parser.error('--as-of requires --g05-feed')
     if not 0 < args.interval < MAX_GAP_S:
         parser.error(f'--interval must be between 1 and {MAX_GAP_S - 1} seconds')
     request = None

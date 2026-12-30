@@ -145,7 +145,7 @@ python3 tools/test_ane_probe.py
 The T8103, T6001 and T6021 fixtures are minimal stock trees with the shipped
 `packaging/dt/<soc>-ane.dts` applied by `fdtoverlay`. So the node shapes are
 the ones the overlays ship. Their root nodes come from `LAB_MACS`, the lab
-Mac registry in the test file: the lab machines by device tree identity
+Mac registry in `data/lab-macs.json`: the lab machines by device tree identity
 (board compatible, model, board device tree name), the 13-inch M1
 (`apple,j293`, `t8103-j293`), the 16-inch M1 Max (`apple,j316c`,
 `t6001-j316c`), the 14-inch M2 Max (`apple,j414c`, `t6021-j414c`) and the

@@ -1,16 +1,16 @@
 """Boot lease telemetry from mocked driver counters, with no device access."""
 
-import ast
 import importlib.util
 import json
 from collections import deque
+from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'tools' / 'boot_lease_heartbeat.py'
-REGISTRY = Path(__file__).resolve().parents[1] / 'tools' / 'test_ane_probe.py'
+REGISTRY = Path(__file__).resolve().parents[1] / 'data' / 'lab-macs.json'
 spec = importlib.util.spec_from_file_location('boot_lease_heartbeat', SCRIPT)
 hb = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hb)
@@ -27,15 +27,7 @@ LEASE_HOSTS = {
 
 
 def lab_registry():
-    """The lab Mac registry, read as data so this file does not import the probe."""
-    tree = ast.parse(REGISTRY.read_text())
-    for node in tree.body:
-        if not isinstance(node, ast.Assign):
-            continue
-        for target in node.targets:
-            if isinstance(target, ast.Name) and target.id == 'LAB_MACS':
-                return ast.literal_eval(node.value)
-    raise AssertionError('LAB_MACS missing from the lab Mac registry')
+    return json.loads(REGISTRY.read_text())
 
 
 def _lab_devices(registry):
@@ -213,6 +205,113 @@ def test_once_logs_measured_interval(tmp_path, monkeypatch, capsys,
     assert payload['event'] == 'boot_lease_heartbeat'
     assert payload['engines']['mlx0']['real_work_busy_pct'] == pytest.approx(0.25)
     assert payload['host'] == expected
+
+
+def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys):
+    """One measured hour per lab Mac, all using the same anonymous host label."""
+    monkeypatch.setattr(hb, 'time', Mock(time=Mock(return_value=5000)))
+    lines = []
+    expected = {}
+    # Concurrent work must not be summed. Include an idle Mac, an MLX
+    # leader and a second ANE leader, all with a full hour of coverage.
+    cases = [((0, 0, 0), 0.0), ((25, 0, 10), 0.25), ((20, 0, 50), 0.5), ((75, 100, 0), 1.0)]
+    for (_, name, soc, board, model), (rates, ratio) in zip(LAB_DEVICES, cases, strict=True):
+        root = fixture_root(tmp_path / board, board, soc, model)
+        samples = [(t, {engine: t * NS * pct // 100
+                        for engine, pct in zip(('ane0', 'ane1', 'mlx0'), rates)})
+                   for t in range(0, 3601, 60)]
+        beat = hb.heartbeat(samples, 'boot', device=hb.device_identity(root))
+        lines.append(json.dumps(beat))
+        expected[name] = (soc, board, ratio)
+
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed'])
+    monkeypatch.setattr('sys.stdin', StringIO('\n'.join(lines)))
+    hb.main()
+    feed = json.loads(capsys.readouterr().out)
+    assert feed['goal'] == 'G05'
+    assert feed['window_s'] == 3600
+    assert set(feed['devices']) == set(expected)
+    for name, (soc, board, ratio) in expected.items():
+        row = feed['devices'][name]
+        assert (row['soc'], row['board']) == (soc, board)
+        assert row['heartbeat_timestamp'] == 5000
+        assert row['real_work_busy_ratio'] == ratio
+
+
+@pytest.mark.parametrize('missing', LEASE_HOSTS)
+def test_g05_missing_heartbeat_leaves_other_devices_intact(tmp_path, monkeypatch, capsys, missing):
+    paths = []
+    monkeypatch.setattr(hb, 'time', Mock(time=Mock(return_value=5000)))
+    for host, name, soc, board, model in LAB_DEVICES:
+        path = tmp_path / f'{host}.jsonl'
+        paths.append(str(path))
+        if board != missing:
+            beat = hb.heartbeat([(0, {'ane0': 0}), (36, {'ane0': 36 * NS})],
+                                'boot', device={'soc': soc, 'board': board})
+            path.write_text(json.dumps(beat) + '\n')
+
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', *paths])
+    hb.main()
+    devices = json.loads(capsys.readouterr().out)['devices']
+    for _, name, _, board, _ in LAB_DEVICES:
+        assert devices[name]['real_work_busy_ratio'] == (None if board == missing else 0.01)
+
+
+def test_g05_only_latest_valid_hourly_snapshot_counts(monkeypatch, capsys):
+    # A rejection, wrong board/SoC pair, malformed line, or older snapshot
+    # arriving later must not overwrite a real heartbeat.
+    _, name, soc, board, _ = LAB_DEVICES[0]
+    beat = hb.heartbeat([(0, {'mlx0': 0}), (90, {'mlx0': 90 * NS})],
+                        'boot', device={'soc': soc, 'board': board})
+    idle = dict(beat, timestamp=5000, engines={'mlx0': {'real_work_busy_pct': 0.0}})
+    rows = [dict(beat, timestamp=4999), dict(idle, timestamp=4998),
+            dict(idle, event='boot_lease_rejected'), dict(idle, lease_accepted=False),
+            dict(idle, soc='t9999'), dict(idle, window_s=60), dict(idle, timestamp=5001)]
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--as-of', '5000'])
+    monkeypatch.setattr('sys.stdin', StringIO('\n'.join(map(json.dumps, rows)) + '\n{"event":'))
+    hb.main()
+    devices = json.loads(capsys.readouterr().out)['devices']
+    assert devices[name]['real_work_busy_ratio'] == 0.025
+    assert devices[name]['heartbeat_timestamp'] == 4999
+    assert all(d['real_work_busy_ratio'] is None for n, d in devices.items() if n != name)
+
+
+@pytest.mark.parametrize('bad_pct', [999, -1, None, True, 'busy', float('nan'), float('inf')])
+def test_g05_corrupt_percentage_cannot_hide_a_measurement(bad_pct):
+    device = lab_registry()['13-inch M1']
+    beat = hb.heartbeat([(0, {'ane0': 0}), (180, {'ane0': 180 * NS})], 'boot', device=device)
+    bad = dict(beat, timestamp=5000, engines={'ane0': {'real_work_busy_pct': bad_pct}})
+    feed = hb.g05_feed([bad, dict(beat, timestamp=4999)], now=5000)
+    row = feed['devices']['13-inch M1']
+    assert row['heartbeat_timestamp'] == 4999
+    assert row['real_work_busy_ratio'] == 0.05
+
+
+def test_g05_live_pipe_accepts_a_heartbeat_written_after_reader_start(monkeypatch, capsys):
+    clock = Mock(time=Mock(return_value=5000))
+    monkeypatch.setattr(hb, 'time', clock)
+    device = lab_registry()['Mac mini M6']
+
+    def producer():
+        clock.time.return_value = 5015
+        samples = [(0, {'ane0': 0}), (15, {'ane0': 9 * NS})]
+        yield json.dumps(hb.heartbeat(samples, 'boot', device=device))
+
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed'])
+    monkeypatch.setattr('sys.stdin', producer())
+    hb.main()
+    feed = json.loads(capsys.readouterr().out)
+    assert feed['timestamp'] == 5015
+    assert feed['devices']['Mac mini M6']['real_work_busy_ratio'] == 0.0025
+
+
+def test_g05_all_missing_or_stale_still_emits_every_mac():
+    device = next(iter(lab_registry().values()))
+    stale = dict(hb.heartbeat([(0, {})], 'boot', device=device), timestamp=100)
+    for rows in ([], [stale]):
+        devices = hb.g05_feed(rows, now=5000)['devices']
+        assert set(devices) == set(lab_registry())
+        assert all(d['real_work_busy_ratio'] is None for d in devices.values())
 
 
 def test_lease_hosts_cover_every_registry_board():
