@@ -25,6 +25,8 @@ To run the observer from the collector without installing it on the Mac:
         --lease-file /path/to/host-d.json --interval 60
 Use the collector's SSH alias in place of host-d. The Mac samples its own
 counters and identifies itself. Only the collector reads the lease file.
+Keep both clocks synchronized: lease checks use the collector's clock, but
+the report uses the Mac's sample timestamp, not the time SSH delivered it.
 
 On the collector, run once per hour:
     python3 tools/boot_lease_heartbeat.py --g05-feed logs/*.jsonl
@@ -38,6 +40,7 @@ import argparse
 import json
 import math
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -211,10 +214,19 @@ def collect(args, request):
            '--', alias, 'python3', '-', '--interval', str(args.interval)]
     if args.once:
         cmd.append('--once')
+    # SSH keepalives only test sshd. Bound the wait for a *complete* line
+    # even if the sampler stalls halfway through writing one.
+    idle_s = 2 * args.interval + 30
+
+    def stalled(signum, frame):
+        raise SystemExit(f'heartbeat stream stalled for {name}')
+
     with open(__file__, 'rb') as source, subprocess.Popen(
             cmd, stdin=source, stdout=subprocess.PIPE, text=True) as ssh:
+        previous = signal.signal(signal.SIGALRM, stalled)
         try:
             received = False
+            signal.alarm(idle_s)
             for line in ssh.stdout:
                 try:
                     payload = json.loads(line)
@@ -226,10 +238,12 @@ def collect(args, request):
                 payload['host'] = args.host
                 emit(attach_lease(payload, args.lease_file, request, time.time()))
                 received = True
+                signal.alarm(idle_s)
             if ssh.wait() != 0 or not received:
                 raise SystemExit(f'heartbeat stream failed for {name}')
         finally:
-            # Stop sampling on an identity mismatch, lease rejection or broken pipe.
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
             if ssh.poll() is None:
                 ssh.terminate()
 

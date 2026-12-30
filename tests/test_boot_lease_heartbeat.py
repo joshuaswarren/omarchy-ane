@@ -249,23 +249,49 @@ def test_collect_m6_sampler_to_hourly_feed(tmp_path, monkeypatch, capsys):
     assert row['real_work_busy_ratio'] == 0.0
 
 
+def mock_ssh(monkeypatch, lines):
+    proc = MagicMock()
+    proc.__enter__.return_value = proc
+    proc.stdout = lines
+    proc.poll.return_value = None
+    monkeypatch.setattr(hb.subprocess, 'Popen', MagicMock(return_value=proc))
+    return proc
+
+
 @pytest.mark.parametrize('bad', [None, {'board': 'apple,j293'}, {'soc': 't8103'},
                                  {'event': 'boot_lease_rejected'}])
 def test_collect_never_substitutes_the_expected_identity(monkeypatch, capsys, bad):
     name = 'Mac mini M6'
     beat = hb.heartbeat([(0, {})], 'boot', device=lab_registry()[name])
-    proc = MagicMock()
-    proc.stdout = [] if bad is None else [json.dumps({**beat, **bad})]
-    proc.poll.return_value = None
+    proc = mock_ssh(monkeypatch, [] if bad is None else [json.dumps({**beat, **bad})])
     proc.wait.return_value = 255
-    monkeypatch.setattr(hb.subprocess, 'Popen', MagicMock(return_value=proc))
-    proc.__enter__.return_value = proc
     monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', name, 'alias'])
     with pytest.raises(SystemExit, match='Mac mini M6'):
         hb.main()
     assert capsys.readouterr().out == ''
     if bad is not None:
         proc.terminate.assert_called_once()
+
+
+def test_collect_stalled_sampler_releases_ssh_for_restart(monkeypatch):
+    name = 'Mac mini M6'
+    beat = hb.heartbeat([(0, {})], 'boot', device=lab_registry()[name])
+    original = hb.signal.getsignal(hb.signal.SIGALRM)
+    alarms = []
+    monkeypatch.setattr(hb.signal, 'alarm', alarms.append)
+
+    def stalled_stream():
+        yield json.dumps(beat)
+        # Simulate the deadline firing while waiting for the next line.
+        hb.signal.getsignal(hb.signal.SIGALRM)(hb.signal.SIGALRM, None)
+
+    proc = mock_ssh(monkeypatch, stalled_stream())
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', name, 'alias', '--interval', '60'])
+    with pytest.raises(SystemExit, match='stalled'):
+        hb.main()
+    assert alarms == [150, 150, 0]
+    assert hb.signal.getsignal(hb.signal.SIGALRM) == original
+    proc.terminate.assert_called_once()
 
 
 def test_collect_checks_the_local_grant_on_each_heartbeat(tmp_path, monkeypatch, capsys):
@@ -279,11 +305,7 @@ def test_collect_checks_the_local_grant_on_each_heartbeat(tmp_path, monkeypatch,
             lease.write_text(json.dumps({'host': 'host-d', 'lease': grant}))
             yield json.dumps(beat)
 
-    proc = MagicMock()
-    proc.__enter__.return_value = proc
-    proc.stdout = stream()
-    proc.poll.return_value = None
-    monkeypatch.setattr(hb.subprocess, 'Popen', MagicMock(return_value=proc))
+    proc = mock_ssh(monkeypatch, stream())
     monkeypatch.setattr(hb, 'time', Mock(time=Mock(return_value=150)))
     monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', name, 'alias',
                                      '--lease-file', str(lease), '--lane', 'boot', '--acquired-at', '100'])
