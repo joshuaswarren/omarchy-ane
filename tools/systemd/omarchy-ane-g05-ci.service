@@ -1,0 +1,19 @@
+# On the collector, install alongside omarchy-ane-g05.service and run
+# systemctl --user enable omarchy-ane-g05-ci.service. The existing hourly
+# timer then starts both. gh needs Actions write access to this repo.
+[Unit]
+Description=Dispatch the hourly G05 reachability report to GitHub Actions
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/omarchy-ane-g05
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Include the current partial hour for delayed timer runs. The reporter
+# selects only the last two complete hours by sample timestamp.
+ExecStart=/bin/bash -eo pipefail -c ' \
+    inputs=$(journalctl --user --quiet --no-pager --since=-3h -t omarchy-ane-heartbeat -o cat | \
+        /usr/bin/python3 tools/boot_lease_heartbeat.py --g05-feed --g05-ci-input); \
+    gh workflow run g05-reachability.yml --repo joshuaswarren/omarchy-ane --ref main --json <<< "$inputs"'
+
+[Install]
+WantedBy=omarchy-ane-g05.service

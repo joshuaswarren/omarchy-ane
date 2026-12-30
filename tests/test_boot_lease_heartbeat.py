@@ -535,6 +535,71 @@ def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys)
         }
 
 
+def g05_beat(name, timestamp):
+    beat = hb.heartbeat([(0, {'ane0': 0}), (60, {'ane0': 0})], 'private-boot',
+                        device=lab_registry()[name], host='private-alias')
+    return dict(beat, timestamp=timestamp)
+
+
+@pytest.mark.parametrize('missing', lab_registry())
+def test_g05_ci_fails_for_the_same_mac_unreachable_two_hours(monkeypatch, capsys, missing):
+    # Dispatch a little late. Neither a stale beat at the open boundary nor
+    # a recovery in the partial hour should change the two completed hours.
+    monkeypatch.setattr(hb, 'time', run_clock([], 10900))
+    beats = [g05_beat(name, t) for name in lab_registry() if name != missing
+             for t in (10800, 7200, 7199)]
+    beats.extend([g05_beat(missing, 3600), g05_beat(missing, 10801),
+                  dict(g05_beat(missing, 7500), soc='wrong'),
+                  dict(g05_beat(missing, 6500), event='boot_lease_rejected')])
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--g05-ci-input'])
+    monkeypatch.setattr('sys.stdin', StringIO('\n'.join(map(json.dumps, beats))))
+    hb.main()
+    inputs = json.loads(capsys.readouterr().out)
+    assert inputs['as_of'] == '10800'
+    assert len(inputs['heartbeats'].splitlines()) == 6
+    assert 'private-' not in inputs['heartbeats'] and 'ane0' not in inputs['heartbeats']
+
+    # Replay the workflow inputs on a runner whose clock has moved on.
+    monkeypatch.setattr(hb, 'time', run_clock([], 20000))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--g05-gate', '--as-of', inputs['as_of']])
+    monkeypatch.setattr('sys.stdin', StringIO(inputs['heartbeats']))
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert output.err.strip() == f'G05: unreachable for two consecutive hours: {missing}'
+    devices = json.loads(output.out)['devices']
+    assert set(devices) == set(lab_registry())
+    for name, row in devices.items():
+        expected = 'unreachable' if name == missing else 'reachable'
+        assert row['previous_reachability'] == row['reachability'] == expected
+
+
+def test_g05_gate_allows_one_missed_hour_and_recovery(capsys):
+    # Different Macs miss adjacent hours. A heartbeat with no counters
+    # proves reachability even though there is no utilization measurement.
+    first, second, *others = lab_registry()
+    beats = [g05_beat(first, 7200), dict(g05_beat(second, 7201), engines={})]
+    beats.extend(g05_beat(name, t) for name in others for t in (6000, 9000))
+    hb.g05_gate(beats, now=10800)
+    output = capsys.readouterr()
+    assert not output.err
+    devices = json.loads(output.out)['devices']
+    assert devices[first]['previous_reachability'] == 'reachable'
+    assert devices[first]['reachability'] == 'unreachable'
+    assert devices[second]['previous_reachability'] == 'unreachable'
+    assert devices[second]['reachability'] == 'reachable'
+    assert devices[second]['real_work_busy_ratio'] is None
+
+
+def test_g05_gate_reports_every_silent_mac(capsys):
+    with pytest.raises(SystemExit) as exc:
+        hb.g05_gate([], now=10800)
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert all(name in output.err for name in lab_registry())
+
+
 def test_g05_counts_all_in_window_denials_without_replacing_measurements(tmp_path, monkeypatch):
     monkeypatch.setattr(hb, 'time', run_clock([], 5000))
     beats = []

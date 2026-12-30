@@ -52,6 +52,16 @@ no measurement in the hour has a null ratio; a measured idle Mac has 0.0.
 Use the pair counts from that same snapshot, never the sum of successive
 heartbeats. Missing or pre-detector snapshots have null pair counts.
 
+Reachability is independent of utilization: a matching heartbeat, even
+without engine counters, means reachable. For CI, supply both hours:
+    python3 tools/boot_lease_heartbeat.py --g05-feed --g05-gate
+The gate compares the last two complete UTC hours (or two hours ending
+at --as-of). It prints the report, then exits 1 if the same Mac was
+unreachable in both. A retry does not count as another interval.
+On the collector, enable tools/systemd/omarchy-ane-g05-ci.service alongside
+the hourly timer. It dispatches only registered Mac identities and last-seen
+timestamps. Use the local feed, not the CI replay, for utilization and denials.
+
 boot_lane_collisions counts observed denials, not concurrent engines or
 routine lease handoffs. Send grant-specific checks (including rejections)
 to the same logs as the passive observers. For the systemd reporter use
@@ -423,6 +433,7 @@ def g05_feed(heartbeats, now=None):
     registry = lab_macs()
     by_board = {mac['board']: mac['soc'] for mac in registry.values()}
     latest = {}
+    seen = {}
     denials = {board: [] for board in by_board}
     for beat in heartbeats:
         if not isinstance(beat, dict) or beat.get('window_s') != WINDOW_S:
@@ -449,6 +460,8 @@ def g05_feed(heartbeats, now=None):
         engines = beat.get('engines')
         if not isinstance(engines, dict):
             continue
+        # A counter reset or missing driver does not make a Mac unreachable.
+        seen[board] = max(timestamp, seen.get(board, timestamp))
         # hourly() already charges unobserved seconds as zero. Never scale
         # the percentage up by coverage or give credit for holding a lease.
         # No counters (or a reset without a closed interval) is not idle.
@@ -467,12 +480,49 @@ def g05_feed(heartbeats, now=None):
         if timestamp is not None and timestamp <= now - WINDOW_S:
             timestamp = ratio = counts = None
         collisions = sum(now - WINDOW_S < t <= now for t in denials[mac['board']])
+        reachable = seen.get(mac['board'], -math.inf) > now - WINDOW_S
         devices[name] = {'soc': mac['soc'], 'board': mac['board'],
+                         'reachability': 'reachable' if reachable else 'unreachable',
+                         'last_seen_timestamp': seen[mac['board']] if reachable else None,
                          'heartbeat_timestamp': timestamp, 'real_work_busy_ratio': ratio,
                          'boot_lane_collisions': collisions, PAIR_COUNTS: counts}
     return {'goal': 'G05', 'event': 'hourly_real_work_busy_ratio', 'timestamp': now,
             'window_s': WINDOW_S, 'devices': devices,
             'boot_lane_collisions': sum(row['boot_lane_collisions'] for row in devices.values())}
+
+
+def g05_hours(heartbeats, now=None):
+    """Replay adjacent hours from one collector snapshot, not CI run history."""
+    if now is None:
+        now = int(time.time()) // WINDOW_S * WINDOW_S
+    beats = list(heartbeats)
+    return g05_feed(beats, now - WINDOW_S), g05_feed(beats, now)
+
+
+def g05_ci_input(heartbeats, now=None):
+    """Send at most eight observations, never private journal lines or counters."""
+    hours = g05_hours(heartbeats, now)
+    rows = []
+    for hour in hours:
+        for device in hour['devices'].values():
+            if device['last_seen_timestamp'] is not None:
+                rows.append(json.dumps({'event': 'boot_lease_heartbeat', 'window_s': WINDOW_S,
+                                        'board': device['board'], 'soc': device['soc'],
+                                        'timestamp': device['last_seen_timestamp'], 'engines': {}}))
+    return {'as_of': str(hours[-1]['timestamp']), 'heartbeats': '\n'.join(rows)}
+
+
+def g05_gate(heartbeats, now=None):
+    previous, report = g05_hours(heartbeats, now)
+    failures = []
+    for name, device in report['devices'].items():
+        device['previous_reachability'] = previous['devices'][name]['reachability']
+        if device['previous_reachability'] == device['reachability'] == 'unreachable':
+            failures.append(name)
+    print(json.dumps(report, allow_nan=False), flush=True)
+    if failures:
+        print('G05: unreachable for two consecutive hours: ' + ', '.join(failures), file=sys.stderr)
+        raise SystemExit(1)
 
 
 def emit(payload):
@@ -490,6 +540,11 @@ def main():
                         help='SSH collection: stream the sampler (default) or probe literal files')
     mode.add_argument('--g05-feed', nargs='*', type=Path, metavar='JSONL',
                       help='report all lab Macs from heartbeat logs or stdin, without sampling')
+    ci = parser.add_mutually_exclusive_group()
+    ci.add_argument('--g05-gate', action='store_true',
+                    help='fail --g05-feed for a Mac unreachable in both complete hours')
+    ci.add_argument('--g05-ci-input', action='store_true',
+                    help='reduce --g05-feed logs to public reachability workflow inputs')
     parser.add_argument('--as-of', type=float, help='Unix timestamp for replaying --g05-feed (default: now)')
     parser.add_argument('--lease-file', type=Path, help='host-lease JSON state (read only)')
     parser.add_argument('--host', default=os.getenv('BOOT_LEASE_HOST') or DEFAULT_HOST,
@@ -508,8 +563,14 @@ def main():
             parser.error('--g05-feed reads heartbeat logs, not lease requests')
         if args.as_of is not None and not math.isfinite(args.as_of):
             parser.error('--as-of must be finite')
-        print(json.dumps(g05_feed(read_heartbeats(args.g05_feed), args.as_of), allow_nan=False))
+        beats = read_heartbeats(args.g05_feed)
+        if args.g05_gate:
+            return g05_gate(beats, args.as_of)
+        report = g05_ci_input if args.g05_ci_input else g05_feed
+        print(json.dumps(report(beats, args.as_of), allow_nan=False))
         return
+    if args.g05_gate or args.g05_ci_input:
+        parser.error('--g05-gate and --g05-ci-input require --g05-feed')
     if args.as_of is not None:
         parser.error('--as-of requires --g05-feed')
     if not 0 < args.interval < MAX_GAP_S:
