@@ -151,6 +151,48 @@ static void reset_counts(void)
 	memset(retained_name, 0, sizeof(retained_name));
 }
 
+static int pack_layout(const uint8_t *pack, size_t size, struct res_layout *layout)
+{
+	struct ane_h18res_dev dev = {0};
+	struct anep_section secs[ANE_H18RES_MAX_SEC] = {0};
+	uint64_t ladder;
+	int ret = anep_parse(pack, size, &dev, &ladder, secs);
+
+	return ret ? ret : derive_layout(ladder, secs, layout);
+}
+
+static void test_large_text(void)
+{
+	/* Sections 2, 3, 7 and one input. The 0x4200-byte stream alone is
+	 * already too large for the loader's separate constant copy. */
+	uint8_t pack[0xc300] = {0};
+	struct res_layout layout;
+
+	memcpy(pack, "ANEP", 4);
+	memcpy(pack + 4, (uint32_t[]){1, 3, 1}, 12);
+	memcpy(pack + 16, &(uint64_t){sizeof(pack)}, 8);
+	memcpy(pack + 0x20, (uint64_t[]){2, 0x4000, 0x100}, 24);
+	memcpy(pack + 0x40, (uint64_t[]){3, 0x4200, 0x4100}, 24);
+	memcpy(pack + 0x60, (uint64_t[]){7, 0x28, 0xa0}, 24);
+	memcpy(pack + 0x80, (uint64_t[]){5, 0x4000}, 16);
+	memcpy(pack + 0xc0, &(uint32_t){0x4200}, 4);
+	memset(pack + 0x100, 0x11, 0x4000);
+	assert(pack_layout(pack, sizeof(pack), &layout) == -EFBIG);
+
+	memcpy(pack + 0x48, &(uint64_t){0x8200}, 8);
+	memcpy(pack + 0x8300, pack + 0x100, 0x4000);
+	assert(pack_layout(pack, sizeof(pack), &layout) == 0);
+	assert(layout.text_const == 0);
+	pack[sizeof(pack) - 1] ^= 1;
+	assert(pack_layout(pack, sizeof(pack), &layout) == -EFBIG);
+	pack[sizeof(pack) - 1] ^= 1;
+	/* Identical bytes still count as commands if section 7 says so. */
+	memcpy(pack + 0xc0, &(uint32_t){0x8200}, 4);
+	assert(pack_layout(pack, sizeof(pack), &layout) == -EFBIG);
+	memcpy(pack + 0x50, &(uint64_t){UINT64_MAX}, 8);
+	assert(pack_layout(pack, sizeof(pack), &layout) == -EINVAL);
+}
+
 int main(void)
 {
 	struct ane_nn *nn;
@@ -160,6 +202,7 @@ int main(void)
 	uint32_t i;
 
 	fake_version = 0; /* ane_h18 @ ABI 0 */
+	test_large_text();
 
 	/* --- open the plain pack: RETAIN_MEM (no firmware staging here) */
 	nn = __ane_init_on(FIXTURE, 3);
@@ -237,7 +280,8 @@ int main(void)
 	{
 		uint8_t evil[0x60];
 		uint8_t *opaque;
-		uint64_t ladder = 0, secs[ANE_H18RES_MAX_SEC] = {0};
+		uint64_t ladder = 0;
+		struct anep_section secs[ANE_H18RES_MAX_SEC] = {0};
 		struct ane_h18res_dev d;
 		char tmp[] = "/tmp/w99-evilanep-XXXXXX";
 		int t;
@@ -315,26 +359,33 @@ int main(void)
 		__ane_free(nn);
 	}
 
-	/* --- derive_layout must not truncate 64-bit sec_size[3] to u32 or
+	/* --- derive_layout must not truncate the 64-bit text size to u32 or
 	 * wrap io_ladder; anep_parse must reject zero/overflowing IO sizes
 	 * and unknown IO directions */
 	{
 		struct ane_h18res_dev d;
 		struct res_layout layout;
-		uint64_t secs[ANE_H18RES_MAX_SEC];
+		struct anep_section secs[ANE_H18RES_MAX_SEC];
 		uint8_t bad[0x80];
 		uint64_t ladder = 0;
 
 		memset(&d, 0, sizeof(d));
 		memset(secs, 0, sizeof(secs));
-		secs[3] = 0x100000080ULL; /* u32 cast wraps to 0x80 */
-		assert(derive_layout(&d, 0x8000, secs, &layout) == -EFBIG);
-		secs[3] = 0x100000000ULL; /* u32 cast wraps to 0 */
-		assert(derive_layout(&d, 0x8000, secs, &layout) == -EFBIG);
-		secs[3] = UINT64_MAX - 0x10ULL; /* align_up wraps to 0 */
-		assert(derive_layout(&d, 0x8000, secs, &layout) == -EFBIG);
-		secs[3] = 0x140ULL;
-		assert(derive_layout(&d, UINT64_MAX - 0x10000000ULL, secs,
+		secs[3].size = 0x100000080ULL; /* u32 cast wraps to 0x80 */
+		assert(derive_layout(0x8000, secs, &layout) == -EFBIG);
+		secs[3].size = 0x100000000ULL; /* u32 cast wraps to 0 */
+		assert(derive_layout(0x8000, secs, &layout) == -EFBIG);
+		secs[3].size = UINT64_MAX - 0x10ULL; /* align_up wraps to 0 */
+		assert(derive_layout(0x8000, secs, &layout) == -EFBIG);
+		secs[2].size = ANEP_CONST_BYTES;
+		secs[3].size = ANEP_CONST_BYTES;
+		assert(derive_layout(0x8000, secs, &layout) == 0);
+		assert(layout.text_const == ANEP_CONST_BYTES);
+		secs[3].size = 0x24c;
+		assert(derive_layout(0x8000, secs, &layout) == 0);
+		assert(layout.text_const == 0x280);
+		secs[3].size = 0x140ULL;
+		assert(derive_layout(UINT64_MAX - 0x10000000ULL, secs,
 				     &layout) == -EFBIG);
 
 		/* helper header: 1 section + 2 IO records = 0x80 bytes */

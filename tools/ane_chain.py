@@ -80,8 +80,8 @@ Spec (JSON):
 Layout fields default to the emitter's own link layout, derived from
 the pack: bufs=0x30000000 with io surfaces laddered by aligned size,
 text at the ladder end, kern right behind the text mapping,
-text_const=0x140; kern_slot defaults to 1 when the pack's section 2
-holds bytes behind the 0x4000 const window.
+text_const=0 for section 3 with embedded constants and 0x140 otherwise.
+kern_slot defaults to 1 when section 2 holds bytes behind the 0x4000 const window.
 """
 
 import argparse
@@ -282,6 +282,27 @@ def _overlap(a_off, a_size, b_off, b_size):
     return a_off < b_off + b_size and b_off < a_off + a_size
 
 
+class _Sections(list):
+    """Keep the descriptor triples and the content check, not the pack bytes."""
+    inline_const = False
+
+
+def _has_inline_const(secs, read_at):
+    by_id = {sid: (size, off) for sid, size, off in secs}
+    size, text = by_id.get(3, (0, 0))
+    window, const = by_id.get(2, (0, 0))
+    td_size, td = by_id.get(7, (0, 0))
+    if size <= CONST_BYTES or window < CONST_BYTES or td_size < 0x24:
+        return False
+    # Even a matching (e.g. all-zero) tail must lie outside the commands.
+    stream = read_at(td + 0x20, 4)
+    start = size - CONST_BYTES
+    if len(stream) != 4 or int.from_bytes(stream, "little") > start:
+        return False
+    expected = read_at(const, CONST_BYTES)
+    return len(expected) == CONST_BYTES and read_at(text + start, CONST_BYTES) == expected
+
+
 def parse_anep(data):
     """(sections, ios): sections [(id, size, off)], ios [(id, dir, size,
     data_off, data_size)].
@@ -292,18 +313,18 @@ def parse_anep(data):
     no two buffers' data share a byte, a zero filled buffer carries a zero
     data offset, ids are unique and in range, and the sizes are within the
     driver's limits. Raises ChainError naming the first rule broken."""
-    return _parse_anep(data, len(data))
+    return _parse_anep(data, len(data), lambda off, n: data[off:off + n])
 
 
 def read_anep_metadata(path):
-    """Validate the descriptor tables without loading section or buffer contents."""
+    """Read the tables and, for large text, verify the two constant windows."""
     with open(path, "rb", buffering=0) as file:
         prefix = file.read(ANEP_PREFIX_BYTES)
         file_size = os.fstat(file.fileno()).st_size
-    return _parse_anep(prefix, file_size)
+        return _parse_anep(prefix, file_size, lambda off, n: os.pread(file.fileno(), n, off))
 
 
-def _parse_anep(data, file_size):
+def _parse_anep(data, file_size, read_at):
     if len(data) < 0x20:
         raise ChainError("pack shorter than its header")
     magic, _version, nsec, nio = struct.unpack_from("<IIII", data, 0)
@@ -317,7 +338,7 @@ def _parse_anep(data, file_size):
     pos = 0x20 + (nsec + nio) * 0x20
     if pos > len(data):
         raise ChainError("the record tables do not fit in the file")
-    secs, ios = [], []
+    secs, ios = _Sections(), []
     total = 0
     for i in range(nsec):
         r = 0x20 + i * 0x20
@@ -350,6 +371,7 @@ def _parse_anep(data, file_size):
         total += size
     if total > ANEP_MAX_BYTES:
         raise ChainError("the buffers together are over the limit")
+    secs.inline_const = _has_inline_const(secs, read_at)
     return secs, ios
 
 
@@ -805,9 +827,13 @@ def _resolve_layout(name, prog, secs, ios):
     if kern_slot and not kern:
         raise ChainError("%s: pack has a kern surface, 'kern' is required"
                          % name)
+    inline = getattr(secs, "inline_const", False)
+    if by_id.get(3, 0) > CONST_BYTES and not inline:
+        raise ChainError("%s: large section 3 lacks verified embedded constants" % name)
+    text_const = "0" if inline else "0x140"
     return dict(bufs=bufs,
                 text=text,
-                text_const=int(prog.get("text_const", "0x140"), 0),
+                text_const=int(prog.get("text_const", text_const), 0),
                 kern=kern, kern_slot=kern_slot)
 
 
