@@ -514,17 +514,22 @@ def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys,
     monkeypatch.setattr(hb, 'time', Mock(time=Mock(return_value=5000)))
     lines = []
     expected = {}
-    # Concurrent work must not be summed. Include an idle Mac, an MLX
-    # leader and a second ANE leader, all with a full hour of coverage.
-    cases = [((0, 0, 0), 0.0), ((25, 0, 10), 0.25), ((20, 0, 50), 0.5), ((75, 100, 0), 1.0)]
-    for (_, name, soc, board, model), (rates, ratio) in zip(LAB_DEVICES, cases, strict=True):
+    # Concurrent work must not be summed. 55% also detects a lossy
+    # round trip through the ratio (0.55 * 100 != 55).
+    cases = {
+        '13-inch M1': {'ane0': 55, 'ane1': 0, 'mlx0': 10},
+        '16-inch M1 Max': {'ane0': 0, 'ane1': 0, 'mlx0': 0},
+        '14-inch M2 Max': {'ane0': 20, 'ane1': 0, 'mlx0': 50},
+        'Mac mini M6': {'ane0': 75, 'ane1': 100, 'mlx0': 0},
+    }
+    for _, name, soc, board, model in LAB_DEVICES:
+        rates = cases[name]
         root = fixture_root(tmp_path / board, board, soc, model)
-        samples = [(t, {engine: t * NS * pct // 100
-                        for engine, pct in zip(('ane0', 'ane1', 'mlx0'), rates)})
+        samples = [(t, {engine: t * NS * pct // 100 for engine, pct in rates.items()})
                    for t in range(0, 3601, 60)]
         beat = hb.heartbeat(samples, 'boot', device=hb.device_identity(root))
         lines.append(json.dumps(beat))
-        expected[name] = (soc, board, ratio)
+        expected[name] = (soc, board, max(e['real_work_busy_pct'] for e in beat['engines'].values()))
 
     monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed'])
     monkeypatch.setattr('sys.stdin', StringIO('\n'.join(lines)))
@@ -537,11 +542,12 @@ def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys,
     assert json.loads(receipt_log.read_text()) == feed
     assert feed['boot_lane_collisions'] == 0
     assert set(feed['devices']) == set(expected)
-    for name, (soc, board, ratio) in expected.items():
+    for name, (soc, board, pct) in expected.items():
         row = feed['devices'][name]
         assert (row['soc'], row['board']) == (soc, board)
         assert row['heartbeat_timestamp'] == 5000
-        assert row['real_work_busy_ratio'] == ratio
+        assert row['real_work_busy_pct'] == pct == max(cases[name].values())
+        assert row['real_work_busy_ratio'] == pct / 100
         assert row['boot_lane_collisions'] == 0
         assert row['boot_lane_collisions_by_engine_pair'] == {
             'ane0:ane1': 0, 'ane0:mlx0': 0, 'ane1:mlx0': 0,
@@ -630,6 +636,7 @@ def test_g05_missing_heartbeat_leaves_other_devices_intact(tmp_path, monkeypatch
     hb.main()
     devices = json.loads(capsys.readouterr().out)['devices']
     for _, name, _, board, _ in LAB_DEVICES:
+        assert devices[name]['real_work_busy_pct'] == (None if board == missing else 1.0)
         assert devices[name]['real_work_busy_ratio'] == (None if board == missing else 0.01)
 
 
@@ -647,6 +654,7 @@ def test_g05_only_latest_valid_hourly_snapshot_counts(monkeypatch, capsys):
     monkeypatch.setattr('sys.stdin', StringIO('\n'.join(map(json.dumps, rows)) + '\n{"event":'))
     hb.main()
     devices = json.loads(capsys.readouterr().out)['devices']
+    assert devices[name]['real_work_busy_pct'] == 2.5
     assert devices[name]['real_work_busy_ratio'] == 0.025
     assert devices[name]['heartbeat_timestamp'] == 4999
     assert all(d['real_work_busy_ratio'] is None for n, d in devices.items() if n != name)
@@ -688,15 +696,18 @@ def test_g05_live_pipe_accepts_a_heartbeat_written_after_reader_start(monkeypatc
     hb.main()
     feed = json.loads(capsys.readouterr().out)
     assert feed['timestamp'] == 5015
+    assert feed['devices']['Mac mini M6']['real_work_busy_pct'] == 0.25
     assert feed['devices']['Mac mini M6']['real_work_busy_ratio'] == 0.0025
 
 
 def test_g05_all_missing_or_stale_still_emits_every_mac():
     device = next(iter(lab_registry().values()))
-    stale = dict(hb.heartbeat([(0, {})], 'boot', device=device), timestamp=100)
+    stale = dict(hb.heartbeat([(0, {'ane0': 0}), (60, {'ane0': 36 * NS})], 'boot', device=device),
+                 timestamp=100)
     for rows in ([], [stale]):
         devices = hb.g05_feed(rows, now=5000)['devices']
         assert set(devices) == set(lab_registry())
+        assert all(d['real_work_busy_pct'] is None for d in devices.values())
         assert all(d['real_work_busy_ratio'] is None for d in devices.values())
 
 

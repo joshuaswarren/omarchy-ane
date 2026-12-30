@@ -46,9 +46,10 @@ for the per-host collector configuration.
 On the collector, run once per hour:
     python3 tools/boot_lease_heartbeat.py --g05-feed logs/*.jsonl
 This prints one G05 dashboard snapshot from heartbeat logs (stdin if no
-files). Each Mac's real_work_busy_ratio is the busiest engine's fraction
-of the trailing hour, not a sum of possibly concurrent work. A Mac with
-no measurement in the hour has a null ratio; a measured idle Mac has 0.0.
+files). Each Mac's real_work_busy_pct comes directly from the busiest
+observed engine in its latest hourly heartbeat. real_work_busy_ratio is
+that percentage divided by 100, not a sum of possibly concurrent work.
+Both are null without a measurement in the hour and 0.0 for measured idle.
 Use the pair counts from that same snapshot, never the sum of successive
 heartbeats. Missing or pre-detector snapshots have null pair counts.
 multi_lane_collisions totals the detected cross-lane overlaps across
@@ -463,17 +464,18 @@ def g05_feed(heartbeats, now=None):
         valid = (pct for pct in pcts if type(pct) in (int, float) and 0 <= pct <= 100)
         pct = max(valid, default=None)
         if pct is not None:
-            latest[board] = (timestamp, pct / 100, pair_counts(beat))
+            latest[board] = (timestamp, pct, pair_counts(beat))
 
     now = time.time() if now is None else now
     devices = {}
     for name, mac in registry.items():
-        timestamp, ratio, counts = latest.get(mac['board'], (None, None, None))
+        timestamp, pct, counts = latest.get(mac['board'], (None, None, None))
         if timestamp is not None and timestamp <= now - WINDOW_S:
-            timestamp = ratio = counts = None
+            timestamp = pct = counts = None
         collisions = sum(now - WINDOW_S < t <= now for t in denials[mac['board']])
         devices[name] = {'soc': mac['soc'], 'board': mac['board'],
-                         'heartbeat_timestamp': timestamp, 'real_work_busy_ratio': ratio,
+                         'heartbeat_timestamp': timestamp, 'real_work_busy_pct': pct,
+                         'real_work_busy_ratio': pct / 100 if pct is not None else None,
                          'boot_lane_collisions': collisions, PAIR_COUNTS: counts}
     return {'goal': 'G05', 'event': 'hourly_real_work_busy_ratio', 'timestamp': now,
             'window_s': WINDOW_S, 'devices': devices,
