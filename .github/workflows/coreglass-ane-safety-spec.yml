@@ -1,0 +1,74 @@
+name: coreglass-ane-safety-spec
+
+# The Coreglass spec pack `ane-safety` (joshuaswarren/coreglass
+# specs/ane-safety.json) pins this driver's safety and anti-hang
+# invariants — the tm_timeout range and slow-complete contract, the
+# timeout recovery sequence, the watchdog parameters, the engine-window
+# read gate — and every invariant cites files in this repo as its source.
+# When an ANE kernel spec surface changes without the pack being
+# re-examined, the spec silently stops describing the driver. This gate
+# fails any pull request whose Coreglass spec bundle (specs/coreglass/,
+# maintained by tools/coreglass_safety_bundle.py) is absent or stale.
+# Staleness is a content digest of the watched surfaces (ane/, rtkit/,
+# libane/, data/, kernel/, packaging/dt/, tools/wdt-hang-test/,
+# tests/H13_TM_TIMEOUT.md, docs/t6021-ane-bringup-findings.md) recorded in
+# the bundle at refresh time, so commit ordering inside a pull request
+# cannot game it: a tree that differs from the recorded digest is older
+# than the last ANE change, full stop.
+#
+# No paths filter, deliberately: the job is under a minute and a filter
+# that drifts from the tool's watched list would let exactly the edit
+# this gate exists for slip through. To clear the gate after an intended
+# spec change: clone joshuaswarren/coreglass, check out the pin below,
+# run `python3 tools/coreglass_safety_bundle.py refresh --coreglass
+# <checkout>` and commit specs/coreglass/ in the same pull request. A
+# deliberate spec revision is the same flow with the pin bumped.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# the gate only ever reads; keep the token that narrow
+permissions:
+  contents: read
+
+concurrency:
+  group: coreglass-ane-safety-spec-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coreglass-ane-safety-spec:
+    name: coreglass-ane-safety-spec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # coreglass commit the safety spec bundle is pinned to; the same
+      # pin the hardware-spec gate in coreglass-hw-spec.yml uses.
+      COREGLASS_PIN: 3884f670558eb23594af61b1646b1756f11406ce
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the pinned coreglass (the upstream spec pack)
+        run: |
+          git clone --quiet --filter=blob:none \
+            https://github.com/joshuaswarren/coreglass /tmp/coreglass
+          git -C /tmp/coreglass checkout --quiet "$COREGLASS_PIN"
+          echo "pinned $(git -C /tmp/coreglass rev-parse HEAD)"
+      - name: The vendored pack must be the pinned upstream pack, byte for byte
+        # A hand-edited specs/coreglass/ane-safety.json is not the
+        # Coreglass spec even if its bundle hash was recomputed.
+        run: cmp specs/coreglass/ane-safety.json /tmp/coreglass/specs/ane-safety.json
+      - name: The bundle metadata must pin this coreglass commit
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          meta = json.load(open("specs/coreglass/bundle.json"))
+          if meta.get("coreglass_commit") != os.environ["COREGLASS_PIN"]:
+              sys.exit(f"bundle pins {meta.get('coreglass_commit')}, want {os.environ['COREGLASS_PIN']}"
+                       " — bump COREGLASS_PIN and the bundle together")
+          EOF
+      - name: Gate tool controls (stdlib unittest)
+        run: python3 tools/test_coreglass_safety_bundle.py -v
+      - name: Fail if the bundle is absent or older than the last ANE change
+        run: python3 tools/coreglass_safety_bundle.py check
