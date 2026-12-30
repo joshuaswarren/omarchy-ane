@@ -76,8 +76,10 @@ INVARIANT_REQUIRED = {
 }
 
 
-def validate_pack(pack: dict) -> list[str]:
+def validate_pack(pack: object) -> list[str]:
     """Machine-checkable defects in an ane-safety spec pack."""
+    if not isinstance(pack, dict):
+        return ["pack root is not a JSON object"]
     problems: list[str] = []
     invariants = pack.get("invariants")
     if not isinstance(invariants, list) or not invariants:
@@ -197,6 +199,8 @@ def refresh(root: Path, coreglass: Path, commit: str, commit_date: str) -> dict:
         raise SystemExit(f"error: {pack_src} not found — is --coreglass a coreglass checkout?")
     pack_bytes = pack_src.read_bytes()
     pack = json.loads(pack_bytes)
+    if not isinstance(pack, dict):
+        raise SystemExit(f"error: {pack_src} root is not a JSON object — refusing to vendor it")
     if pack.get("schema") != PACK_SCHEMA or pack.get("pack") != PACK_ID:
         raise SystemExit(
             f"error: {pack_src} is schema={pack.get('schema')!r} pack={pack.get('pack')!r},"
@@ -239,12 +243,16 @@ def check(root: Path) -> list[str]:
         meta = json.loads(meta_path.read_text())
     except json.JSONDecodeError as e:
         return [f"absent: {meta_path} is not valid JSON ({e}) — the bundle is unreadable"]
+    if not isinstance(meta, dict):
+        return [f"absent: {meta_path} root is not a JSON object — the bundle is unreadable"]
     if meta.get("schema") != META_SCHEMA:
         failures.append(
             f"absent: {meta_path} schema is {meta.get('schema')!r}, want {META_SCHEMA!r}"
         )
         return failures
-    want_hash = meta.get("packs", {}).get(PACK_NAME, {}).get("sha256")
+    packs = meta.get("packs")
+    pack_meta = packs.get(PACK_NAME) if isinstance(packs, dict) else None
+    want_hash = pack_meta.get("sha256") if isinstance(pack_meta, dict) else None
     got_hash = _hash_file(pack_path)
     if want_hash != got_hash:
         failures.append(
@@ -256,7 +264,9 @@ def check(root: Path) -> list[str]:
     except json.JSONDecodeError as e:
         failures.append(f"absent: {pack_path} is not valid JSON ({e})")
     else:
-        if pack.get("schema") != PACK_SCHEMA or pack.get("pack") != PACK_ID:
+        if not isinstance(pack, dict):
+            failures.append(f"absent: {pack_path} root is not a JSON object")
+        elif pack.get("schema") != PACK_SCHEMA or pack.get("pack") != PACK_ID:
             failures.append(
                 f"absent: {pack_path} is schema={pack.get('schema')!r}"
                 f" pack={pack.get('pack')!r}, want {PACK_SCHEMA}/{PACK_ID}"

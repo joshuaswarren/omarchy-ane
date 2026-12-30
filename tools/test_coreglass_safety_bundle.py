@@ -128,6 +128,23 @@ class BundleTest(unittest.TestCase):
         meta_path.write_text(json.dumps(meta))
         self.assertTrue(any("absent" in f for f in csb.check(self.root)))
 
+    def test_non_object_meta_fails_cleanly(self) -> None:
+        self.refresh()
+        (self.root / csb.BUNDLE_DIR / csb.META_NAME).write_text("[]\n")
+        failures = csb.check(self.root)
+        self.assertTrue(any("root is not a JSON object" in f for f in failures), failures)
+
+    def test_non_object_pack_fails_cleanly(self) -> None:
+        self.refresh()
+        pack_path = self.root / csb.BUNDLE_DIR / csb.PACK_NAME
+        pack_path.write_text("[]\n")
+        meta_path = self.root / csb.BUNDLE_DIR / csb.META_NAME
+        meta = json.loads(meta_path.read_text())
+        meta["packs"][csb.PACK_NAME]["sha256"] = csb._hash_file(pack_path)
+        meta_path.write_text(json.dumps(meta))
+        failures = csb.check(self.root)
+        self.assertTrue(any("root is not a JSON object" in f for f in failures), failures)
+
     # -- stale -------------------------------------------------------------
     def test_watched_file_edit_after_refresh_fails_stale(self) -> None:
         self.refresh()
@@ -186,6 +203,11 @@ class BundleTest(unittest.TestCase):
         bad = json.loads(json.dumps(PACK))
         bad["invariants"][0]["kind"] = "unrecognised-kind"
         (self.coreglass / "specs" / csb.PACK_NAME).write_text(json.dumps(bad))
+        with self.assertRaises(SystemExit):
+            csb.refresh(self.root, self.coreglass, COMMIT, COMMIT_DATE)
+
+    def test_refresh_refuses_non_object_pack(self) -> None:
+        (self.coreglass / "specs" / csb.PACK_NAME).write_text("[]\n")
         with self.assertRaises(SystemExit):
             csb.refresh(self.root, self.coreglass, COMMIT, COMMIT_DATE)
 
