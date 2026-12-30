@@ -281,9 +281,9 @@ def test_once_logs_measured_interval(tmp_path, monkeypatch, capsys,
     assert payload['host'] == expected
 
 
-def test_collect_m6_sampler_to_hourly_feed(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('host,name,soc,board,model', LAB_DEVICES, ids=[d[1] for d in LAB_DEVICES])
+def test_collect_sampler_to_hourly_feed(tmp_path, monkeypatch, capsys, host, name, soc, board, model):
     """Run the actual streamed script and both CLIs; only replace the SSH hop."""
-    name = 'Mac mini M6'
     mac = lab_registry()[name]
     root = fixture_root(tmp_path, mac['board'], mac['soc'], mac['model'])
     for index in (0, 1):
@@ -291,7 +291,7 @@ def test_collect_m6_sampler_to_hourly_feed(tmp_path, monkeypatch, capsys):
         stats.parent.mkdir(parents=True)
         stats.write_text('busy_ns 1500000\njobs 4\nbroken 0\n')
     lease = tmp_path / 'lease.json'
-    state = json.dumps({'host': 'host-d', 'lease': None})
+    state = json.dumps({'host': host, 'lease': None})
     lease.write_text(state)
     popen = hb.subprocess.Popen
 
@@ -307,9 +307,9 @@ def test_collect_m6_sampler_to_hourly_feed(tmp_path, monkeypatch, capsys):
     line = capsys.readouterr().out
     beat = json.loads(line)
     assert beat['event'] == 'boot_lease_heartbeat'
-    assert (beat['soc'], beat['board'], beat['model']) == ('t8152', 'apple,j873g', 'Apple Mac mini (M6)')
+    assert (beat['soc'], beat['board'], beat['model']) == (soc, board, model)
     assert beat['boot_id'] == 'boot-id'
-    assert beat['host'] == 'host-d' and beat['lease_active'] is False
+    assert beat['host'] == host and beat['lease_active'] is False
     assert lease.read_text() == state
     assert set(beat['engines']) == {'ane0', 'ane1'}
     assert all(e['observed_s'] > 0 for e in beat['engines'].values())
@@ -320,6 +320,87 @@ def test_collect_m6_sampler_to_hourly_feed(tmp_path, monkeypatch, capsys):
     row = json.loads(capsys.readouterr().out)['devices'][name]
     assert row['heartbeat_timestamp'] == beat['timestamp']
     assert row['real_work_busy_ratio'] == 0.0
+
+
+def test_max_probe_reads_literal_files_and_starts_over_after_boot(tmp_path, monkeypatch, capsys):
+    name = '14-inch M2 Max'
+    mac = lab_registry()[name]
+    root = fixture_root(tmp_path, mac['board'], mac['soc'], mac['model'])
+    stats = root / 'sys/class/drm/card0/device/agx_stats'
+    stats.parent.mkdir(parents=True)
+    state = tmp_path / 'host-c.json'
+    state.write_text(json.dumps({'host': 'host-c', 'lease': None}))
+    samples = iter([('old', 1, 0), ('new', 2, 1), ('new', 62, 37)])
+    run = hb.subprocess.run
+
+    def read_files(cmd, **kwargs):
+        assert cmd[cmd.index('--') + 1:][:5] == ['alias', 'head', '-v', '-n', '100']
+        assert kwargs['stdin'] == hb.subprocess.DEVNULL and kwargs['timeout'] > 0
+        boot, uptime, busy = next(samples)
+        (root / 'proc/sys/kernel/random/boot_id').write_text(boot + '\n')
+        (root / 'proc/uptime').write_text(f'{uptime}.00 10.00\n')
+        stats.write_text(f'jobs 4\nbusy_ns {busy * NS}\n')
+        # Real head output includes NUL-delimited fields, missing files,
+        # and a nonzero status for the absent ANE.
+        files = cmd[cmd.index('100') + 1:]
+        result = run(['head', '-v', '-n', '100', *[str(root) + p for p in files]], **kwargs)
+        result.stdout = result.stdout.replace(str(root), '')
+        return result
+
+    monkeypatch.setattr(hb.subprocess, 'run', read_files)
+    monkeypatch.setattr(hb, 'time', run_clock([], 5000))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', name, 'alias', '--transport', 'probe',
+                                     '--lease-file', str(state), '--interval', '60', '--once'])
+    hb.main()
+    beat = json.loads(capsys.readouterr().out)
+    assert beat['boot_id'] == 'new' and beat['host'] == 'host-c'
+    assert beat['model'] == mac['model'] and beat['lease_active'] is False
+    assert beat['engines'] == {'mlx0': {'real_work_busy_pct': 1.0, 'observed_s': 60}}
+    assert hb.g05_feed([beat], now=5000)['devices'][name]['real_work_busy_ratio'] == 0.01
+
+
+def test_probe_keeps_pair_history_until_reboot(tmp_path, monkeypatch, capsys):
+    lease = tmp_path / 'host-c.json'
+    grants = [{'lane': 'a', 'engine': 'ane0', 'acquired_at': 100, 'until': 200},
+              {'lane': 'b', 'engine': 'mlx0', 'acquired_at': 110, 'until': 190}]
+    samples = iter([('one', 10), ('one', 20), ('one', 30), ('two', 10), ('two', 20)])
+
+    def read_files(cmd, **kwargs):
+        boot, uptime = next(samples, (None, None))
+        if not boot:
+            raise hb.subprocess.TimeoutExpired(cmd, 20)
+        active = grants if (boot, uptime) == ('one', 20) else []
+        lease.write_text(json.dumps({'host': 'host-c', 'lease': None, 'leases': active}))
+        stdout = ('==> /proc/device-tree/compatible <==\napple,j414c\0apple,t6021\0\n'
+                  f'==> /proc/sys/kernel/random/boot_id <==\n{boot}\n==> /proc/uptime <==\n{uptime} 0\n'
+                  '==> /sys/class/drm/card0/device/agx_stats <==\nbusy_ns 0\n')
+        return hb.subprocess.CompletedProcess(cmd, 1, stdout=stdout)
+
+    monkeypatch.setattr(hb.subprocess, 'run', read_files)
+    monkeypatch.setattr(hb, 'time', run_clock([], 150))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', '14-inch M2 Max', 'alias',
+                                     '--transport', 'probe', '--lease-file', str(lease)])
+    with pytest.raises(SystemExit, match='probe timed out'):
+        hb.main()
+    rows = list(map(json.loads, capsys.readouterr().out.splitlines()))
+    assert [row['boot_lane_collisions_by_engine_pair'] for row in rows] == [
+        {'ane0:mlx0': 1}, {'ane0:mlx0': 1}, {},
+    ]
+
+
+@pytest.mark.parametrize('status,board,error', [(255, 'apple,j414c', 'probe failed'),
+                                                (0, 'apple,j316c', 'expected a heartbeat'),
+                                                (1, 'apple,j414c', 'incomplete heartbeat')])
+def test_probe_refuses_failed_wrong_or_unmeasured_mac(monkeypatch, capsys, status, board, error):
+    stdout = (f'==> /proc/device-tree/compatible <==\n{board}\0apple,t6021\0\n'
+              '==> /proc/sys/kernel/random/boot_id <==\nboot\n==> /proc/uptime <==\n1.0 0.0\n')
+    result = hb.subprocess.CompletedProcess([], status, stdout=stdout, stderr='')
+    monkeypatch.setattr(hb.subprocess, 'run', Mock(return_value=result))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', '14-inch M2 Max', 'alias',
+                                     '--transport', 'probe', '--once'])
+    with pytest.raises(SystemExit, match=error):
+        hb.main()
+    assert capsys.readouterr().out == ''
 
 
 def mock_ssh(monkeypatch, lines):
@@ -369,7 +450,8 @@ def test_collect_stalled_sampler_releases_ssh_for_restart(monkeypatch):
 
 def test_collect_tracks_local_overlap_through_handoff_and_reboot(tmp_path, monkeypatch, capsys):
     name = 'Mac mini M6'
-    beat = hb.heartbeat([(0, {'ane0': 0, 'ane1': 0})], 'boot', device=lab_registry()[name])
+    samples = [(t, {'ane0': 0, 'ane1': 0}) for t in (0, 15)]
+    beat = hb.heartbeat(samples, 'boot', device=lab_registry()[name])
     lease = tmp_path / 'lease.json'
     owner = {'lane': 'a', 'engine': 'ane0', 'acquired_at': 100, 'until': 200}
     other = {'lane': 'b', 'engine': 'ane1', 'acquired_at': 120, 'until': 140}
@@ -440,22 +522,57 @@ def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys)
     feed = json.loads(capsys.readouterr().out)
     assert feed['goal'] == 'G05'
     assert feed['window_s'] == 3600
+    assert feed['boot_lane_collisions'] == 0
     assert set(feed['devices']) == set(expected)
     for name, (soc, board, ratio) in expected.items():
         row = feed['devices'][name]
         assert (row['soc'], row['board']) == (soc, board)
         assert row['heartbeat_timestamp'] == 5000
         assert row['real_work_busy_ratio'] == ratio
+        assert row['boot_lane_collisions'] == 0
         assert row['boot_lane_collisions_by_engine_pair'] == {
             'ane0:ane1': 0, 'ane0:mlx0': 0, 'ane1:mlx0': 0,
         }
+
+
+def test_g05_counts_all_in_window_denials_without_replacing_measurements(tmp_path, monkeypatch):
+    monkeypatch.setattr(hb, 'time', run_clock([], 5000))
+    beats = []
+    for host, name, _, _, _ in LAB_DEVICES:
+        state = tmp_path / f'{host}.json'
+        grant = {'lane': 'owner', 'acquired_at': 100, 'until': 6000}
+        state.write_text(json.dumps({'host': host, 'lease': grant}))
+        device = lab_registry()[name]
+        admitted = hb.heartbeat([(0, {'ane0': 0}), (90, {'ane0': 90 * NS})],
+                                'boot', state, device=device, request=hb.LeaseRequest('owner', 100))
+        denied = hb.heartbeat([(0, {'ane0': 0}), (90, {'ane0': 0})],
+                              'boot', state, device=device, request=hb.LeaseRequest('other', 101))
+        beats.extend([dict(admitted, timestamp=4999), denied, dict(denied, timestamp=4998),
+                      dict(denied, timestamp=1400), dict(denied, timestamp=5001),
+                      dict(denied, soc='wrong'), dict(denied, boot_lane_collisions=True),
+                      dict(denied, lease_active=False, boot_lane_collisions=0)])
+    feed = hb.g05_feed(beats, now=5000)
+    assert feed['boot_lane_collisions'] == 8
+    for row in feed['devices'].values():
+        assert row['boot_lane_collisions'] == 2
+        assert row['heartbeat_timestamp'] == 4999
+        assert row['real_work_busy_ratio'] == 0.025
+
+
+def test_g05_no_closed_interval_is_not_measured_idle():
+    mac = lab_registry()['16-inch M1 Max']
+    for samples in ([(0, {})], [(0, {'ane0': 99}), (60, {'ane0': 1})]):
+        beat = hb.heartbeat(samples, 'boot', device=mac)
+        row = hb.g05_feed([beat], now=beat['timestamp'])['devices']['16-inch M1 Max']
+        assert row['real_work_busy_ratio'] is None
+        assert row['boot_lane_collisions_by_engine_pair'] is None
 
 
 @pytest.mark.parametrize('bad_counts', [None, 1, {'ane0:mlx0': -1}, {'ane0:mlx0': True},
                                         {'ane0': 1}, {'mlx0:ane0': 1}])
 def test_g05_missing_or_invalid_counts_do_not_hide_busy_ratio(bad_counts):
     device = lab_registry()['13-inch M1']
-    beat = hb.heartbeat([(0, {'ane0': 0})], 'boot', device=device)
+    beat = hb.heartbeat([(0, {'ane0': 0}), (15, {'ane0': 0})], 'boot', device=device)
     if bad_counts is None:
         del beat['boot_lane_collisions_by_engine_pair']  # pre-detector heartbeat
     else:
@@ -490,7 +607,7 @@ def test_g05_only_latest_valid_hourly_snapshot_counts(monkeypatch, capsys):
     _, name, soc, board, _ = LAB_DEVICES[0]
     beat = hb.heartbeat([(0, {'mlx0': 0}), (90, {'mlx0': 90 * NS})],
                         'boot', device={'soc': soc, 'board': board})
-    idle = dict(beat, timestamp=5000, engines={'mlx0': {'real_work_busy_pct': 0.0}})
+    idle = dict(beat, timestamp=5000, engines={'mlx0': {'real_work_busy_pct': 0.0, 'observed_s': 90}})
     rows = [dict(beat, timestamp=4999), dict(idle, timestamp=4998),
             dict(idle, event='boot_lease_rejected'), dict(idle, lease_accepted=False),
             dict(idle, soc='t9999'), dict(idle, window_s=60), dict(idle, timestamp=5001)]
@@ -503,11 +620,21 @@ def test_g05_only_latest_valid_hourly_snapshot_counts(monkeypatch, capsys):
     assert all(d['real_work_busy_ratio'] is None for n, d in devices.items() if n != name)
 
 
+@pytest.mark.parametrize('duration', [None, 0, -1, True, '60', float('nan'), float('inf')])
+def test_g05_unobserved_sample_cannot_replace_a_measurement(duration):
+    device = lab_registry()['14-inch M2 Max']
+    beat = hb.heartbeat([(0, {'mlx0': 0}), (60, {'mlx0': 36 * NS})], 'boot', device=device)
+    bad = dict(beat, timestamp=5000, engines={'mlx0': {'real_work_busy_pct': 0, 'observed_s': duration}})
+    row = hb.g05_feed([dict(beat, timestamp=4999), bad], now=5000)['devices']['14-inch M2 Max']
+    assert row['heartbeat_timestamp'] == 4999
+    assert row['real_work_busy_ratio'] == 0.01
+
+
 @pytest.mark.parametrize('bad_pct', [999, -1, None, True, 'busy', float('nan'), float('inf')])
 def test_g05_corrupt_percentage_cannot_hide_a_measurement(bad_pct):
     device = lab_registry()['13-inch M1']
     beat = hb.heartbeat([(0, {'ane0': 0}), (180, {'ane0': 180 * NS})], 'boot', device=device)
-    bad = dict(beat, timestamp=5000, engines={'ane0': {'real_work_busy_pct': bad_pct}})
+    bad = dict(beat, timestamp=5000, engines={'ane0': {'real_work_busy_pct': bad_pct, 'observed_s': 180}})
     feed = hb.g05_feed([bad, dict(beat, timestamp=4999)], now=5000)
     row = feed['devices']['13-inch M1']
     assert row['heartbeat_timestamp'] == 4999

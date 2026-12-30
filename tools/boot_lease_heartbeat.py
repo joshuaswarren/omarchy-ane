@@ -37,14 +37,25 @@ counters and identifies itself. Only the collector reads the lease file.
 Keep both clocks synchronized: lease checks use the collector's clock, but
 the report uses the Mac's sample timestamp, not the time SSH delivered it.
 
+For a Mac restricted to literal reads, use --collect '14-inch M2 Max'
+laptop-c --transport probe --lease-file /path/to/host-c.json. This polls
+procfs and sysfs over SSH; the collector timestamps each bounded read and
+uses the Mac's uptime for counter deltas. See tools/systemd/omarchy-ane-heartbeat@.service
+for the per-host collector configuration.
+
 On the collector, run once per hour:
     python3 tools/boot_lease_heartbeat.py --g05-feed logs/*.jsonl
 This prints one G05 dashboard snapshot from heartbeat logs (stdin if no
 files). Each Mac's real_work_busy_ratio is the busiest engine's fraction
 of the trailing hour, not a sum of possibly concurrent work. A Mac with
-no heartbeat in the hour has a null ratio; a measured idle Mac has 0.0.
+no measurement in the hour has a null ratio; a measured idle Mac has 0.0.
 Use the pair counts from that same snapshot, never the sum of successive
-heartbeats. Missing or pre-detector snapshots have null counts.
+heartbeats. Missing or pre-detector snapshots have null pair counts.
+
+boot_lane_collisions counts observed denials, not concurrent engines or
+routine lease handoffs. Send grant-specific checks (including rejections)
+to the same logs as the passive observers. For the systemd reporter use
+systemd-cat -t omarchy-ane-heartbeat before the check command.
 """
 
 import argparse
@@ -65,23 +76,28 @@ WINDOW_S = 3600
 MAX_GAP_S = 300
 DEFAULT_HOST = 'host-unknown'
 PAIR_COUNTS = 'boot_lane_collisions_by_engine_pair'
+ENGINE_STATS = (('ane', 'accel', 'accel', 'ane_stats'), ('mlx', 'drm', 'card', 'agx_stats'))
+
+
+def busy_ns(stats):
+    for line in stats.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[0] == 'busy_ns' and fields[1].isdigit():
+            return int(fields[1])
 
 
 def counters(root=Path('/sys/class')):
     """Read the cumulative busy_ns contract for each independent device."""
     result = {}
-    for engine, kind, prefix, stats in [('ane', 'accel', 'accel', 'ane_stats'),
-                                        ('mlx', 'drm', 'card', 'agx_stats')]:
+    for engine, kind, prefix, stats in ENGINE_STATS:
         for path in (root / kind).glob(f'{prefix}[0-9]*/device/{stats}'):
             index = path.parents[1].name[len(prefix):]
             if not index.isdigit():  # exclude DRM connectors
                 continue
             try:
-                for line in path.read_text().splitlines():
-                    fields = line.split()
-                    if len(fields) == 2 and fields[0] == 'busy_ns' and fields[1].isdigit():
-                        result[engine + index] = int(fields[1])
-                        break
+                value = busy_ns(path.read_text())
+                if value is not None:
+                    result[engine + index] = value
             except OSError:  # unbound between discovery and read
                 continue
     return result
@@ -198,21 +214,23 @@ def device_identity(root=Path('/')):
     device tree cannot be read, or it cannot report the problem.
     """
     tree = root / 'proc/device-tree'
-    identity = {'soc': None, 'board': None, 'model': None}
-    try:
-        compatible = (tree / 'compatible').read_bytes().decode(errors='replace').split('\0')
-    except OSError:
-        compatible = []
-    for entry in compatible:
+
+    def read(name):
+        try:
+            return (tree / name).read_bytes().decode(errors='replace')
+        except OSError:
+            return ''
+
+    return parse_identity(read('compatible'), read('model'))
+
+
+def parse_identity(compatible, model):
+    identity = {'soc': None, 'board': None, 'model': model.split('\0')[0].strip() or None}
+    for entry in compatible.split('\0'):
         if entry.startswith('apple,t') and entry[len('apple,t'):].isdigit():
             identity['soc'] = entry[len('apple,'):]
         elif entry.startswith('apple,j') and identity['board'] is None:
             identity['board'] = entry
-    try:
-        model = (tree / 'model').read_bytes().split(b'\0')[0].decode(errors='replace').strip()
-        identity['model'] = model or None
-    except OSError:
-        pass
     return identity
 
 
@@ -286,16 +304,80 @@ def lab_macs():
     return json.loads((Path(__file__).resolve().parents[1] / 'data/lab-macs.json').read_text())
 
 
+def append_sample(samples, now, values):
+    samples.append((now, values))
+    # Retain the left endpoint of the interval crossing the cutoff.
+    while len(samples) > 1 and samples[1][0] <= now - WINDOW_S:
+        samples.popleft()
+
+
+def check_device(name, expected, device):
+    if any(device.get(key) != expected[key] for key in ('board', 'soc')):
+        raise SystemExit(f'expected a heartbeat from {name}')
+
+
+def collect_probes(args, request, cmd, expected):
+    """Poll literal paths only. No remote interpreter, wildcards or shell scripts."""
+    name, _ = args.collect
+    # The lab Macs use accel0/1 and DRM card numbers up to 3. Missing
+    # devices are normal (notably an unbound ANE on a GPU-only boot).
+    paths = {f'/sys/class/{kind}/{prefix}{i}/device/{stats}': f'{engine}{i}'
+             for engine, kind, prefix, stats in ENGINE_STATS for i in range(4)}
+    cmd = [*cmd, 'head', '-v', '-n', '100', '/proc/sys/kernel/random/boot_id',
+           '/proc/device-tree/compatible', '/proc/device-tree/model', '/proc/uptime', *paths]
+    samples = deque()
+    collisions = CollisionWindow()
+    previous_boot = None
+    while True:
+        try:
+            result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
+                                    text=True, timeout=20, check=False)
+        except subprocess.TimeoutExpired:
+            raise SystemExit(f'heartbeat probe timed out for {name}') from None
+        # head returns 1 for absent files but still labels each file it read.
+        if result.returncode not in (0, 1):
+            raise SystemExit(f'heartbeat probe failed for {name}: {result.stderr.strip()}')
+        files = {}
+        for block in result.stdout.split('==> ')[1:]:
+            path, _, data = block.partition(' <==\n')
+            files[path] = data
+        device = parse_identity(files.get('/proc/device-tree/compatible', ''),
+                                files.get('/proc/device-tree/model', ''))
+        check_device(name, expected, device)
+        boot = files.get('/proc/sys/kernel/random/boot_id', '').strip()
+        try:
+            uptime = float(files.get('/proc/uptime', '').partition(' ')[0])
+        except ValueError:
+            raise SystemExit(f'invalid uptime for {name}') from None
+        values = {engine: value for path, engine in paths.items()
+                  if (value := busy_ns(files.get(path, ''))) is not None}
+        if not boot or not math.isfinite(uptime) or uptime < 0 or not values:
+            raise SystemExit(f'incomplete heartbeat probe for {name}')
+        if boot != previous_boot:
+            samples.clear()
+            previous_boot = boot
+        append_sample(samples, uptime, values)
+        if len(samples) > 1:
+            emit(heartbeat(samples, boot, args.lease_file, request=request, device=device,
+                           host=args.host, collisions=collisions))
+            if args.once:
+                return
+        time.sleep(args.interval)
+
+
 def collect(args, request):
-    """Stream this sampler over SSH; keep the authoritative lease on the collector."""
+    """Sample over SSH; keep the authoritative lease on the collector."""
     name, alias = args.collect
     expected = lab_macs().get(name)
     if expected is None:
         raise SystemExit(f'unknown lab Mac: {name}')
-    # Only the validated numeric interval and fixed flags enter the remote command.
+    # Remote commands contain only fixed arguments and the validated interval.
     cmd = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
            '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=2',
-           '--', alias, 'python3', '-', '--interval', str(args.interval)]
+           '--', alias]
+    if args.transport == 'probe':
+        return collect_probes(args, request, cmd, expected)
+    cmd.extend(['python3', '-', '--interval', str(args.interval)])
     if args.once:
         cmd.append('--once')
     # SSH keepalives only test sshd. Bound the wait for a *complete* line
@@ -320,9 +402,9 @@ def collect(args, request):
                 if (not isinstance(payload, dict) or payload.get('event') != 'boot_lease_heartbeat'
                         or not isinstance(payload.get('boot_id'), str)
                         or not isinstance(payload.get('engines'), dict)
-                        or type(payload.get('timestamp')) not in (int, float)
-                        or any(payload.get(key) != expected[key] for key in ('board', 'soc'))):
+                        or type(payload.get('timestamp')) not in (int, float)):
                     raise SystemExit(f'expected a heartbeat from {name}')
+                check_device(name, expected, payload)
                 payload['host'] = args.host
                 emit(attach_lease(payload, args.lease_file, request, time.time(), collisions))
                 received = True
@@ -341,9 +423,9 @@ def g05_feed(heartbeats, now=None):
     registry = lab_macs()
     by_board = {mac['board']: mac['soc'] for mac in registry.values()}
     latest = {}
+    denials = {board: [] for board in by_board}
     for beat in heartbeats:
-        if (not isinstance(beat, dict) or beat.get('event') != 'boot_lease_heartbeat'
-                or beat.get('lease_accepted') is False or beat.get('window_s') != WINDOW_S):
+        if not isinstance(beat, dict) or beat.get('window_s') != WINDOW_S:
             continue
         board = beat.get('board')
         if not isinstance(board, str) or board not in by_board or beat.get('soc') != by_board[board]:
@@ -353,6 +435,15 @@ def g05_feed(heartbeats, now=None):
         end = time.time() if now is None else now
         if type(timestamp) not in (int, float) or not end - WINDOW_S < timestamp <= end:
             continue
+        # Count every denied grant, even if a newer measurement arrived
+        # first. A denial is never itself evidence of utilization.
+        if beat.get('event') == 'boot_lease_rejected':
+            count = beat.get('boot_lane_collisions')
+            if beat.get('lease_accepted') is False and type(count) is int and count == 1:
+                denials[board].append(timestamp)
+            continue
+        if beat.get('event') != 'boot_lease_heartbeat' or beat.get('lease_accepted') is False:
+            continue
         if board in latest and timestamp <= latest[board][0]:
             continue
         engines = beat.get('engines')
@@ -360,11 +451,12 @@ def g05_feed(heartbeats, now=None):
             continue
         # hourly() already charges unobserved seconds as zero. Never scale
         # the percentage up by coverage or give credit for holding a lease.
-        pcts = (engine.get('real_work_busy_pct') for engine in engines.values() if isinstance(engine, dict))
+        # No counters (or a reset without a closed interval) is not idle.
+        pcts = (engine.get('real_work_busy_pct') for engine in engines.values()
+                if isinstance(engine, dict) and type(engine.get('observed_s')) in (int, float)
+                and 0 < engine['observed_s'] < math.inf)
         valid = (pct for pct in pcts if type(pct) in (int, float) and 0 <= pct <= 100)
-        # An explicit empty counter set earns zero; a corrupt reading
-        # must not supersede the last usable measurement.
-        pct = max(valid, default=None if engines else 0.0)
+        pct = max(valid, default=None)
         if pct is not None:
             latest[board] = (timestamp, pct / 100, pair_counts(beat))
 
@@ -374,11 +466,13 @@ def g05_feed(heartbeats, now=None):
         timestamp, ratio, counts = latest.get(mac['board'], (None, None, None))
         if timestamp is not None and timestamp <= now - WINDOW_S:
             timestamp = ratio = counts = None
+        collisions = sum(now - WINDOW_S < t <= now for t in denials[mac['board']])
         devices[name] = {'soc': mac['soc'], 'board': mac['board'],
                          'heartbeat_timestamp': timestamp, 'real_work_busy_ratio': ratio,
-                         PAIR_COUNTS: counts}
+                         'boot_lane_collisions': collisions, PAIR_COUNTS: counts}
     return {'goal': 'G05', 'event': 'hourly_real_work_busy_ratio', 'timestamp': now,
-            'window_s': WINDOW_S, 'devices': devices}
+            'window_s': WINDOW_S, 'devices': devices,
+            'boot_lane_collisions': sum(row['boot_lane_collisions'] for row in devices.values())}
 
 
 def emit(payload):
@@ -392,6 +486,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--collect', nargs=2, metavar=('DEVICE', 'SSH_ALIAS'),
                       help='sample a registered Mac over SSH and read lease state locally')
+    parser.add_argument('--transport', choices=('stream', 'probe'),
+                        help='SSH collection: stream the sampler (default) or probe literal files')
     mode.add_argument('--g05-feed', nargs='*', type=Path, metavar='JSONL',
                       help='report all lab Macs from heartbeat logs or stdin, without sampling')
     parser.add_argument('--as-of', type=float, help='Unix timestamp for replaying --g05-feed (default: now)')
@@ -405,6 +501,8 @@ def main():
     parser.add_argument('--root', type=Path, default=Path('/'),
                         help='system root for /proc and /sys reads (integration tests)')
     args = parser.parse_args()
+    if args.transport and not args.collect:
+        parser.error('--transport requires --collect')
     if args.g05_feed is not None:
         if args.lease_file is not None or args.lane is not None or args.acquired_at is not None:
             parser.error('--g05-feed reads heartbeat logs, not lease requests')
@@ -433,10 +531,7 @@ def main():
     while True:
         time.sleep(args.interval)
         now = time.clock_gettime(time.CLOCK_BOOTTIME)
-        samples.append((now, counters(args.root / 'sys/class')))
-        # Retain the left endpoint of the interval crossing the cutoff.
-        while samples[1][0] <= now - WINDOW_S:
-            samples.popleft()
+        append_sample(samples, now, counters(args.root / 'sys/class'))
         payload = heartbeat(samples, boot_id, args.lease_file, request=request, device=device,
                             host=args.host, collisions=collisions)
         emit(payload)
