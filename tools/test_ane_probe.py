@@ -41,16 +41,7 @@ spec.loader.exec_module(probe)
 # reachability case (ANE_OVERLAYS). "Mac mini M6" is identity only: its ANE node is
 # the aurora kernel's own (README, "Chip coverage"), this repo's T8152 overlay is
 # data-only and never installed, and no case models it.
-LAB_MACS = {
-    "13-inch M1": {"soc": "t8103", "board": "apple,j293", "model": "Apple MacBook Pro (13-inch, M1, 2020)",
-                   "dtb": "t8103-j293"},
-    "16-inch M1 Max": {"soc": "t6001", "board": "apple,j316c",
-                       "model": "Apple MacBook Pro (16-inch, M1 Max, 2021)", "dtb": "t6001-j316c"},
-    "14-inch M2 Max": {"soc": "t6021", "board": "apple,j414c",
-                       "model": "Apple MacBook Pro (14-inch, M2 Max, 2023)", "dtb": "t6021-j414c"},
-    "Mac mini M6": {"soc": "t8152", "board": "apple,j873g", "model": "Apple Mac mini (M6)",
-                    "dtb": "t8152-j873g"},
-}
+LAB_MACS = json.loads((REPO / "data/lab-macs.json").read_text())
 
 # The registry Macs with a shipped overlay: the packaging/dt file, the driver that
 # binds the node, and the node as the probe reports it with the overlay applied to
@@ -175,8 +166,8 @@ def system(root, driver, ane_dev):
     w("proc/sys/kernel/osrelease", RELEASE + "\n")
     w("proc/sys/kernel/version", "#1 SMP PREEMPT_DYNAMIC Thu Oct  1 00:00:00 UTC 2026\n")
     w("proc/cmdline", "BOOT_IMAGE=/vmlinuz-linux root=PARTUUID=1234abcd-01 rw quiet loglevel=3 console=tty0 "
-      "ane.allow_unqualified=1 apple_dart.foo=1 ip=192.168.1.5 resume=UUID=0b6e0a7e-1d2c-4a8b-9f00-112233445566 "
-      "arm64.nopauth console=ttyS0,10.0.0.1\n")
+      "ane.allow_unqualified=1 apple_dart.foo=1 ip=192.0.2.5 resume=UUID=0b6e0a7e-1d2c-4a8b-9f00-112233445566 "
+      "arm64.nopauth console=ttyS0,198.51.100.1\n")
     w("proc/modules", f"{driver} 98304 0 - Live 0xffff800000000000\nhid_apple 20480 0 - Live 0x0\n")
     w(f"sys/module/{driver}/version", "0.4.0\n")
     w("proc/interrupts", "           CPU0       CPU1\n"
@@ -190,7 +181,7 @@ def system(root, driver, ane_dev):
     w(f"sys/devices/platform/soc/{ane_dev}/power/runtime_status", "active\n")
     w(f"sys/devices/platform/soc/{ane_dev}/power/control", "on\n")
     w(f"sys/devices/platform/soc/{ane_dev}/uevent",
-      f"DRIVER={driver}\nOF_NAME=ane\nOF_COMPATIBLE_0=apple,t6021-ane\nSERIAL=C02XYZ123\nIP=10.1.2.3\n")
+      f"DRIVER={driver}\nOF_NAME=ane\nOF_COMPATIBLE_0=apple,t6021-ane\nSERIAL=C02XYZ123\nIP=203.0.113.3\n")
     (root / "sys/bus/platform/drivers" / driver).mkdir(parents=True)
     os.symlink(root / "sys/bus/platform/drivers" / driver, dev / "driver")
     (root / "sys/bus/platform/devices").mkdir(parents=True)
@@ -420,7 +411,7 @@ def test_t6021_overlay_tree_and_table_diff():
         [dev] = doc["platform_devices"]
         assert set(dev["uevent"]) <= set(probe.UEVENT_KEYS) and dev["driver"] == "ane_t6021"
         text = json.dumps(doc)
-        for secret in ("PARTUUID", "192.168.1.5", "0b6e0a7e", "C02XYZ123", "10.1.2.3", "10.0.0.1"):
+        for secret in ("PARTUUID", "192.0.2.5", "0b6e0a7e", "C02XYZ123", "203.0.113.3", "198.51.100.1"):
             assert secret not in text, secret
         r = doc["reachability"]
         assert (r["verdict"], r["reason"]) == ("reachable", "/soc/ane@284000000: enabled, with reg, iommus and "
@@ -693,7 +684,7 @@ def test_enveloped_containers():
 def test_dmesg_filter():
     count, lines = probe.dmesg_matches(
         "[ 1.0] ane_t6021 284000000.ane: firmware booted\n"
-        "[ 1.1] apple-dart 285800000.iommu: ane DART fault at 192.168.0.1\n"
+        "[ 1.1] apple-dart 285800000.iommu: ane DART fault at 192.0.2.1\n"
         "[ 1.2] usb 1-1: new device on plane 2\n"
         "[ 1.3] apple-mailbox: ascwrap ready\n")
     assert count == 3 and "[redacted]" in lines[1] and all("plane" not in l for l in lines)
