@@ -259,6 +259,22 @@ static int fake_bo_free(const struct drm_ane_bo_free *a)
 	return 0;
 }
 
+static unsigned allocations;
+void *__real_malloc(size_t size);
+void *__real_calloc(size_t count, size_t size);
+
+void *__wrap_malloc(size_t size)
+{
+	allocations++;
+	return __real_malloc(size);
+}
+
+void *__wrap_calloc(size_t count, size_t size)
+{
+	allocations++;
+	return __real_calloc(count, size);
+}
+
 static unsigned fake_submit_calls;
 static struct drm_ane_submit fake_last_submit;
 static int fake_submit_einval_on_extras;	/* a stale peer handle: refuse a job that names extra BOs */
@@ -288,6 +304,9 @@ static int fake_submit(const struct drm_ane_submit *a)
 
 static int fake_submit_batch(const struct drm_ane_submit_batch *a)
 {
+	const struct drm_ane_submit *subs = (const void *)(uintptr_t)a->submits_ptr;
+	uint32_t i;
+
 	if (a->flags) {
 		return refuse("drm_ane_submit_batch.flags", a->flags);
 	}
@@ -300,6 +319,10 @@ static int fake_submit_batch(const struct drm_ane_submit_batch *a)
 	if (!a->count || a->count > DRM_ANE_SUBMIT_BATCH_MAX) {
 		return refuse("drm_ane_submit_batch.count", a->count);
 	}
+	/* Compare every byte against the corresponding single-job request. */
+	for (i = 0; i < a->count; i++)
+		check(subs && !memcmp(&subs[i], &fake_last_submit, sizeof(*subs)),
+		      "batch record matches single submit");
 	return 0;
 }
 
@@ -1472,8 +1495,12 @@ static void run_v1_submit_batch(const char *path)
 {
 	const int before = failures;
 	const int errs[3] = { EINVAL, ENOTTY, ENOSYS };
-	struct ane_nn *nn;
-	int i;
+	const uint32_t sizes[] = { 2, 16, 17, DRM_ANE_SUBMIT_BATCH_MAX };
+	struct ane_borrow overrides[] = { { 0, 0, 123 }, { 1, 0, 456 } };
+	const struct ane_borrow *borrows[] = { overrides };
+	const uint32_t counts[] = { 2 };
+	struct ane_nn *nn, *list[ANE_M2_EXEC_LIST_MAX];
+	unsigned i;
 
 	abi_major = ANE_ABI_MAJOR;
 	mmap_countdown = 0;
@@ -1484,21 +1511,40 @@ static void run_v1_submit_batch(const char *path)
 		return;
 	}
 
+	check(ane_exec(nn) == 0, "reference plain submit");
 	fake_submit_calls = 0;
-	fake_batch_calls = 0;
 	fake_batch_errno = 0;
-	if (ane_exec_batch(nn, 4)) {
-		printf("FAIL v1-submit-batch: batched exec refused\n");
-		failures++;
+	for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+		fake_batch_calls = allocations = 0;
+		check(ane_exec_batch(nn, sizes[i]) == 0, "repeat batch succeeds");
+		check(fake_batch_calls == 1 && fake_last_batch_count == sizes[i] &&
+		      !fake_submit_calls, "one batch ioctl without serial submits");
+		if (sizes[i] <= 16)
+			check(!allocations, "ane-run batches need no heap allocation");
 	}
-	if (fake_batch_calls != 1 || fake_last_batch_count != 4 ||
-	    fake_submit_calls != 0) {
-		printf("FAIL v1-submit-batch: batch_calls=%u count=%u "
-		       "submit_calls=%u want 1/4/0\n",
-		       fake_batch_calls, fake_last_batch_count,
-		       fake_submit_calls);
-		failures++;
-	}
+	for (i = 0; i < ANE_M2_EXEC_LIST_MAX; i++)
+		list[i] = nn;
+	fake_batch_calls = allocations = 0;
+	check(ane_exec_list(list, NULL, NULL, ANE_M2_EXEC_LIST_MAX) == 0 &&
+	      fake_batch_calls == 1 && fake_last_batch_count == ANE_M2_EXEC_LIST_MAX &&
+	      !fake_submit_calls, "full ABI 1 list in one ioctl");
+	check(!allocations, "ABI 1 list needs no heap allocation");
+
+	check(ane_exec_map(nn, overrides, 2) == 0, "reference mapped submit");
+	fake_submit_calls = fake_batch_calls = 0;
+	check(ane_exec_list(list, borrows, counts, 1) == 0 &&
+	      fake_batch_calls == 1 && !fake_submit_calls, "list with input and output overrides");
+	overrides[1].pos = ane_dst_count(nn);
+	fake_batch_calls = 0;
+	check(ane_exec_list(list, borrows, counts, 1) == -EINVAL &&
+	      !fake_batch_calls, "bad second override rejected before ioctl");
+	check(ane_exec_batch(nn, DRM_ANE_SUBMIT_BATCH_MAX + 1) == -EINVAL &&
+	      !fake_batch_calls, "oversized batch rejected before ioctl");
+	fake_batch_errno = EIO;
+	check(ane_exec_batch(nn, 17) == -1 && errno == EIO &&
+	      fake_batch_calls == 1 && !fake_submit_calls, "batch error not replayed");
+	check(ane_exec_list(list, NULL, NULL, 2) == -1 && errno == EIO &&
+	      fake_batch_calls == 2 && !fake_submit_calls, "list error not replayed");
 
 	for (i = 0; i < 3; i++) {
 		fake_submit_calls = 0;
