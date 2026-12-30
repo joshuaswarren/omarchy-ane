@@ -40,7 +40,9 @@ the report uses the Mac's sample timestamp, not the time SSH delivered it.
 For a Mac restricted to literal reads, use --collect '14-inch M2 Max'
 laptop-c --transport probe --lease-file /path/to/host-c.json. This polls
 procfs and sysfs over SSH; the collector timestamps each bounded read and
-uses the Mac's uptime for counter deltas. See tools/systemd/omarchy-ane-heartbeat@.service
+uses the Mac's uptime for counter deltas. A timed-out or unreachable probe
+drops that sample and keeps the observed hour; three in a row end the
+observer for systemd to restart. See tools/systemd/omarchy-ane-heartbeat@.service
 for the per-host collector configuration.
 
 On the collector, run once per hour:
@@ -91,6 +93,7 @@ from typing import NamedTuple
 WINDOW_S = 3600
 MAX_GAP_S = 300
 DEFAULT_HOST = 'host-unknown'
+MAX_DROPPED_PROBES = 3
 PAIR_COUNTS = 'boot_lane_collisions_by_engine_pair'
 ENGINE_STATS = (('ane', 'accel', 'accel', 'ane_stats'), ('mlx', 'drm', 'card', 'agx_stats'))
 
@@ -344,15 +347,31 @@ def collect_probes(args, request, cmd, expected):
     samples = deque()
     collisions = CollisionWindow()
     previous_boot = None
+    dropped = 0
     while True:
         try:
             result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
                                     text=True, timeout=20, check=False)
         except subprocess.TimeoutExpired:
-            raise SystemExit(f'heartbeat probe timed out for {name}') from None
-        # head returns 1 for absent files but still labels each file it read.
-        if result.returncode not in (0, 1):
-            raise SystemExit(f'heartbeat probe failed for {name}: {result.stderr.strip()}')
+            result, problem = None, f'heartbeat probe timed out for {name}'
+        else:
+            # head returns 1 for absent files but still labels each file it read.
+            problem = (f'heartbeat probe failed for {name}: {result.stderr.strip()}'
+                       if result.returncode not in (0, 1) else '')
+        if problem:
+            # A stalled or broken SSH link (exit 255) is not a reading from the Mac:
+            # drop that sample and keep the observed hour. Three in a row still end
+            # the observer, so systemd restarts one that cannot reach the Mac.
+            if result is not None and result.returncode != 255:
+                raise SystemExit(problem) from None
+            dropped += 1
+            if dropped == MAX_DROPPED_PROBES:
+                raise SystemExit(problem) from None
+            print(f'{problem}; sample dropped, retrying in {args.interval} s',
+                  file=sys.stderr, flush=True)
+            time.sleep(args.interval)
+            continue
+        dropped = 0
         files = {}
         for block in result.stdout.split('==> ')[1:]:
             path, _, data = block.partition(' <==\n')
