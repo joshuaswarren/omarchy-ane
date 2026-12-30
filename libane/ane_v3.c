@@ -781,44 +781,47 @@ void ane_v3_close(struct ane_nn *nn)
 	nn->v3 = NULL;
 }
 
-static int v3_submit(struct ane_nn *nn, void *const *surfaces)
+static int v3_submit(struct ane_nn *nn, const struct drm_ane_h16_buffer *bufs)
 {
 	const struct ane_v3_ctx *ctx = nn->v3;
-	struct drm_ane_h16_buffer bufs[DRM_ANE_H16_SURFACES] = { 0 };
-	struct drm_ane_h16_exec exec = { .count = ctx->surface_count };
+	struct drm_ane_h16_exec exec = {
+		.count = ctx->surface_count,
+		.buffers_ptr = (uintptr_t)bufs,
+		.flags = bufs ? 0 : DRM_ANE_H16_EXEC_IN_PLACE,
+	};
 
-	if (!surfaces) {
-		exec.flags = DRM_ANE_H16_EXEC_IN_PLACE;
-	} else {
-		for (uint32_t i = 0; i < ctx->surface_count; i++) {
-			bufs[i].ptr = (uintptr_t)surfaces[i];
-			bufs[i].size = ctx->surface_size[i];
-		}
-		exec.buffers_ptr = (uintptr_t)bufs;
-	}
 	return ioctl(nn->fd, DRM_IOCTL_ANE_H16_EXEC, &exec) < 0 ? -errno : 0;
 }
 
 int ane_v3_exec(struct ane_nn *nn)
 {
 	const struct ane_v3_ctx *ctx = nn->v3;
+	struct drm_ane_h16_buffer bufs[DRM_ANE_H16_SURFACES];
 
-	return v3_submit(nn, ctx->in_place ? NULL : ctx->surface_buf);
+	if (ctx->in_place)
+		return v3_submit(nn, NULL);
+	for (uint32_t i = 0; i < ctx->surface_count; i++) {
+		bufs[i].ptr = (uintptr_t)ctx->surface_buf[i];
+		bufs[i].size = ctx->surface_size[i];
+	}
+	return v3_submit(nn, bufs);
 }
 
 int ane_v3_exec_staged(struct ane_nn *nn, void *const *inputs,
 		       void *const *outputs)
 {
 	const struct ane_v3_ctx *ctx = nn->v3;
-	void *surfaces[DRM_ANE_H16_SURFACES] = { 0 };
+	struct drm_ane_h16_buffer bufs[DRM_ANE_H16_SURFACES];
 
 	if (!ctx->src_count || !ctx->dst_count)
 		return -EOPNOTSUPP;
-	for (uint32_t i = 0; i < ctx->src_count; i++)
-		surfaces[ctx->src_surface[i]] = inputs[i];
-	for (uint32_t i = 0; i < ctx->dst_count; i++)
-		surfaces[ctx->dst_surface[i]] = outputs[i];
-	return v3_submit(nn, surfaces);
+	/* LOAD order can interleave directions. Consume each port array in order. */
+	for (uint32_t i = 0; i < ctx->surface_count; i++) {
+		bufs[i].ptr = (uintptr_t)(ctx->surface_direction[i] == 1u ?
+					  *inputs++ : *outputs++);
+		bufs[i].size = ctx->surface_size[i];
+	}
+	return v3_submit(nn, bufs);
 }
 
 uint64_t ane_v3_src_size(struct ane_nn *nn, uint32_t idx)
