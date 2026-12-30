@@ -1,0 +1,33 @@
+name: G05 lab Mac reachability
+
+# omarchy-ane-g05.timer drives this hourly via omarchy-ane-g05-ci.service.
+# Hosted runners cannot read the collector's journal. Replay its two complete
+# hours, not the runner's wall clock or the last successful workflow run.
+on:
+  workflow_dispatch:
+    inputs:
+      as_of:
+        description: End of the last complete hour (Unix seconds)
+        required: true
+        type: string
+      heartbeats:
+        description: Reachability-only JSONL from --g05-ci-input (empty if all Macs are silent)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  g05-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fail for a Mac unreachable for two consecutive hours
+        env:
+          AS_OF: ${{ inputs.as_of }}
+          HEARTBEATS: ${{ inputs.heartbeats }}
+        run: python3 tools/boot_lease_heartbeat.py --g05-feed --g05-gate --as-of "$AS_OF" <<< "$HEARTBEATS"
