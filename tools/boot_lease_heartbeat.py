@@ -51,6 +51,11 @@ of the trailing hour, not a sum of possibly concurrent work. A Mac with
 no measurement in the hour has a null ratio; a measured idle Mac has 0.0.
 Use the pair counts from that same snapshot, never the sum of successive
 heartbeats. Missing or pre-detector snapshots have null pair counts.
+multi_lane_collisions totals the detected cross-lane overlaps across
+those snapshots. A zero means none detected, not full fleet coverage.
+For each zero, append the same JSON line as a receipt to
+$XDG_STATE_HOME/omarchy-ane-g05/zero-collisions.jsonl (default state
+directory: ~/.local/state). Set XDG_STATE_HOME separately for replays.
 
 boot_lane_collisions counts observed denials, not concurrent engines or
 routine lease handoffs. Send grant-specific checks (including rejections)
@@ -472,7 +477,20 @@ def g05_feed(heartbeats, now=None):
                          'boot_lane_collisions': collisions, PAIR_COUNTS: counts}
     return {'goal': 'G05', 'event': 'hourly_real_work_busy_ratio', 'timestamp': now,
             'window_s': WINDOW_S, 'devices': devices,
+            'multi_lane_collisions': sum(sum(row[PAIR_COUNTS].values()) for row in devices.values()
+                                         if row[PAIR_COUNTS] is not None),
             'boot_lane_collisions': sum(row['boot_lane_collisions'] for row in devices.values())}
+
+
+def emit_g05_feed(report):
+    line = json.dumps(report, allow_nan=False)
+    print(line)
+    if report['multi_lane_collisions'] == 0:
+        state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
+        receipts = state / 'omarchy-ane-g05' / 'zero-collisions.jsonl'
+        receipts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with receipts.open('a', encoding='utf-8') as log:
+            log.write(line + '\n')
 
 
 def emit(payload):
@@ -508,7 +526,7 @@ def main():
             parser.error('--g05-feed reads heartbeat logs, not lease requests')
         if args.as_of is not None and not math.isfinite(args.as_of):
             parser.error('--as-of must be finite')
-        print(json.dumps(g05_feed(read_heartbeats(args.g05_feed), args.as_of), allow_nan=False))
+        emit_g05_feed(g05_feed(read_heartbeats(args.g05_feed), args.as_of))
         return
     if args.as_of is not None:
         parser.error('--as-of requires --g05-feed')
