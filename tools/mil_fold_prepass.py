@@ -372,8 +372,8 @@ def pass_identity_views(ops, cenv, signature):
 def pass_slice_concat(ops, cenv, signature, used_names):
     """Route static slices around concat, and join adjacent windows without concat.
 
-    Only change the producer of the same SSA output. DCE decides which original
-    producers can go away; shared banks and tiles stay live.
+    Forward whole windows to direct consumers. DCE retains the named slice
+    when an output port or tuple still needs it.
     """
     if not any(o.kind == "concat" for o in ops):
         return ops, 0, 0
@@ -406,13 +406,23 @@ def pass_slice_concat(ops, cenv, signature, used_names):
             vectors[frozen] = name
         return vectors[frozen]
 
+    whole = {}
+
     def make_slice(op, source, begin, size):
+        # A validated in-bounds window with the full source shape starts at zero.
+        if shapes[source] == (op.dtype, size):
+            whole[op.name] = whole.get(source, source)
         args = {"begin": index_operand(op, "begin", begin),
                 "size": index_operand(op, "size", size), "x": source}
         return replace(op, kind="slice_by_size", args=args, dirty=True)
 
     sliced, joined = 0, 0
     for op in ops:
+        if whole:
+            for key, value in op.args.items():
+                if value in whole:
+                    op.args[key] = whole[value]
+                    op.dirty = True
         if op.kind == "slice_by_size" and op.args["x"] in layouts:
             source = op.args["x"]
             axis, lanes = layouts[source]
