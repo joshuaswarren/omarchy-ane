@@ -2,10 +2,11 @@
 
 import importlib.util
 import json
+import sys
 from collections import deque
 from io import StringIO
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -278,6 +279,142 @@ def test_once_logs_measured_interval(tmp_path, monkeypatch, capsys,
     assert payload['event'] == 'boot_lease_heartbeat'
     assert payload['engines']['mlx0']['real_work_busy_pct'] == pytest.approx(0.25)
     assert payload['host'] == expected
+
+
+def test_collect_m6_sampler_to_hourly_feed(tmp_path, monkeypatch, capsys):
+    """Run the actual streamed script and both CLIs; only replace the SSH hop."""
+    name = 'Mac mini M6'
+    mac = lab_registry()[name]
+    root = fixture_root(tmp_path, mac['board'], mac['soc'], mac['model'])
+    for index in (0, 1):
+        stats = root / f'sys/class/accel/accel{index}/device/ane_stats'
+        stats.parent.mkdir(parents=True)
+        stats.write_text('busy_ns 1500000\njobs 4\nbroken 0\n')
+    lease = tmp_path / 'lease.json'
+    state = json.dumps({'host': 'host-d', 'lease': None})
+    lease.write_text(state)
+    popen = hb.subprocess.Popen
+
+    def local_transport(cmd, **kwargs):
+        assert cmd[0] == 'ssh'
+        assert cmd[cmd.index('--') + 1:] == ['alias', 'python3', '-', '--interval', '1', '--once']
+        return popen([sys.executable, *cmd[cmd.index('python3') + 1:], '--root', str(root)], **kwargs)
+
+    monkeypatch.setattr(hb.subprocess, 'Popen', local_transport)
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', name, 'alias', '--once',
+                                     '--interval', '1', '--lease-file', str(lease)])
+    hb.main()
+    line = capsys.readouterr().out
+    beat = json.loads(line)
+    assert beat['event'] == 'boot_lease_heartbeat'
+    assert (beat['soc'], beat['board'], beat['model']) == ('t8152', 'apple,j873g', 'Apple Mac mini (M6)')
+    assert beat['boot_id'] == 'boot-id'
+    assert beat['host'] == 'host-d' and beat['lease_active'] is False
+    assert lease.read_text() == state
+    assert set(beat['engines']) == {'ane0', 'ane1'}
+    assert all(e['observed_s'] > 0 for e in beat['engines'].values())
+
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed'])
+    monkeypatch.setattr('sys.stdin', StringIO(line))
+    hb.main()
+    row = json.loads(capsys.readouterr().out)['devices'][name]
+    assert row['heartbeat_timestamp'] == beat['timestamp']
+    assert row['real_work_busy_ratio'] == 0.0
+
+
+def mock_ssh(monkeypatch, lines):
+    proc = MagicMock()
+    proc.__enter__.return_value = proc
+    proc.stdout = lines
+    proc.poll.return_value = None
+    monkeypatch.setattr(hb.subprocess, 'Popen', MagicMock(return_value=proc))
+    return proc
+
+
+@pytest.mark.parametrize('bad', [None, {'board': 'apple,j293'}, {'soc': 't8103'},
+                                 {'event': 'boot_lease_rejected'}])
+def test_collect_never_substitutes_the_expected_identity(monkeypatch, capsys, bad):
+    name = 'Mac mini M6'
+    beat = hb.heartbeat([(0, {})], 'boot', device=lab_registry()[name])
+    proc = mock_ssh(monkeypatch, [] if bad is None else [json.dumps({**beat, **bad})])
+    proc.wait.return_value = 255
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', name, 'alias'])
+    with pytest.raises(SystemExit, match='Mac mini M6'):
+        hb.main()
+    assert capsys.readouterr().out == ''
+    if bad is not None:
+        proc.terminate.assert_called_once()
+
+
+def test_collect_stalled_sampler_releases_ssh_for_restart(monkeypatch):
+    name = 'Mac mini M6'
+    beat = hb.heartbeat([(0, {})], 'boot', device=lab_registry()[name])
+    original = hb.signal.getsignal(hb.signal.SIGALRM)
+    alarms = []
+    monkeypatch.setattr(hb.signal, 'alarm', alarms.append)
+
+    def stalled_stream():
+        yield json.dumps(beat)
+        # Simulate the deadline firing while waiting for the next line.
+        hb.signal.getsignal(hb.signal.SIGALRM)(hb.signal.SIGALRM, None)
+
+    proc = mock_ssh(monkeypatch, stalled_stream())
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', name, 'alias', '--interval', '60'])
+    with pytest.raises(SystemExit, match='stalled'):
+        hb.main()
+    assert alarms == [150, 150, 0]
+    assert hb.signal.getsignal(hb.signal.SIGALRM) == original
+    proc.terminate.assert_called_once()
+
+
+def test_collect_tracks_local_overlap_through_handoff_and_reboot(tmp_path, monkeypatch, capsys):
+    name = 'Mac mini M6'
+    beat = hb.heartbeat([(0, {'ane0': 0, 'ane1': 0})], 'boot', device=lab_registry()[name])
+    lease = tmp_path / 'lease.json'
+    owner = {'lane': 'a', 'engine': 'ane0', 'acquired_at': 100, 'until': 200}
+    other = {'lane': 'b', 'engine': 'ane1', 'acquired_at': 120, 'until': 140}
+
+    def stream():
+        lease.write_text(json.dumps({'host': 'host-d', 'lease': owner, 'leases': [other]}))
+        yield json.dumps(dict(beat, timestamp=115))  # before the overlap, despite delivery at 160
+        yield json.dumps(dict(beat, timestamp=130))
+        lease.write_text(json.dumps({'host': 'host-d', 'lease': None}))
+        yield json.dumps(dict(beat, timestamp=145))
+        yield json.dumps(dict(beat, timestamp=155, boot_id='new-boot'))
+
+    proc = mock_ssh(monkeypatch, stream())
+    proc.wait.return_value = 0
+    monkeypatch.setattr(hb, 'time', Mock(time=Mock(return_value=160)))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', name, 'alias', '--lease-file', str(lease)])
+    hb.main()
+    rows = list(map(json.loads, capsys.readouterr().out.splitlines()))
+    assert [row['boot_lane_collisions_by_engine_pair']['ane0:ane1'] for row in rows] == [0, 1, 1, 0]
+    device = hb.g05_feed(rows[:-1], now=150)['devices'][name]
+    assert device['boot_lane_collisions_by_engine_pair'] == {'ane0:ane1': 1}
+
+
+def test_collect_checks_the_local_grant_on_each_heartbeat(tmp_path, monkeypatch, capsys):
+    name = 'Mac mini M6'
+    beat = hb.heartbeat([(0, {})], 'boot', device=lab_registry()[name])
+    lease = tmp_path / 'lease.json'
+
+    def stream():
+        for start in (100, 120):
+            grant = {'lane': 'boot', 'acquired_at': start, 'until': 200}
+            lease.write_text(json.dumps({'host': 'host-d', 'lease': grant}))
+            yield json.dumps(beat)
+
+    proc = mock_ssh(monkeypatch, stream())
+    monkeypatch.setattr(hb, 'time', Mock(time=Mock(return_value=150)))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--collect', name, 'alias',
+                                     '--lease-file', str(lease), '--lane', 'boot', '--acquired-at', '100'])
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    first, second = map(json.loads, capsys.readouterr().out.splitlines())
+    assert first['lease_accepted'] is True
+    assert second['event'] == 'boot_lease_rejected' and second['boot_lane_collisions'] == 1
+    proc.terminate.assert_called_once()
 
 
 def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys):
