@@ -1,0 +1,73 @@
+name: Coreglass numerics spec
+
+# The repo's machine-readable ANE numerics and rounding facts must conform to the
+# `numerics` pack of the Coreglass spec pack (joshuaswarren/coreglass specs/numerics.json:
+# bit parity, ULP tolerances and rounding contracts). tools/coreglass_numerics_claims.py
+# emits the bundle's surfaces as coreglass/spec-evidence/v1 observations — the measured
+# accumulator rows (receipts/2026-12-24-ane-accumulator-rule), the host-model probes
+# (tools/ane_accumulator.py), the MacCfg binary-point decode per target
+# (tools/ane_td_ne.py) and the platform's roundTiesToEven on the pack's pinned vectors —
+# and `coreglass check-specs` judges them against the pinned pack: a measured or modeled
+# sum beyond the accumulator's overflow bound, a binary point outside the 4 to 31 the
+# compiler takes, or a rounding vector the platform stores differently is a violation and
+# fails CI, so a numerics fact cannot drift in either repo without CI going red. The gate
+# also fails closed when the bundle shrinks or moves silently: a removed or truncated
+# receipt, a sweep fixture whose bytes no longer match its SHA256SUMS, or a count that
+# does not match the pinned one is a named refusal, never a silent pass. To revise a
+# numerics fact: land the revision in the coreglass pack first, bump COREGLASS_PIN here
+# in the same change (and the extractor's pinned counts when a row, target or vector is
+# legitimately added).
+
+on:
+  push:
+    branches: [main]
+  # Required check: no path filter or impact selection; also verify merge queues.
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
+# like coreglass-hw-spec.yml on PR #1011: the gate only ever reads; keep the token that narrow
+permissions:
+  contents: read
+
+concurrency:
+  group: coreglass-numerics-spec-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  numerics-spec:
+    name: ane-numerics-spec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # coreglass commit the spec pack is pinned to (same pin as coreglass-hw-spec.yml).
+      COREGLASS_PIN: 3884f670558eb23594af61b1646b1756f11406ce
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Accumulator model against the measured rows (host checks)
+        # model == receipt, and the compiler sweep fixture with its pinned digest; no device
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q pytest numpy
+          .venv/bin/python -m pytest -q tests/test_ane_accumulator.py \
+            tests/test_wb334_binary_point_sweep.py tests/test_binary_point_sweep_check.py
+      - name: Fetch the pinned coreglass (spec pack + check-specs)
+        run: |
+          git clone --quiet --filter=blob:none \
+            https://github.com/joshuaswarren/coreglass /tmp/coreglass
+          git -C /tmp/coreglass checkout --quiet "$COREGLASS_PIN"
+          echo "pinned $(git -C /tmp/coreglass rev-parse HEAD)"
+      - name: Extract this repo's numerics evidence (fail closed)
+        run: python3 tools/coreglass_numerics_claims.py --out evidence.json
+      - name: Extractor tests (stdlib unittest)
+        run: python3 tools/test_coreglass_numerics_claims.py -v
+      - name: Judge the evidence against the spec pack (check-specs)
+        run: python3 -m coreglass check-specs evidence.json \
+            --specs /tmp/coreglass/specs
+        env:
+          PYTHONPATH: /tmp/coreglass

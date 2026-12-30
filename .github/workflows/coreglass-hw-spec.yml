@@ -9,7 +9,8 @@ name: Coreglass hardware spec
 # pack — a contradiction is a violation and fails CI, so an address cannot
 # drift in either repo without CI going red. To revise a hardware fact: land
 # the revision in the coreglass pack first, bump COREGLASS_PIN here in the
-# same change. Driver C headers carry prose hardware facts; DT and the SoC
+# same change (coreglass-numerics-spec.yml shares the pin; bump both).
+# Driver C headers carry prose hardware facts; DT and the SoC
 # JSON receipts are the machine-readable surfaces this gate pins.
 
 on:
