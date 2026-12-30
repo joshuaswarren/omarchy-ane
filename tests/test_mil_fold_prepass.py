@@ -29,6 +29,15 @@ def ops_of(text):
     return ops, rets
 
 
+def fold_with_parity(text):
+    ops, rets, report = fp.fold_program(text)
+    folded = fp.emit_text(ops, rets, fp.split_text(text)[0])
+    parsed, outputs = fp.parse_ops(folded)
+    assert outputs == fp.parse_ops(text)[1]
+    assert fp.parity_check(text, folded) == {name: 0.0 for name in outputs}
+    return parsed, outputs, report
+
+
 def kinds(ops):
     return [o.kind for o in ops]
 
@@ -87,9 +96,7 @@ class TestConstFold:
         assert "add" not in kinds(ops)
 
     def test_parity(self):
-        folded, rets, _ = fp.fold_program(mil(self.BODY))
-        text2 = fp.emit_text(folded, rets, fp.split_text(mil(self.BODY))[0])
-        assert fp.parity_check(mil(self.BODY), text2)["out"] == 0.0
+        fold_with_parity(mil(self.BODY))
 
     def test_parity_fails_on_shape_mismatch_even_when_values_broadcast(self):
         # A folded graph evaluating to a broadcast-compatible but different
@@ -166,9 +173,7 @@ class TestTranspose:
         assert out.args.get("x") == "a" or out.name == "a"
 
     def test_inverse_pair_parity(self):
-        folded, rets, _ = fp.fold_program(mil(self.PAIR))
-        text2 = fp.emit_text(folded, rets, fp.split_text(mil(self.PAIR))[0])
-        assert fp.parity_check(mil(self.PAIR), text2)["out"] == 0.0
+        fold_with_parity(mil(self.PAIR))
 
     def test_identity_perm_removed(self):
         body = ("        tensor<int32, [2]> p = const()[name = string(\"p\"), "
@@ -196,6 +201,76 @@ class TestTranspose:
         assert fp.parity_check(mil(body, sig=sig), text2)["out"] == 0.0
 
 
+class TestIdentityViews:
+    def test_projection_absorbs_transpose_through_identity_views(self):
+        text = mil("""
+        string dt = const()[name = string("dt"), val = string("fp16")];
+        tensor<int32, [2]> p = const()[name = string("p"), val = tensor<int32, [2]>([1, 0])];
+        tensor<fp16, [3, 2]> t = transpose(perm = p, x = b)[name = string("t")];
+        tensor<fp16, [3, 2]> c = cast(dtype = dt, x = t)[name = string("c")];
+        tensor<fp16, [3, 2]> r = reshape(shape = tensor<int32, [2]>([3, 2]), x = c)[name = string("r")];
+        tensor<fp16, [2, 2]> out = matmul(x = a, y = r)[name = string("out")];
+""")
+        ops, rets, report = fold_with_parity(text)
+        assert kinds(ops) == ["matmul"]
+        assert ops[0].args == {"x": "a", "y": "b", "transpose_y": "bool(true)"}
+        assert report["identity_view_uses_bypassed"] == 2
+        assert report["matmul_flags_absorbed"] == 1
+        folded = fp.emit_text(ops, rets, fp.split_text(text)[0])
+        again, rets, report = fp.fold_program(folded)
+        assert "identity_view_uses_bypassed" not in report
+        assert fp.emit_text(again, rets, fp.split_text(folded)[0]) == folded
+
+    def test_shared_input_view_preserves_return_and_tuple_uses(self):
+        text = mil("""
+        tensor<fp16, [2, 3]> c = cast(dtype = string("fp16"), x = a)[name = string("c")];
+        tensor<fp16, [2, 3]> s = add(x = c, y = c)[name = string("s")];
+        tensor<fp16, [4, 3]> out = concat(axis = int32(0), interleave = bool(false), values = (c, s))[name = string("out")];
+""", ret="c, out")
+        ops, rets, _ = fold_with_parity(text)
+        assert rets == ["c", "out"] and "c" in names(ops)
+        assert next(o for o in ops if o.name == "s").args == {"x": "a", "y": "a"}
+
+    @pytest.mark.parametrize("ret", ["r", "out"])
+    def test_exposed_inverse_pair_keeps_computed_source_live(self, ret):
+        text = mil("""
+        tensor<int32, [2]> p = const()[name = string("p"), val = tensor<int32, [2]>([1, 0])];
+        tensor<fp16, [2, 3]> h = relu(x = a)[name = string("h")];
+        tensor<fp16, [3, 2]> t = transpose(perm = p, x = h)[name = string("t")];
+        tensor<fp16, [3, 2]> c = cast(dtype = string("fp16"), x = t)[name = string("c")];
+        tensor<fp16, [2, 3]> r = transpose(perm = p, x = c)[name = string("r")];
+        tensor<fp16, [4, 3]> out = concat(axis = int32(0), interleave = bool(false), values = (a, r))[name = string("out")];
+""", ret=ret)
+        ops, _, _ = fold_with_parity(text)
+        assert "transpose" not in kinds(ops) and "h" in names(ops)
+
+    @pytest.mark.parametrize("n", [0, 1])
+    def test_only_forward_positive_extents(self, n):
+        decl = f"tensor<fp32, [{n}, 16]>"
+        text = mil(f'        {decl} v = cast(dtype = string("fp32"), x = a)[name = string("v")];\n'
+                   f'        {decl} out = sigmoid(x = v)[name = string("out")];\n', sig=f"{decl} a")
+        ops, _, _ = fp.fold_program(text)
+        assert ops[-1].args["x"] == ("a" if n else "v")
+
+    @pytest.mark.parametrize("decl, view", [
+        ("fp32, [2, 3]", 'cast(dtype = string("fp32"), x = a)'),
+        ("fp16, [3, 2]", 'cast(dtype = string("fp16"), x = a)'),
+        ("fp16, [2, 3]", 'cast(dtype = string("fp32"), x = a)'),
+        ("fp16, [2, 3]", "cast(dtype = runtime, x = a)"),
+        ("fp16, [2, 3]", "cast(dtype = other, x = a)"),
+        ("fp16, [3, 2]", "reshape(shape = tensor<int32, [2]>([3, 2]), x = a)"),
+        ("fp16, [2, 3]", "reshape(shape = tensor<int32, [2]>([3, 2]), x = a)"),
+        ("fp16, [2, 3]", "reshape(shape = dynamic, x = a)"),
+    ])
+    def test_only_bypass_proven_identities(self, decl, view):
+        text = mil('        string other = const()[name = string("other"), val = string("fp32")];\n'
+                   f'        tensor<{decl}> v = {view}[name = string("v")];\n'
+                   f'        tensor<{decl}> out = relu(x = v)[name = string("out")];\n',
+                   sig="tensor<fp16, [2, 3]> a, tensor<int32, [2]> dynamic, string runtime")
+        ops, _, _ = fp.fold_program(text)
+        assert names(ops)[-2:] == ["v", "out"] and ops[-1].args["x"] == "v"
+
+
 class TestMatmulAbsorb:
     BODY = ("        tensor<int32, [2]> p = const()[name = string(\"p\"), "
             "val = tensor<int32, [2]>([1, 0])];\n"
@@ -213,9 +288,7 @@ class TestMatmulAbsorb:
         assert mm.args["x"] == "a" and mm.args["transpose_x"] == "bool(true)"
 
     def test_absorb_parity(self):
-        folded, rets, _ = fp.fold_program(mil(self.BODY))
-        text2 = fp.emit_text(folded, rets, fp.split_text(mil(self.BODY))[0])
-        assert fp.parity_check(mil(self.BODY), text2)["out"] == 0.0
+        fold_with_parity(mil(self.BODY))
 
     @pytest.mark.parametrize("arg", ["x", "y"])
     @pytest.mark.parametrize("flag_value", [None, False, True])
@@ -296,9 +369,7 @@ class TestElementwisePush:
         assert ew.dims == [2, 3]
 
     def test_pushed_parity(self):
-        folded, rets, _ = fp.fold_program(mil(self.BODY))
-        text2 = fp.emit_text(folded, rets, fp.split_text(mil(self.BODY))[0])
-        assert fp.parity_check(mil(self.BODY), text2)["out"] == 0.0
+        fold_with_parity(mil(self.BODY))
 
     def test_push_uses_broadcast_shape_and_fresh_name(self):
         text = mil(
@@ -374,13 +445,12 @@ class TestFixturePrograms:
     def test_fold_parity_on_real_programs(self, name):
         path = ROOT / "tests" / "fixtures" / "hwx-fold" / name
         text = path.read_text()
-        ops, rets, rep = fp.fold_program(text)
+        ops, _, rep = fold_with_parity(text)
         assert rep["ops_after"] <= rep["ops_before"]
-        out = fp.emit_text(ops, rets, fp.split_text(text)[0])
-        # every emitted line re-parses and outputs are bit-identical
-        fp.parse_ops(out)
-        diffs = fp.parity_check(text, out)
-        assert all(d == 0.0 for d in diffs.values())
+        if name != "state-block.mil":
+            # The beta and decay projections are already [1, 16].
+            beta, decay = ("t56", "t62") if name == "fused.mil" else ("t39", "t45")
+            assert {beta, decay, beta + "_sh", decay + "_sh"}.isdisjoint(names(ops))
 
 
 class TestCli:
