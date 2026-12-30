@@ -11,6 +11,15 @@ A mismatch emits boot_lease_rejected and exits 1. Sum boot_lane_collisions
 over these JSON lines to count requests denied by a live owner; a missing
 or expired lease is also rejected but is not a collision.
 
+Separately, boot_lane_collisions_by_engine_pair counts pairs of grants on
+different lanes and engines that overlapped in the trailing hour. Keys are
+sorted engine names joined by ":" (e.g. "ane0:mlx0"). The host snapshot may
+include a "leases" list of current or recent grants alongside "lease", the
+sole authority for requests. Each grant has lane, engine (e.g. ane0),
+acquired_at and until (Unix seconds). A lane named after a sampled engine
+needs no engine field. Supply recent grants to cover time before startup;
+the reporter retains observed intervals, not projected time until expiry.
+
 Use driver busy time, not queue depth, lock ownership or process lifetime.
 MLX uses the AGX GPU: its counter measures the whole engine, not attribution
 of submissions to a particular library. Unobserved seconds earn no busy time;
@@ -26,6 +35,8 @@ This prints one G05 dashboard snapshot from heartbeat logs (stdin if no
 files). Each Mac's real_work_busy_ratio is the busiest engine's fraction
 of the trailing hour, not a sum of possibly concurrent work. A Mac with
 no heartbeat in the hour has a null ratio; a measured idle Mac has 0.0.
+Use the pair counts from that same snapshot, never the sum of successive
+heartbeats. Missing or pre-detector snapshots have null counts.
 """
 
 import argparse
@@ -36,13 +47,14 @@ import sys
 import time
 from collections import deque
 from contextlib import nullcontext
-from itertools import pairwise
+from itertools import combinations, pairwise
 from pathlib import Path
 from typing import NamedTuple
 
 WINDOW_S = 3600
 MAX_GAP_S = 300
 DEFAULT_HOST = 'host-unknown'
+PAIR_COUNTS = 'boot_lane_collisions_by_engine_pair'
 
 
 def counters(root=Path('/sys/class')):
@@ -116,6 +128,57 @@ class LeaseRequest(NamedTuple):
     acquired_at: float
 
 
+class CollisionWindow:
+    """Last observed end of each grant on this host and boot."""
+
+    def __init__(self):
+        self.scope = None
+        self.ends = {}
+
+    def hourly(self, state, boot_id, engines, now):
+        host = state.get('host')
+        if self.scope != (host, boot_id):
+            self.scope = (host, boot_id)
+            self.ends.clear()
+        cutoff = now - WINDOW_S
+        self.ends = {grant: end for grant, end in self.ends.items() if end > cutoff}
+
+        leases = [state.get('lease')]
+        if isinstance(state.get('leases'), list):
+            leases.extend(state['leases'])
+        for lease in leases:
+            if not isinstance(lease, dict):
+                continue
+            if lease.get('host', host) != host or lease.get('boot_id', boot_id) != boot_id:
+                continue
+            lane = lease.get('lane')
+            if not isinstance(lane, str) or not lane.strip():
+                continue
+            engine = lease.get('engine', lane if lane in engines else None)
+            if not isinstance(engine, str) or not engine.strip() or ':' in engine:
+                continue
+            start, until = lease.get('acquired_at'), lease.get('until')
+            if not all(type(t) in (int, float) and -math.inf < t < math.inf for t in (start, until)):
+                continue
+            # A replaced lease may have been released early. Never carry
+            # its advertised expiry forward past the last observation.
+            end = min(until, now)
+            if start < end and end > cutoff:
+                grant = (engine, lane, start)
+                self.ends[grant] = max(self.ends.get(grant, start), end)
+
+        names = set(engines) | {engine for engine, _, _ in self.ends}
+        counts = {f'{a}:{b}': 0 for a, b in combinations(sorted(names), 2)}
+        for first, second in combinations(self.ends, 2):
+            a, lane_a, start_a = first
+            b, lane_b, start_b = second
+            if a == b or lane_a == lane_b:
+                continue
+            if max(start_a, start_b) < min(self.ends[first], self.ends[second]):
+                counts[':'.join(sorted((a, b)))] += 1
+        return counts
+
+
 def device_identity(root=Path('/')):
     """SoC, board and model of the machine, from its booted device tree.
 
@@ -143,7 +206,8 @@ def device_identity(root=Path('/')):
     return identity
 
 
-def heartbeat(samples, boot_id, lease_file=None, *, request=None, device=None, host=DEFAULT_HOST):
+def heartbeat(samples, boot_id, lease_file=None, *, request=None, device=None,
+              host=DEFAULT_HOST, collisions=None):
     if request is not None and lease_file is None:
         raise ValueError('a lease request requires a host lease file')
     now = time.time()
@@ -152,6 +216,7 @@ def heartbeat(samples, boot_id, lease_file=None, *, request=None, device=None, h
                'window_s': WINDOW_S, 'engines': hourly(samples)}
     if device is not None:
         payload.update(device)
+    state = {'host': host}
     if lease_file is not None:
         state = json.loads(lease_file.read_text())
         lease = state.get('lease')
@@ -167,6 +232,9 @@ def heartbeat(samples, boot_id, lease_file=None, *, request=None, device=None, h
             payload['boot_lane_collisions'] = int(active and not accepted)
             if not accepted:
                 payload['event'] = 'boot_lease_rejected'
+    if collisions is None:
+        collisions = CollisionWindow()
+    payload[PAIR_COUNTS] = collisions.hourly(state, boot_id, payload['engines'], now)
     return payload
 
 
@@ -182,6 +250,20 @@ def read_heartbeats(paths):
                         continue
         except FileNotFoundError:
             continue
+
+
+def pair_counts(beat):
+    """Keep malformed or missing pair telemetry distinct from measured zeros."""
+    counts = beat.get(PAIR_COUNTS)
+    if not isinstance(counts, dict):
+        return None
+    for pair, count in counts.items():
+        names = pair.split(':')
+        if len(names) != 2 or not names[0] or names[0] >= names[1]:
+            return None
+        if type(count) is not int or count < 0:
+            return None
+    return counts
 
 
 def g05_feed(heartbeats, now=None):
@@ -214,16 +296,17 @@ def g05_feed(heartbeats, now=None):
         # must not supersede the last usable measurement.
         pct = max(valid, default=None if engines else 0.0)
         if pct is not None:
-            latest[board] = (timestamp, pct / 100)
+            latest[board] = (timestamp, pct / 100, pair_counts(beat))
 
     now = time.time() if now is None else now
     devices = {}
     for name, mac in registry.items():
-        timestamp, ratio = latest.get(mac['board'], (None, None))
+        timestamp, ratio, counts = latest.get(mac['board'], (None, None, None))
         if timestamp is not None and timestamp <= now - WINDOW_S:
-            timestamp = ratio = None
+            timestamp = ratio = counts = None
         devices[name] = {'soc': mac['soc'], 'board': mac['board'],
-                         'heartbeat_timestamp': timestamp, 'real_work_busy_ratio': ratio}
+                         'heartbeat_timestamp': timestamp, 'real_work_busy_ratio': ratio,
+                         PAIR_COUNTS: counts}
     return {'goal': 'G05', 'event': 'hourly_real_work_busy_ratio', 'timestamp': now,
             'window_s': WINDOW_S, 'devices': devices}
 
@@ -261,6 +344,7 @@ def main():
         request = LeaseRequest(args.lane, args.acquired_at)
     boot_id = (args.root / 'proc/sys/kernel/random/boot_id').read_text().strip()
     device = device_identity(args.root)
+    collisions = CollisionWindow()
     samples = deque(recorded_ane(boot_id, time.clock_gettime(time.CLOCK_BOOTTIME)))
     samples.append((time.clock_gettime(time.CLOCK_BOOTTIME), counters(args.root / 'sys/class')))
     while True:
@@ -270,7 +354,8 @@ def main():
         # Retain the left endpoint of the interval crossing the cutoff.
         while samples[1][0] <= now - WINDOW_S:
             samples.popleft()
-        payload = heartbeat(samples, boot_id, args.lease_file, request=request, device=device, host=args.host)
+        payload = heartbeat(samples, boot_id, args.lease_file, request=request, device=device,
+                            host=args.host, collisions=collisions)
         print(json.dumps(payload), flush=True)
         if request is not None and not payload['lease_accepted']:
             raise SystemExit(1)
