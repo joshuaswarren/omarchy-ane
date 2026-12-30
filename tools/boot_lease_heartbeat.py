@@ -20,6 +20,14 @@ Every payload carries the device-tree identity (SoC, board, and model).
 The lease file's host label is authoritative. Without a lease file, use
 --host or BOOT_LEASE_HOST to report a synthetic label.
 
+To run the observer from the collector without installing it on the Mac:
+    python3 tools/boot_lease_heartbeat.py --collect 'Mac mini M6' host-d \\
+        --lease-file /path/to/host-d.json --interval 60
+Use the collector's SSH alias in place of host-d. The Mac samples its own
+counters and identifies itself. Only the collector reads the lease file.
+Keep both clocks synchronized: lease checks use the collector's clock, but
+the report uses the Mac's sample timestamp, not the time SSH delivered it.
+
 On the collector, run once per hour:
     python3 tools/boot_lease_heartbeat.py --g05-feed logs/*.jsonl
 This prints one G05 dashboard snapshot from heartbeat logs (stdin if no
@@ -32,6 +40,8 @@ import argparse
 import json
 import math
 import os
+import signal
+import subprocess
 import sys
 import time
 from collections import deque
@@ -152,6 +162,10 @@ def heartbeat(samples, boot_id, lease_file=None, *, request=None, device=None, h
                'window_s': WINDOW_S, 'engines': hourly(samples)}
     if device is not None:
         payload.update(device)
+    return attach_lease(payload, lease_file, request, now)
+
+
+def attach_lease(payload, lease_file, request, now):
     if lease_file is not None:
         state = json.loads(lease_file.read_text())
         lease = state.get('lease')
@@ -184,9 +198,59 @@ def read_heartbeats(paths):
             continue
 
 
+def lab_macs():
+    return json.loads((Path(__file__).resolve().parents[1] / 'data/lab-macs.json').read_text())
+
+
+def collect(args, request):
+    """Stream this sampler over SSH; keep the authoritative lease on the collector."""
+    name, alias = args.collect
+    expected = lab_macs().get(name)
+    if expected is None:
+        raise SystemExit(f'unknown lab Mac: {name}')
+    # Only the validated numeric interval and fixed flags enter the remote command.
+    cmd = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
+           '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=2',
+           '--', alias, 'python3', '-', '--interval', str(args.interval)]
+    if args.once:
+        cmd.append('--once')
+    # SSH keepalives only test sshd. Bound the wait for a *complete* line
+    # even if the sampler stalls halfway through writing one.
+    idle_s = 2 * args.interval + 30
+
+    def stalled(signum, frame):
+        raise SystemExit(f'heartbeat stream stalled for {name}')
+
+    with open(__file__, 'rb') as source, subprocess.Popen(
+            cmd, stdin=source, stdout=subprocess.PIPE, text=True) as ssh:
+        previous = signal.signal(signal.SIGALRM, stalled)
+        try:
+            received = False
+            signal.alarm(idle_s)
+            for line in ssh.stdout:
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError:
+                    raise SystemExit(f'invalid heartbeat from {name}') from None
+                if (not isinstance(payload, dict) or payload.get('event') != 'boot_lease_heartbeat'
+                        or any(payload.get(key) != expected[key] for key in ('board', 'soc'))):
+                    raise SystemExit(f'expected a heartbeat from {name}')
+                payload['host'] = args.host
+                emit(attach_lease(payload, args.lease_file, request, time.time()))
+                received = True
+                signal.alarm(idle_s)
+            if ssh.wait() != 0 or not received:
+                raise SystemExit(f'heartbeat stream failed for {name}')
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+            if ssh.poll() is None:
+                ssh.terminate()
+
+
 def g05_feed(heartbeats, now=None):
     """Use each board's newest hourly measurement, never average overlapping windows."""
-    registry = json.loads((Path(__file__).resolve().parents[1] / 'data/lab-macs.json').read_text())
+    registry = lab_macs()
     by_board = {mac['board']: mac['soc'] for mac in registry.values()}
     latest = {}
     for beat in heartbeats:
@@ -228,10 +292,19 @@ def g05_feed(heartbeats, now=None):
             'window_s': WINDOW_S, 'devices': devices}
 
 
+def emit(payload):
+    print(json.dumps(payload), flush=True)
+    if payload.get('lease_accepted') is False:
+        raise SystemExit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--g05-feed', nargs='*', type=Path, metavar='JSONL',
-                        help='report all lab Macs from heartbeat logs or stdin, without sampling')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--collect', nargs=2, metavar=('DEVICE', 'SSH_ALIAS'),
+                      help='sample a registered Mac over SSH and read lease state locally')
+    mode.add_argument('--g05-feed', nargs='*', type=Path, metavar='JSONL',
+                      help='report all lab Macs from heartbeat logs or stdin, without sampling')
     parser.add_argument('--as-of', type=float, help='Unix timestamp for replaying --g05-feed (default: now)')
     parser.add_argument('--lease-file', type=Path, help='host-lease JSON state (read only)')
     parser.add_argument('--host', default=os.getenv('BOOT_LEASE_HOST') or DEFAULT_HOST,
@@ -259,6 +332,10 @@ def main():
         if args.lease_file is None or not (args.lane or '').strip() or args.acquired_at is None:
             parser.error('--lane, --acquired-at and --lease-file are required together for a request')
         request = LeaseRequest(args.lane, args.acquired_at)
+    if args.collect is not None:
+        if args.root != Path('/'):
+            parser.error('--root is for local sampling only')
+        return collect(args, request)
     boot_id = (args.root / 'proc/sys/kernel/random/boot_id').read_text().strip()
     device = device_identity(args.root)
     samples = deque(recorded_ane(boot_id, time.clock_gettime(time.CLOCK_BOOTTIME)))
@@ -271,9 +348,7 @@ def main():
         while samples[1][0] <= now - WINDOW_S:
             samples.popleft()
         payload = heartbeat(samples, boot_id, args.lease_file, request=request, device=device, host=args.host)
-        print(json.dumps(payload), flush=True)
-        if request is not None and not payload['lease_accepted']:
-            raise SystemExit(1)
+        emit(payload)
         if args.once:
             return
 

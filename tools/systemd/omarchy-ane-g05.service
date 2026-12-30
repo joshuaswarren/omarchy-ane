@@ -1,0 +1,9 @@
+[Unit]
+Description=Report hourly real-work busy ratios from lab Mac heartbeats
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/omarchy-ane-g05
+ExecStart=/bin/bash -o pipefail -c 'journalctl --user --quiet --no-pager --since=-1h -t omarchy-ane-heartbeat -o cat | /usr/bin/python3 tools/boot_lease_heartbeat.py --g05-feed'
+StandardOutput=journal
+SyslogIdentifier=omarchy-ane-g05
