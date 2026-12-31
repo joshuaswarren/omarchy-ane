@@ -649,10 +649,13 @@ def test_g05_ci_fails_for_the_same_mac_unreachable_two_hours(monkeypatch, capsys
     assert not receipt_log.exists()  # the CI replay has no collision telemetry
     devices = json.loads(output.out)['devices']
     assert set(devices) == set(lab_registry())
+    # The replayed payload always carries every registered Mac's busy
+    # percentage field; only its value is null without engines.
+    assert all(hb.BUSY_PERCENT in row for row in devices.values())
     for name, row in devices.items():
         expected = 'unreachable' if name == missing else 'reachable'
         assert row['previous_reachability'] == row['reachability'] == expected
-        assert row['real_work_busy_percent'] == (None if name == missing else 100.0)
+        assert row[hb.BUSY_PERCENT] == (None if name == missing else 100.0)
 
 
 def test_g05_gate_allows_one_missed_hour_and_recovery(capsys):
@@ -670,6 +673,25 @@ def test_g05_gate_allows_one_missed_hour_and_recovery(capsys):
     assert devices[second]['previous_reachability'] == 'unreachable'
     assert devices[second]['reachability'] == 'reachable'
     assert devices[second]['real_work_busy_ratio'] is None
+    assert hb.BUSY_PERCENT in devices[second]
+
+
+def test_g05_gate_fails_when_a_busy_percent_field_is_missing(monkeypatch, capsys):
+    # The hourly payload must keep every registered Mac's busy percentage
+    # field (goal G05: the 16-inch M1 Max row). A regression that drops it
+    # fails CI even while reachability looks perfect; a null value stays
+    # legal because the CI replay carries no engines.
+    beats = [g05_beat(name, t) for name in lab_registry() for t in (7200, 10800)]
+    previous, report = hb.g05_hours(beats, now=10800)
+    del report['devices']['16-inch M1 Max'][hb.BUSY_PERCENT]
+    monkeypatch.setattr(hb, 'g05_hours', lambda *_: (previous, report))
+    with pytest.raises(SystemExit) as exc:
+        hb.g05_gate([], now=10800)
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert output.err.strip() == ('G05: hourly report lacks ' + hb.BUSY_PERCENT
+                                  + ' for: 16-inch M1 Max')
+    assert set(json.loads(output.out)['devices']) == set(lab_registry())
 
 
 def test_g05_gate_reports_every_silent_mac(capsys):

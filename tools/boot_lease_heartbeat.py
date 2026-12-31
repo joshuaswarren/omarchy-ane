@@ -66,8 +66,9 @@ without engine counters, means reachable. For CI, supply both hours:
     python3 tools/boot_lease_heartbeat.py --g05-feed --g05-gate
 The gate compares the last two complete UTC hours (or two hours ending
 at --as-of). It prints the report, then exits 1 if the same Mac was
-unreachable in both, or if any Mac's hourly real-work busy percent is
-below 90. A retry does not count as another interval.
+unreachable in both, if any Mac's hourly real-work busy percent is
+below 90, or if the payload lacks any registered Mac's
+real_work_busy_percent field. A retry does not count as another interval.
 On the collector, enable tools/systemd/omarchy-ane-g05-ci.service alongside
 the hourly timer. It dispatches registered Mac identities, last-seen
 timestamps and hourly busy percentages. Use the local feed, not the CI
@@ -100,6 +101,7 @@ MAX_DROPPED_PROBES = 3
 PAIR_COUNTS = 'boot_lane_collisions_by_engine_pair'
 G05_BUSY_MIN_PCT = 90.0
 AGGREGATE_ENGINE = 'g05-busy'
+BUSY_PERCENT = 'real_work_busy_percent'
 ENGINE_STATS = (('ane', 'accel', 'accel', 'ane_stats'), ('mlx', 'drm', 'card', 'agx_stats'))
 
 
@@ -515,7 +517,7 @@ def g05_feed(heartbeats, now=None):
                          'reachability': 'reachable' if reachable else 'unreachable',
                          'last_seen_timestamp': seen[mac['board']] if reachable else None,
                          'heartbeat_timestamp': timestamp,
-                         'real_work_busy_percent': pct, 'real_work_busy_pct': pct,
+                         BUSY_PERCENT: pct, 'real_work_busy_pct': pct,
                          'real_work_busy_ratio': pct / 100 if pct is not None else None,
                          'boot_lane_collisions': collisions, PAIR_COUNTS: counts}
     return {'goal': 'G05', 'event': 'hourly_real_work_busy_ratio', 'timestamp': now,
@@ -543,8 +545,8 @@ def g05_ci_input(heartbeats, now=None):
             if device['last_seen_timestamp'] is None:
                 continue
             engines = {}
-            if device['real_work_busy_percent'] is not None:
-                engines[AGGREGATE_ENGINE] = {'real_work_busy_pct': device['real_work_busy_percent'],
+            if device[BUSY_PERCENT] is not None:
+                engines[AGGREGATE_ENGINE] = {'real_work_busy_pct': device[BUSY_PERCENT],
                                              'observed_s': WINDOW_S}
             rows.append(json.dumps({'event': 'boot_lease_heartbeat', 'window_s': WINDOW_S,
                                     'board': device['board'], 'soc': device['soc'],
@@ -554,21 +556,29 @@ def g05_ci_input(heartbeats, now=None):
 
 def g05_gate(heartbeats, now=None):
     previous, report = g05_hours(heartbeats, now)
+    missing = []
     unreachable = []
     busy = []
     for name, device in report['devices'].items():
         device['previous_reachability'] = previous['devices'][name]['reachability']
+        # A row without the field is a payload regression, not a Mac with
+        # no measurement: the busy rule must not silently skip it.
+        if BUSY_PERCENT not in device:
+            missing.append(name)
         if device['previous_reachability'] == device['reachability'] == 'unreachable':
             unreachable.append(name)
-        pct = device['real_work_busy_percent']
+        pct = device.get(BUSY_PERCENT)
         if pct is not None and pct < G05_BUSY_MIN_PCT:
             busy.append(name)
     print(json.dumps(report, allow_nan=False), flush=True)
+    if missing:
+        print('G05: hourly report lacks ' + BUSY_PERCENT + ' for: ' + ', '.join(missing),
+              file=sys.stderr)
     if unreachable:
         print('G05: unreachable for two consecutive hours: ' + ', '.join(unreachable), file=sys.stderr)
     if busy:
         print(f'G05: real-work busy below {G05_BUSY_MIN_PCT:g}%: ' + ', '.join(busy), file=sys.stderr)
-    if unreachable or busy:
+    if missing or unreachable or busy:
         raise SystemExit(1)
 
 
