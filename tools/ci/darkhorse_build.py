@@ -32,7 +32,6 @@ from pathlib import Path
 
 REPO = "https://github.com/joshuaswarren/omarchy-ane.git"
 REPO_SLUG = "joshuaswarren/omarchy-ane"
-REPO_SLUG = "joshuaswarren/omarchy-ane"
 RECEIPT_WORKFLOW = "darkhorse-ci-receipt.yml"
 LOG_TAIL_CHARS = 4000
 BUILD = Path(__file__).with_name("native-build.sh")
@@ -156,7 +155,8 @@ def build(sha):
     if not re.fullmatch(r"[\w-]+", project):
         raise SystemExit("Set DARKHORSE_T3_PROJECT to the repository's T3 project ID")
     pool = select_pool(pools.load(pools.pools_path()), pool_picker.PoolPicker)
-    failure = None
+    failure = None       # the receipt's one-line cause
+    failure_exc = None   # the original exception, re-raised after landing
     worker_id = ""
     outputs = {}
     log_text = ""
@@ -168,6 +168,7 @@ def build(sha):
             outputs = verify(directory, sha)
         except Exception as error:  # noqa: BLE001 — a failed run still lands its receipt
             failure = f"{type(error).__name__}: {error}"
+            failure_exc = error
         finally:
             log = directory / "build.log"
             if log.is_file():
@@ -178,9 +179,8 @@ def build(sha):
         land(record)
         if not failure:
             print(f"PASS {sha}")
-    if failure is not None:
-        raise failure
-    return failure
+    if failure_exc is not None:
+        raise failure_exc
 
 
 def main():

@@ -2,6 +2,8 @@ import asyncio
 import json
 import re
 import subprocess
+import sys
+import types
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -115,17 +117,37 @@ def test_landing_dispatches_the_receipt_workflow(monkeypatch):
     assert pairs["log"] == "tail"
 
 
-def test_a_failed_run_still_lands_its_receipt(monkeypatch, tmp_path):
-    monkeypatch.setenv("DARKHORSE_CI_RECEIPTS", str(tmp_path / "receipts"))
-    saved, landed = [], []
+def fake_darkhorse(adapter):
+    """Stand-ins for the darkhorse modules build() imports on the CI host only."""
+    crew = types.SimpleNamespace(
+        pools=types.SimpleNamespace(load=Mock(return_value=[dict(POOL)]),
+                                    pools_path=Mock(return_value="pools.json")),
+        pool_picker=types.SimpleNamespace(PoolPicker=lambda candidates: types.SimpleNamespace(
+            choose=lambda *args, **kwargs: dict(POOL))))
+    t3 = types.SimpleNamespace(T3WorkerAdapter=Mock(return_value=adapter))
+    return {"darkhorse": types.ModuleType("darkhorse"),
+            "darkhorse.packs": types.ModuleType("darkhorse.packs"),
+            "darkhorse.packs.crew": crew,
+            "darkhorse.packs.crew.adapters": types.ModuleType("darkhorse.packs.crew.adapters"),
+            "darkhorse.packs.crew.adapters.t3": t3}
+
+
+def test_a_failed_build_still_lands_its_fail_receipt(monkeypatch):
+    monkeypatch.setenv("DARKHORSE_T3_PROJECT", "proj")
+    monkeypatch.setattr(ci, "prepare", lambda directory, sha: "run the build")
+    saved, landed, stopped = [], [], []
     monkeypatch.setattr(ci, "save_receipt", lambda record: saved.append(record))
     monkeypatch.setattr(ci, "land", lambda record: landed.append(record))
     adapter = AsyncMock()
-    adapter.send.side_effect = RuntimeError("T3 worker refused")
-    with pytest.raises(RuntimeError, match="T3 worker refused"):
-        asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
-    assert adapter.stop.await_count == 1
-    record = ci.receipt(POOL["id"], "ane-ci-x", SHA, {}, "RuntimeError: T3 worker refused", "")
-    ci.save_receipt(record)
-    ci.land(record)
-    assert [r["outcome"] for r in saved] == ["FAIL"] and landed and landed[0]["outcome"] == "FAIL"
+    adapter.send.side_effect = TimeoutError("worker never finished")
+    adapter.stop.side_effect = lambda worker: stopped.append(worker["id"])
+    for name, module in fake_darkhorse(adapter).items():
+        monkeypatch.setitem(sys.modules, name, module)
+    with pytest.raises(TimeoutError, match="worker never finished"):
+        ci.build(SHA)
+    assert [record["outcome"] for record in saved] == ["FAIL"]
+    assert saved[0]["error"] == "TimeoutError: worker never finished"
+    # send never returned, so the receipt cannot name the worker; the worker was stopped
+    assert saved[0]["worker"] == "" and stopped and stopped[0].startswith("ane-ci-")
+    assert landed == saved
+    adapter.stop.assert_awaited_once()
