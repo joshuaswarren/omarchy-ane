@@ -1,0 +1,34 @@
+name: release-families
+
+# Goal G48 (2026-12-30): the packaged release keeps four chip families on by
+# default. The release manifest is packaging/dt/overlays -- the table
+# packaging/build-dtbo ships row by row -- and tools/check_release_families.py
+# refuses to pass while fewer than four of M1, M2, M3 and M6 have an enabled,
+# non-data-only overlay row. Until the M3 and M6 promotions land
+# (docs/promotion.md, "Promotion readiness audit (M3-M6)") this job fails on
+# purpose: the red job is the reminder, and its error names what is missing.
+# It runs on every pull request and push, whatever files they touch: an
+# overlay row can flip in any commit, and a paths filter that drifted from the
+# manifest would let exactly the edit this gate exists for slip through.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-families-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release-families:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: check behaves as asserted
+        run: python3 tools/test_check_release_families.py
+      - name: the release manifest keeps four chip families on by default
+        run: python3 tools/check_release_families.py
