@@ -1,0 +1,121 @@
+name: M6 ANE smoke
+
+# The lab Mac mini M6 (t8152, ane_h18) runs this on its self-hosted runner,
+# one job per ANE: the matrix entry is the engine index. The runner script
+# keeps the packaged omarchy-ane-smoke contract (20 deterministic calls, one
+# output digest per call) on the proven w7rwf wavefront programs — fully
+# embedded-input blobs, validated against the driver's own parser limits
+# before retain, so a refused or drifted blob costs an exit-2 receipt,
+# never a wedged engine.
+#
+# Two honest outcomes exist. When the loaded module accepts the embedded-call
+# path, the receipt proves digest determinism across the calls. On the
+# module build installed since 2026-12-27 (sha256 80ef7cdc…) the driver
+# refuses that path before any td is built (issue #731); the receipt then
+# records the expected refusal with
+# the driver's own log line, re-opens the engine to prove liveness, and the
+# job passes with compute explicitly marked unproven. Any other call error
+# (a timeout wedges the engine until reboot) fails the job with no retry.
+#
+# No pull_request trigger: this is a public repo, and fork code must never
+# run on lab hardware.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/m6-ane-smoke.yml
+      - tools/ane-smoke-h18
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m6-ane-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: [self-hosted, m6]
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: ["0", "1"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: ANE smoke (engine ${{ matrix.engine }})
+        run: |
+          set -o pipefail
+          mkdir -p receipt
+          timeout 420 flock -w 120 /var/tmp/ane-run.lock \
+            python3 tools/ane-smoke-h18 --engine "${{ matrix.engine }}" \
+              --json-out receipt/smoke.json 2>&1 | tee receipt/smoke.log
+      - name: engine and boot facts
+        if: always()
+        run: |
+          {
+            uname -a
+            echo "boot_id: $(cat /proc/sys/kernel/random/boot_id)"
+            echo "ane_h18 bound:"
+            ls /sys/bus/platform/drivers/ane_h18/ || true
+            echo "accel nodes:"
+            ls /dev/accel/ || true
+          } > receipt/env.txt
+          cat receipt/env.txt
+      - name: judge the receipt
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib, sys
+          p = pathlib.Path("receipt/smoke.json")
+          if not p.exists():
+              print("no smoke.json: the runner never emitted a receipt")
+              sys.exit(1)
+          r = json.loads(p.read_text())
+          if not r.get("available"):
+              print("unavailable:", r.get("reason"))
+              sys.exit(1)
+          if r.get("errors"):
+              print("FAILED:", r.get("reason"))
+              sys.exit(1)
+          verdict = r.get("tier") == "compute-refused"
+          if verdict:
+              if not r.get("engine_live_after"):
+                  print("FAILED: engine did not re-open after the refusal")
+                  sys.exit(1)
+              detail = ("**Compute: refused by the driver** (the embedded-call "
+                        "refusal, issue #731). The engine re-opened cleanly, so "
+                        "binding, the command channel and the safety refusal "
+                        "are proven; output computation is not proven on this "
+                        "module build.")
+          else:
+              if not r.get("deterministic"):
+                  print("FAILED:", r.get("reason"))
+                  sys.exit(1)
+              detail = ("All %d programs deterministic across %d calls each."
+                        % (len(r["programs"]), r["calls_per_program"]))
+              if len(r["programs"]) < 4:
+                  print("FAILED: expected 4 programs, got %d"
+                        % len(r["programs"]))
+                  sys.exit(1)
+          rows = ["| program | calls | digest | median ms |",
+                  "| --- | --- | --- | --- |"]
+          for prog in r["programs"]:
+              rows.append("| %s | %d | `%s` | %.3f |"
+                          % (prog["file"], prog["calls"], prog["digest"],
+                             prog["median_ms"]))
+          if verdict and r.get("refusal_evidence"):
+              rows.append("")
+              rows.append("Driver line: `%s`" % r["refusal_evidence"])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("### M6 ANE smoke (engine %s)\n\n%s\n\n%s\n"
+                      % (r["engine"], detail, "\n".join(rows)))
+          print("PASS")
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m6-ane-smoke-receipt-engine${{ matrix.engine }}
+          path: receipt/
+          if-no-files-found: error
