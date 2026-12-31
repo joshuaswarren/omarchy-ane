@@ -56,7 +56,7 @@ jobs:
     env:
       # the same pin the hardware-spec gate (coreglass-hw-spec.yml) and the
       # safety bundle gate (coreglass-ane-safety-spec.yml) use.
-      COREGLASS_PIN: 3884f670558eb23594af61b1646b1756f11406ce
+      COREGLASS_PIN: 945c2ea542bfe1e6d2eb7935bab711382cc64553
     steps:
       - uses: actions/checkout@v4
         with:
