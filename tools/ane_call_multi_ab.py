@@ -3,7 +3,7 @@
 # Copyright 2026 Joshua Warren
 """ABBA x3 host benchmark for the call_multi dispatch marshal.
 
-Arm A (base): the origin/main _call_multi_io -- per call, every input
+Arm A (base): the pre-#1057 _call_multi_io -- per call, every input
 copied into a fresh bytearray, every output a fresh bytearray + pin,
 descs built by list appends, struct.pack + bytearray() for the request,
 and a bytes() copy per output.
@@ -14,8 +14,10 @@ output buffers built once, and inputs pinned in place.
 Both arms run against a pure-Python fake dev (pin registers an
 address; ioctl writes the xor transform and acks the request), so the
 run is host-only: no /dev/accel, no device. The statistic is median
-wall per call_multi on a realistic 2-in/2-out io set with ~512KB
-surfaces. Runs interleave A B B A | B A A B | A B B A (12 runs).
+wall per call_multi. Each lap runs four 2-in/2-out steps with equal
+total bytes in the homogeneous and heterogeneous traces. Compare both
+exact and 64 KiB bucketed plans with the same per-call copy baseline.
+Runs interleave A B B A | B A A B | A B B A (12 laps by default).
 Parity gate: each arm's request bytes must match modulo the pinned
 pointer fields, and the returned outputs must be byte-identical, or
 the bench refuses to report a speedup.
@@ -39,14 +41,13 @@ class FakeDev:
 
     def __init__(self):
         self.mem = {}
-        self.next_addr = 0x1000
 
     def pin(self, mem):
-        self.next_addr += 0x1000
-        self.mem[self.next_addr] = mem
-        return self.next_addr
+        self.mem[id(mem)] = mem
+        return id(mem)
 
     def ioctl(self, fd, nr, buf):
+        self.req = buf
         (_v, _f, _h, ni, no) = struct.unpack_from("<IIQII", buf, 0)
         ins = [struct.unpack_from("<IIQ", buf, 24 + i * 16)
                for i in range(ni)]
@@ -62,7 +63,7 @@ class FakeDev:
 
 
 def arm_a(dev, fd, nr, handle, inputs, outputs):
-    """The origin/main _call_multi_io, verbatim."""
+    """The original per-call copy path."""
     if not (1 <= len(inputs) <= ane_chain.ANE_H18_RES_MAX_USER_IO
             and 1 <= len(outputs) <= ane_chain.ANE_H18_RES_MAX_USER_IO):
         raise ane_chain.ChainError("call_multi needs 1..%d io surfaces each"
@@ -82,7 +83,7 @@ def arm_a(dev, fd, nr, handle, inputs, outputs):
     req = bytearray(struct.pack(ane_chain.MULTI_REQ, *fields))
     dev.ioctl(fd, nr, req)
     latency, digest = struct.unpack_from("<QQ", req, 280)
-    return latency, digest, [bytes(m) for m in out_mem], req
+    return latency, digest, [bytes(m) for m in out_mem]
 
 
 def masked(req):
@@ -94,36 +95,48 @@ def masked(req):
     return bytes(req)
 
 
+def benchmark(trace, laps, bucket_bytes):
+    plans = {}
+    dev_a, dev_b = FakeDev(), FakeDev()
+    times = {"A": [], "B": []}
+    reference = {}
+    for lap in range(laps):
+        who = "ABBABAAB"[lap % 8]
+        dev = dev_a if who == "A" else dev_b
+        for step, (ins, outs) in enumerate(trace):
+            args = (dev, 7, ane_chain.ANE_H18_IOC_CALL_MULTI_IO, 0xBEEF, ins, outs)
+            t0 = time.perf_counter()
+            if who == "A":
+                result = arm_a(*args)
+            else:
+                result = ane_chain._call_multi_io(*args, plans, bucket_bytes=bucket_bytes)
+            times[who].append(time.perf_counter() - t0)
+            sample = masked(dev.req), result
+            if reference.setdefault(step, sample) != sample:
+                raise AssertionError(f"parity failed at step {step}")
+            dev_a.mem.clear()
+    return statistics.median(times["A"]), statistics.median(times["B"]), len(plans)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--laps", type=int, default=12)
     args = ap.parse_args()
-    ins = [(5, b"\x11" * (1 << 19)), (7, b"\x22" * (1 << 19))]
-    outs = [(4, 1 << 19), (6, 1 << 16)]
-    plans = {}
-    dev_a, dev_b = FakeDev(), FakeDev()
-    seq = list(("ABBA" + "BAAB" + "ABBA")[:args.laps])
-    times = {"A": [], "B": []}
-    reqs, res = {}, {}
-    for who in seq:
-        t0 = time.perf_counter()
-        if who == "A":
-            lat, dg, out, req = arm_a(dev_a, 7, ane_chain.ANE_H18_IOC_CALL_MULTI_IO,
-                                      0xBEEF, ins, outs)
-        else:
-            lat, dg, out = ane_chain._call_multi_io(
-                dev_b, 7, ane_chain.ANE_H18_IOC_CALL_MULTI_IO, 0xBEEF,
-                ins, outs, plans)
-            req = plans[list(plans)[-1]][0]
-        times[who].append(time.perf_counter() - t0)
-        reqs[who], res[who] = masked(req), out
-    assert reqs["A"] == reqs["B"], "request bytes differ modulo pin addrs"
-    assert res["A"] == res["B"], "returned outputs differ"
-    ma, mb = statistics.median(times["A"]), statistics.median(times["B"])
-    print(f"io=2in/2out surface=512KiB laps={args.laps}")
-    print(f"A per-call copies    median {ma * 1e3:.3f} ms")
-    print(f"B plan + pin-in-place median {mb * 1e3:.3f} ms")
-    print(f"speedup {ma / mb:.2f}x")
+    if args.laps < 2:
+        ap.error("--laps needs at least two laps for A/B")
+    print(f"io=2in/2out steps=4 mean=496KiB laps={args.laps} host-only")
+    for name, sizes in (("homogeneous", (496,) * 4),
+                        ("heterogeneous", (484, 500, 492, 508))):
+        trace = []
+        for step, kib in enumerate(sizes):
+            n = kib * 1024
+            trace.append(([(5, bytes([step]) * n), (7, b"\x22" * n)],
+                          [(4, n), (6, 1 << 16)]))
+        for mode, stride in (("exact", None), ("bucketed", 64 * 1024)):
+            ma, mb, count = benchmark(trace, args.laps, stride)
+            print(f"{name} {mode} plans={count} median/call "
+                  f"A copies={ma * 1e3:.3f} ms B plan={mb * 1e3:.3f} ms "
+                  f"speedup={ma / mb:.2f}x")
     return 0
 
 

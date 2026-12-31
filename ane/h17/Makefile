@@ -48,13 +48,13 @@ chanreg-layout-test: sim/chanreg_layout_test
 	python3 -m unittest -v test_chan_alias_overlay.py
 
 diagnostic-preflight-test:
-	python3 -m unittest -v test_diagnostic_preflight.py
+	python3 test_diagnostic_preflight.py
 
 table-preflight-test:
 	python3 -m unittest -v test_table_preflight.py
 
 dart-publication-test:
-	python3 -m unittest -v test_dart_publication_observations.py
+	python3 test_dart_publication_observations.py
 
 chanreg-model-test:
 	python3 -m unittest -v test_chanreg_model.py test_table_discovery_verdict.py test_registration_model.py test_channel_registration_verdict.py

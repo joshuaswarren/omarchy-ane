@@ -75,7 +75,16 @@ def pass_windows(trace, win_s):
     if win_ns <= 0:
         raise LevelError("window must be positive seconds, got %r" % (win_s,))
     buckets = {}
-    for t0, wall, dev in trace["passes"]:
+    for i, (t0, wall, dev) in enumerate(trace["passes"]):
+        for name, v in (("wall", wall), ("dev", dev)):
+            # json.loads admits NaN/Infinity and a non-positive wall sends the
+            # dev-share ratio to 0/0 or NaN: refuse the sample by name, like
+            # the calls_per_pass guard above, instead of crashing analyze
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) \
+                    or (name == "wall" and v <= 0) or v < 0:
+                raise LevelError("trace pass %d: %s=%r is not a %s nanosecond count"
+                                 % (i, name, v,
+                                    "positive finite" if name == "wall" else "finite non-negative"))
         buckets.setdefault((t0 - origin) // win_ns, []).append((wall / k / 1000, dev / k / 1000))
     keys = sorted(buckets)
     out = []

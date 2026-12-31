@@ -1,0 +1,14 @@
+  DE reference: a healthy engine's digest for sim.bin                        PASS
+  DE0 ANE0 (debugfs/ane) is quarantined with its watchdog armed              PASS
+  DE1 ANE1 probes and boots live on the re-pointed bus while ANE0 stays attached, quarantined, its watchdog armed PASS
+  ANE0 watchdog rings during ANE1's boot: 5
+  DE1b every ring ANE0's watchdog made during ANE1's boot landed on the parked doorbell; ANE1 booted with no bus fault PASS
+  DE2 ANE1's resident open returns 0 at once while ANE0 is quarantined: no simulated wait, no ring on either engine PASS
+  DE3 ANE1 retains while ANE0 is broken                                      PASS
+  DE3 ANE1 calls while ANE0 is broken, with the digest a healthy engine gives for the same program PASS
+  DE4 three watchdog ticks on ANE0 ring only ANE0's parked doorbell, and its serve step touches only parked registers: ANE1's ring, state and lock are untouched PASS
+  DE4b ANE0's own open still refuses with -ESHUTDOWN at once, with the bus on ANE1: the watchdog has not rung its way out PASS
+  DE5 ANE1 still answers a call after ANE0's watchdog rang                   PASS
+  DE6 ANE1 tears down cleanly and leaves ANE0's quarantine, its armed watchdog and its pin alone PASS
+  DE7 removing ANE0 cancels its watchdog: the work is no longer pending or known, no ring after the remove PASS
+pos-dual-engine rc=0

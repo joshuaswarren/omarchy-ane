@@ -45,8 +45,15 @@ def leg(module, root, legacy):
                 "--milc", str(root / "mil-hwxc"), "--hwx2anep", str(root / "hwx2anep.py")]
         if legacy:
             argv.append("--legacy-tiles")
-        with (patch.object(sys, "argv", argv), patch.object(module.subprocess, "run", return_value=None),
-              patch.object(module, "plan_opts", side_effect=lambda _, _d, base: (hex(base), "0x1000", "0x2000", "1")),
+
+        def run(cmd, **kwargs):
+            if "--print-plan" in cmd:
+                base = cmd[cmd.index("--iova-base") + 1]
+                return module.subprocess.CompletedProcess(cmd, 0, stdout=(
+                    "const IOVA     0x1280 (copy at +0x280 in the text region)\n"
+                    f"retain opts    iova_bufs={base} iova_text=0x1000 iova_kern=0x2000 kern_slot=1\n"))
+
+        with (patch.object(sys, "argv", argv), patch.object(module.subprocess, "run", side_effect=run),
               redirect_stdout(io.StringIO())):
             start = perf_counter_ns()
             module.main()

@@ -1,8 +1,10 @@
-#!/usr/bin/env python3
 """Host checks for tools/ane_gpu_crossover.py — the narrow-vs-wide ANE-vs-GPU
 layer crossover table and cost model. Pure model tests; no hardware."""
 
+import json
 import sys
+from dataclasses import replace
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -10,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-import ane_gpu_crossover as x  # noqa: E402
+import ane_gpu_crossover as x
 
 
 def layer(kind, name="l", weight=2.0, gflops=4.0, reg_heavy=False, chainable=True):
@@ -243,17 +245,67 @@ class TestPlan:
         moe = p["rows"][-1]["cost_us"]
         assert p["critical_path_us"] == pytest.approx(max(ane, moe))
 
-    def test_gpu_leg_after_overlap_does_not_double_charge(self):
-        # An ANE-routed leg following overlapped ShExp legs pays its own cost
-        # serially on the same engines, not just max().
-        c = x.chip("t8152")
-        layers = [layer(x.LayerKind.SHEXP, "a"),
-                  layer(x.LayerKind.ATTENTION, "attn")]
-        p = x.plan(layers, c)
-        rows = p["rows"]
-        assert rows[0]["overlapped"]
-        total = rows[0]["cost_us"] + rows[1]["cost_us"]
-        assert p["critical_path_us"] == pytest.approx(total)
+    @pytest.mark.parametrize("barrier", [
+        layer(x.LayerKind.KV), layer(x.LayerKind.ATTENTION),
+        layer(x.LayerKind.ATTENTION, weight=21), layer(x.LayerKind.SHEXP, weight=21),
+    ])
+    def test_only_adjacent_moe_can_hide_work(self, barrier):
+        c = x.chip("M6")
+        expert, moe = self.moe_block()
+        layers = [expert, barrier, moe, expert]
+        assert x.plan(layers, c) == x.plan(layers, c, x.Context(overlap_mode2=False))
+
+    def test_chained_gpu_changes_the_winning_suffix_with_width(self):
+        ctx = x.Context(gpu_chain=True)
+        expert, moe = self.moe_block()
+        layers = [replace(expert, name="large", weight_gib=8), expert, moe]
+        # On M6 only the second expert fits under MoE. Neither fits on
+        # the wider GPU, where even a serial GPU pair beats ANE dispatch.
+        narrow = x.plan(layers, x.chip("M6"), ctx)
+        assert [(r["backend"], r["overlapped"]) for r in narrow["rows"]] == [
+            ("gpu", False), ("ane", True), ("gpu", False)]
+        assert narrow["critical_path_us"] == pytest.approx(
+            sum(x.gpu_cost_us(leg, x.chip("M6"), ctx) for leg in (layers[0], moe)))
+        wide = x.plan(layers, x.chip("M5 Ultra"), ctx)
+        assert all(r["backend"] == "gpu" and not r["overlapped"] for r in wide["rows"])
+
+    def test_tie_keeps_serial_gpu_and_next_block_starts_fresh(self):
+        ctx = x.Context(gpu_chain=True)
+        expert, moe = self.moe_block()
+        layers = [replace(expert, work_gflops=0), moe, expert, moe, moe, expert]
+        p = x.plan(layers, x.chip("M6"), ctx)
+        assert [r["overlapped"] for r in p["rows"]] == [False, False, True, False, False, False]
+        assert p["critical_path_us"] == pytest.approx(
+            sum(x.gpu_cost_us(layers[i], x.chip("M6"), ctx) for i in (1, 3, 4, 5)))
+
+    @pytest.mark.parametrize("soc", ["t8152", "t6051", "t6002", "t8142"])
+    @pytest.mark.parametrize("ctx", [x.Context(), x.Context(gpu_chain=True),
+                                     x.Context(gpu_chain=True, lpm=True)])
+    def test_matches_exhaustive_ordered_schedules(self, soc, ctx):
+        c = x.chip(soc)
+        expert, moe = self.moe_block()
+        choices = [expert, replace(expert, weight_gib=8), replace(expert, work_gflops=24),
+                   replace(expert, weight_gib=c.wired_gib + 1)]
+        gpu = x.gpu_cost_us(moe, c, ctx)
+        for experts in product(choices, repeat=3):
+            # Enumerate every serial prefix and concurrent suffix directly.
+            costs = []
+            for start in range(len(experts) + 1):
+                if c.ane_engines != 2 and start < len(experts):
+                    continue
+                try:
+                    ane = sum(x.ane_cost_us(leg, c, ctx) for leg in experts[start:])
+                except x.Ineligible:
+                    continue
+                prefix = sum(x.route(leg, c, replace(ctx, overlap_mode2=False)).cost_us
+                             for leg in experts[:start])
+                costs.append(prefix + max(ane, gpu))
+            p = x.plan([*experts, moe], c, ctx)
+            assert p["critical_path_us"] == pytest.approx(min(costs))
+            rows = p["rows"][:-1]
+            serial = sum(r["cost_us"] for r in rows if not r["overlapped"])
+            queued = sum(r["cost_us"] for r in rows if r["overlapped"])
+            assert serial + max(queued, gpu) == pytest.approx(min(costs))
 
 
 class TestConstants:
@@ -297,3 +349,127 @@ def test_every_table_row_still_routes_the_whole_stack():
     for c in x.CHIPS.values():
         out = x.plan(layers, c)
         assert out["critical_path_us"] > 0
+
+
+class TestProjectionSplit:
+    def test_batch_and_prefill_reuse_weights(self):
+        p = x.Projection(1024, 512, batch=3, prefill=64)
+        shard = p.layer(256)
+        assert shard.weight_gib == 1024 * 256 * 2 / (1 << 30)
+        assert shard.work_gflops == 2 * 1024 * 256 * 3 * 64 / 1e9
+        assert shard == x.Projection(1024, 512, prefill=192).layer(256)
+
+    def test_same_projection_flips_with_gpu_width(self):
+        p = x.Projection(2048, 2048, prefill=128)
+        assert x.plan_split(p, x.chip("M5"))["backend"] == "ane"
+        assert x.plan_split(p, x.chip("M5 Max"))["backend"] == "gpu"
+        p = replace(p, batch=3)
+        assert x.plan_split(p, x.chip("M6"))["backend"] == "ane"
+        assert x.plan_split(p, x.chip("M5 Ultra"))["backend"] == "gpu"
+
+    def test_more_rows_or_wider_inputs_change_the_minimum(self):
+        c = x.chip("M5")
+        p = x.Projection(2048, 2048, prefill=128)
+        assert x.plan_split(replace(p, batch=2), c)["backend"] == "gpu"
+        assert x.plan_split(replace(p, in_dim=4096), c)["backend"] == "gpu"
+        split = x.plan_split(replace(p, prefill=2048), c)
+        assert split["backend"] == "split"
+        assert split["cost_us"] < min(split["ane_only_us"], split["gpu_only_us"])
+        assert split["cost_us"] == pytest.approx(
+            split["handoff_us"] + max(split["ane_us"], split["gpu_compute_us"]))
+        serial = x.plan_split(replace(p, prefill=2048), c, x.Context(overlap_mode2=False))
+        assert serial["cost_us"] == min(split["ane_only_us"], split["gpu_only_us"])
+
+    def test_low_power_floor_uses_the_smallest_winning_shard(self):
+        p = x.Projection(4096, 4096, prefill=1180)
+        result = x.plan_split(p, x.chip("M5 Ultra"), x.Context(lpm=True))
+        # Both 64 and 128 hit the same GPU floor; don't wire the extra group.
+        assert result["cost_us"] == x.HANDOFF_US + x.LP_DISPATCH_US
+        assert result["ane_cols"] == 64
+
+    def test_residency_applies_to_the_shard_including_padding(self):
+        p = x.Projection(4096, 4097, prefill=2048)
+        c = replace(x.chip("M6"), wired_gib=p.layer(128).weight_gib)
+        result = x.plan_split(p, c)
+        assert (result["ane_cols"], result["gpu_cols"]) == (128, 3969)
+        assert result["ane_only_us"] is None
+        # A 65-column endpoint would need two groups of 64, not 65 columns.
+        c = replace(c, wired_gib=p.layer(65).weight_gib)
+        assert x.plan_split(replace(p, out_dim=65), c)["ane_only_us"] is None
+
+    @pytest.mark.parametrize("kind", [x.LayerKind.KV, x.LayerKind.ROUTED_MOE])
+    def test_gpu_only_kinds_never_split(self, kind):
+        p = x.Projection(4096, 4096, prefill=1024, kind=kind)
+        result = x.plan_split(p, x.chip("M6"))
+        assert result["backend"] == "gpu" and result["ane_only_us"] is None
+        assert result["ane_us"] == 0 and result["gpu_cols"] == p.out_dim
+        json.dumps(result, allow_nan=False)
+
+    def test_no_ane_and_no_forced_mode2(self):
+        p = x.Projection(64, 7)
+        c = x.chip("M6")
+        assert x.plan_split(p, replace(c, ane_engines=0))["backend"] == "gpu"
+        # A single projection has no independent MoE leg to hide under.
+        result = x.plan_split(p, c, x.Context(gpu_chain=True))
+        assert result["backend"] == "gpu" and result["handoff_us"] == 0
+        assert result["ane_only_us"] == pytest.approx(
+            x.ANE_DISPATCH_US[18] / 2.13 + 2 * 64 * 64 / (1 << 30) * x.ANE_GIB_US
+            + 2 * 64 * 64 / 1e9 * 160 / 2)
+
+    @pytest.mark.parametrize("field", ["in_dim", "out_dim", "batch", "prefill"])
+    def test_positive_integer_dimensions(self, field):
+        for bad in (0, -1, True, 1.5, float("nan"), float("inf")):
+            with pytest.raises(ValueError, match=field):
+                replace(x.Projection(128, 128), **{field: bad})
+
+    @pytest.mark.parametrize("name", ["M1", "M2", "M5", "M6", "M5 Max", "M5 Ultra"])
+    @pytest.mark.parametrize("ctx", [x.Context(), x.Context(gpu_chain=True, lpm=True)])
+    def test_matches_exhaustive_column_search(self, name, ctx):
+        c = x.chip(name)
+        step = 32 * c.ane_engines
+        for width, rows in [(1, 1), (65, 8), (2048, 128), (4097, 512), (4096, 4096)]:
+            p = x.Projection(4096, width, prefill=rows, reg_heavy=True)
+            result = x.plan_split(p, c, ctx)
+            assert result["ane_cols"] + result["gpu_cols"] == width
+            if result["gpu_cols"]:
+                assert result["ane_cols"] % step == 0
+
+            # Independent linear oracle, including both endpoints and the
+            # padded tail. Price the GPU leg without its serial handoff.
+            costs = {}
+            for n in [*range(0, width, step), width]:
+                ane = gpu = handoff = 0.0
+                if n:
+                    shard = p.layer((n + step - 1) // step * step)
+                    ane = (x.ane_cost_us(shard, c, ctx)
+                           + shard.work_gflops * 160 / c.ane_engines)
+                if n < width:
+                    shard = p.layer(width - n)
+                    gpu = x.gpu_cost_us(shard, c, replace(ctx, gpu_chain=True))
+                    handoff = x.gpu_cost_us(shard, c, ctx) - gpu
+                costs[n] = max(ane, gpu) + handoff
+            assert result["cost_us"] == pytest.approx(costs[result["ane_cols"]])
+            assert result["cost_us"] == pytest.approx(min(costs.values()))
+
+
+def test_projection_cli_and_legacy_table(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["route", "--chip", "t6050", "--projection",
+                                     "2048", "2048", "--batch", "2", "--prefill", "64"])
+    x.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result == x.plan_split(x.Projection(2048, 2048, 2, 64), x.chip("M5 Max"))
+    monkeypatch.setattr(sys, "argv", ["route", "--table"])
+    x.main()
+    rows = json.loads(capsys.readouterr().out)
+    assert [row["chip"] for row in rows] == [c.name for c in x.CHIPS.values()]
+    assert all("ane_cols" not in row and "reason" in row for row in rows)
+
+
+@pytest.mark.parametrize("args", [["--batch", "2"], ["--projection", "2", "3", "--gflops", "1"],
+                                  ["--projection", "2", "3", "--prefill", "0"]])
+def test_projection_cli_rejects_ambiguous_or_invalid_input(monkeypatch, capsys, args):
+    monkeypatch.setattr(sys, "argv", ["route", *args])
+    with pytest.raises(SystemExit) as exc:
+        x.main()
+    assert exc.value.code == 2
+    assert "error:" in capsys.readouterr().err

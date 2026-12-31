@@ -8,9 +8,9 @@ The shipped packer (tools/ane-prog-pack) only builds a program file from an
 ANEC, and mil-hwxc refuses `--format anec` for H18 ("H18 artifact format must
 be 'hwx'"). The loader, however, reads a program file whose sections are the
 HWX's own (ane/h18/ane_h18_main.c: prog_iova_text maps section 3, the task
-stream; prog_text_const copies the first 0x4000 bytes of section 2, the
-const; prog_iova_kern takes section 2 behind those 0x4000 bytes, the
-weights). This converter writes that file straight from the HWX.
+stream; prog_text_const optionally copies the first 0x4000 bytes of
+section 2; prog_iova_kern takes the weights behind those 0x4000 bytes).
+This converter writes that file straight from the HWX.
 
 File format (ane-prog-pack's writer, read back by the driver's
 ane_h18_prog_parse):
@@ -25,8 +25,9 @@ ane_h18_prog_parse):
 
 Section ids follow the loader's expectations, not the T6021 builder's:
 id 2 carries the const (first 0x4000 bytes) and, behind it, the weights;
-id 3 carries the task stream. Buffers keep the manifest's ids and sizes and
-are written in the order the loader maps them: inputs first, then outputs.
+id 3 carries the task stream. Native H18 packs and streams over 16 KiB
+include __const at its compiled offset in section 3. Use text_const=0
+for these packs. Buffers keep their manifest ids in HWX reference order.
 
 Supported HWX subtypes: 9 (H17 - the T6050/T814x ANE generation), 10 (H18),
 11 (H18G, with --h18g for its PE-write retarget). H17 specifics: its
@@ -73,6 +74,8 @@ ANEP_MAX_SECS = 9
 ANEP_MAX_IO = 8
 ANEP_MAX_BUF = 0x4000000     # 64 MiB
 CONST_BYTES = 0x4000         # the loader's const window (prog_text_const)
+DTYPE_BYTES = {"float16": 2, "float32": 4, "int8": 1, "uint8": 1}
+TILE_STRIDE = 64
 FIXED_IOVA_LIMIT = 0xE0000000  # ane/h18/ane_h18_progtab.h ANE_H18_FIXED_IOVA_LIMIT
 
 
@@ -147,8 +150,8 @@ def match_buffers(refs, inputs, outputs, sections, subtype=H18_SUBTYPE):
     manifest carries the buffer id, the MIL name and the allocation size.
     Neither list is trusted on its own: every reference must find the
     manifest entry of the same kind (by name when the names agree, by kind
-    otherwise), the HWX's buffer surface at that address must have the
-    manifest's allocation size, and the addresses must form the ladder the
+    otherwise), the HWX surface must match the allocation, logical size
+    or H18 tile footprint, and the addresses must form the ladder the
     loader maps them on - consecutive, 16 KiB aligned, each step the
     aligned size of the previous buffer.
 
@@ -211,17 +214,17 @@ def match_buffers(refs, inputs, outputs, sections, subtype=H18_SUBTYPE):
         if surface is None:
             raise ValueError("buffer reference %r at 0x%x has no __FVMLIB "
                              "surface" % (ref_name, address))
-        expected = {size}
-        if entry.get("logicalBytes") is not None:
-            # H17 writes compact logicalBytes surfaces; the H18 matvec
-            # encoder does the same ([1,256] declares 16 KiB-floored
-            # allocationBytes while its __FVMLIB carries the 512-byte
-            # logical surface).
-            expected.add(entry["logicalBytes"])
-        if surface not in expected:
-            raise ValueError("buffer reference %r at 0x%x covers %d bytes, "
-                             "the manifest says %d" % (ref_name, address,
-                                                       surface, size))
+        logical = entry.get("logicalBytes")
+        if surface != size and surface != logical:
+            # H18 can describe a dense tensor in the manifest but reserve
+            # one sector per element in __FVMLIB. Map the entire surface.
+            width = DTYPE_BYTES.get(entry.get("dtype"))
+            if (subtype != H18_SUBTYPE or not width or not logical
+                    or logical % width or surface != logical // width * TILE_STRIDE):
+                raise ValueError("buffer reference %r at 0x%x covers %d bytes, "
+                                 "the manifest says %d" % (ref_name, address,
+                                                           surface, size))
+            size = max(size, surface)
         if position:
             previous = ios[-1]
             step = (previous["size"] + 0x3FFF) & ~0x3FFF
@@ -234,8 +237,8 @@ def match_buffers(refs, inputs, outputs, sections, subtype=H18_SUBTYPE):
                                  "aligned" % (ref_name, address))
         ios.append({"id": entry["index"], "dir": kind, "size": size,
                     "addr": address, "name": ref_name,
-                    "logical": entry.get("logicalBytes") or size,
-                    "dense": entry.get("logicalBytes") is not None,
+                    "logical": logical or size,
+                    "dense": logical is not None,
                     "dtype": entry.get("dtype")})
     return ios
 
@@ -294,8 +297,17 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         one(sections, ("__KERN", "__KERN_0"))
     sec2_kern = (image[kern["offset"]:kern["offset"] + kern["size"]]
                  if kern is not None else b"")
-    # Section 3: the task stream, patched in place.
+    # Only the stream contains PE writes. Append the same const window
+    # as section 2 after relocation, never scan it as instructions.
     sec3 = bytearray(image[text["offset"]:text["offset"] + text["size"]])
+    const_offset = const["addr"] - text["addr"]
+    # The loader's separate 16 KiB copy must fit in the first 32 KiB.
+    if const_offset < len(sec3):
+        raise ValueError("__TEXT/__const overlaps the task stream")
+    inline_const = (subtype == H18_SUBTYPE and not h18g) or const_offset > CONST_BYTES
+    text_size = const_offset + CONST_BYTES if inline_const else len(sec3)
+    if text_size > ANEP_MAX_BUF:
+        raise ValueError("section 3 is larger than the loader allows")
     retargeted = 0
     retarget = h18g or subtype == H18G_SUBTYPE
     multitask = len(sec3) >= 48 and \
@@ -354,7 +366,6 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         # surface lets the engine's tile io run far past the window - the
         # w82 big-shape packs declared 128 KiB where the footprint is 4 MiB
         # and the overflow scribbled host memory (m6 c8086935 oops).
-        dtype_bytes = {"float16": 2, "float32": 4, "int8": 1, "uint8": 1}
         for entry in ios:
             if not entry["dense"]:
                 # No logicalBytes in the manifest: the emit already
@@ -367,11 +378,11 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
                 # would silently halve an int8 buffer.
                 raise ValueError("buffer %d is dense-declared but names "
                                  "no dtype" % entry["id"])
-            width = dtype_bytes.get(entry["dtype"])
+            width = DTYPE_BYTES.get(entry["dtype"])
             if width is None:
                 raise ValueError("buffer %d dtype %r has no known element "
                                  "width" % (entry["id"], entry["dtype"]))
-            entry["size"] = (entry["logical"] // width) * 64
+            entry["size"] = (entry["logical"] // width) * TILE_STRIDE
         # The loader maps buffers consecutively from prog_iova_bufs, each
         # after the previous buffer's aligned ANEP size
         # (ane/h18/ane_h18_main.c ane_h18_io_at) - an expansion shifts
@@ -413,11 +424,11 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         # references in the stream or the const/kern data are shifted
         # to the addresses the plan reports.
         text_addr = (ladder_end + 0x7FFF) & ~0x7FFF
-        # The driver maps the text region as ALIGN(stream, 0x8000)
+        # The driver maps the text region as ALIGN(section 3, 0x8000)
         # (ane_h18_main.c hs_alloc_at under iova_text), so kern goes
         # above that whole span, not a fixed 32 KiB step.
-        text_span = (len(sec3) + 0x7FFF) & ~0x7FFF
-        const_addr = text_addr + (const["addr"] - text["addr"])
+        text_span = (text_size + 0x7FFF) & ~0x7FFF
+        const_addr = text_addr + const_offset
         kern_addr = text_addr + text_span if kern is not None else None
         kern_span = ((kern["size"] + 0x3FFF) & ~0x3FFF) if kern is not None else 0
         window_end = (kern_addr + kern_span) if kern is not None else (text_addr + text_span)
@@ -525,7 +536,10 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
     struct.pack_into("<9I", sec7, 0, 1, 0, 0, task_count,
                      0, 0, 0, 0, len(sec3))
 
-    payload = [(1, (sec1,)), (2, (sec2_const, sec2_kern)), (3, (sec3,)),
+    text_parts = (sec3,)
+    if inline_const:
+        text_parts = (sec3, bytes(const_offset - len(sec3)), sec2_const)
+    payload = [(1, (sec1,)), (2, (sec2_const, sec2_kern)), (3, text_parts),
                (4, (sec4,)), (5, (sec5,)), (7, (sec7,))]
 
     # Embedded input payload: the driver copies a buffer record's data region
@@ -543,14 +557,14 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
                 # sector, element k at byte k*64 (observed on a working
                 # pack: a dense vector feeds a few tile lines only). The
                 # manifest's allocationBytes already counts the stride.
-                take = entry["size"] // 64
+                take = entry["size"] // TILE_STRIDE
                 if remaining < take * 2:
                     raise ValueError(
                         "input data is %d bytes short for buffer %d"
                         % (take * 2 - remaining, entry["id"]))
-                body = bytearray(take * 64)
+                body = bytearray(take * TILE_STRIDE)
                 for k in range(take):
-                    body[k * 64:k * 64 + 2] = \
+                    body[k * TILE_STRIDE:k * TILE_STRIDE + 2] = \
                         input_data[cursor + 2 * k:cursor + 2 * k + 2]
                 embedded[entry["id"]] = bytes(body)
                 cursor += take * 2
@@ -615,9 +629,8 @@ def build(hwx, manifest, input_data=None, h18g=False, iova_base=None):
         "sections": section_sizes,
         "buffers": ios,
         "text_addr": text_addr if iova_base is not None else text["addr"],
-        "const_addr": (text_addr + (const["addr"] - text["addr"])
-                       if iova_base is not None else const["addr"]),
-        "const_copy_offset": const["addr"] - text["addr"],
+        "const_addr": const_addr if iova_base is not None else const["addr"],
+        "const_copy_offset": 0 if inline_const else const_offset,
         "kern_addr": (kern_addr if iova_base is not None
                       else (kern["addr"] if kern is not None else None)),
         "kern_slot": 1 if kern is not None else 0,
@@ -660,9 +673,13 @@ def main():
         if args.iova_base is not None:
             print("iova base      0x%x (%d baked address word(s) moved)"
                   % (args.iova_base, plan["rebased_words"]))
-        print("const IOVA     0x%x (copy at +0x%x in the text region)"
-              % (plan["const_addr"], plan["const_copy_offset"]))
-        print("const copy     %d bytes" % CONST_BYTES)
+        if plan["const_copy_offset"]:
+            print("const IOVA     0x%x (copy at +0x%x in the text region)"
+                  % (plan["const_addr"], plan["const_copy_offset"]))
+            print("const copy     %d bytes" % CONST_BYTES)
+        else:
+            print("const IOVA     0x%x (in section 3, text_const=0)" % plan["const_addr"])
+            print("const copy     0 bytes")
         if plan["kern_addr"] is not None:
             print("kern IOVA      0x%x (prog_kern_slot=%d)"
                   % (plan["kern_addr"], plan["kern_slot"]))

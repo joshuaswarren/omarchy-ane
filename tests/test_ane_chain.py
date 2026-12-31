@@ -1698,6 +1698,114 @@ def test_run_refuses_an_emit_naming_no_produced_surface(tmp_path):
     assert (tmp_path / "x.bin").read_bytes() == bytes.fromhex("abcd")
 
 
+def test_call_multi_lru_keeps_recent_shapes(monkeypatch):
+    monkeypatch.setattr(ane_chain, "_PLANS_MAX", 2)
+    dev = FakeDev()
+    res = Resident("eng0", dev).open()
+    for n in (1, 2, 1, 3, 1, 2):
+        res.call_multi(1, [(5, b"x" * n)], [(4, 4)])
+        assert len(res._plans) <= 2
+    pins = [outs[0][1] for _, _, outs in dev.ioctls]
+    assert pins[0] is pins[2] is pins[4]
+    assert pins[1] is not pins[5]
+
+
+def test_bucket_sequence_length():
+    assert [ane_chain.bucket_sequence_length(n, 6) for n in (1, 6, 7)] == [6, 6, 12]
+    for n, step in ((-1, 6), (0, 6), (1, 0), (1, -1), (1, 1.5), (1.5, 6)):
+        with pytest.raises(ChainError):
+            ane_chain.bucket_sequence_length(n, step)
+
+
+@pytest.mark.parametrize("resident", [Resident, ane_chain.AccelResident])
+def test_call_multi_buckets_keep_exact_wire_lengths(resident):
+    class BothDev(FakeDev):
+        def ioctl(self, fd, req, buf):
+            super().ioctl(fd, ane_chain.ANE_H18_IOC_CALL_MULTI_IO, buf)
+
+    dev = BothDev()
+    res = resident("eng0", dev).open()
+    for n in (7, 5, 8, 9):
+        data = memoryview(bytes(range(n)))
+        _, _, out = res.call_multi(1, [(5, data)], [(4, n), (6, n - 1)],
+                                   bucket_bytes=8)
+        buf, ins, outs = dev.ioctls[-1]
+        assert struct.unpack_from("<II", buf, 24) == (5, n)
+        assert ins == [(5, bytes(data))]
+        assert [(sid, size) for sid, _, size in outs] == [(4, n), (6, n - 1)]
+        assert out == [bytes(x ^ 4 for x in data), bytes(x ^ 6 for x in data[:-1])]
+    pins = [outs[0][1] for _, _, outs in dev.ioctls]
+    assert pins[0] is pins[1] is pins[2]
+    assert pins[2] is not pins[3]
+    assert len(res._plans) == 2
+
+
+def test_call_multi_shorter_readonly_views_keep_scratch_capacity():
+    dev = FakeDev()
+    res = Resident("eng0", dev).open()
+    buffers = []
+    for n in (16, 4, 12):
+        payload = bytes([n]) * n
+        data = memoryview(payload).cast("H")
+        res.call_multi(1, [(5, data)], [(4, n)], bucket_bytes=16)
+        req, ins, _ = dev.ioctls[-1]
+        assert ins == [(5, payload)]
+        buffers.append(dev.mem[struct.unpack_from("<Q", req, 32)[0]])
+        assert len(buffers[-1]) == 16
+    assert buffers[0] is buffers[1] is buffers[2]
+
+
+@pytest.mark.parametrize("resident", [Resident, ane_chain.AccelResident])
+def test_dual_pool_reuses_private_buffers_without_exposing_them(resident):
+    from ane_engine_pool import EnginePool
+
+    overlap = threading.Barrier(2, timeout=5)
+
+    class DualDev(FakeDev):
+        def ioctl(self, fd, req, buf):
+            overlap.wait()
+            super().ioctl(fd, ane_chain.ANE_H18_IOC_CALL_MULTI_IO, buf)
+
+    sessions = [resident(name, DualDev()).open() for name in ("e0", "e1")]
+
+    def submit(session, engine, job):
+        return session.call_multi(1, [(5, bytes([job]))], [(4, 8)],
+                                  copy_outputs=job not in (2, 3))
+
+    result = EnginePool(sessions).run(iter(range(6)), submit)
+    for job, (ns, digest, outputs) in enumerate(result.results):
+        assert (ns, digest) == (4242, 0xdeadbeef)
+        assert outputs == ([] if job in (2, 3) else [bytes([job ^ 4]) * 8])
+    pins = [[outs[0][1] for _, _, outs in s.dev.ioctls] for s in sessions]
+    for first, second, third in pins:
+        assert first is second is third
+    assert pins[0][0] is not pins[1][0]
+
+
+def test_call_multi_bucket_keys_isolate_surfaces_and_exact_calls():
+    dev = FakeDev()
+    res = Resident("eng0", dev).open()
+    for sid, size in ((5, 7), (6, 7), (5, 9)):
+        res.call_multi(1, [(sid, bytes(size))], [(4, 5)], bucket_bytes=8)
+    assert len(res._plans) == 3
+    assert res.call_multi(1, [(5, bytes(8))], [(4, 8)])[2] == [b"\x04" * 8]
+    with pytest.raises(ChainError):
+        res.call_multi(1, [(5, b"x")], [(4, 5)], bucket_bytes=0)
+    assert len(dev.ioctls) == 4
+
+
+def test_call_multi_ab_matches_shape_traces(monkeypatch, capsys):
+    import ane_call_multi_ab
+
+    monkeypatch.setattr(sys, "argv", ["ane_call_multi_ab", "--laps", "4"])
+    assert ane_call_multi_ab.main() == 0
+    report = capsys.readouterr().out
+    assert "homogeneous exact plans=1" in report
+    assert "homogeneous bucketed plans=1" in report
+    assert "heterogeneous exact plans=4" in report
+    assert "heterogeneous bucketed plans=1" in report
+
+
 def test_call_multi_reuses_the_plan_across_calls():
     """The second call with the same io signature repacks only the header
     and the input descriptors: output buffers and pins are built once."""

@@ -1,0 +1,20 @@
+--- a/ane/h18/ane_h18_main.c
++++ b/ane/h18/ane_h18_main.c
+@@ -4488,7 +4488,7 @@
+ 		dev_err(ane->dev, "ane_h18 resident retain %s: %s\n", tag, why);
+ 		return -EINVAL;
+ 	}
+-	if (ane->soc->ane_type == ane_t8152_soc.ane_type) {
++	if (0 && ane->soc->ane_type == ane_t8152_soc.ane_type) {	/* EXPERIMENT G05: the known-stall refusal is off so the matvec repro passes retain */
+ 		const char *stream = ane_h18_res_stalling_stream(data, &pd);
+ 
+ 		if (stream) {
+@@ -4817,7 +4817,7 @@
+ 
+ 		dev_err(ane->dev, "ane_h18 resident call timed out (prog=%#x proc=%#x waited=%ums)\n",
+ 			slot->prog_id, slot->proc_id, waited);
+-		ane_h18_chan_snapshot(ane, "resident call timeout", false);
++		ane_h18_chan_snapshot(ane, "resident call timeout", true);	/* EXPERIMENT G05: log the firmware console at the wedge */
+ 		ane_h18_pmc_work_end(ane, true);
+ 		if (ane->call_bad_fin) {
+ 			/* A finish event for another process arrived: the channel cannot be trusted, so the

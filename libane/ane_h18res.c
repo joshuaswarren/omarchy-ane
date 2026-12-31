@@ -66,6 +66,11 @@ static inline uint64_t align_up(uint64_t v, uint64_t a)
 	return (v + a - 1) & ~(a - 1);
 }
 
+struct anep_section {
+	uint64_t size;
+	const uint8_t *data;
+};
+
 struct anep_io {
 	uint32_t id, dir;
 	uint64_t size, doff, dsize;
@@ -73,11 +78,11 @@ struct anep_io {
 
 /* Parse an ANEP pack: sections and io records, src/dst tables in io-table
  * order (dir 0 -> src, dir 1 -> dst), the io-surface ladder bytes, and
- * section sizes by id (2 = const window, 3 = kern). Returns 0, -EINVAL on
+ * section views by id (2 = const and weights, 3 = text). Returns 0, -EINVAL on
  * a malformed pack, or -E2BIG when src/dst overflow the call ABI. */
 static int anep_parse(const void *blob, uint64_t size,
 		      struct ane_h18res_dev *dev,
-		      uint64_t *io_ladder, uint64_t sec_size[ANE_H18RES_MAX_SEC])
+		      uint64_t *io_ladder, struct anep_section sec[ANE_H18RES_MAX_SEC])
 {
 	uint32_t nsec, nio, i;
 
@@ -99,8 +104,14 @@ static int anep_parse(const void *blob, uint64_t size,
 		uint64_t r = ANEP_HEADER + (uint64_t)i * ANEP_REC;
 		uint32_t sid = rd32(blob, r);
 		uint64_t sz = rd64(blob, r + 8);
-		if (sid < ANE_H18RES_MAX_SEC)
-			sec_size[sid] = sz;
+		uint64_t off = rd64(blob, r + 16);
+
+		if (off > size || sz > size - off)
+			return -EINVAL;
+		if (sid < ANE_H18RES_MAX_SEC) {
+			sec[sid].size = sz;
+			sec[sid].data = (const uint8_t *)blob + off;
+		}
 	}
 	for (i = 0; i < nio; i++) {
 		uint64_t r = ANEP_HEADER + ((uint64_t)nsec + i) * ANEP_REC;
@@ -162,36 +173,39 @@ static void anep_unembed_inputs(void *blob, uint64_t size)
 	}
 }
 
-static int derive_layout(const struct ane_h18res_dev *dev, uint64_t io_ladder,
-			 const uint64_t sec_size[ANE_H18RES_MAX_SEC],
+static int derive_layout(uint64_t io_ladder,
+			 const struct anep_section sec[ANE_H18RES_MAX_SEC],
 			 struct res_layout *layout)
 {
 	uint64_t text;
 	uint64_t text_const;
-	int kern_slot = sec_size[2] > ANEP_CONST_BYTES;
+	int kern_slot = sec[2].size > ANEP_CONST_BYTES;
 
-	(void)dev;
 	if (io_ladder > UINT64_MAX - RES_BUFS_BASE - 0x7fffULL)
 		return -EFBIG;
 	text = align_up(RES_BUFS_BASE + io_ladder, 0x8000);
-	/* The kernel appends the 0x4000 const window inside the text surface
-	 * at text_const and refuses (EINVAL) unless text_const >= sec 3's
-	 * size -- the const copy must not overwrite the task stream. 0x140
-	 * is the fixture-proven offset for streams that fit under it; the
-	 * q4sx packs (sec 3 ~0x24c) retain at 0x280, i.e. the stream rounded
-	 * up to 0x80. Check in 64-bit arithmetic before narrowing to u32. */
-	if (sec_size[3] > 0x8000ULL - ANEP_CONST_BYTES)
+	if (sec[3].size > ANEP_MAX_BLOB)
 		return -EFBIG;
-	text_const = sec_size[3] <= RES_TEXT_CONST ? RES_TEXT_CONST
-		: align_up(sec_size[3], 0x80);
-	if (text_const + ANEP_CONST_BYTES > 0x8000ULL)
-		return -EFBIG;
+	if (sec[3].size > ANEP_CONST_BYTES) {
+		uint64_t start = sec[3].size - ANEP_CONST_BYTES;
+
+		/* A separate copy cannot fit. Verify the tail is outside the
+		 * commands counted by section 7 and matches section 2. */
+		if (sec[2].size < ANEP_CONST_BYTES || sec[7].size < 0x24 ||
+		    rd32(sec[7].data, 0x20) > start ||
+		    memcmp(sec[3].data + start, sec[2].data, ANEP_CONST_BYTES))
+			return -EFBIG;
+		text_const = 0;
+	} else {
+		text_const = sec[3].size <= RES_TEXT_CONST ? RES_TEXT_CONST
+			: align_up(sec[3].size, 0x80);
+	}
 	layout->bufs = RES_BUFS_BASE;
 	layout->text = text;
 	layout->text_const = (uint32_t)text_const;
 	layout->kern_slot = kern_slot;
 	if (kern_slot) {
-		uint64_t kern_off = align_up(sec_size[3], 0x8000);
+		uint64_t kern_off = align_up(sec[3].size, 0x8000);
 
 		if (kern_off > UINT64_MAX - text)
 			return -EFBIG;
@@ -243,11 +257,31 @@ static int res_retain_mem(int fd, const void *blob, uint64_t size,
 	return 0;
 }
 
-static int res_callm_io(struct ane_nn *nn, struct ane_h18res_dev *dev,
-			void *const *inputs, void *const *outputs)
+static int res_call_io(struct ane_nn *nn, struct ane_h18res_dev *dev,
+		       void *const *inputs, void *const *outputs)
 {
 	struct ane_h18_res_call_multi_io req;
 	uint32_t n_in = 0, n_out = 0, i;
+
+	/* The driver expands CALL_IO to the same 1:1 call. Never retry a
+	 * failed or short reply: the layer may already have executed. */
+	if (dev->nsrc == 1 && dev->ndst == 1) {
+		struct ane_h18_res_call_io one = {
+			.version = ANE_H18_RES_ABI_VERSION, .handle = dev->handle,
+			.in_surface_id = dev->src[0].id, .out_surface_id = dev->dst[0].id,
+			.in_len = dev->src[0].size, .out_len = dev->dst[0].size,
+			.in_ptr = (uintptr_t)inputs[0], .out_ptr = (uintptr_t)outputs[0],
+		};
+		int ret = ioctl(nn->fd, DRM_IOCTL_ANE_H18_ACCEL_CALL_IO, &one);
+
+		if (ret < 0)
+			return -errno;
+		if (ret || one.output_bytes != dev->dst[0].size)
+			return -EPROTO;
+		dev->latency_ns = one.latency_ns;
+		dev->digest = one.digest;
+		return 0;
+	}
 
 	memset(&req, 0, sizeof(req));
 	req.version = ANE_H18_RES_ABI_VERSION;
@@ -380,7 +414,7 @@ int ane_h18res_open(struct ane_nn *nn, const char *path)
 {
 	struct ane_h18res_dev *dev;
 	struct res_layout layout;
-	uint64_t sec_size[ANE_H18RES_MAX_SEC] = { 0 };
+	struct anep_section sec[ANE_H18RES_MAX_SEC] = { 0 };
 	uint64_t size = 0, io_ladder;
 	void *blob;
 	int ret;
@@ -400,7 +434,7 @@ int ane_h18res_open(struct ane_nn *nn, const char *path)
 		free(blob);
 		return -ENOMEM;
 	}
-	ret = anep_parse(blob, size, dev, &io_ladder, sec_size);
+	ret = anep_parse(blob, size, dev, &io_ladder, sec);
 	if (ret < 0) {
 		ane_h18res_err(
 			"%s: %s (h18 nodes take ANEP resident packs)\n",
@@ -411,7 +445,7 @@ int ane_h18res_open(struct ane_nn *nn, const char *path)
 		free(blob);
 		return ret;
 	}
-	ret = derive_layout(dev, io_ladder, sec_size, &layout);
+	ret = derive_layout(io_ladder, sec, &layout);
 	if (ret < 0) {
 		ane_h18res_err(
 			"%s: task stream too large for the const window layout\n",
@@ -496,14 +530,14 @@ int ane_h18res_exec(struct ane_nn *nn)
 	for (i = 0; i < dev->nsrc; i++)
 		if (!dev->src[i].embedded && dev->in_stage[i])
 			n_in++;
-	/* Programs with io on both directions go through CALL_MULTI_IO so
+	/* Programs with bidirectional IO use CALL_IO or CALL_MULTI_IO so
 	 * staged inputs land and outputs come back. A program missing a
 	 * direction (or whose every input is embedded) cannot fill the
 	 * multi request's counts and keeps only its device-bound surfaces:
 	 * CALL_ONE (digest only; reads stay zeroed). */
 	if (!n_in || !dev->ndst)
 		return res_call_one(nn, dev);
-	return res_callm_io(nn, dev, dev->in_stage, dev->out_stage);
+	return res_call_io(nn, dev, dev->in_stage, dev->out_stage);
 }
 
 int ane_h18res_exec_staged(struct ane_nn *nn, void *const *inputs,
@@ -516,7 +550,7 @@ int ane_h18res_exec_staged(struct ane_nn *nn, void *const *inputs,
 	for (uint32_t i = 0; i < dev->nsrc; i++)
 		if (dev->src[i].embedded)
 			return -EOPNOTSUPP;
-	return res_callm_io(nn, dev, inputs, outputs);
+	return res_call_io(nn, dev, inputs, outputs);
 }
 
 uint64_t ane_h18res_src_size(struct ane_nn *nn, uint32_t idx)

@@ -1,4 +1,4 @@
-.PHONY: all libane tools check install clean
+.PHONY: all libane tools check install clean ci-darkhorse
 
 all: libane tools
 
@@ -10,6 +10,11 @@ tools: libane
 
 check: tools
 	make -C tools check
+
+# Trusted CI host only; see tools/ci/darkhorse_build.py for setup.
+DARKHORSE_PYTHON ?= python3
+ci-darkhorse:
+	$(DARKHORSE_PYTHON) tools/ci/darkhorse_build.py
 
 install-smoke:
 	make -C tools install-smoke

@@ -1,0 +1,42 @@
+M6 state read by squawk-c7bea215 at 2026-12-27T18:06:30Z over ssh (boot 5ca813db-2df0-465d-8349-bf7111e1456f,
+uptime 6745 s, 7.3.0-m6-union+), before and during the one swap attempt. Nothing on the running system was changed.
+
+boot=5ca813db-2df0-465d-8349-bf7111e1456f up=6745.79 at=18:06:30Z
+before: ane_h18               163840  0
+journal -b 0 count of "slot HELD|engine broken|resident call timed out": 0
+rmmod: ERROR: could not remove 'ane_h18': Device or resource busy
+rmmod: ERROR: could not remove module ane_h18: Device or resource busy
+after rmmod: ane_h18               163840  0
+insmod: ERROR: could not insert module ~/scratch/g05-retry/h18/ane_h18.ko: File exists
+after insmod: ane_h18               163840  0
+/sys/module/ane_h18/parameters/cmd_retries: (absent: the loaded module is the other lane's build)
+hs_wait_ms=5000
+wake_sleeping=N
+-rw------- 1 root root 0 Dec 27 16:14 /sys/kernel/debug/ane/resident
+-rw------- 1 root root 0 Dec 27 16:14 /sys/kernel/debug/ane1/resident
+/sys/class/accel/accel0 busy_ns 1202177881 jobs 4352 broken 0 recoveries 0
+/sys/class/accel/accel1 busy_ns 1204179479 jobs 4352 broken 0 recoveries 0
+
+cat /sys/module/ane_h18/refcnt: 0
+/proc/modules: ane_h18 163840 0 [permanent], Live 0x0000000000000000 (OE)
+rmmod of a [permanent] module is not possible; a module swap on this kernel needs a boot.
+
+Loaded module: /lib/modules/7.3.0-m6-union+/updates/ane_h18.ko
+  sha256 80ef7cdc7a53234f0e91a3cc90848957d3e249d66cce1ff98b5035ce50b3c2ee (mtime 2026-12-27 15:59:00Z)
+  pacman -Qo: "No package owns" it; m6-load-ane.sh copied the staged build over the packaged file at boot
+  (/run/m6-ane-loaded: "modprobe packaged ane_h18 (80ef7cdc...)" at 16:14:35Z)
+  strings: contains "ane_h18 resident recovery: cmd %#x slot %u still held by the firmware ... ringing the
+  doorbell again", "engine broken until the outstanding unload is answered", symbol ane_h18_cmd_retry;
+  does not contain #1091's "stalling stream" refusal.
+
+Build on the M6 (not loaded): ~/scratch/g05-retry/h18/ane_h18.ko
+  make KERNELDIR=$HOME/g05-kbuild/linux ARCH=arm64 modules   (gcc 16.1.1, 7.6 s, 0 warnings/errors)
+  sha256 4244406294752d4d99efca67a6494caafc3e15921325babfb490e35d14a32dde
+  vermagic 7.3.0-m6-union+ SMP preempt mod_unload aarch64
+  source: branch cez/c7bea215 at the sim-repair + retry commits, plus data/experiment-only.patch
+
+M6 reachability after that: 18:09Z ssh "Connection timed out", 18:12Z-18:16Z "Connection refused" at
+its wired LAN address port 22; jwm1 (up 11 days) reads the M6-facing port partner 0x74243114, so the M6's port
+controller is alive; no Linux NCM gadget on jwm1. tools/find-host.py m6 printed nothing at 18:13Z.
+Not identity-verified after 18:08Z: the OS on the M6 at that point is unknown (a boot-loop lane
+rebooted it eight times that day). No claim beyond "not answering ssh".

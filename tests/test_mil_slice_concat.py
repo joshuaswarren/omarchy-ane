@@ -50,6 +50,39 @@ def test_slice_of_concat_selects_one_lane(begin, size, width, lane):
     check_parity(text, folded, inputs)
 
 
+@pytest.mark.parametrize("width,kind", [(128, "sub"), (256, "mul")])
+def test_whole_lanes_lower_to_one_binary_op(width, kind):
+    # DeltaNet residual v - kS, or the x * cos term of partial RoPE.
+    ty = f"tensor<fp16, [1, {width}, 1, 1]>"
+    text = mil([
+        index("start", [0, 0, 0, 0]), index("last", [0, -width, 0, 0]),
+        index("size", [1, width, 1, 1]), index("rest", [-1] * 4),
+        (f'tensor<fp16, [1, {2*width}, 1, 1]> bank = concat(axis = int32(1), '
+         'interleave = bool(false), values = (a, b))[name = string("bank")];'),
+        f'{ty} x = slice_by_size(begin = start, size = size, x = bank)[name = string("x")];',
+        f'{ty} y = slice_by_size(begin = last, size = rest, x = bank)[name = string("y")];',
+        f'{ty} out = {kind}(x = x, y = y)[name = string("out")];',
+    ], f"{ty} a, {ty} b", ("out",))
+    folded, _ = fold(text)
+    assert op_counts(folded)["by_kind"] == {kind: 1}
+    a = np.arange(width, dtype=np.float64).reshape(1, width, 1, 1)
+    check_parity(text, folded, {"a": a, "b": 1 - a})
+
+
+@pytest.mark.parametrize("width", [2, 3])
+def test_only_whole_lanes_bypass_a_shared_slice(width):
+    text, inputs = select_graph(4, width, width=width)
+    text = text.replace("    } -> (out);", f"""
+        tensor<fp16, [2, {width}]> z = add(x = out, y = out)[name = string("z")];
+    }} -> (out, z);""")
+    folded, _ = fold(text)
+    ops, returns = candidate.parse_ops(folded)
+    assert returns == ["out", "z"]
+    source = "y" if width == 3 else "out"
+    assert ops[-1].args == {"x": source, "y": source}
+    check_parity(text, folded, inputs)
+
+
 def test_shared_concat_is_not_deleted():
     text, inputs = select_graph(4, -1, width=3, keep_bank=True)
     folded, report = fold(text)

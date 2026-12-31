@@ -49,10 +49,19 @@ def load_input(path: Path, shape, transpose=False):
 
 
 def check_strides(shape, strides, nbytes):
-    """Refuse strides that overlap or run past a buffer of nbytes."""
+    """Refuse strides that overlap or run past a buffer of nbytes.
+
+    A stride only has to clear the extent it indexes: with c == 1 the plane
+    stride is never dereferenced past plane 0, so requiring it to hold a
+    whole plane refused valid padded layouts. Padding itself is fine; only
+    overlap (an inner extent spilling past its own stride) and running past
+    the buffer are refused.
+    """
     n, c, h, w = shape
-    if strides[3] != 2 or strides[2] < 2 * w or strides[1] < strides[2] * h or \
-            strides[0] < strides[1] * c or any(s % 2 for s in strides) or \
+    if strides[3] != 2 or any(s % 2 for s in strides) or \
+            (h > 1 and strides[2] < 2 * w) or \
+            (c > 1 and strides[1] < strides[2] * h) or \
+            (n > 1 and strides[0] < strides[1] * c) or \
             (n - 1) * strides[0] + (c - 1) * strides[1] + (h - 1) * strides[2] + 2 * w > nbytes:
         raise Refuse(f"strides {strides} do not hold shape {list(shape)} in {nbytes} B")
 
@@ -233,6 +242,7 @@ class ResidentSession:
         self.timeout = timeout
         self.names = []
         self.resident = {}   # name -> {"in": {port names}, "out": {port names}}
+        self._plans = {}     # name -> (input signature, pack plan | None)
 
     def _line(self):
         ready, _, _ = select.select([self.proc.stdout], [], [], self.timeout)
@@ -298,6 +308,7 @@ class ResidentSession:
             raise Refuse(f"{name}: session refused FREE: {line}")
         self.names.remove(name)
         self.resident.pop(name, None)
+        self._plans.pop(name, None)
 
     def states(self, name, ports, pairs):
         """Keep the (in_port, out_port) state pairs of a LOADed program inside
@@ -352,9 +363,7 @@ class ResidentSession:
         res = self.resident.get(name, {"in": (), "out": ()})
         ins = [(n, p) for n, p in ports.items() if p["direction"] == "input" and n not in res["in"]]
         outs = [(n, p) for n, p in ports.items() if p["direction"] == "output" and n not in res["out"]]
-        payload = b"".join(
-            pack_surface(arrays[n].reshape(p["shape"]), p["strides"],
-                         p["tile_bytes"]).tobytes() for n, p in ins)
+        payload = self._payload(name, ins, arrays)
         self._command(f"CALL {name}")
         self._write_all(payload)
         line = self._line()
@@ -363,7 +372,7 @@ class ResidentSession:
         parts = line.split()
         if len(parts) != 4 or parts[2] != name:
             self._fail("CALL", name, f"bad reply {line!r}")
-        raw = self._read(sum(p["tile_bytes"] for _, p in outs))
+        raw = memoryview(self._read(sum(p["tile_bytes"] for _, p in outs)))
         outputs, off = {}, 0
         for n, p in outs:
             size = p["tile_bytes"]
@@ -371,6 +380,56 @@ class ResidentSession:
                                         tuple(p["shape"]), p["strides"])
             off += size
         return outputs, int(parts[3]) / 1000.0
+
+    def _payload(self, name, ins, arrays):
+        """The CALL payload: every input packed into one persistent buffer.
+
+        The old path zeroed a fresh surface per port, packed into it, copied
+        it to bytes and joined the copies -- a zeroed alloc plus three copies
+        per port per call. The plan packs each port straight into its slice
+        of one bytearray: the C packer only writes the valid lanes, so the
+        pads keep their zero-fill from the buffer's first allocation and the
+        payload bytes are identical."""
+        # The plan bakes each port's shape and strides into its pack job, so the
+        # signature must cover them: same name and size with a different layout
+        # (e.g. after a reload) would otherwise silently reuse a stale plan.
+        sig = tuple(
+            (n, p["tile_bytes"], tuple(p["shape"]), tuple(p["strides"]))
+            for n, p in ins
+        )
+        cached = self._plans.get(name)
+        if cached is None or cached[0] != sig:
+            cached = (sig, self._build_plan(ins))
+            self._plans[name] = cached
+        plan = cached[1]
+        if plan is None:
+            return b"".join(
+                pack_surface(arrays[n].reshape(p["shape"]), p["strides"],
+                             p["tile_bytes"]).tobytes() for n, p in ins)
+        buf, jobs = plan
+        sp = _fast_pack()
+        view = memoryview(buf)
+        for n, sl, pdict, shape in jobs:
+            sp.pack_into(view[sl], arrays[n].reshape(shape), pdict)
+        return buf
+
+    def _build_plan(self, ins):
+        """(bytearray, jobs) packing `ins` into one buffer, or None when a
+        port cannot take the ctypes fast path."""
+        sp = _fast_pack()
+        if sp is None:
+            return None
+        buf = bytearray(sum(p["tile_bytes"] for _, p in ins))
+        jobs, off = [], 0
+        for n, p in ins:
+            shape = tuple(p["shape"])
+            if not _fast_ok(shape, p["strides"]):
+                return None
+            check_strides(shape, p["strides"], p["tile_bytes"])
+            jobs.append((n, slice(off, off + p["tile_bytes"]),
+                         {"shape": shape, "strides": p["strides"]}, shape))
+            off += p["tile_bytes"]
+        return buf, jobs
 
     def kill(self):
         if self.proc.poll() is None:

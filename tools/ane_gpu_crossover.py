@@ -27,14 +27,16 @@ resident — and loses when they do not (the M4 24 GB `13.3 GiB` cliff drove
 receipts measure 2.31x single-engine scaling (6,563.1 calls/s aggregate) and
 2.131x/2.139x on 16-program wavefront bursts, so a second engine lowers the
 ANE dispatch floor for independent programs (Mode-2 ShExp alongside a
-GPU-routed MoE). The ANE leg is priced per GiB of weights streamed — every
-ANE receipt in hand is a matvec — with per-GFLOP compute held at zero until
-a receipt exists to price it.
+GPU-routed MoE). The original whole-layer model prices the ANE leg per GiB
+of weights streamed, with no separate compute term for matvec.
 
 `route()` is a pure function of (layer, chip, context); `plan()` walks a
-stack and reports the critical path with Mode-2 overlap folded in. Every
-constant is a schedule estimate keyed to a receipt, not a measurement claim;
-"receipt" in a comment cites where the number came from.
+stack and reports the critical path with Mode-2 overlap folded in.
+`plan_split()` instead simulates a single FP16 projection, including the
+compute cost of batched rows and concurrent output-column partitions.
+For example: --projection 2048 2048 --batch 2 --prefill 128 --table.
+These are scheduling estimates, not measured latencies or hardware support
+claims.
 """
 
 from __future__ import annotations
@@ -42,9 +44,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
-
 
 # ---------------------------------------------------------------------------
 # Hardware table
@@ -116,11 +117,16 @@ ANE_DISPATCH_US = {13: 320.0, 14: 260.0, 15: 210.0, 16: 190.0, 17: 150.0, 18: 14
 # attention's score/pv flops carry no matching weights and do not pay here.
 ANE_GIB_US = 26.0
 
-# µs per GFLOP of ANE-side compute. No receipt yet — the only ANE timing in
-# hand is the streaming-bound S-row above — so compute prices at zero until
-# one exists. Kept as a named constant so the first compute receipt lands in
-# one place instead of silently reusing the weight figure.
+# No general compute rate for arbitrary layer kinds. Only shaped projections
+# opt into the dense-matmul estimate below.
 ANE_GFLOP_US = 0.0
+
+# Projection simulator only. The isolated [256,2048] x [4096,2048]^T row
+# in receipts/2026-12-06-m1-ultra-t6002-dual-ane-dvfs measured 6.25 TFLOP/s
+# per engine. Use it as a shared proxy, not a calibration of other SoCs.
+PROJECTION_US_PER_GFLOP = 1000.0 / 6.25
+# Same 64-byte channel alignment as the FP16 grid in ane_qkv_projection.
+FP16_COLUMNS = 32
 
 # Second ANE engine: T8152 dual receipts measured 2.31x aggregate on
 # interleaved calls and 2.131x/2.139x on wavefront bursts. Mode-2 dispatch
@@ -215,7 +221,7 @@ class Context:
 
     gpu_chain: bool = False  # Q4H_GPU_CHAIN=1: handoff bubble removed
     lpm: bool = False        # low-power / pinned-clock run (dispatch-bound)
-    overlap_mode2: bool = True  # allow Dual-ANE Mode-2 ShExp || GPU MoE overlap
+    overlap_mode2: bool = True  # allow Mode-2 pairs or concurrent projection shards
 
 
 @dataclass(frozen=True)
@@ -240,9 +246,10 @@ def chip(name_or_soc: str) -> Chip:
     raise KeyError(f"no chip row for {name_or_soc!r}")
 
 
-def ane_cost_us(layer: Layer, c: Chip, ctx: Context) -> float:
+def ane_cost_us(layer: Layer, c: Chip, ctx: Context, *,
+                compute_us_per_gflop: float = ANE_GFLOP_US) -> float:
     """µs for one ANE leg, or Ineligible when the layer cannot be resident."""
-    if c.ane_gen == 0 or layer.kind not in ANE_CAPABLE:
+    if c.ane_gen == 0 or c.ane_engines < 1 or layer.kind not in ANE_CAPABLE:
         raise Ineligible(f"{layer.kind.value} layers do not run on the ANE")
     if layer.weight_gib > c.wired_gib:
         raise Ineligible(
@@ -257,11 +264,10 @@ def ane_cost_us(layer: Layer, c: Chip, ctx: Context) -> float:
         dispatch /= DUAL_ANE_DISPATCH_SPEEDUP
     return (dispatch
             + layer.weight_gib * ANE_GIB_US
-            + layer.work_gflops * ANE_GFLOP_US)
+            + layer.work_gflops * compute_us_per_gflop)
 
 
-def gpu_cost_us(layer: Layer, c: Chip, ctx: Context) -> float:
-    """µs for one GPU leg under this regime."""
+def _gpu_compute_us(layer: Layer, c: Chip, ctx: Context) -> float:
     cores = c.gpu_cores
     per_core = GPU_US_PER_GFLOP_CORE[c.regime]
     compute = layer.work_gflops * per_core / cores
@@ -279,14 +285,25 @@ def gpu_cost_us(layer: Layer, c: Chip, ctx: Context) -> float:
         # Pinned at ~64% clock (1,620 MHz vs the ~2.5 GHz class): compute
         # stretches, and dispatch/barrier cost becomes the floor.
         compute = max(compute / LP_CLOCK_FRACTION, LP_DISPATCH_US)
-    cost = compute
-    if not (ctx.gpu_chain and layer.chainable):
-        cost += HANDOFF_US + (HANDOFF_NARROW_US if c.regime == GpuRegime.NAX_NARROW else 0.0)
-    return cost
+    return compute
+
+
+def _gpu_handoff_us(layer: Layer, c: Chip, ctx: Context) -> float:
+    if ctx.gpu_chain and layer.chainable:
+        return 0.0
+    return HANDOFF_US + (HANDOFF_NARROW_US if c.regime == GpuRegime.NAX_NARROW else 0.0)
+
+
+def gpu_cost_us(layer: Layer, c: Chip, ctx: Context) -> float:
+    """µs for one GPU leg under this regime."""
+    return _gpu_compute_us(layer, c, ctx) + _gpu_handoff_us(layer, c, ctx)
 
 
 def route(layer: Layer, c: Chip, ctx: Context = Context()) -> Route:
-    """Pick the cheaper backend for one layer; Mode-2 overlap marks ShExp."""
+    """Price one layer, assuming a MoE partner for Mode-2 ShExp candidates.
+
+    Use plan() to check the actual partner and compare against serial work.
+    """
     gpu = gpu_cost_us(layer, c, ctx)
     try:
         ane = ane_cost_us(layer, c, ctx)
@@ -328,35 +345,137 @@ class PlanRow:
 def plan(layers: list[Layer], c: Chip, ctx: Context = Context()) -> dict:
     """Route a stack and report the critical path.
 
-    A Mode-2 ShExp leg that overlaps a ROUTED_MOE layer is charged only to
-    its own engine: the critical path is max of the overlapped pair, not the
-    sum. Overlap pairing is greedy: each overlapped ANE leg pairs with the
-    nearest following routed-MoE leg.
+    Only a contiguous suffix of eligible ShExp legs immediately before a
+    routed MoE can run alongside it. Preserve stack order: all other legs
+    are barriers. Compare every such suffix with the serial plan in linear
+    time, preferring less overlap on ties.
     """
     rows: list[PlanRow] = []
-    pending_ane = 0.0
+    serial = replace(ctx, overlap_mode2=False)
+    pending: list[tuple[float, PlanRow]] = []
     total = 0.0
     for layer in layers:
-        r = route(layer, c, ctx)
+        candidate = route(layer, c, ctx)
+        if candidate.overlapped:
+            # Keep the serial winner in rows until a MoE justifies offload.
+            # Save the cost *before* this leg for each possible suffix start.
+            pending.append((total, PlanRow(layer.name, candidate.backend, candidate.cost_us,
+                                           True, candidate.reason)))
+            r = route(layer, c, serial)
+        else:
+            r = candidate
+
+        total += r.cost_us
+        if pending and layer.kind is LayerKind.ROUTED_MOE:
+            count = 0
+            ane = 0.0
+            for n, (prefix, row) in enumerate(reversed(pending), 1):
+                ane += row.cost_us  # ShExp legs serialize on the pair
+                cost = prefix + max(ane, r.cost_us)
+                if cost < total:
+                    total, count = cost, n
+            if count:
+                rows[-count:] = [row for _, row in pending[-count:]]
+        if not candidate.overlapped:
+            pending.clear()
         rows.append(PlanRow(layer.name, r.backend, r.cost_us, r.overlapped, r.reason))
-        if r.overlapped:
-            # Queued on the ANE pair: overlapped legs serialize with each
-            # other but not with the GPU leg they hide under.
-            pending_ane += r.cost_us
-            continue
-        total += max(r.cost_us, pending_ane) if r.backend == "gpu" else pending_ane + r.cost_us
-        pending_ane = 0.0
-    total += pending_ane
     return {"chip": c.name, "soc": c.soc, "critical_path_us": total,
             "rows": [vars(row) for row in rows]}
+
+
+@dataclass(frozen=True)
+class Projection:
+    """FP16 [batch * prefill, in_dim] @ [in_dim, out_dim] projection."""
+
+    in_dim: int
+    out_dim: int
+    batch: int = 1
+    prefill: int = 1
+    kind: LayerKind = LayerKind.SHEXP
+    reg_heavy: bool = False
+
+    def __post_init__(self):
+        for field in ("in_dim", "out_dim", "batch", "prefill"):
+            value = getattr(self, field)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ValueError(f"{field} must be a positive integer")
+
+    def layer(self, columns: int) -> Layer:
+        # Weights stay resident across rows. Each multiply-add is two FLOPs.
+        weights = self.in_dim * columns
+        return Layer(self.kind, "projection", 2 * weights / (1 << 30),
+                     2 * weights * self.batch * self.prefill / 1e9, self.reg_heavy)
+
+
+def plan_split(p: Projection, c: Chip, ctx: Context = Context()) -> dict:
+    """Minimize simulated wall time for one projection, not a Mode-2 pair.
+
+    Partition N, never K: the engines write disjoint outputs, with no partial
+    sums to reduce. Each ANE engine gets equal, 64-byte-aligned column groups.
+    Only an all-ANE plan can pad the final group. Charge the GPU handoff once
+    outside concurrent work; no handoff for all-ANE or a chained GPU. With
+    overlap disabled, compare only the two whole-projection alternatives.
+    """
+    engines = max(1, c.ane_engines)  # ane_cost_us rejects chips without an ANE
+    group = FP16_COLUMNS * engines
+    groups = (p.out_dim + group - 1) // group
+
+    def legs(count: int) -> tuple[float, float]:
+        ane = gpu = 0.0
+        if count:
+            try:
+                ane = ane_cost_us(p.layer(count * group), c, ctx,
+                                  compute_us_per_gflop=PROJECTION_US_PER_GFLOP / engines)
+            except Ineligible:
+                ane = math.inf
+        if count < groups:
+            gpu = _gpu_compute_us(p.layer(p.out_dim - count * group), c, ctx)
+        return ane, gpu
+
+    handoff = _gpu_handoff_us(p.layer(p.out_dim), c, ctx)
+
+    def cost(count: int) -> float:
+        return max(legs(count)) + (handoff if count < groups else 0.0)
+
+    # While the GPU is active its time falls to a possible LP floor, and
+    # ANE time rises to infinity past residency. Their max is unimodal:
+    # find its first minimum so a flat floor doesn't waste wired weights.
+    # Check all-ANE separately because it drops the fixed GPU handoff.
+    lo, hi = 0, groups - 1
+    if ctx.overlap_mode2:
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if cost(mid) <= cost(mid + 1):
+                hi = mid
+            else:
+                lo = mid + 1
+
+    # Prefer a single device on a tie.
+    best = min((0, groups, lo), key=cost)
+    ane, gpu = legs(best)
+    ane_cols = min(best * group, p.out_dim)
+    ane_only = cost(groups)
+    return {
+        "chip": c.name, "soc": c.soc,
+        "backend": "gpu" if not best else "ane" if best == groups else "split",
+        "ane_cols": ane_cols, "gpu_cols": p.out_dim - ane_cols,
+        "ane_us": ane, "gpu_compute_us": gpu,
+        "handoff_us": handoff if best < groups else 0.0,
+        "cost_us": cost(best), "gpu_only_us": cost(0),
+        "ane_only_us": ane_only if math.isfinite(ane_only) else None,
+    }
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--chip", default="t8152", help="marketing name or SoC (default t8152)")
     ap.add_argument("--kind", default="shexp", choices=[k.value for k in LayerKind])
-    ap.add_argument("--weight-gib", type=float, default=2.0)
-    ap.add_argument("--gflops", type=float, default=4.0)
+    ap.add_argument("--weight-gib", type=float, help="whole-layer weights (default 2 GiB)")
+    ap.add_argument("--gflops", type=float, help="whole-layer work (default 4 GFLOP)")
+    ap.add_argument("--projection", nargs=2, type=int, metavar=("IN", "OUT"),
+                    help="simulate an FP16 output-column split instead of a whole-layer route")
+    ap.add_argument("--batch", type=int, help="batch size for --projection (default 1)")
+    ap.add_argument("--prefill", type=int, help="tokens per sequence for --projection (default 1)")
     ap.add_argument("--reg-heavy", action="store_true")
     ap.add_argument("--lpm", action="store_true")
     ap.add_argument("--gpu-chain", action="store_true")
@@ -366,13 +485,27 @@ def main() -> None:
     args = ap.parse_args()
     ctx = Context(gpu_chain=args.gpu_chain, lpm=args.lpm,
                   overlap_mode2=not args.no_overlap)
-    layer = Layer(LayerKind(args.kind), "layer", args.weight_gib, args.gflops,
-                  reg_heavy=args.reg_heavy)
-    if args.table:
-        out = [vars(route(layer, c, ctx)) | {"chip": c.name} for c in CHIPS.values()]
-        print(json.dumps(out, indent=2))
-        return
-    print(json.dumps(vars(route(layer, chip(args.chip), ctx)), indent=2))
+    try:
+        chips = list(CHIPS.values()) if args.table else [chip(args.chip)]
+        if args.projection:
+            if args.weight_gib is not None or args.gflops is not None:
+                ap.error("--projection derives --weight-gib and --gflops; do not specify both")
+            p = Projection(*args.projection,
+                           batch=1 if args.batch is None else args.batch,
+                           prefill=1 if args.prefill is None else args.prefill,
+                           kind=LayerKind(args.kind), reg_heavy=args.reg_heavy)
+            rows = [plan_split(p, c, ctx) for c in chips]
+        else:
+            if args.batch is not None or args.prefill is not None:
+                ap.error("--batch and --prefill require --projection IN OUT")
+            layer = Layer(LayerKind(args.kind), "layer",
+                          2.0 if args.weight_gib is None else args.weight_gib,
+                          4.0 if args.gflops is None else args.gflops, args.reg_heavy)
+            rows = [vars(route(layer, c, ctx)) | ({"chip": c.name} if args.table else {})
+                    for c in chips]
+    except (ValueError, KeyError) as exc:
+        ap.error(str(exc))
+    print(json.dumps(rows if args.table else rows[0], indent=2))
 
 
 if __name__ == "__main__":

@@ -191,6 +191,16 @@ def _live_tile_slices(start, width, grid, intervals):
         yield copies
 
 
+def _activation_payload(tile, scratch):
+    # call_multi pins writable contiguous views until the synchronous ioctl returns.
+    if tile.shape != scratch.shape:
+        scratch.fill(0)
+    elif tile.dtype == scratch.dtype and tile.flags.c_contiguous and tile.flags.writeable:
+        return memoryview(tile).cast("B")
+    scratch[:tile.shape[0], :tile.shape[1]] = tile
+    return memoryview(scratch).cast("B")
+
+
 def _run_tiles(x, geometry, grid, arm, open_bank):
     """Execute output banks in K-slice order; FP32 accumulation across slices."""
     layout = layout_for(geometry, grid, arm)
@@ -203,17 +213,14 @@ def _run_tiles(x, geometry, grid, arm, open_bank):
     intervals = ((0, 0, logical),) if layout.starts == dense_layout.starts else tuple(
         zip(layout.starts, dense_layout.starts, widths, strict=True))
     projected = np.zeros((len(x), logical), dtype=np.float32)
-    scratch = np.zeros((grid.rows, grid.k), dtype="<f2")
+    scratch = np.empty((grid.rows, grid.k), dtype="<f2")
     wall_ns = engine_ns = calls = 0
     for k, n, width in _bundles(geometry, grid, layout):
         live_slices = tuple(_live_tile_slices(n, width, grid, intervals))
         with open_bank(k, n, width) as invoke:
-            k_stop = min(k + grid.k, geometry.inputs)
             for row in range(0, len(x), grid.rows):
                 stop = min(row + grid.rows, len(x))
-                scratch.fill(0)
-                scratch[:stop - row, :k_stop - k] = x[row:stop, k:k_stop]
-                payload = scratch.tobytes()
+                payload = _activation_payload(x[row:stop, k:k + grid.k], scratch)
                 for i, copies in enumerate(live_slices):
                     start_ns = time.monotonic_ns()
                     ns, output = invoke(i, payload)
