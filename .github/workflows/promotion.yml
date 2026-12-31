@@ -216,6 +216,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # The G48 manifest gate (tools/check_release_families.py, #1133): a
+      # release carries four chip families on by default. The gate runs here,
+      # on the tree the release tags, not only on the pushing commit, so a
+      # promotion merged since the last tag cannot ship a release that quietly
+      # dropped a family back to opt-in.
+      - name: the release manifest keeps four chip families on by default
+        run: python3 tools/check_release_families.py
       - name: release every promotion merged since the last tag (tag the release commit)
         env:
           GH_TOKEN: ${{ github.token }}

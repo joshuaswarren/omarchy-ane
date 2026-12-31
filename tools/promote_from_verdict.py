@@ -371,12 +371,25 @@ def merged_promotions(since):
     return out
 
 
+def family_gate():
+    """The G48 release-manifest gate (tools/check_release_families.py): a
+    release keeps four chip families on by default. The gate runs on the tree
+    this release tags, so the refusal names the manifest this release ships."""
+    p = subprocess.run([sys.executable, str(Path(__file__).with_name("check_release_families.py"))],
+                       cwd=REPO, capture_output=True, text=True, check=False)
+    if p.returncode:
+        raise Fail(f"release: the G48 family gate refused: {p.stderr.strip() or p.stdout.strip()}")
+    print(p.stdout.strip())
+
+
 def release(verdict):
     slug = repo_slug()
     latest, version = ("vX.Y-1", "vX.Y.Z") if DRY else next_version()
     promos = [] if DRY else merged_promotions(latest)
     if not DRY and not promos:
         raise Fail(f"release: no promotion commit on origin/main since {latest}")
+    if not DRY:
+        family_gate()
     date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     heading = f"## {version[1:]} ({date})"
     changelog = (REPO / "CHANGELOG.md").read_text()
