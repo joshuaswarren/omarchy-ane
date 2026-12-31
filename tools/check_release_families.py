@@ -54,7 +54,7 @@ class Refuse(Exception):
 
 
 def rows(manifest):
-    """Every PREFIX SOURCE STATE row of the release manifest, in file order."""
+    """(prefix, state) of every ANE overlay row of the release manifest, in file order."""
     try:
         lines = Path(manifest).read_text().splitlines()
     except OSError as e:
@@ -66,15 +66,18 @@ def rows(manifest):
         fields = line.split()
         if len(fields) != 3:
             raise Refuse(f"{manifest}:{n}: expected 'PREFIX SOURCE STATE', got {line.strip()!r}")
-        prefix, _source, state = fields
+        prefix, source, state = fields
         if state not in STATES:
             raise Refuse(f"{manifest}:{n}: state {state!r} is not one of {', '.join(STATES)}")
         if prefix not in FAMILY:
             raise Refuse(f"{manifest}:{n}: {prefix} is not a Mac SoC this gate knows "
                          "(name it in FAMILY in tools/check_release_families.py, or fix the row)")
-        out.append((prefix, state))
+        # Only ANE overlays count (as in promotion_check.default_on()): a
+        # serial-console row says nothing about the ANE.
+        if source in (f"{prefix}-ane.dts", f"{prefix}-ane-die1.dts"):
+            out.append((prefix, state))
     if not out:
-        raise Refuse(f"{manifest}: no PREFIX SOURCE STATE rows")
+        raise Refuse(f"{manifest}: no ANE overlay rows")
     return out
 
 
