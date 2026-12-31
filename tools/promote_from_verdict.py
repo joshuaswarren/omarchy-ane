@@ -46,9 +46,13 @@ its own release notes), and publish the GitHub release. The body lists every
 promotion squash-merged on main since the latest tag -- an earlier run can
 merge one promotion and fail on the next, so the tag range, not the run, is
 the unit -- each with its verdict, chip, row shas, driver_source and merge
-sha, plus the checker artifact. The source-tarball sha256 goes to the job
-summary (ANE_RELEASE_TARBALL_URL overrides the archive URL, for offline
-runs).
+sha, the chips on by default, plus the checker artifact. Every promotion
+release carries the default_on manifest as the release asset default-on.json:
+every (soc, die) whose ANE overlay packaging/dt/overlays enables in the
+tagged tree, read when the release runs, so the chips a release turns on by
+default can be read from the release alone. A dry run prints the manifest and
+attaches nothing. The source-tarball sha256 goes to the job summary
+(ANE_RELEASE_TARBALL_URL overrides the archive URL, for offline runs).
 
 aurora-plan and aurora-pr: for every chip whose targets include aurora-dt (a
 PROMOTE, or an ON chip, with a passing row that ran the kernel's own driver,
@@ -90,12 +94,14 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import textwrap
 import urllib.request
 from pathlib import Path
 
 import aurora_dt
-from promotion_check import AURORA_DT, DRIVER_SOURCE, INTREE, ON
+from promotion_check import AURORA_DT, DRIVER_SOURCE, INTREE, ON, default_on
+from promotion_check import label as chip_label
 
 REPO = Path(__file__).resolve().parents[1]
 PRODUCTION = "joshuaswarren/omarchy-ane"
@@ -104,6 +110,9 @@ LABEL = "auto-promotion"
 BRANCH = {"default-on": "auto/promote-{chip}", "opt-in": "auto/revert-{chip}"}
 MARK = "<!-- promotion-verdict\n"
 DRY = False
+# The default_on manifest, attached to every promotion release: which (soc,
+# die) ANE overlays the tagged tree enables by default.
+DEFAULT_ON_ASSET = "default-on.json"
 # The aurora-dt target: the in-tree kernel's own device tree.
 AURORA = "aurora-silicon/linux"
 AURORA_BASE = "aurora-wip"
@@ -128,12 +137,17 @@ def sh(*cmd, check=True):
     return p.stdout
 
 
-def gh(endpoint, method="GET", body=None):
-    """One REST call via the gh CLI (GITHUB_TOKEN)."""
+def gh(endpoint, method="GET", body=None, asset=None):
+    """One REST call via the gh CLI (GITHUB_TOKEN). body is a JSON object;
+    asset is the path of a release asset, sent as application/json. The asset
+    goes from a file, not stdin: gh sends a file with a Content-Length and
+    stdin chunked, and the documented asset upload is the file form."""
     cmd = ["gh", "api", endpoint]
     if method != "GET":
         cmd += ["-X", method]
-    if body is not None:
+    if asset is not None:
+        cmd += ["--input", str(asset), "-H", "Content-Type: application/json"]
+    elif body is not None:
         cmd += ["--input", "-"]
     print(f"+ gh api {method} {endpoint}")
     if DRY:
@@ -371,6 +385,16 @@ def merged_promotions(since):
     return out
 
 
+def default_on_manifest(version):
+    """The default_on manifest of a release: every (soc, die) whose ANE
+    overlay packaging/dt/overlays enables, read from the tree being tagged
+    when the release runs. It rides on the release as DEFAULT_ON_ASSET, so
+    the chips a release turns on by default can be read from the release
+    alone, without unpacking the source tarball."""
+    return {"release": version, "source": "packaging/dt/overlays",
+            "default_on": [{"soc": s, "die": d} for s, d in sorted(default_on())]}
+
+
 def release(verdict):
     slug = repo_slug()
     latest, version = ("vX.Y-1", "vX.Y.Z") if DRY else next_version()
@@ -393,11 +417,17 @@ def release(verdict):
     lines = [f"- {p['verdict']}: {p['chip']} ({MARKETING.get(p['chip'], p['chip'])}) ANE -> {p['to']}, "
              f"rows {p['rows']}" + (f", driver_source {p['sources']}" if p["sources"] else "")
              + f", merged as {p['sha'][:12]}" for p in promos]
+    manifest = default_on_manifest(version)
+    on = ", ".join(chip_label((c["soc"], c["die"])) for c in manifest["default_on"])
     notes = (f"Promotions in {version[1:]} (every promotion merged since {latest}):\n\n"
              + "\n".join(lines)
+             + f"\n\nOn by default in {version[1:]} ({len(manifest['default_on'])}): {on}. The default_on "
+               f"manifest is attached as [`{DEFAULT_ON_ASSET}`]"
+               f"(https://github.com/{slug}/releases/download/{version}/{DEFAULT_ON_ASSET})."
              + f"\n\nThe CHANGELOG section {version[1:]} has the details. Checker artifact: "
                f"https://github.com/{slug}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}")
     print(notes)
+    print(f"release: default_on manifest {DEFAULT_ON_ASSET} {json.dumps(manifest)}")
     if DRY:
         return
     (REPO / "CHANGELOG.md").write_text(moved)
@@ -410,7 +440,22 @@ def release(verdict):
     # release notes and tarball
     sh("git", "tag", version)
     sh("git", "push", "origin", version)
-    gh(f"repos/{slug}/releases", "POST", {"tag_name": version, "name": version, "body": notes})
+    rel = gh(f"repos/{slug}/releases", "POST", {"tag_name": version, "name": version, "body": notes})
+    # Every promotion release carries the default_on manifest as an asset. The
+    # upload URL ends in a {?name,label} template; the asset name goes in the query.
+    upload = (rel.get("upload_url") or "").split("{", 1)[0]
+    if not upload:
+        raise Fail(f"release: {version} is published, but its answer has no upload_url; "
+                   f"{DEFAULT_ON_ASSET} is not attached")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / DEFAULT_ON_ASSET
+        path.write_text(json.dumps(manifest, indent=2) + "\n")
+        try:
+            asset = gh(f"{upload}?name={DEFAULT_ON_ASSET}", "POST", asset=path)
+        except Fail as e:
+            raise Fail(f"release: {version} is published without {DEFAULT_ON_ASSET}: {e}") from e
+    print(f"release: attached {DEFAULT_ON_ASSET} ({len(manifest['default_on'])} on by default): "
+          f"{asset.get('browser_download_url') or upload}")
     url = os.environ.get("ANE_RELEASE_TARBALL_URL") \
         or f"https://github.com/{slug}/archive/refs/tags/{version}.tar.gz"
     tarball = urllib.request.urlopen(url, timeout=60).read()
@@ -419,7 +464,8 @@ def release(verdict):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as f:
-            f.write(f"`{version}` ({', '.join(p['chip'] for p in promos)}): tarball sha256 `{digest}`\n")
+            f.write(f"`{version}` ({', '.join(p['chip'] for p in promos)}): tarball sha256 `{digest}`; "
+                    f"`{DEFAULT_ON_ASSET}` attached\n")
 
 
 def aurora_texts(c, p, base, pr_url="the new PR"):

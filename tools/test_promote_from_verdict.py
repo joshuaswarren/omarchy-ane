@@ -3,9 +3,10 @@
 production refusal of a synthetic verdict file, a real propose double-run
 against a stub gh (second run updates the PR, never duplicates it), the gate
 compare-and-merge on the recorded verdict block, its refusal on a changed
-verdict, the release plan, and the aurora-plan/aurora-pr split: the plan calls
-no API, the PR step builds nothing, checks the base tip and re-derives the
-change, and comments on the tracking PR once. No network; gh is a stub."""
+verdict, the release plan, the release with its attached default_on manifest,
+and the aurora-plan/aurora-pr split: the plan calls no API, the PR step builds
+nothing, checks the base tip and re-derives the change, and comments on the
+tracking PR once. No network; gh is a stub."""
 import base64
 import copy
 import hashlib
@@ -58,7 +59,9 @@ import base64, json, os, sys
 a = sys.argv[1:]
 ep = a[1] if a[0] == "api" else a[0]
 method = a[a.index("-X") + 1] if "-X" in a else "GET"
-body = json.loads(sys.stdin.read()) if "--input" in a else None
+# --input names a file (a release asset) or "-" for stdin (a JSON body)
+src = a[a.index("--input") + 1] if "--input" in a else None
+body = json.loads(sys.stdin.read() if src == "-" else open(src).read()) if src else None
 s = json.load(open(os.environ["STUB_STATE"]))
 open(os.environ["STUB_LOG"], "a").write(json.dumps([ep, method, body]) + "\\n")
 def out(o): print(json.dumps(o))
@@ -105,6 +108,17 @@ elif "/pulls/" in ep and ep.split("/")[-1].isdigit() and method == "GET":
     out({{"number": int(n), "body": s["bodies"][n], "labels": labels}})
 elif ep.endswith("/merge"):
     out({{"merged": True, "sha": "stub0merge1sha"}})
+# a release answers with its upload URL; an asset upload is recorded with its body
+elif ep.endswith("/releases") and method == "POST":
+    s["release"] = body
+    out({{"id": 1, "tag_name": body["tag_name"],
+          "upload_url": "https://uploads.github.com/repos/t/repo/releases/1/assets{{?name,label}}"}})
+elif "/releases/" in ep and "/assets" in ep and method == "POST":
+    name = ep.split("name=")[1]
+    s["assets"] = s.get("assets", []) + [{{"name": name, "body": body, "from_file": src != "-",
+                                          "content_type": a[a.index("-H") + 1].split(": ", 1)[1] if "-H" in a else None}}]
+    out({{"name": name, "state": "uploaded",
+          "browser_download_url": f"https://github.com/t/repo/releases/download/{{s['release']['tag_name']}}/{{name}}"}})
 json.dump(s, open(os.environ["STUB_STATE"], "w"))
 """)
 STUB.chmod(0o755)
@@ -359,12 +373,36 @@ assert "3" not in bodies and "8" not in bodies, \
     "a same-named PR that is not ours must keep its title and body"
 print("promote_from_verdict test: a same-named PR that is not ours is left alone")
 
-# the release plan: next patch version from the tags, no writes in dry-run.
+def expected_default_on(tree):
+    """What the default_on manifest must say, read from the overlays table the
+    way packaging/dt/overlays defines it: an enabled PREFIX-ane.dts line is
+    (PREFIX, die 0), an enabled PREFIX-ane-die1.dts line is (PREFIX, die 1)."""
+    out = []
+    for l in (tree / "packaging/dt/overlays").read_text().splitlines():
+        if not l or l[0] == "#":
+            continue
+        p, src, state = l.split()
+        if state == "enabled" and src == f"{p}-ane.dts":
+            out.append({"soc": p, "die": 0})
+        elif state == "enabled" and src == f"{p}-ane-die1.dts":
+            out.append({"soc": p, "die": 1})
+    return sorted(out, key=lambda c: (c["soc"], c["die"]))
+
+
+# the release plan: next patch version from the tags, no writes in dry-run. The
+# plan names the default_on manifest it would attach, and the JSON it prints is
+# the tree's overlays table.
 subprocess.run(["git", "-C", str(work), "tag", "v0.4.0"], check=True)
 before = (work / "CHANGELOG.md").read_text()
 p = run(["release", "--verdict-file", PROMOTE, "--dry-run"], work)
 assert p.returncode == 0 and "X.Y.Z" in p.stdout, p.stdout
 assert (work / "CHANGELOG.md").read_text() == before
+assert "default_on manifest default-on.json " in p.stdout, p.stdout
+planned = json.loads(p.stdout.split("default_on manifest default-on.json ", 1)[1].splitlines()[0])
+assert planned["release"] == "vX.Y.Z" and planned["source"] == "packaging/dt/overlays", planned
+assert planned["default_on"] == expected_default_on(work) and planned["default_on"], planned
+assert not [c for c in (json.loads(l) for l in STUB_LOG.read_text().splitlines())
+            if "/releases" in c[0]], "a dry run publishes nothing and attaches nothing"
 print("promote_from_verdict test: release plan ok")
 
 # a real release, in the shape that shipped v0.4.3 broken: run 37148592200
@@ -403,8 +441,8 @@ cut = before.index("## Unreleased\n") + len("## Unreleased\n")
 new = re.match(r"\n## 0\.4\.1 \(\d{4}-\d{2}-\d{2}\)\n", changelog[cut:])
 assert new and changelog == before[:cut] + new.group(0) + before[cut:], changelog[:400]
 assert "- T6020 (M2 Pro) ANE on by default." in changelog[cut:].split("\n## ")[1], changelog[:400]
-release_calls = [c for c in (json.loads(l) for l in STUB_LOG.read_text().splitlines())
-                 if c[0].endswith("/releases") and c[1] == "POST"]
+calls = [json.loads(l) for l in STUB_LOG.read_text().splitlines()]
+release_calls = [c for c in calls if c[0].endswith("/releases") and c[1] == "POST"]
 assert len(release_calls) == 1, release_calls
 published = release_calls[0][2]
 assert published["tag_name"] == "v0.4.1" and published["name"] == "v0.4.1", published
@@ -413,9 +451,33 @@ for want in ("PROMOTE: t6020", "t6020 (M2 Pro)", "rows 3c9389040f51", "driver_so
              "0.4.1", "CHANGELOG"):
     assert want in published["body"], (want, published["body"])
 assert "t6020" in p.stdout and "tarball sha256" in p.stdout, p.stdout
-# a second release with nothing new merged refuses.
+# Every promotion release carries the default_on manifest: one asset upload,
+# through the release's upload URL, after the release exists, holding the
+# overlays the released tree enables; the notes name it and the chips. The
+# bytes come from a file with a Content-Length and as application/json: gh
+# sends stdin chunked, and the documented asset upload is the file form.
+uploads = [c for c in calls if "/assets" in c[0] and c[1] == "POST"]
+assert len(uploads) == 1, uploads
+assert uploads[0][0] == "https://uploads.github.com/repos/t/repo/releases/1/assets?name=default-on.json", uploads
+assert calls.index(uploads[0]) > calls.index(release_calls[0]), "the asset follows the release"
+manifest = uploads[0][2]
+assert manifest == {"release": "v0.4.1", "source": "packaging/dt/overlays",
+                    "default_on": expected_default_on(work)}, manifest
+assert manifest["default_on"] and all(set(c) == {"soc", "die"} and isinstance(c["die"], int)
+                                      for c in manifest["default_on"]), manifest
+stub_assets = json.loads(STUB_STATE.read_text())["assets"]
+assert len(stub_assets) == 1 and stub_assets[0]["name"] == "default-on.json", stub_assets
+assert stub_assets[0]["from_file"] and stub_assets[0]["content_type"] == "application/json", stub_assets[0]
+for want in ("On by default in 0.4.1 (", "t6002 die 1",
+             "https://github.com/t/repo/releases/download/v0.4.1/default-on.json"):
+    assert want in published["body"], (want, published["body"])
+assert "release: attached default-on.json" in p.stdout and \
+    "https://github.com/t/repo/releases/download/v0.4.1/default-on.json" in p.stdout, p.stdout
+# a second release with nothing new merged refuses, and attaches nothing.
 p = run(["release", "--verdict-file", PROMOTE], work, env={"ANE_RELEASE_TARBALL_URL": tarball.as_uri()})
 assert p.returncode == 1 and "no promotion commit" in p.stderr, p.stderr
+assert len([c for c in (json.loads(l) for l in STUB_LOG.read_text().splitlines())
+            if "/assets" in c[0]]) == 1, "a refused release attaches nothing"
 # Unreleased below an older section (the v0.4.3 heading-order bug) refuses.
 bad = make_work()
 subprocess.run(["git", "-C", str(bad), "tag", "v0.4.0"], check=True)
@@ -432,7 +494,8 @@ subprocess.run(["git", "-C", str(bad), "-c", "user.name=Joshua Warren",
 subprocess.run(["git", "-C", str(bad), "push", "-q", "origin", "main"], check=True)
 p = run(["release", "--verdict-file", PROMOTE], bad)
 assert p.returncode == 1 and "Unreleased must be the first section" in p.stderr, p.stderr
-print("promote_from_verdict test: release covers the tag range, tags the release commit, keeps order")
+print("promote_from_verdict test: release covers the tag range, tags the release commit, keeps order, "
+      "attaches default-on.json")
 
 # aurora-plan and aurora-pr: the aurora-silicon/linux PR for a PROMOTE whose
 # passing row is in-tree, on a fake t8112-shaped aurora tree (git, so the base
