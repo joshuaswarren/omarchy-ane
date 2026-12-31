@@ -130,7 +130,14 @@ async def dispatch(pool, project, sha, message, adapter):
     }
     print(f"commit={sha} runner=t3 pool={pool['id']} worker={worker['id']}", flush=True)
     try:
-        async with asyncio.timeout(600):
+        # An omp/pi worker spends minutes on session boot before the one command;
+        # a hung worker is stopped by the same deadline (the state file keeps a
+        # bad build from looping either way).
+        try:
+            limit = float(os.environ.get("DARKHORSE_CI_TIMEOUT", "") or 600)
+        except ValueError:
+            limit = 600
+        async with asyncio.timeout(limit):
             await adapter.send(worker, message, model_selection=f"{pool['provider']}/{pool['model']}",
                                runtime_mode=pool.get("runtimeMode"), auto_approve=pool.get("autoApprove"))
             if await adapter.probe(worker) != "idle":
