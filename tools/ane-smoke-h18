@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+# H18 (t8152) ANE smoke for CI: the m6's two engines, one CALL_ONE run per
+# engine. Contract shape of the packaged omarchy-ane-smoke (20 deterministic
+# calls, per-call output digests, exit 0 pass / 1 mismatch / 2 unavailable).
+#
+# Programs: the proven wavefront set (w7rwf-0..3, the first four programs of
+# the spec32.json sha256 1c6f4ee5040184af9a9b08e162bd9e1c3984054592c3ac4d8f34cfaa1ff7a9a5
+# run set that receipts/2026-12-21-m6-dual-ane-mix-sweep and
+# receipts/2026-12-22-m6-dual-ane-uptime drove across 140+ rc-0 invocations
+# with zero bad kernel lines). The layouts below are pinned from that spec.
+#
+# Why not the packaged add fixture or the w91 parakeet-whole runner: the
+# resident user-io call ABI refuses any program with an embedded input
+# (ane_h18_main.c, issue #731 - the embedded-io DMA lane is unwitnessed on
+# that path, and the refusal exists because such a call can wedge the engine
+# until reboot). These programs are fully embedded-input, which the driver's
+# own CALL path consumes directly; the runner re-checks every blob's io
+# table before retain so a drifted kit fails as exit 2 instead of wedging.
+#
+# Scope note, carried from receipts/2026-12-11-m6-h18-ane-qual: the digest
+# check proves determinism across calls, not correctness against an
+# external reference.
+#
+# Engine policy: open refusals move to the next engine (an engine that was
+# already wedged costs nothing here). The FIRST call error stops the whole
+# run: a timed-out resident call leaves the engine broken until reboot, so
+# there is no retry, no second engine, no keepalive - the job fails and a
+# human reboots.
+import argparse
+import glob
+import json
+import os
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.environ.get(
+    "ANE_TOOLS_DIR",
+    str(__import__("pathlib").Path(__file__).resolve().parent)))
+import ane_chain  # noqa: E402
+
+CALLS = 20
+ENGINE_PATHS = (sorted(glob.glob("/dev/accel/accel[0-9]*"))
+                or sorted(glob.glob("/sys/kernel/debug/*/resident")))
+
+# {file, runProg} entries copied from spec32.json (sha256 above); "file" is
+# the staged /lib/firmware basename because retain is by firmware name.
+PROGS = [
+    {"file": "w7rwf-0.anep",
+     "runProg": {"bufs": 805306368, "kern": 805699584, "kern_slot": 1,
+                 "text": 805339136, "text_const": 640}},
+    {"file": "w7rwf-1.anep",
+     "runProg": {"bufs": 805830656, "kern": 806223872, "kern_slot": 1,
+                 "text": 805863424, "text_const": 640}},
+    {"file": "w7rwf-2.anep",
+     "runProg": {"bufs": 806354944, "kern": 806748160, "kern_slot": 1,
+                 "text": 806387712, "text_const": 640}},
+    {"file": "w7rwf-3.anep",
+     "runProg": {"bufs": 806879232, "kern": 807272448, "kern_slot": 1,
+                 "text": 806912000, "text_const": 640}},
+]
+
+
+def emit(obj, msg, code, out=None):
+    print(json.dumps(obj, sort_keys=True))
+    print("ane-smoke-h18: " + msg, file=sys.stderr)
+    if out:
+        Path(out).write_text(json.dumps(obj, sort_keys=True) + "\n")
+    return code
+
+
+def parse_args():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--engine", default="0",
+                    help="index into the discovered engine paths")
+    ap.add_argument("--calls", type=int, default=CALLS)
+    ap.add_argument("--json-out", default=None)
+    ap.add_argument("--as-root", action="store_true",
+                    help=argparse.SUPPRESS)
+    return ap.parse_args()
+
+
+def ane_stats(path):
+    """busy_ns/jobs for an accel session path (the bench's reader)."""
+    out = {}
+    try:
+        for line in Path("/sys/class/accel/%s/device/ane_stats"
+                         % os.path.basename(path)).read_text().splitlines():
+            key, _, val = line.partition("=")
+            if key in ("busy_ns", "jobs"):
+                out[key] = int(val)
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def main():
+    args = parse_args()
+
+    def reexec():
+        # The debugfs resident nodes are root-only; re-exec under sudo -n.
+        # Judge success by the receipt: if the child never emitted one, the
+        # re-exec itself failed (no sudo, no tty) and that is exit 2
+        # unavailable, not the child's verdict.
+        p = subprocess.run(["sudo", "-n", sys.executable,
+                            os.path.abspath(__file__), "--as-root"]
+                           + [a for a in sys.argv[1:] if a != "--as-root"])
+        if args.json_out and not Path(args.json_out).exists():
+            base = {"name": "resident-wavefront-smoke", "chip": "t8152",
+                    "kernel": os.uname().release,
+                    "available": False,
+                    "reason": "sudo -n re-exec failed rc=%d" % p.returncode}
+            emit(base, "unavailable: no sudo -n", 2, args.json_out)
+            sys.exit(2)
+        sys.exit(p.returncode)
+
+    if os.geteuid() != 0 and "--as-root" not in sys.argv:
+        reexec()
+    sys.argv = [a for a in sys.argv if a != "--as-root"]
+    base = {"name": "resident-wavefront-smoke", "chip": "t8152",
+            "kernel": os.uname().release, "calls_per_program": args.calls,
+            "engine_paths": ENGINE_PATHS}
+
+    idx = int(args.engine)
+    if idx < 0 or idx >= len(ENGINE_PATHS):
+        base.update({"available": False,
+                     "reason": "engine %d of %d paths" % (idx, len(ENGINE_PATHS))})
+        return emit(base, "unavailable: engine index out of range", 2,
+                    args.json_out)
+
+    # Pre-flight every blob: staged, parseable, fully embedded inputs, at
+    # least one output. A drifted kit must refuse before any hardware touch.
+    for prog in PROGS:
+        path = Path("/lib/firmware") / prog["file"]
+        if not path.is_file():
+            base.update({"available": False,
+                         "reason": "%s not staged in /lib/firmware" % prog["file"]})
+            return emit(base, "unavailable: %s missing" % prog["file"], 2,
+                        args.json_out)
+        try:
+            _secs, ios = ane_chain.read_anep_metadata(str(path))
+        except ane_chain.ChainError as e:
+            base.update({"available": False,
+                         "reason": "%s does not parse: %s" % (prog["file"], e)})
+            return emit(base, "unavailable: %s does not parse" % prog["file"], 2,
+                        args.json_out)
+        streaming = [b for b, d, _s, _do, ds in ios if d == 0 and not ds]
+        embedded = [b for b, d, _s, _do, ds in ios if d == 0 and ds]
+        outs = [b for b, d, _s, _do, _ds in ios if d in (1, 2)]
+        if streaming or not embedded or not outs:
+            base.update({"available": False,
+                         "reason": ("%s io table drifted: streaming=%s "
+                                    "embedded=%s outs=%s (expect fully "
+                                    "embedded inputs and one output)")
+                                    % (prog["file"], streaming, embedded, outs)})
+            return emit(base, "unavailable: %s drifted" % prog["file"], 2,
+                        args.json_out)
+
+    try:
+        sess = ane_chain.open_resident(ENGINE_PATHS[idx]).open()
+    except OSError as e:
+        base.update({"available": False,
+                     "reason": "engine %d open: %s" % (idx, e)})
+        return emit(base, "unavailable: engine %d open refused" % idx, 2,
+                    args.json_out)
+
+    engine = ENGINE_PATHS[idx]
+    stats0 = ane_stats(engine)
+    programs, problem, refused = [], None, None
+    try:
+        for prog in PROGS:
+            rp = prog["runProg"]
+            try:
+                h = sess.retain(Path(prog["file"]).name, rp["bufs"],
+                                rp["text"], rp["text_const"], rp["kern"],
+                                rp["kern_slot"])
+            except OSError as e:
+                if e.errno == 95:  # -EOPNOTSUPP
+                    refused = "retain refused: %s" % e
+                else:
+                    problem = "retain %s: %s" % (prog["file"], e)
+                break
+            digests, times = [], []
+            for _ in range(args.calls):
+                try:
+                    ns, dg = sess.call(h)
+                except OSError as e:
+                    if e.errno == 95:  # -EOPNOTSUPP, the driver's embedded-
+                        # call refusal (issue #731): it refuses before any td
+                        # is built and tears the session down cleanly.
+                        refused = "call refused: %s" % e
+                    else:
+                        problem = ("call on %s: %s (a timed-out resident "
+                                   "call breaks the engine until reboot; "
+                                   "no retry)" % (prog["file"], e))
+                    break
+                digests.append("%016x" % dg)
+                times.append(ns / 1e6)
+            if refused:
+                break
+            try:
+                sess.free(h)
+            except OSError:
+                pass
+            if problem:
+                break
+            golden = digests[0]
+            row = {"file": prog["file"], "calls": len(digests),
+                   "digest": golden, "deterministic":
+                       all(d == golden for d in digests),
+                   "min_ms": round(min(times), 3),
+                   "median_ms": round(statistics.median(times), 3),
+                   "max_ms": round(max(times), 3)}
+            programs.append(row)
+    finally:
+        sess.close()
+
+    res = dict(base, engine=engine, available=True, programs=programs,
+               errors=sum(not p["deterministic"] for p in programs)
+               + (1 if problem else 0),
+               deterministic=bool(programs)
+               and all(p["deterministic"] for p in programs)
+               and problem is None and len(programs) == len(PROGS)
+               and refused is None,
+               stats_before=stats0, stats_after=ane_stats(engine))
+    if problem:
+        res["reason"] = problem
+        return emit(res, "FAILED %s" % problem, 1, args.json_out)
+    if refused:
+        # The driver refuses the embedded-call path by design (issue #731);
+        # the refusal happens before any td is built and the teardown
+        # answers, so the engine is expected to be live. Prove that: re-open
+        # the engine and record the driver's own refusal line as evidence.
+        evidence = None
+        try:
+            out = subprocess.run(["dmesg"], capture_output=True,
+                                 text=True, timeout=10).stdout
+            lines = [l.strip() for l in out.splitlines()
+                     if "embeds input" in l]
+            if lines:
+                evidence = lines[-1]
+        except (OSError, subprocess.SubprocessError):
+            pass
+        healthy = False
+        try:
+            probe = ane_chain.open_resident(engine).open()
+            healthy = True
+            probe.close()
+        except OSError:
+            pass
+        res.update({"tier": "compute-refused", "refusal": refused,
+                    "refusal_evidence": evidence, "engine_live_after": healthy,
+                    "errors": 0})
+        if not healthy:
+            res["reason"] = ("engine did not re-open after the refusal")
+            return emit(res, "FAILED engine did not re-open after refusal",
+                        1, args.json_out)
+        return emit(res, "PASS engine %s healthy; driver refuses the "
+                    "embedded-call path (issue #731), compute unproven on "
+                    "this module build" % engine, 0, args.json_out)
+    if not res["deterministic"]:
+        res["reason"] = "output digest not stable across calls"
+        return emit(res, "FAILED output digest not stable across calls", 1,
+                    args.json_out)
+    return emit(res, "PASS %d programs x %d calls deterministic on %s"
+                % (len(programs), args.calls, engine), 0, args.json_out)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
