@@ -54,10 +54,23 @@ jobs:
           python3 tools/ane_kernel_spec.py
       - name: Fetch the pinned coreglass (spec pack + check-specs)
         run: |
+          # The pin must be one full commit sha. An empty value, a branch, a
+          # tag or a short sha would all resolve here, and the gate would then
+          # judge this repo against whatever that name points at today — the
+          # opposite of a pin. Refuse before the clone, and again after it in
+          # case a name happens to resolve to the same commit.
+          case "$COREGLASS_PIN" in
+            *[!0-9a-f]* | "") echo "COREGLASS_PIN is not a full commit sha: '$COREGLASS_PIN'" >&2; exit 1 ;;
+          esac
+          [ "${#COREGLASS_PIN}" -eq 40 ] || {
+            echo "COREGLASS_PIN must be 40 hex characters, got '${COREGLASS_PIN}'" >&2; exit 1; }
           git clone --quiet --filter=blob:none \
             https://github.com/joshuaswarren/coreglass /tmp/coreglass
           git -C /tmp/coreglass checkout --quiet "$COREGLASS_PIN"
-          echo "pinned $(git -C /tmp/coreglass rev-parse HEAD)"
+          resolved=$(git -C /tmp/coreglass rev-parse HEAD)
+          [ "$resolved" = "$COREGLASS_PIN" ] || {
+            echo "checked out $resolved, pin is $COREGLASS_PIN" >&2; exit 1; }
+          echo "pinned $resolved"
       - name: Extract this repo's hardware evidence (fail closed)
         run: python3 tools/coreglass_hw_claims.py --out evidence.json
       - name: Extractor tests (stdlib unittest)
