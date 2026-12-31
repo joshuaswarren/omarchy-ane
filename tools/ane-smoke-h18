@@ -82,13 +82,18 @@ def parse_args():
 
 
 def ane_stats(path):
-    """busy_ns/jobs for an accel session path (the bench's reader)."""
+    """busy_ns/jobs/broken/recoveries for an accel session path. The driver
+    emits space-separated 'key value' lines (the coreglass producer
+    contract)."""
     out = {}
     try:
         for line in Path("/sys/class/accel/%s/device/ane_stats"
                          % os.path.basename(path)).read_text().splitlines():
-            key, _, val = line.partition("=")
-            if key in ("busy_ns", "jobs"):
+            if "=" in line:
+                key, _, val = line.partition("=")
+            else:
+                key, _, val = line.partition(" ")
+            if key in ("busy_ns", "jobs", "broken", "recoveries"):
                 out[key] = int(val)
     except (OSError, ValueError):
         pass
@@ -188,7 +193,8 @@ def main():
                 except OSError as e:
                     if e.errno == 95:  # -EOPNOTSUPP, the driver's embedded-
                         # call refusal (issue #731): it refuses before any td
-                        # is built and tears the session down cleanly.
+                        # is built; the refusal does not tear the session
+                        # down, so the close below is enough.
                         refused = "call refused: %s" % e
                     else:
                         problem = ("call on %s: %s (a timed-out resident "
@@ -229,9 +235,9 @@ def main():
         return emit(res, "FAILED %s" % problem, 1, args.json_out)
     if refused:
         # The driver refuses the embedded-call path by design (issue #731);
-        # the refusal happens before any td is built and the teardown
-        # answers, so the engine is expected to be live. Prove that: re-open
-        # the engine and record the driver's own refusal line as evidence.
+        # the refusal happens before any td is built, so the engine is
+        # expected to be live. Prove that: re-open the engine and record
+        # the driver's own refusal line as evidence.
         evidence = None
         try:
             out = subprocess.run(["dmesg"], capture_output=True,

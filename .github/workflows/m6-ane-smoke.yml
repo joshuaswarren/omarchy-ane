@@ -11,8 +11,8 @@ name: M6 ANE smoke
 # Two honest outcomes exist. When the loaded module accepts the embedded-call
 # path, the receipt proves digest determinism across the calls. On the
 # module build installed since 2026-12-27 (sha256 80ef7cdc…) the driver
-# refuses that path before any td is built (issue #731) and tears the
-# session down cleanly; the receipt then records the expected refusal with
+# refuses that path before any td is built (issue #731); the receipt then
+# records the expected refusal with
 # the driver's own log line, re-opens the engine to prove liveness, and the
 # job passes with compute explicitly marked unproven. Any other call error
 # (a timeout wedges the engine until reboot) fails the job with no retry.
