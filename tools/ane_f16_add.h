@@ -98,4 +98,7 @@ static inline uint16_t ane_f16_add_half_away(uint16_t ha, uint16_t hb)
 				       ane_f16_to_f64(hb));
 }
 
+/* G14 acceptance test: this comment exists only to move the watched-surface
+ * content digest, so the numerics bundle recorded in specs/coreglass/ is
+ * older than the last change to a watched numerics surface. */
 #endif /* __ANE_F16_ADD_H__ */
