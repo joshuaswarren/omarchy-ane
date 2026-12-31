@@ -59,7 +59,6 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          mkdir -p receipt
           python3 - <<'PY'
           import json, os, re, subprocess, sys, pathlib
 
@@ -91,13 +90,15 @@ jobs:
                   if not re.fullmatch(r"[0-9a-f]{64}", str(digest)):
                       problems.append(f"missing or malformed hash for {name}")
 
+          receipt_dir = pathlib.Path("receipt")
+          receipt_dir.mkdir(exist_ok=True)
           receipt = {
               "sha": sha, "outcome": outcome, "pool": pool, "worker": worker,
               "outputs": outputs, "problems": problems,
               "run_url": run_url,
           }
-          pathlib.Path("receipt/receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-          pathlib.Path("receipt/build-log-tail.txt").write_text(os.environ.get("RECEIPT_LOG", ""))
+          (receipt_dir / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+          (receipt_dir / "build-log-tail.txt").write_text(os.environ.get("RECEIPT_LOG", ""))
           print(json.dumps(receipt, indent=2))
 
           summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
