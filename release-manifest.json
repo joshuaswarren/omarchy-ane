@@ -1,0 +1,49 @@
+{
+  "schema": "omarchy-ane/release-manifest/v1",
+  "source": {
+    "overlays": "packaging/dt/overlays",
+    "overlays_sha256": "611691b52a4ef9a63e1a56ba30bd84680bca99313b2bae68766ecf8a4125f87c"
+  },
+  "families": {
+    "t8103": {
+      "marketing": "M1",
+      "generation": "H13",
+      "driver": "ane",
+      "default_on": true,
+      "chips": {
+        "t8103": true
+      }
+    },
+    "t600x": {
+      "marketing": "M1 Pro/Max/Ultra",
+      "generation": "H13",
+      "driver": "ane",
+      "default_on": true,
+      "chips": {
+        "t6000": true,
+        "t6001": true,
+        "t6002": true
+      }
+    },
+    "t8112": {
+      "marketing": "M2",
+      "generation": "H14",
+      "driver": "ane_t6021",
+      "default_on": true,
+      "chips": {
+        "t8112": true
+      }
+    },
+    "t602x": {
+      "marketing": "M2 Pro/Max/Ultra",
+      "generation": "H14",
+      "driver": "ane_t6021",
+      "default_on": true,
+      "chips": {
+        "t6020": true,
+        "t6021": true,
+        "t6022": true
+      }
+    }
+  }
+}
