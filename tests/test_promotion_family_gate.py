@@ -28,15 +28,21 @@ def four_families():
 
 
 def run_job(tmp_path, attached, uploaded):
-    """Run the job's commands in order: `attached` is on the release, `uploaded` is the run's artifact."""
+    """Run the job's commands in order: `attached` is on the release (None: the run
+    cut no release), `uploaded` is the run's artifact."""
     job = re.search(r"^  release-families:\n((?:    .*\n|\n)+)", WORKFLOW.read_text(), re.M).group(1)
     assert "continue-on-error" not in job
     commands = re.findall(r"^        run: (.+)$", job, re.M)
     assert len(commands) == 2, commands
+    # Only the download is conditional, and only on this run having cut a release.
+    assert re.findall(r"^        if: (.+)$", job, re.M) == ["needs.release.outputs.tag != ''"]
+    assert job.index("        if: ") < job.index(commands[0]) < job.index("      - name: the manifest has")
+    if attached is None:
+        del commands[0]
 
     (tmp_path / "tools").symlink_to(ROOT / "tools")
     (tmp_path / "release-manifest.json").write_text(uploaded)
-    (tmp_path / "attached.json").write_text(attached)
+    (tmp_path / "attached.json").write_text(attached or "")
     stub = tmp_path / "bin/gh"
     stub.parent.mkdir()
     stub.write_text(GH)
@@ -50,6 +56,12 @@ def run_job(tmp_path, attached, uploaded):
 def test_three_attached_families_fail_the_pipeline(tmp_path):
     # The uploaded copy has all four, so only the attached manifest can fail the job.
     run = run_job(tmp_path, attached=THREE.read_text(), uploaded=four_families())
+    assert run.returncode == 1, run
+    assert 'got M6="missing"' in run.stderr
+
+
+def test_three_uploaded_families_fail_a_dispatch_without_a_release(tmp_path):
+    run = run_job(tmp_path, attached=None, uploaded=THREE.read_text())
     assert run.returncode == 1, run
     assert 'got M6="missing"' in run.stderr
 
