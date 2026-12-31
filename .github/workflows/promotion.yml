@@ -15,7 +15,9 @@ name: promotion
 # PR. Nothing waits on them.
 # Every run also uploads release-manifest.json, default_on per chip family
 # (tools/release_manifest.py). release-families then fails unless M1, M2, M3 and
-# M6 are all true. It runs after a release and on a dispatch, not on a daily run
+# M6 are all true, in the manifest attached to the release when the run cut one
+# and in the uploaded one otherwise.
+# It runs after a release and on a dispatch, not on a daily run
 # that released nothing, and it runs after the release so that a REVERT still
 # ships while a family is off. The release-families workflow does not cover this:
 # pushes and merges made with GITHUB_TOKEN start no workflow.
@@ -220,6 +222,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       sha: ${{ steps.released.outputs.sha }}
+      tag: ${{ steps.released.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -239,7 +242,10 @@ jobs:
           # the tarball carries its own CHANGELOG section.
           python3 tools/promote_from_verdict.py release
       - id: released
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          tag=$(git describe --tags --exact-match --match 'v*' HEAD)
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   manifest:
     needs: release
@@ -274,5 +280,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: release-manifest
-      - name: the emitted manifest has default_on true for M1, M2, M3 and M6
+      - name: judge the manifest attached to the release, when this run cut one
+        if: needs.release.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern release-manifest.json --clobber
+      - name: the manifest has default_on true for M1, M2, M3 and M6
         run: python3 tools/release_manifest.py --check release-manifest.json

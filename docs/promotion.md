@@ -108,9 +108,9 @@ Every run of the promotion workflow uploads `release-manifest.json`
 (`tools/release_manifest.py`), and a release carries the same file. It says
 for each chip family whether it is on by default (`default_on`), read from
 `packaging/dt/overlays`. The workflow's `release-families` job passes only when
-M1, M2, M3 and M6 are all true. It runs after a release and on a manual
-dispatch. It reports and does not hold a release back, so a chip can still go
-back to opt-in while a family is off.
+M1, M2, M3 and M6 are all true. It runs after a release, on the file attached
+to that release, and on a manual dispatch. It reports and does not hold a
+release back, so a chip can still go back to opt-in while a family is off.
 
 ## Chip landscape (M3 and later)
 
