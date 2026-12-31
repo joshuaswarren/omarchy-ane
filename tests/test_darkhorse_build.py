@@ -1,4 +1,6 @@
 import asyncio
+import json
+import re
 import subprocess
 from unittest.mock import AsyncMock, Mock
 
@@ -66,3 +68,64 @@ def test_recurring_job_dispatches_once_even_after_failure(tmp_path, monkeypatch)
     ci.main()
     ci.main()
     assert [call.args[0] for call in build.call_args_list] == [SHA, "b" * 40]
+
+def test_verify_returns_the_output_hashes(tmp_path):
+    for output in ci.OUTPUTS:
+        path = tmp_path / "src" / output
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"compiled")
+    (tmp_path / "passed").write_text(SHA + "\n")
+    hashes = ci.verify(tmp_path, SHA)
+    assert set(hashes) == set(ci.OUTPUTS)
+    for digest in hashes.values():
+        assert re.fullmatch(r"[0-9a-f]{64}", digest)
+
+
+def test_a_pass_receipt_and_a_fail_receipt_carry_the_run_facts():
+    passing = ci.receipt("t3-opencode", "ane-ci-1", SHA, {name: "0" * 64 for name in ci.OUTPUTS}, None, "ok\n")
+    assert passing["outcome"] == "PASS" and passing["error"] == "" and passing["pool"] == "t3-opencode"
+    assert passing["worker"] == "ane-ci-1" and passing["runner"] == "t3"
+    failing = ci.receipt("t3-opencode", "ane-ci-2", SHA, {}, "RuntimeError: missing or mismatched CI completion", "log")
+    assert failing["outcome"] == "FAIL"
+    assert failing["error"] == "RuntimeError: missing or mismatched CI completion"
+    assert re.fullmatch(r"[0-9a-f]{40}", failing["sha"]) and failing["log_tail"] == "log"
+
+
+def test_receipt_is_kept_on_the_host_only_when_a_directory_is_set(tmp_path, monkeypatch):
+    receipt = {"sha": SHA, "finished": "20261231T120000Z"}
+    monkeypatch.delenv("DARKHORSE_CI_RECEIPTS", raising=False)
+    assert ci.save_receipt(receipt) is None
+    monkeypatch.setenv("DARKHORSE_CI_RECEIPTS", str(tmp_path / "receipts"))
+    path = ci.save_receipt(receipt)
+    assert path == tmp_path / "receipts" / "20261231T120000Z-aaaaaaaaaaaa.json"
+    assert json.loads(path.read_text()) == receipt
+
+
+def test_landing_dispatches_the_receipt_workflow(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ci.subprocess, "run", lambda argv, **kwargs: calls.append(argv))
+    record = ci.receipt("t3-opencode", "ane-ci-1", SHA, {name: "1" * 64 for name in ci.OUTPUTS}, None, "tail")
+    ci.land(record)
+    argv = calls[0]
+    assert argv[:4] == ["gh", "workflow", "run", ci.RECEIPT_WORKFLOW]
+    assert "--repo" in argv and ci.REPO_SLUG in argv and "--ref" in argv and "main" in argv
+    pairs = dict(part.split("=", 1) for part in argv[argv.index("-f") + 1 :: 2])
+    assert pairs["sha"] == SHA and pairs["outcome"] == "PASS" and pairs["pool"] == "t3-opencode"
+    assert json.loads(pairs["outputs"]) == {name: "1" * 64 for name in ci.OUTPUTS}
+    assert pairs["log"] == "tail"
+
+
+def test_a_failed_run_still_lands_its_receipt(monkeypatch, tmp_path):
+    monkeypatch.setenv("DARKHORSE_CI_RECEIPTS", str(tmp_path / "receipts"))
+    saved, landed = [], []
+    monkeypatch.setattr(ci, "save_receipt", lambda record: saved.append(record))
+    monkeypatch.setattr(ci, "land", lambda record: landed.append(record))
+    adapter = AsyncMock()
+    adapter.send.side_effect = RuntimeError("T3 worker refused")
+    with pytest.raises(RuntimeError, match="T3 worker refused"):
+        asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
+    assert adapter.stop.await_count == 1
+    record = ci.receipt(POOL["id"], "ane-ci-x", SHA, {}, "RuntimeError: T3 worker refused", "")
+    ci.save_receipt(record)
+    ci.land(record)
+    assert [r["outcome"] for r in saved] == ["FAIL"] and landed and landed[0]["outcome"] == "FAIL"

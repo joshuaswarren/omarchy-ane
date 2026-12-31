@@ -1,9 +1,16 @@
 name: ANE staged scheduler
 
+# PR gate only: untrusted pull requests build and test on hosted runners.
+# Trusted main builds run on the Darkhorse T3 pool instead
+# (tools/ci/darkhorse_build.py, tools/systemd/omarchy-ane-darkhorse-ci.timer),
+# and their receipt lands as a darkhorse-ci-receipt workflow run on the
+# commit — no hosted build runs on push.
+
 on:
   pull_request:
     paths:
       - .github/workflows/ane-staged.yml
+      - .github/workflows/darkhorse-ci-receipt.yml
       - tools/ci/native-build.sh
       - tools/ci/darkhorse_build.py
       - libane/**
@@ -15,16 +22,6 @@ on:
       - tools/test_libane_v3.c
       - ane/h18/ane_h18_res_uapi.h
       - ane/src/uapi/drm/ane_accel.h
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/ane-staged.yml
-      - tools/ci/native-build.sh
-      - tools/ci/darkhorse_build.py
-      - libane/**
-      - tools/ane-staged-ab.c
-      - tools/ane_staged_pipeline.h
-      - tools/test_ane_staged_pipeline.c
 
 permissions:
   contents: read
