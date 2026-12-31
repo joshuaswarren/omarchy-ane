@@ -13,6 +13,12 @@ name: promotion
 # alone gets the secret AURORA_PR_TOKEN (README "Promotion"). Without the
 # secret, or on a dry_run or synthetic dispatch, DRY_RUN=1 and it prints the
 # PR. Nothing waits on them.
+# Every run also uploads release-manifest.json, default_on per chip family
+# (tools/release_manifest.py). release-families then fails unless M1, M2, M3 and
+# M6 are all true. It runs after a release and on a dispatch, not on a daily run
+# that released nothing, and it runs after the release so that a REVERT still
+# ships while a family is off. The release-families workflow does not cover this:
+# pushes and merges made with GITHUB_TOKEN start no workflow.
 on:
   schedule:
     - cron: "23 5 * * *"
@@ -212,6 +218,8 @@ jobs:
     needs: gate
     if: needs.gate.outputs.merged != ''
     runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.released.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -230,3 +238,41 @@ jobs:
           # the tag goes on the release commit, not the promotion merge, so
           # the tarball carries its own CHANGELOG section.
           python3 tools/promote_from_verdict.py release
+      - id: released
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  manifest:
+    needs: release
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the release commit when this run cut one, not the commit it started from
+          ref: ${{ needs.release.outputs.sha || github.sha }}
+      - name: write the release manifest (default_on per chip family)
+        run: |
+          python3 tools/release_manifest.py --output release-manifest.json
+          cat release-manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest
+          path: release-manifest.json
+
+  release-families:
+    needs: [release, manifest]
+    if: ${{ !cancelled() && needs.manifest.result == 'success' && (needs.release.outputs.sha != '' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+      - name: the emitted manifest has default_on true for M1, M2, M3 and M6
+        run: python3 tools/release_manifest.py --check release-manifest.json

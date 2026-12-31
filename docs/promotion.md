@@ -102,6 +102,16 @@ and rows that are not judged do not hold it back. Each run closes its own
 open promotion PR (labeled `auto-promotion`, from this repository) when it no
 longer proposes that chip.
 
+## The release manifest
+
+Every run of the promotion workflow uploads `release-manifest.json`
+(`tools/release_manifest.py`), and a release carries the same file. It says
+for each chip family whether it is on by default (`default_on`), read from
+`packaging/dt/overlays`. The workflow's `release-families` job passes only when
+M1, M2, M3 and M6 are all true. It runs after a release and on a manual
+dispatch. It reports and does not hold a release back, so a chip can still go
+back to opt-in while a family is off.
+
 ## Chip landscape (M3 and later)
 
 The macOS 27.0 ADTs give four shapes. The M3 family (H15) ANE is an ASC IOP

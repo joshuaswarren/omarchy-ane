@@ -71,6 +71,34 @@ def test_each_family_missing_fails():
         assert_rejected(manifest, family)
 
 
+def gate(text):
+    """The exit code and stderr of --check on a manifest file with this text."""
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "release-manifest.json"
+        path.write_text(text)
+        run = subprocess.run([sys.executable, str(ROOT / "tools/release_manifest.py"), "--check", str(path)],
+                             capture_output=True, text=True)
+    return run.returncode, run.stderr
+
+
+def test_gate_passes_only_with_all_four_true():
+    full = from_states(dict.fromkeys(FAMILIES, "enabled"))
+    assert gate(json.dumps(full)) == (0, ""), gate(json.dumps(full))
+    for family in FAMILIES:
+        for flag in (False, "true", 1, None):
+            manifest = copy.deepcopy(full)
+            manifest["families"][family]["default_on"] = flag
+            code, err = gate(json.dumps(manifest))
+            assert code == 1 and f"{family}={json.dumps(flag)}" in err, (family, flag, code, err)
+        manifest = copy.deepcopy(full)
+        del manifest["families"][family]
+        code, err = gate(json.dumps(manifest))
+        assert code == 1 and f'{family}="missing"' in err, (family, code, err)
+    for text in ("", "[]", "{}", '{"families": []}'):
+        code, err = gate(text)
+        assert code == 1 and "FAIL" in err and "Traceback" not in err, (text, code, err)
+
+
 def test_non_ane_overlay_does_not_count():
     manifest = from_states({"M1": "enabled"}, "t6021 t6021-uboot-serial-stdin.dts enabled\n")
     assert manifest["families"]["M2"] == {"default_on": False, "default_on_socs": []}
