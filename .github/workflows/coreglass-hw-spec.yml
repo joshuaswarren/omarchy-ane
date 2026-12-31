@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 10
     env:
       # coreglass commit the spec pack is pinned to.
-      COREGLASS_PIN: 945c2ea542bfe1e6d2eb7935bab711382cc64553
+      COREGLASS_PIN: main
     steps:
       - uses: actions/checkout@v4
         with:
