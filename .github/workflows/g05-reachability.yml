@@ -1,8 +1,10 @@
-name: G05 lab Mac reachability
+name: G05 lab Mac reachability and real-work busy
 
 # omarchy-ane-g05.timer drives this hourly via omarchy-ane-g05-ci.service.
 # Hosted runners cannot read the collector's journal. Replay its two complete
 # hours, not the runner's wall clock or the last successful workflow run.
+# The gate fails when a Mac was unreachable in both hours or when any Mac's
+# aggregated hourly real-work busy percent is below 90.
 on:
   workflow_dispatch:
     inputs:
@@ -11,7 +13,7 @@ on:
         required: true
         type: string
       heartbeats:
-        description: Reachability-only JSONL from --g05-ci-input (empty if all Macs are silent)
+        description: Reachability and hourly busy JSONL from --g05-ci-input (empty if all Macs are silent)
         required: false
         type: string
 
@@ -26,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Fail for a Mac unreachable for two consecutive hours
+      - name: Fail for an unreachable Mac or real-work busy below 90 percent
         env:
           AS_OF: ${{ inputs.as_of }}
           HEARTBEATS: ${{ inputs.heartbeats }}
