@@ -117,7 +117,7 @@ def make_work():
     # Copy only the paths the tests touch. A whole-checkout copytree drags in
     # untracked build trees and fixture checkouts: on a fat worktree this ran
     # five times per file and wrote ~30 GB before the first test line.
-    for rel in ("tools", "packaging", ".github", "README.md", "CHANGELOG.md", ".gitignore"):
+    for rel in ("tools", "packaging", ".github", "data/ane-soc", "README.md", "CHANGELOG.md", ".gitignore"):
         src = repo / rel
         if src.is_dir():
             shutil.copytree(src, work / rel)
@@ -141,6 +141,16 @@ def make_work():
     STUB_LOG.write_text("")
     return work
 
+
+def four_families(tree):
+    """The G48 gate passes: an M3 (t6032, no data record) and an M6 (t8152,
+    its data-only record retires with the driver, docs/ane-soc-data.md) SoC
+    join the fixture manifest's enabled M1 and M2 rows."""
+    man = tree / "packaging/dt/overlays"
+    man.write_text(man.read_text()
+                   + "t6032     t6032-ane.dts                   enabled\n"
+                   + "t8152     t8152-ane.dts                   enabled\n")
+    (tree / "data/ane-soc/t8152.json").unlink()
 
 # dry-run plans: PROMOTE, REVERT, and the three verdicts that propose nothing.
 work = make_work()
@@ -387,10 +397,27 @@ for msg in ("PROMOTE: t6020 ANE -> default-on (row 3c9389040f51; intree)",
             "PROMOTE: t6000 ANE -> default-on (row 6eb94f49985b; intree)"):
     git("commit", "--allow-empty", "-qm", msg)
     git("push", "-q", "origin", "main")
+# the G48 family gate (#1133): a release keeps four chip families on by
+# default. The fixture's manifest (this repo's) carries M1 and M2 only, so the
+# release refuses before it writes anything; enabling an M3 and an M6 SoC (the
+# M6 record retires with the driver that binds it, docs/ane-soc-data.md) lets
+# the same release through.
 tarball = Path(tempfile.mkdtemp()) / "t.tar.gz"
 tarball.write_bytes(b"tarball-bytes")
 p = run(["release", "--verdict-file", PROMOTE], work, env={"ANE_RELEASE_TARBALL_URL": tarball.as_uri()})
-assert p.returncode == 0, (p.stdout, p.stderr)
+assert p.returncode == 1 and "G48 family gate refused" in p.stderr, (p.stdout, p.stderr)
+assert "M3" in p.stderr and "M6" in p.stderr, p.stderr
+assert git("tag", "--list", "v0.4.1") == "", git("tag", "--list")
+assert git("rev-parse", "main") == git("rev-parse", "origin/main"), "a refused release pushes nothing"
+assert not [c for c in (json.loads(l) for l in STUB_LOG.read_text().splitlines())
+            if c[0].endswith("/releases") and c[1] == "POST"], "a refused release publishes nothing"
+# not a promotion-shaped subject: the flip is the manifest change the gate
+# reads, not a promotion commit the release notes list
+four_families(work)
+git("commit", "-qam", "manifest: t6032 and t8152 overlays enabled (four families)")
+git("push", "-q", "origin", "main")
+p = run(["release", "--verdict-file", PROMOTE], work, env={"ANE_RELEASE_TARBALL_URL": tarball.as_uri()})
+assert p.returncode == 0 and "keeps 4 chip families on by default" in p.stdout, (p.stdout, p.stderr)
 assert git("rev-parse", "v0.4.1^{commit}") == git("rev-parse", "main") != git("rev-parse", "v0.4.0^{commit}")
 assert git("log", "--format=%s", "-1", "v0.4.1") == "Release 0.4.1: t6020, t6000 ANE", git("log", "-1", "v0.4.1")
 changelog = git("show", "v0.4.1:CHANGELOG.md")
@@ -418,6 +445,7 @@ p = run(["release", "--verdict-file", PROMOTE], work, env={"ANE_RELEASE_TARBALL_
 assert p.returncode == 1 and "no promotion commit" in p.stderr, p.stderr
 # Unreleased below an older section (the v0.4.3 heading-order bug) refuses.
 bad = make_work()
+four_families(bad)
 subprocess.run(["git", "-C", str(bad), "tag", "v0.4.0"], check=True)
 text = (bad / "CHANGELOG.md").read_text()
 head, mark, rest = text.partition("## Unreleased\n\n")
