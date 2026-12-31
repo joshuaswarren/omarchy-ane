@@ -604,9 +604,11 @@ def test_g05_feed_from_four_boot_lease_heartbeats(tmp_path, monkeypatch, capsys,
         }
 
 
-def g05_beat(name, timestamp):
+def g05_beat(name, timestamp, busy_pct=100.0):
+    """A registered heartbeat whose busiest engine measured busy_pct."""
     beat = hb.heartbeat([(0, {'ane0': 0}), (60, {'ane0': 0})], 'private-boot',
                         device=lab_registry()[name], host='private-alias')
+    beat['engines']['ane0']['real_work_busy_pct'] = busy_pct
     return dict(beat, timestamp=timestamp)
 
 
@@ -625,8 +627,15 @@ def test_g05_ci_fails_for_the_same_mac_unreachable_two_hours(monkeypatch, capsys
     hb.main()
     inputs = json.loads(capsys.readouterr().out)
     assert inputs['as_of'] == '10800'
-    assert len(inputs['heartbeats'].splitlines()) == 6
+    rows = [json.loads(line) for line in inputs['heartbeats'].splitlines()]
+    assert len(rows) == 6
     assert 'private-' not in inputs['heartbeats'] and 'ane0' not in inputs['heartbeats']
+    assert {row['board'] for row in rows} == {lab_registry()[name]['board']
+                                              for name in lab_registry() if name != missing}
+    for row in rows:
+        # Only the busiest-engine aggregate travels; never raw engine counters.
+        assert row['engines'] == {hb.AGGREGATE_ENGINE: {'real_work_busy_pct': 100.0,
+                                                        'observed_s': hb.WINDOW_S}}
 
     # Replay the workflow inputs on a runner whose clock has moved on.
     monkeypatch.setattr(hb, 'time', run_clock([], 20000))
@@ -643,6 +652,7 @@ def test_g05_ci_fails_for_the_same_mac_unreachable_two_hours(monkeypatch, capsys
     for name, row in devices.items():
         expected = 'unreachable' if name == missing else 'reachable'
         assert row['previous_reachability'] == row['reachability'] == expected
+        assert row['real_work_busy_percent'] == (None if name == missing else 100.0)
 
 
 def test_g05_gate_allows_one_missed_hour_and_recovery(capsys):
@@ -668,6 +678,68 @@ def test_g05_gate_reports_every_silent_mac(capsys):
     assert exc.value.code == 1
     output = capsys.readouterr()
     assert all(name in output.err for name in lab_registry())
+@pytest.mark.parametrize('busy_pct', [0.0, 12.5, 89.999])
+def test_g05_gate_fails_when_a_mac_reports_busy_below_90_percent(capsys, busy_pct):
+    # A measured idle hour fails the gate too; only real work passes.
+    name, *others = lab_registry()
+    beats = [g05_beat(m, t) for m in others for t in (7200, 10800)]
+    beats.append(g05_beat(name, 10800, busy_pct=busy_pct))
+    with pytest.raises(SystemExit) as exc:
+        hb.g05_gate(beats, now=10800)
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert output.err.strip() == f'G05: real-work busy below 90%: {name}'
+    devices = json.loads(output.out)['devices']
+    assert devices[name]['reachability'] == 'reachable'
+    assert devices[name]['real_work_busy_percent'] == busy_pct
+    assert all(devices[m]['real_work_busy_percent'] == 100.0 for m in others)
+
+
+def test_g05_gate_passes_when_every_mac_is_at_least_90_percent_busy(capsys):
+    # 90.0 exactly meets the gate; the comparison is inclusive.
+    beats = [g05_beat(name, t, busy_pct=90.0) for name in lab_registry() for t in (7200, 10800)]
+    hb.g05_gate(beats, now=10800)
+    output = capsys.readouterr()
+    assert not output.err
+    devices = json.loads(output.out)['devices']
+    assert len(devices) == 4
+    assert all(row['real_work_busy_percent'] == 90.0 for row in devices.values())
+
+
+def test_g05_ci_inputs_carry_the_hourly_busy_percent_to_the_gate(monkeypatch, capsys, receipt_log):
+    low, *others = lab_registry()
+    beats = [g05_beat(name, 7200) for name in lab_registry()]
+    beats.extend(g05_beat(name, 10800, busy_pct=(12.5 if name == low else 100.0))
+                 for name in lab_registry())
+    monkeypatch.setattr(hb, 'time', run_clock([], 10800))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--g05-ci-input', '--as-of', '10800'])
+    monkeypatch.setattr('sys.stdin', StringIO('\n'.join(map(json.dumps, beats))))
+    hb.main()
+    inputs = json.loads(capsys.readouterr().out)
+    assert inputs['as_of'] == '10800.0'  # --as-of arrives as a float string
+    rows = [json.loads(line) for line in inputs['heartbeats'].splitlines()]
+    assert len(rows) == 8
+    assert 'private-' not in inputs['heartbeats'] and 'ane0' not in inputs['heartbeats']
+    pct_by_board = {lab_registry()[name]['board']: (12.5 if name == low else 100.0)
+                    for name in lab_registry()}
+    for row in rows:
+        expected_pct = 100.0 if row['timestamp'] == 7200 else pct_by_board[row['board']]
+        assert row['engines'] == {hb.AGGREGATE_ENGINE: {'real_work_busy_pct': expected_pct,
+                                                        'observed_s': hb.WINDOW_S}}
+
+    # The hosted runner replays the same JSONL and must fail on the low Mac.
+    monkeypatch.setattr(hb, 'time', run_clock([], 20000))
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--g05-gate', '--as-of', inputs['as_of']])
+    monkeypatch.setattr('sys.stdin', StringIO(inputs['heartbeats']))
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert output.err.strip() == f'G05: real-work busy below 90%: {low}'
+    assert not receipt_log.exists()  # the CI replay has no collision telemetry
+    devices = json.loads(output.out)['devices']
+    assert devices[low]['real_work_busy_percent'] == 12.5
+    assert all(devices[name]['real_work_busy_percent'] == 100.0 for name in others)
 
 
 def test_g05_receipts_preserve_only_zero_hours(monkeypatch, capsys, receipt_log):

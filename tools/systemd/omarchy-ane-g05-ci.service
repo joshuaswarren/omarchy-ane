@@ -2,7 +2,7 @@
 # systemctl --user enable omarchy-ane-g05-ci.service. The existing hourly
 # timer then starts both. gh needs Actions write access to this repo.
 [Unit]
-Description=Dispatch the hourly G05 reachability report to GitHub Actions
+Description=Dispatch the hourly G05 reachability and busy report to GitHub Actions
 
 [Service]
 Type=oneshot

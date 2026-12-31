@@ -66,10 +66,12 @@ without engine counters, means reachable. For CI, supply both hours:
     python3 tools/boot_lease_heartbeat.py --g05-feed --g05-gate
 The gate compares the last two complete UTC hours (or two hours ending
 at --as-of). It prints the report, then exits 1 if the same Mac was
-unreachable in both. A retry does not count as another interval.
+unreachable in both, or if any Mac's hourly real-work busy percent is
+below 90. A retry does not count as another interval.
 On the collector, enable tools/systemd/omarchy-ane-g05-ci.service alongside
-the hourly timer. It dispatches only registered Mac identities and last-seen
-timestamps. Use the local feed, not the CI replay, for utilization and denials.
+the hourly timer. It dispatches registered Mac identities, last-seen
+timestamps and hourly busy percentages. Use the local feed, not the CI
+replay, for per-engine detail and denials.
 
 boot_lane_collisions counts observed denials, not concurrent engines or
 routine lease handoffs. Send grant-specific checks (including rejections)
@@ -96,6 +98,8 @@ MAX_GAP_S = 300
 DEFAULT_HOST = 'host-unknown'
 MAX_DROPPED_PROBES = 3
 PAIR_COUNTS = 'boot_lane_collisions_by_engine_pair'
+G05_BUSY_MIN_PCT = 90.0
+AGGREGATE_ENGINE = 'g05-busy'
 ENGINE_STATS = (('ane', 'accel', 'accel', 'ane_stats'), ('mlx', 'drm', 'card', 'agx_stats'))
 
 
@@ -530,28 +534,41 @@ def g05_hours(heartbeats, now=None):
 
 
 def g05_ci_input(heartbeats, now=None):
-    """Send at most eight observations, never private journal lines or counters."""
+    """Send at most eight observations; never private journal lines, raw
+    counters or engine names, only the busiest-engine busy percentage."""
     hours = g05_hours(heartbeats, now)
     rows = []
     for hour in hours:
         for device in hour['devices'].values():
-            if device['last_seen_timestamp'] is not None:
-                rows.append(json.dumps({'event': 'boot_lease_heartbeat', 'window_s': WINDOW_S,
-                                        'board': device['board'], 'soc': device['soc'],
-                                        'timestamp': device['last_seen_timestamp'], 'engines': {}}))
+            if device['last_seen_timestamp'] is None:
+                continue
+            engines = {}
+            if device['real_work_busy_percent'] is not None:
+                engines[AGGREGATE_ENGINE] = {'real_work_busy_pct': device['real_work_busy_percent'],
+                                             'observed_s': WINDOW_S}
+            rows.append(json.dumps({'event': 'boot_lease_heartbeat', 'window_s': WINDOW_S,
+                                    'board': device['board'], 'soc': device['soc'],
+                                    'timestamp': device['last_seen_timestamp'], 'engines': engines}))
     return {'as_of': str(hours[-1]['timestamp']), 'heartbeats': '\n'.join(rows)}
 
 
 def g05_gate(heartbeats, now=None):
     previous, report = g05_hours(heartbeats, now)
-    failures = []
+    unreachable = []
+    busy = []
     for name, device in report['devices'].items():
         device['previous_reachability'] = previous['devices'][name]['reachability']
         if device['previous_reachability'] == device['reachability'] == 'unreachable':
-            failures.append(name)
+            unreachable.append(name)
+        pct = device['real_work_busy_percent']
+        if pct is not None and pct < G05_BUSY_MIN_PCT:
+            busy.append(name)
     print(json.dumps(report, allow_nan=False), flush=True)
-    if failures:
-        print('G05: unreachable for two consecutive hours: ' + ', '.join(failures), file=sys.stderr)
+    if unreachable:
+        print('G05: unreachable for two consecutive hours: ' + ', '.join(unreachable), file=sys.stderr)
+    if busy:
+        print(f'G05: real-work busy below {G05_BUSY_MIN_PCT:g}%: ' + ', '.join(busy), file=sys.stderr)
+    if unreachable or busy:
         raise SystemExit(1)
 
 
@@ -583,9 +600,10 @@ def main():
                       help='report all lab Macs from heartbeat logs or stdin, without sampling')
     ci = parser.add_mutually_exclusive_group()
     ci.add_argument('--g05-gate', action='store_true',
-                    help='fail --g05-feed for a Mac unreachable in both complete hours')
+                    help='fail --g05-feed for a Mac unreachable in both complete hours '
+                         f'or busy below {G05_BUSY_MIN_PCT:g} percent')
     ci.add_argument('--g05-ci-input', action='store_true',
-                    help='reduce --g05-feed logs to public reachability workflow inputs')
+                    help='reduce --g05-feed logs to public reachability and busy workflow inputs')
     parser.add_argument('--as-of', type=float, help='Unix timestamp for replaying --g05-feed (default: now)')
     parser.add_argument('--lease-file', type=Path, help='host-lease JSON state (read only)')
     parser.add_argument('--host', default=os.getenv('BOOT_LEASE_HOST') or DEFAULT_HOST,
