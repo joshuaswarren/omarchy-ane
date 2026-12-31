@@ -130,3 +130,7 @@ def output(left, right, b=16):
     if not 4 <= b <= 31:
         raise ValueError(f"{b} is not a binary point the compiler takes (4 to 31)")
     return fp16(float(accumulate(kept_products(left, right, b), b)))
+
+# [g14 gate demo] scratch edit of a watched numerics surface WITHOUT refreshing the
+# Coreglass bundle, to prove the coreglass-numerics-spec CI job fails stale PRs.
+# Demo PR: close without merging.
