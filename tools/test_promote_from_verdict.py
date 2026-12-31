@@ -60,6 +60,8 @@ ep = a[1] if a[0] == "api" else a[0]
 method = a[a.index("-X") + 1] if "-X" in a else "GET"
 body = json.loads(sys.stdin.read()) if "--input" in a else None
 s = json.load(open(os.environ["STUB_STATE"]))
+if a[:2] == ["release", "upload"]:
+    ep, method, body = "release upload", a[2], {{"name": os.path.basename(a[3]), "text": open(a[3]).read(), "args": a[4:]}}
 open(os.environ["STUB_LOG"], "a").write(json.dumps([ep, method, body]) + "\\n")
 def out(o): print(json.dumps(o))
 if ep.startswith("repos/aurora-silicon/linux/") or "/git/" in ep:
@@ -365,6 +367,7 @@ before = (work / "CHANGELOG.md").read_text()
 p = run(["release", "--verdict-file", PROMOTE, "--dry-run"], work)
 assert p.returncode == 0 and "X.Y.Z" in p.stdout, p.stdout
 assert (work / "CHANGELOG.md").read_text() == before
+assert '"default_on": true' in p.stdout, p.stdout
 print("promote_from_verdict test: release plan ok")
 
 # a real release, in the shape that shipped v0.4.3 broken: run 37148592200
@@ -413,6 +416,14 @@ for want in ("PROMOTE: t6020", "t6020 (M2 Pro)", "rows 3c9389040f51", "driver_so
              "0.4.1", "CHANGELOG"):
     assert want in published["body"], (want, published["body"])
 assert "t6020" in p.stdout and "tarball sha256" in p.stdout, p.stdout
+# the release carries the manifest the generator writes for the tagged tree.
+uploads = [c for c in (json.loads(l) for l in STUB_LOG.read_text().splitlines()) if c[0] == "release upload"]
+assert len(uploads) == 1, uploads
+_, tag, asset = uploads[0]
+assert (tag, asset["name"], asset["args"]) == ("v0.4.1", "release-manifest.json", ["--repo", "t/repo"]), uploads
+want = subprocess.run([sys.executable, "tools/release_manifest.py"], cwd=work, capture_output=True, text=True, check=True)
+assert asset["text"] == want.stdout, asset["text"]
+assert json.loads(asset["text"])["families"]["M1"]["default_on"] is True, asset["text"]
 # a second release with nothing new merged refuses.
 p = run(["release", "--verdict-file", PROMOTE], work, env={"ANE_RELEASE_TARBALL_URL": tarball.as_uri()})
 assert p.returncode == 1 and "no promotion commit" in p.stderr, p.stderr
@@ -432,6 +443,15 @@ subprocess.run(["git", "-C", str(bad), "-c", "user.name=Joshua Warren",
 subprocess.run(["git", "-C", str(bad), "push", "-q", "origin", "main"], check=True)
 p = run(["release", "--verdict-file", PROMOTE], bad)
 assert p.returncode == 1 and "Unreleased must be the first section" in p.stderr, p.stderr
+# a table the generator refuses stops the release before it writes anything.
+subprocess.run(["git", "-C", str(bad), "checkout", "-q", "HEAD~2", "--", "CHANGELOG.md"], check=True)
+with (bad / "packaging/dt/overlays").open("a") as f:
+    f.write("t8103 t8103-ane.dts bogus\n")
+tip = subprocess.check_output(["git", "-C", str(bad), "rev-parse", "origin/main"])
+p = run(["release", "--verdict-file", PROMOTE], bad)
+assert p.returncode == 1 and "no release manifest" in p.stderr and "bogus" in p.stderr, p.stderr
+assert subprocess.check_output(["git", "-C", str(bad), "rev-parse", "origin/main"]) == tip
+assert not subprocess.check_output(["git", "-C", str(bad), "tag", "-l", "v0.4.1"])
 print("promote_from_verdict test: release covers the tag range, tags the release commit, keeps order")
 
 # aurora-plan and aurora-pr: the aurora-silicon/linux PR for a PROMOTE whose
