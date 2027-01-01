@@ -742,6 +742,189 @@ def test_g05_ci_inputs_carry_the_hourly_busy_percent_to_the_gate(monkeypatch, ca
     assert all(devices[name]['real_work_busy_percent'] == 100.0 for name in others)
 
 
+def g05_busy_beat(name, timestamp, pct):
+    beat = g05_beat(name, timestamp)
+    beat['engines']['ane0']['real_work_busy_pct'] = pct
+    return beat
+
+
+def g05_busy_beats(percents, timestamp=9000):
+    return [g05_busy_beat(name, timestamp, pct) for name, pct in percents.items()]
+
+
+def test_g05_busy_gate_passes_when_every_lab_mac_is_at_least_90_percent(capsys):
+    percents = dict(zip(lab_registry(), [90.0, 90, 99.5, 100.0]))
+    hb.g05_busy_gate(g05_busy_beats(percents), now=10800)
+    output = capsys.readouterr()
+    assert not output.err
+    devices = json.loads(output.out)['devices']
+    assert {name: row['real_work_busy_percent'] for name, row in devices.items()} == percents
+
+
+@pytest.mark.parametrize('below', lab_registry())
+def test_g05_busy_gate_fails_when_any_lab_mac_is_below_90_percent(capsys, below):
+    percents = dict.fromkeys(lab_registry(), 90.0)
+    percents[below] = 89.5
+    with pytest.raises(SystemExit) as exc:
+        hb.g05_busy_gate(g05_busy_beats(percents), now=10800)
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert f'{below}=89.5%' in output.err
+    devices = json.loads(output.out)['devices']
+    assert devices[below]['real_work_busy_percent'] == 89.5
+    assert sum(row['real_work_busy_percent'] == 90.0 for row in devices.values()) == 3
+
+
+def test_g05_busy_gate_failure_message_keeps_full_precision(capsys):
+    # Six significant digits would round 89.9999999 up to "90%".
+    name = next(iter(lab_registry()))
+    percents = dict.fromkeys(lab_registry(), 100.0)
+    percents[name] = 89.9999999
+    with pytest.raises(SystemExit) as exc:
+        hb.g05_busy_gate(g05_busy_beats(percents), now=10800)
+    assert exc.value.code == 1
+    assert f'{name}=89.9999999%' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('missing', lab_registry())
+def test_g05_busy_gate_fails_when_any_lab_mac_has_no_measurement(capsys, missing):
+    beats = g05_busy_beats({name: 100.0 for name in lab_registry() if name != missing})
+    beats.append(dict(g05_beat(missing, 9000), engines={}))
+    with pytest.raises(SystemExit) as exc:
+        hb.g05_busy_gate(beats, now=10800)
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert f'{missing}=missing' in output.err
+    assert json.loads(output.out)['devices'][missing]['real_work_busy_percent'] is None
+
+
+def test_g05_busy_gate_uses_the_latest_measurement(capsys):
+    first, *others = lab_registry()
+    beats = g05_busy_beats(dict.fromkeys(lab_registry(), 100.0))
+    beats.append(g05_busy_beat(first, 8000, 0.0))
+    hb.g05_busy_gate(beats, now=10800)
+    assert not capsys.readouterr().err
+
+    beats = g05_busy_beats(dict.fromkeys(others, 100.0))
+    beats.extend([g05_busy_beat(first, 8000, 100.0), g05_busy_beat(first, 9001, 89.5)])
+    with pytest.raises(SystemExit) as exc:
+        hb.g05_busy_gate(beats, now=10800)
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert f'{first}=89.5%' in output.err
+    assert json.loads(output.out)['devices'][first]['heartbeat_timestamp'] == 9001
+
+
+def test_g05_busy_gate_cli_prints_the_report_before_exiting_nonzero(
+        monkeypatch, capsys, receipt_log):
+    beats = g05_busy_beats(dict.fromkeys(lab_registry(), 100.0))
+    beats[0]['engines']['ane0']['real_work_busy_pct'] = 0.0
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--g05-busy-gate', '--as-of', '10800'])
+    monkeypatch.setattr('sys.stdin', StringIO('\n'.join(map(json.dumps, beats))))
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    report = json.loads(output.out)
+    assert report['event'] == 'hourly_real_work_busy_ratio'
+    assert 'real-work busy requirement (>=90%) unmet' in output.err
+    assert not receipt_log.exists()
+
+
+def g05_report(percents):
+    return hb.g05_feed(g05_busy_beats(percents), now=10800)
+
+
+def test_g05_busy_gate_validates_a_saved_report_payload(monkeypatch, capsys):
+    percents = dict.fromkeys(lab_registry(), 100.0)
+    report = g05_report(percents)
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--g05-busy-gate'])
+    monkeypatch.setattr('sys.stdin', StringIO(json.dumps(report)))
+    hb.main()
+    assert not capsys.readouterr().err
+
+    _, name, *_ = lab_registry()
+    report['devices'][name]['real_work_busy_percent'] = 89.9
+    monkeypatch.setattr('sys.stdin', StringIO(json.dumps(report)))
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert f'{name}=89.9%' in output.err
+    assert json.loads(output.out)['devices'][name]['real_work_busy_percent'] == 89.9
+
+
+def test_g05_busy_gate_saved_report_checks_all_four_devices(monkeypatch, capsys):
+    report = g05_report(dict.fromkeys(lab_registry(), 100.0))
+    missing = next(iter(lab_registry()))
+    del report['devices'][missing]
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--g05-busy-gate'])
+    monkeypatch.setattr('sys.stdin', StringIO(json.dumps(report)))
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    assert f'{missing}=missing' in capsys.readouterr().err
+
+    report = g05_report(dict.fromkeys(lab_registry(), 100.0))
+    report['devices'][missing]['real_work_busy_percent'] = None
+    monkeypatch.setattr('sys.stdin', StringIO(json.dumps(report)))
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    assert f'{missing}=missing' in capsys.readouterr().err
+
+
+def test_g05_busy_gate_prints_a_sanitized_unserializable_report(monkeypatch, capsys):
+    # A NaN percentage cannot round-trip with allow_nan=False. The report
+    # must still print (as null there) before the gate exits non-zero.
+    name = next(iter(lab_registry()))
+    report = g05_report(dict.fromkeys(lab_registry(), 100.0))
+    report['devices'][name]['real_work_busy_percent'] = float('nan')
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--g05-busy-gate'])
+    monkeypatch.setattr('sys.stdin', StringIO(json.dumps(report)))
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    printed = json.loads(output.out)
+    assert printed['devices'][name]['real_work_busy_percent'] is None
+    assert f'{name}=missing' in output.err
+
+
+@pytest.mark.parametrize('bad', [True, 'busy', float('nan'), 150, -1])
+def test_g05_busy_gate_saved_report_rejects_invalid_percentages(monkeypatch, capsys, bad):
+    name = next(iter(lab_registry()))
+    report = g05_report(dict.fromkeys(lab_registry(), 100.0))
+    report['devices'][name]['real_work_busy_percent'] = bad
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--g05-busy-gate'])
+    monkeypatch.setattr('sys.stdin', StringIO(json.dumps(report)))
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    assert f'{name}=' in capsys.readouterr().err
+
+
+def test_g05_busy_gate_uses_the_latest_saved_report_payload(monkeypatch, capsys):
+    names = list(lab_registry())
+    old = g05_report(dict.fromkeys(names, 100.0))
+    new = g05_report(dict.fromkeys(names, 100.0))
+    new['timestamp'] = old['timestamp'] + 3600
+    new['devices'][names[0]]['real_work_busy_percent'] = 50.0
+    monkeypatch.setattr('sys.argv', ['heartbeat', '--g05-feed', '--g05-busy-gate'])
+    monkeypatch.setattr('sys.stdin', StringIO('\n'.join(map(json.dumps, [old, new]))))
+    with pytest.raises(SystemExit) as exc:
+        hb.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert f'{names[0]}=50.0%' in output.err
+    assert json.loads(output.out)['timestamp'] == new['timestamp']
+
+
+def test_hourly_g05_service_uses_the_busy_gate():
+    service = (SCRIPT.parent / 'systemd' / 'omarchy-ane-g05.service').read_text()
+    assert '--g05-feed --g05-busy-gate' in service
+
+
 def test_g05_receipts_preserve_only_zero_hours(monkeypatch, capsys, receipt_log):
     samples = [(t, {'ane0': 0, 'ane1': 0, 'mlx0': 0}) for t in (0, 60)]
     beats = [hb.heartbeat(samples, 'boot', device=mac) for mac in lab_registry().values()]

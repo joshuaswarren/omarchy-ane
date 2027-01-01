@@ -73,6 +73,15 @@ the hourly timer. It dispatches registered Mac identities, last-seen
 timestamps and hourly busy percentages. Use the local feed, not the CI
 replay, for per-engine detail and denials.
 
+The collector's own hourly report is gated on useful work separately:
+    python3 tools/boot_lease_heartbeat.py --g05-feed --g05-busy-gate
+It prints the latest report, then exits 1 unless every registered lab Mac
+has a real_work_busy_percent of at least G05_BUSY_MIN_PCT for that hour.
+Missing telemetry does not pass. Feed it heartbeat logs (as above) or a
+saved hourly G05 report payload; --g05-busy-gate validates the newest
+payload, so tools/systemd/omarchy-ane-g05.service gates its own journal
+line even without the CI replay inputs.
+
 boot_lane_collisions counts observed denials, not concurrent engines or
 routine lease handoffs. Send grant-specific checks (including rejections)
 to the same logs as the passive observers. For the systemd reporter use
@@ -572,6 +581,58 @@ def g05_gate(heartbeats, now=None):
         raise SystemExit(1)
 
 
+def g05_report_payload(line):
+    """True when a JSON line is a saved hourly G05 report, not a heartbeat."""
+    return (isinstance(line, dict) and line.get('goal') == 'G05'
+            and line.get('event') == 'hourly_real_work_busy_ratio'
+            and isinstance(line.get('devices'), dict))
+
+
+def g05_busy_failures(report):
+    """Name every registered Mac whose latest busy percentage is under the gate."""
+    devices = report.get('devices') if isinstance(report, dict) else None
+    failures = []
+    for name in lab_macs():
+        device = devices.get(name) if isinstance(devices, dict) else None
+        pct = device.get('real_work_busy_percent') if isinstance(device, dict) else None
+        if type(pct) not in (int, float) or (isinstance(pct, float) and not math.isfinite(pct)):
+            failures.append(f'{name}=missing')
+        elif not 0 <= pct <= 100:
+            failures.append(f'{name}=invalid')
+        elif pct < G05_BUSY_MIN_PCT:
+            # No fixed precision: 89.9999999 must not print as "90%".
+            failures.append(f'{name}={pct}%')
+    return failures
+
+
+def g05_json_safe(value):
+    """Replace non-finite floats with null so a bad report still prints."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: g05_json_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [g05_json_safe(item) for item in value]
+    return value
+
+
+def check_g05_busy_report(report):
+    failures = g05_busy_failures(report)
+    try:
+        print(json.dumps(report, allow_nan=False), flush=True)
+    except (TypeError, ValueError):
+        print(json.dumps(g05_json_safe(report), allow_nan=False, default=str), flush=True)
+    if failures:
+        print(f'G05: real-work busy requirement (>={G05_BUSY_MIN_PCT:g}%) unmet: '
+              + ', '.join(failures), file=sys.stderr)
+        raise SystemExit(1)
+
+
+def g05_busy_gate(heartbeats, now=None):
+    """Print the latest hourly report and require the busy minimum on every Mac."""
+    check_g05_busy_report(g05_feed(heartbeats, now))
+
+
 def emit_g05_feed(report):
     line = json.dumps(report, allow_nan=False)
     print(line)
@@ -602,6 +663,9 @@ def main():
     ci.add_argument('--g05-gate', action='store_true',
                     help='fail --g05-feed for a Mac unreachable in both complete hours '
                          f'or busy below {G05_BUSY_MIN_PCT:g} percent')
+    ci.add_argument('--g05-busy-gate', action='store_true',
+                    help='fail --g05-feed unless every lab Mac is at least '
+                         f'{G05_BUSY_MIN_PCT:g}% busy')
     ci.add_argument('--g05-ci-input', action='store_true',
                     help='reduce --g05-feed logs to public reachability and busy workflow inputs')
     parser.add_argument('--as-of', type=float, help='Unix timestamp for replaying --g05-feed (default: now)')
@@ -626,13 +690,25 @@ def main():
         # CI inputs and replays must not append zero-collision receipts.
         if args.g05_gate:
             return g05_gate(beats, args.as_of)
+        if args.g05_busy_gate:
+            lines = list(beats)
+            reports = [line for line in lines if g05_report_payload(line)]
+            if reports:
+                def report_order(pair):
+                    index, report = pair
+                    stamp = report.get('timestamp')
+                    numeric = type(stamp) in (int, float) and math.isfinite(stamp)
+                    return (numeric, stamp if numeric else 0, index)
+
+                return check_g05_busy_report(max(enumerate(reports), key=report_order)[1])
+            return g05_busy_gate(lines, args.as_of)
         if args.g05_ci_input:
             print(json.dumps(g05_ci_input(beats, args.as_of), allow_nan=False))
             return
         emit_g05_feed(g05_feed(beats, args.as_of))
         return
-    if args.g05_gate or args.g05_ci_input:
-        parser.error('--g05-gate and --g05-ci-input require --g05-feed')
+    if args.g05_gate or args.g05_busy_gate or args.g05_ci_input:
+        parser.error('--g05-gate, --g05-busy-gate and --g05-ci-input require --g05-feed')
     if args.as_of is not None:
         parser.error('--as-of requires --g05-feed')
     if not 0 < args.interval < MAX_GAP_S:
