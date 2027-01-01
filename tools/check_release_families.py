@@ -114,7 +114,7 @@ def manifest_doc(on):
     required families always present (default_on false, no SoCs, while the
     family has no enabled row)."""
     families = {}
-    for fam in sorted(set(REQUIRED) | set(on)):
+    for fam in sorted(set(FAMILY.values()) | set(on)):
         socs = sorted(on.get(fam, ()))
         families[fam] = {"default_on": bool(socs), "socs": socs}
     return {"required": list(REQUIRED), "families": families}

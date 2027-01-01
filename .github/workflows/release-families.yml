@@ -48,7 +48,7 @@ jobs:
           cat release-manifest.json
           exit "$status"
       - name: ship the emitted manifest as the run's artifact
-        if: always()
+        if: always() && hashFiles('release-manifest.json') != ''
         uses: actions/upload-artifact@v4
         with:
           name: release-manifest

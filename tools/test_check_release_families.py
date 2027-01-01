@@ -142,10 +142,12 @@ def test_json_always_lists_the_four_required_families():
     assert code == 1
     doc = json.loads(out)
     assert doc["required"] == ["M1", "M2", "M3", "M6"]
-    assert set(doc["families"]) >= {"M1", "M2", "M3", "M6"}
+    # every family the gate knows is in the document, so a reader can tell a
+    # family that does not exist yet from one that was dropped
+    assert set(doc["families"]) == {"M1", "M2", "M3", "M4", "M5", "M6"}
     assert doc["families"]["M1"] == {"default_on": True, "socs": ["t6000", "t6001", "t6002", "t8103"]}
     assert doc["families"]["M2"] == {"default_on": True, "socs": ["t6020", "t6021", "t6022", "t8112"]}
-    for fam in ("M3", "M6"):
+    for fam in ("M3", "M4", "M5", "M6"):
         assert doc["families"][fam] == {"default_on": False, "socs": []}
     assert "M3 is not on by default" in err and "M6 is not on by default" in err
 
