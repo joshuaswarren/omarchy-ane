@@ -3,6 +3,11 @@
 # timer then starts both. gh needs Actions write access to this repo.
 [Unit]
 Description=Dispatch the hourly G05 reachability and busy report to GitHub Actions
+# The token's REST budget is shared with every lane on the collector and can
+# be spent before the hour turns. Retry for most of the hour; a late dispatch
+# replays the same two complete hours.
+StartLimitIntervalSec=55min
+StartLimitBurst=6
 
 [Service]
 Type=oneshot
@@ -14,6 +19,9 @@ ExecStart=/bin/bash -eo pipefail -c ' \
     inputs=$(journalctl --user --quiet --no-pager --since=-3h -t omarchy-ane-heartbeat -o cat | \
         /usr/bin/python3 tools/boot_lease_heartbeat.py --g05-feed --g05-ci-input); \
     gh workflow run g05-reachability.yml --repo joshuaswarren/omarchy-ane --ref main --json <<< "$inputs"'
+Restart=on-failure
+RestartSec=10min
+TimeoutStartSec=2min
 
 [Install]
 WantedBy=omarchy-ane-g05.service
