@@ -28,7 +28,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Fail for an unreachable Mac or real-work busy below 90 percent
+      # The gate also fails when the replayed hourly payload lacks a
+      # registered Mac's real_work_busy_percent field (goal G05: the
+      # 16-inch M1 Max row; a null value is legal, a missing field is not).
+      - name: Fail for an unreachable Mac, low real-work busy, or a missing busy percentage
         env:
           AS_OF: ${{ inputs.as_of }}
           HEARTBEATS: ${{ inputs.heartbeats }}
