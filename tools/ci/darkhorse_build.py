@@ -7,7 +7,8 @@ local coder (opencode): a cloud coder cannot see the build directory. No
 inbound runner or GitHub write credential is needed for the build itself.
 Exit nonzero on dispatch, build, test or receipt failure.
 For a recurring job, set DARKHORSE_CI_STATE to a private file outside the
-checkout. It records the last attempted SHA so a bad build cannot loop. Run
+checkout. It records the last SHA that reached a worker, so a bad build cannot
+loop, and a missing pool or a failed fetch is tried again on the next run. Run
 without that variable for a manual retry.
 Every run lands its receipt twice: a JSON copy under DARKHORSE_CI_RECEIPTS
 when that directory is set, and a darkhorse-ci-receipt workflow dispatch that
@@ -149,7 +150,7 @@ async def dispatch(pool, project, sha, message, adapter):
     return worker["id"]
 
 
-def build(sha):
+def build(sha, started=lambda: None):
     from darkhorse.packs.crew import pool_picker, pools
     from darkhorse.packs.crew.adapters.t3 import T3WorkerAdapter
 
@@ -165,6 +166,7 @@ def build(sha):
     with tempfile.TemporaryDirectory(prefix="ane-ci-") as tmp:
         directory = Path(tmp)
         message = prepare(directory, sha)
+        started()  # no earlier: an outage above must leave the commit to the next run
         try:
             worker_id = asyncio.run(dispatch(pool, project, sha, message, T3WorkerAdapter()))
             outputs = verify(directory, sha)
@@ -195,10 +197,13 @@ def main():
         fp.seek(0)
         if fp.read().strip() == sha:
             return
-        fp.truncate(0)
-        fp.write(sha + "\n")
-        fp.flush()
-        build(sha)
+
+        def started():
+            fp.truncate(0)
+            fp.write(sha + "\n")
+            fp.flush()
+
+        build(sha, started)
 
 
 if __name__ == "__main__":

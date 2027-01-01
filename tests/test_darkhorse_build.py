@@ -63,13 +63,20 @@ def test_only_successful_build_of_requested_revision_passes(tmp_path, monkeypatc
 def test_recurring_job_dispatches_once_even_after_failure(tmp_path, monkeypatch):
     monkeypatch.setenv("DARKHORSE_CI_STATE", str(tmp_path / "last"))
     monkeypatch.setattr(ci, "main_revision", Mock(side_effect=[SHA, SHA, "b" * 40]))
-    build = Mock(side_effect=[RuntimeError("failed build"), None])
+    built = []
+
+    def build(sha, started):
+        started()
+        built.append(sha)
+        if sha == SHA:
+            raise RuntimeError("failed build")
+
     monkeypatch.setattr(ci, "build", build)
     with pytest.raises(RuntimeError, match="failed build"):
         ci.main()
     ci.main()
     ci.main()
-    assert [call.args[0] for call in build.call_args_list] == [SHA, "b" * 40]
+    assert built == [SHA, "b" * 40]
 
 def test_verify_returns_the_output_hashes(tmp_path):
     for output in ci.OUTPUTS:
@@ -125,7 +132,7 @@ def fake_darkhorse(adapter):
         pools=types.SimpleNamespace(load=Mock(return_value=[dict(POOL)]),
                                     pools_path=Mock(return_value="pools.json")),
         pool_picker=types.SimpleNamespace(PoolPicker=lambda candidates: types.SimpleNamespace(
-            choose=lambda *args, **kwargs: dict(POOL))))
+            choose=lambda *args, **kwargs: candidates[0] if candidates else None)))
     t3 = types.SimpleNamespace(T3WorkerAdapter=Mock(return_value=adapter))
     return {"darkhorse": types.ModuleType("darkhorse"),
             "darkhorse.packs": types.ModuleType("darkhorse.packs"),
@@ -153,3 +160,38 @@ def test_a_failed_build_still_lands_its_fail_receipt(monkeypatch):
     assert saved[0]["worker"] == "" and stopped and stopped[0].startswith("ane-ci-")
     assert landed == saved
     adapter.stop.assert_awaited_once()
+
+
+@pytest.mark.parametrize("outage", ["no pool", "fetch"])
+def test_an_outage_before_the_worker_starts_is_tried_again(tmp_path, monkeypatch, outage):
+    monkeypatch.setenv("DARKHORSE_T3_PROJECT", "proj")
+    monkeypatch.setenv("DARKHORSE_CI_STATE", str(tmp_path / "last"))
+    monkeypatch.setattr(ci, "main_revision", lambda: SHA)
+    monkeypatch.setattr(ci, "verify", lambda directory, sha: {})
+    landed = []
+    monkeypatch.setattr(ci, "save_receipt", lambda record: None)
+    monkeypatch.setattr(ci, "land", lambda record: landed.append(record["outcome"]))
+    adapter = AsyncMock()
+    adapter.probe.return_value = "idle"
+    modules = fake_darkhorse(adapter)
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    run = Mock()
+    monkeypatch.setattr(ci.subprocess, "run", run)
+    if outage == "no pool":
+        modules["darkhorse.packs.crew"].pools.load.side_effect = [[], [dict(POOL)]]
+        error = SystemExit
+    else:
+        error = subprocess.CalledProcessError
+        run.side_effect = error(128, ["git", "fetch"])
+
+    with pytest.raises(error):
+        ci.main()
+    adapter.send.assert_not_awaited()
+    assert landed == []
+
+    run.side_effect = None
+    ci.main()  # the next timer run builds the same commit
+    ci.main()  # and the one after that has nothing to do
+    adapter.send.assert_awaited_once()
+    assert landed == ["PASS"]
