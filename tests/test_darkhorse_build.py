@@ -47,6 +47,24 @@ def test_a_send_that_outlives_its_long_poll_waits_for_the_marker(monkeypatch):
     adapter.stop.assert_awaited_once()
 
 
+def test_a_question_after_sends_slice_is_still_answered(monkeypatch):
+    # send answers approval questions only while it runs; after that, each probe does.
+    monkeypatch.setenv("DARKHORSE_CI_POLL", "0")
+    monkeypatch.setenv("DARKHORSE_CI_TIMEOUT", "1")
+    adapter = AsyncMock()
+    adapter.send.side_effect = TimeoutError
+    answered = []
+
+    async def probe(worker):
+        answered.append(worker)
+        if len(answered) == 1:
+            raise OSError("one failed look must not fail the build")
+        return "gone"
+    adapter.probe.side_effect = probe
+    worker_id = asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter, lambda: len(answered) == 2))
+    assert [worker["id"] for worker in answered] == [worker_id] * 2
+
+
 def test_the_deadline_covers_the_whole_marker_wait(monkeypatch):
     monkeypatch.setenv("DARKHORSE_CI_TIMEOUT", "1")
     monkeypatch.setenv("DARKHORSE_CI_POLL", "2")

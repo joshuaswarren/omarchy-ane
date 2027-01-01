@@ -18,6 +18,7 @@ tools/systemd/omarchy-ane-darkhorse-ci.timer; see its comments for setup.
 """
 
 import asyncio
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -161,6 +162,10 @@ async def dispatch(pool, project, sha, message, adapter, done):
         # threads. The worker's own last act is the completion signal: it writes the marker into the
         # shared build directory. Poll for that instead of the server's word.
         while not done():
+            # Only probe answers approval questions once send's slice is over. Its state is not used,
+            # and a failed look costs nothing: the next round asks again.
+            with contextlib.suppress(Exception):
+                await adapter.probe(worker)
             remaining = deadline - loop.time()
             if remaining <= poll:
                 raise RuntimeError("the worker deadline expired before the marker appeared")
