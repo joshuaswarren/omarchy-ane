@@ -24,51 +24,36 @@ def test_only_unmetered_t3_workers_are_eligible():
     picker.return_value.choose.assert_called_once_with({"tier": "T1"}, route="worker")
 
 
-def test_dispatch_uses_repo_project_and_a_returned_send_still_probes(monkeypatch):
-    monkeypatch.setenv("DARKHORSE_CI_POLL", "0")
+def test_dispatch_uses_repo_project_and_stops_the_worker_once_the_marker_is_down():
     adapter = AsyncMock()
     adapter.send.return_value = "delivered (working)"
-    adapter.probe.side_effect = ["working", "idle"]
-    worker_id = asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
+    worker_id = asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter, lambda: True))
     worker, message = adapter.send.await_args.args
     assert worker["thread"] == "t3 local repo-project"
     assert adapter.send.await_args.kwargs["model_selection"] == "example/small"
     assert message == "build"
     assert worker_id == worker["id"]
-    # send's own wait ending is not settlement: the answer said the worker still works,
-    # so the run waits on probe until the thread answers idle
-    assert adapter.probe.await_count == 2
-    adapter.stop.assert_not_awaited()
+    adapter.probe.assert_not_awaited()
+    adapter.stop.assert_awaited_once_with(worker)
 
 
-def test_a_send_that_outlives_its_long_poll_settles_by_probing(monkeypatch):
+def test_a_send_that_outlives_its_long_poll_waits_for_the_marker(monkeypatch):
     monkeypatch.setenv("DARKHORSE_CI_POLL", "0")
     adapter = AsyncMock()
     adapter.send.side_effect = TimeoutError
-    adapter.probe.side_effect = ["working", "idle"]
-    worker_id = asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
+    marks = iter([False, True])
+    worker_id = asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter, lambda: next(marks)))
     assert worker_id.startswith("ane-ci-")
-    adapter.stop.assert_not_awaited()
-
-
-def test_a_worker_thread_that_dies_during_the_probe_is_an_error(monkeypatch):
-    monkeypatch.setenv("DARKHORSE_CI_POLL", "0")
-    adapter = AsyncMock()
-    adapter.send.side_effect = TimeoutError
-    adapter.probe.return_value = "gone"
-    with pytest.raises(RuntimeError, match="thread is gone"):
-        asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
     adapter.stop.assert_awaited_once()
 
 
-def test_the_deadline_covers_the_whole_probe_wait(monkeypatch):
+def test_the_deadline_covers_the_whole_marker_wait(monkeypatch):
     monkeypatch.setenv("DARKHORSE_CI_TIMEOUT", "1")
     monkeypatch.setenv("DARKHORSE_CI_POLL", "2")
     adapter = AsyncMock()
     adapter.send.side_effect = TimeoutError
-    adapter.probe.return_value = "working"
-    with pytest.raises(RuntimeError, match="deadline expired"):
-        asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
+    with pytest.raises(RuntimeError, match="marker appeared"):
+        asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter, lambda: False))
     adapter.stop.assert_awaited_once()
 
 
@@ -206,8 +191,13 @@ def test_an_outage_before_the_worker_starts_is_tried_again(tmp_path, monkeypatch
     landed = []
     monkeypatch.setattr(ci, "save_receipt", lambda record: None)
     monkeypatch.setattr(ci, "land", lambda record: landed.append(record["outcome"]))
+    dispatched = []
+
+    async def fake_dispatch(pool, project, sha, message, adapter, done):
+        dispatched.append(sha)
+        return "worker-1"
+    monkeypatch.setattr(ci, "dispatch", fake_dispatch)
     adapter = AsyncMock()
-    adapter.probe.return_value = "idle"
     modules = fake_darkhorse(adapter)
     for name, module in modules.items():
         monkeypatch.setitem(sys.modules, name, module)
@@ -223,10 +213,10 @@ def test_an_outage_before_the_worker_starts_is_tried_again(tmp_path, monkeypatch
     with pytest.raises(error):
         ci.main()
     adapter.send.assert_not_awaited()
-    assert landed == []
+    assert landed == [] and dispatched == []
 
     run.side_effect = None
     ci.main()  # the next timer run builds the same commit
     ci.main()  # and the one after that has nothing to do
-    adapter.send.assert_awaited_once()
+    assert dispatched == [SHA]
     assert landed == ["PASS"]
