@@ -71,9 +71,10 @@ below 90. A retry does not count as another interval.
 On the collector, enable tools/systemd/omarchy-ane-g05-ci.service alongside
 the hourly timer. It dispatches registered Mac identities, last-seen
 timestamps and hourly busy percentages. GitHub can refuse the dispatch when
-the token's REST budget is spent, so the unit restarts every ten minutes,
-six starts at most in 55 minutes. Use the local feed, not the CI replay,
-for per-engine detail and denials.
+the token's REST budget is spent, so the unit restarts every eight minutes,
+six starts at most in 55 minutes. A seventh start is refused, so a unit that
+fails six times stays failed. Use the local feed, not the CI replay, for
+per-engine detail and denials.
 
 The collector's own hourly report is gated on useful work separately:
     python3 tools/boot_lease_heartbeat.py --g05-feed --g05-busy-gate
