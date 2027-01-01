@@ -110,15 +110,17 @@ def save_receipt(receipt):
 
 
 def land(receipt):
-    """Dispatch the receipt workflow so the run lands on GitHub without a manual step."""
+    """Dispatch the receipt workflow so the run lands on GitHub without a manual step.
+
+    Only the commit, the outcome and the four output hashes leave the host (w71): the
+    workflow log and its artifacts are public, and a log tail, worker or pool id says
+    which machine and account built main. DARKHORSE_CI_RECEIPTS keeps the full receipt.
+    """
     subprocess.run([
         "gh", "workflow", "run", RECEIPT_WORKFLOW, "--repo", REPO_SLUG, "--ref", "main",
         "-f", f"sha={receipt['sha']}",
         "-f", f"outcome={receipt['outcome']}",
-        "-f", f"pool={receipt['pool']}",
-        "-f", f"worker={receipt['worker']}",
         "-f", f"outputs={json.dumps(receipt['outputs'], sort_keys=True)}",
-        "-f", f"log={receipt['log_tail']}",
     ], check=True)
 
 

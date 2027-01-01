@@ -1,9 +1,10 @@
 name: Darkhorse T3 CI receipt
 
-# The Darkhorse host dispatches this after every trusted main build
+# The trusted build host dispatches this after every trusted main build
 # (tools/ci/darkhorse_build.py). This run is the receipt: it pins the commit,
-# the pool and the four build output hashes, keeps the build log tail as an
-# artifact, and sets the ci/darkhorse-t3 commit status on the built commit.
+# the outcome and the four build output hashes — the only fields that leave
+# the host (the build log, the worker and the pool stay in DARKHORSE_CI_RECEIPTS
+# there) — and sets the ci/darkhorse-t3 commit status on the built commit.
 # A malformed receipt fails the run, and a FAIL outcome lands as a red
 # receipt and a red status, never silently.
 
@@ -18,26 +19,11 @@ on:
         description: PASS or FAIL from tools/ci/darkhorse_build.py
         required: true
         type: string
-      pool:
-        description: Darkhorse pool id that ran the build
-        required: true
-        type: string
-      worker:
-        description: T3 worker id
-        required: false
-        type: string
-        default: ""
       outputs:
         description: JSON object of build output name to sha256
         required: false
         type: string
         default: "{}"
-      log:
-        description: Tail of the T3 worker's build log
-        required: false
-        type: string
-        default: ""
-
 permissions:
   contents: read
   statuses: write
@@ -52,10 +38,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RECEIPT_SHA: ${{ inputs.sha }}
           RECEIPT_OUTCOME: ${{ inputs.outcome }}
-          RECEIPT_POOL: ${{ inputs.pool }}
-          RECEIPT_WORKER: ${{ inputs.worker }}
           RECEIPT_OUTPUTS: ${{ inputs.outputs }}
-          RECEIPT_LOG: ${{ inputs.log }}
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -64,8 +47,6 @@ jobs:
 
           sha = os.environ["RECEIPT_SHA"].strip()
           outcome = os.environ["RECEIPT_OUTCOME"].strip().upper()
-          pool = os.environ["RECEIPT_POOL"].strip()
-          worker = os.environ["RECEIPT_WORKER"].strip()
           repo = os.environ["REPO"]
           run_url = os.environ["RUN_URL"]
           expected = ("libane/libane.a", "tools/ane-run", "tools/ane-staged-ab", "tools/test_libane_v3")
@@ -75,8 +56,6 @@ jobs:
               problems.append(f"sha is not a full commit sha: {sha!r}")
           if outcome not in ("PASS", "FAIL"):
               problems.append(f"outcome must be PASS or FAIL, got {outcome!r}")
-          if not pool:
-              problems.append("pool is empty")
           try:
               outputs = json.loads(os.environ.get("RECEIPT_OUTPUTS") or "{}")
               if not isinstance(outputs, dict):
@@ -93,12 +72,11 @@ jobs:
           receipt_dir = pathlib.Path("receipt")
           receipt_dir.mkdir(exist_ok=True)
           receipt = {
-              "sha": sha, "outcome": outcome, "pool": pool, "worker": worker,
+              "sha": sha, "outcome": outcome,
               "outputs": outputs, "problems": problems,
               "run_url": run_url,
           }
           (receipt_dir / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-          (receipt_dir / "build-log-tail.txt").write_text(os.environ.get("RECEIPT_LOG", ""))
           print(json.dumps(receipt, indent=2))
 
           summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
@@ -106,7 +84,7 @@ jobs:
               "## Darkhorse T3 CI receipt",
               "",
               f"- commit: `{sha}`",
-              f"- outcome: **{outcome}** on pool `{pool}`" + (f" (worker `{worker}`)" if worker else ""),
+              f"- outcome: **{outcome}**",
               f"- problems: {len(problems)}",
               "",
           ]
@@ -117,7 +95,7 @@ jobs:
           summary.write_text("\n".join(lines))
 
           state = "success" if outcome == "PASS" and not problems else "failure"
-          description = f"darkhorse t3 {pool}: {outcome}"
+          description = f"darkhorse t3: {outcome}"
           if problems:
               description += f" ({len(problems)} problems)"
           description = description[:140]

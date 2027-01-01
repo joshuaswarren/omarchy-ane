@@ -112,9 +112,11 @@ def test_landing_dispatches_the_receipt_workflow(monkeypatch):
     assert argv[:4] == ["gh", "workflow", "run", ci.RECEIPT_WORKFLOW]
     assert "--repo" in argv and ci.REPO_SLUG in argv and "--ref" in argv and "main" in argv
     pairs = dict(part.split("=", 1) for part in argv[argv.index("-f") + 1 :: 2])
-    assert pairs["sha"] == SHA and pairs["outcome"] == "PASS" and pairs["pool"] == "t3-opencode"
+    assert pairs["sha"] == SHA and pairs["outcome"] == "PASS"
     assert json.loads(pairs["outputs"]) == {name: "1" * 64 for name in ci.OUTPUTS}
-    assert pairs["log"] == "tail"
+    # w71: the workflow log and artifacts are public — only the commit, the outcome and
+    # the four hashes may leave the host; no pool id, worker id or log tail.
+    assert set(pairs) == {"sha", "outcome", "outputs"}
 
 
 def fake_darkhorse(adapter):
