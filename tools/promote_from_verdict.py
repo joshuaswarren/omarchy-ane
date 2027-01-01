@@ -48,7 +48,8 @@ merge one promotion and fail on the next, so the tag range, not the run, is
 the unit -- each with its verdict, chip, row shas, driver_source and merge
 sha, plus the checker artifact. The source-tarball sha256 goes to the job
 summary (ANE_RELEASE_TARBALL_URL overrides the archive URL, for offline
-runs).
+runs). The release carries release-manifest.json (tools/release_manifest.py):
+default_on per chip family, as this tree's packaging/dt/overlays has it.
 
 aurora-plan and aurora-pr: for every chip whose targets include aurora-dt (a
 PROMOTE, or an ON chip, with a passing row that ran the kernel's own driver,
@@ -90,11 +91,14 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import textwrap
 import urllib.request
 from pathlib import Path
 
 import aurora_dt
+import release_manifest
+from check_release_families import Refuse
 from promotion_check import AURORA_DT, DRIVER_SOURCE, INTREE, ON
 
 REPO = Path(__file__).resolve().parents[1]
@@ -398,6 +402,13 @@ def release(verdict):
              + f"\n\nThe CHANGELOG section {version[1:]} has the details. Checker artifact: "
                f"https://github.com/{slug}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}")
     print(notes)
+    # Before the first write: a table the generator refuses must not leave a
+    # pushed release commit or tag behind.
+    try:
+        manifest = json.dumps(release_manifest.generate(), indent=2) + "\n"
+    except Refuse as e:
+        raise Fail(f"release: no release manifest: {e}")
+    print(f"release: release-manifest.json\n{manifest}", end="")
     if DRY:
         return
     (REPO / "CHANGELOG.md").write_text(moved)
@@ -411,6 +422,10 @@ def release(verdict):
     sh("git", "tag", version)
     sh("git", "push", "origin", version)
     gh(f"repos/{slug}/releases", "POST", {"tag_name": version, "name": version, "body": notes})
+    with tempfile.TemporaryDirectory() as td:
+        asset = Path(td) / "release-manifest.json"
+        asset.write_text(manifest)
+        sh("gh", "release", "upload", version, str(asset), "--repo", slug)
     url = os.environ.get("ANE_RELEASE_TARBALL_URL") \
         or f"https://github.com/{slug}/archive/refs/tags/{version}.tar.gz"
     tarball = urllib.request.urlopen(url, timeout=60).read()

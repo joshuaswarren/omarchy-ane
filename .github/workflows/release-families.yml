@@ -40,3 +40,9 @@ jobs:
         run: python3 tools/test_check_release_families.py
       - name: the release manifest keeps four chip families on by default
         run: python3 tools/check_release_families.py
+      - name: generate the release manifest JSON
+        if: ${{ !cancelled() }}
+        run: python3 tools/release_manifest.py
+      - name: the generated manifest has default_on=true for M1, M2, M3 and M6
+        if: ${{ !cancelled() }}
+        run: python3 tools/test_release_manifest.py

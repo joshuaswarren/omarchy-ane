@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "families": {
+    "M1": {
+      "default_on": true,
+      "default_on_socs": ["t8103"]
+    },
+    "M2": {
+      "default_on": true,
+      "default_on_socs": ["t8112"]
+    },
+    "M3": {
+      "default_on": true,
+      "default_on_socs": ["t8122"]
+    }
+  }
+}
