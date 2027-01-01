@@ -24,16 +24,20 @@ def test_only_unmetered_t3_workers_are_eligible():
     picker.return_value.choose.assert_called_once_with({"tier": "T1"}, route="worker")
 
 
-def test_dispatch_uses_repo_project_and_a_settled_send_needs_no_probe():
+def test_dispatch_uses_repo_project_and_a_returned_send_still_probes(monkeypatch):
+    monkeypatch.setenv("DARKHORSE_CI_POLL", "0")
     adapter = AsyncMock()
     adapter.send.return_value = "delivered (working)"
+    adapter.probe.side_effect = ["working", "idle"]
     worker_id = asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
     worker, message = adapter.send.await_args.args
     assert worker["thread"] == "t3 local repo-project"
     assert adapter.send.await_args.kwargs["model_selection"] == "example/small"
     assert message == "build"
     assert worker_id == worker["id"]
-    adapter.probe.assert_not_awaited()
+    # send's own wait ending is not settlement: the answer said the worker still works,
+    # so the run waits on probe until the thread answers idle
+    assert adapter.probe.await_count == 2
     adapter.stop.assert_not_awaited()
 
 

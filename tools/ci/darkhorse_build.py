@@ -148,23 +148,27 @@ async def dispatch(pool, project, sha, message, adapter):
             poll = 30
         loop = asyncio.get_running_loop()
         deadline = loop.time() + limit
-        settled = True
         try:
             async with asyncio.timeout(min(limit, 1815)):
                 await adapter.send(worker, message, model_selection=f"{pool['provider']}/{pool['model']}",
                                    runtime_mode=pool.get("runtimeMode"), auto_approve=pool.get("autoApprove"))
         except TimeoutError:
-            settled = False  # the long-poll slice ended with the run still going: probe for it
-        while not settled:
-            remaining = deadline - loop.time()
-            if remaining <= poll:
-                raise RuntimeError("the worker deadline expired before the turn finished")
-            await asyncio.sleep(poll)
+            pass  # the long-poll slice ended with the run still going: probe for it
+        # A normal send return is not settlement either: send's own 1800s wait can
+        # end first with the worker still going ("delivered (working)", "awaiting
+        # approval"), and returning here would land a FAIL receipt and delete the
+        # build directory under a live worker. Only probe's "idle" is done; every
+        # other answer keeps waiting under the same deadline.
+        while True:
             state = await adapter.probe(worker)
             if state == "idle":
-                settled = True
-            elif state == "gone":
+                break
+            if state == "gone":
                 raise RuntimeError("the T3 worker thread is gone")
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise RuntimeError("the worker deadline expired before the turn finished")
+            await asyncio.sleep(min(poll, remaining))
     except BaseException:
         await adapter.stop(worker)
         raise
