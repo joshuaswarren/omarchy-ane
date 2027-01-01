@@ -7,6 +7,9 @@ name: release-families
 # non-data-only overlay row. Until the M3 and M6 promotions land
 # (docs/promotion.md, "Promotion readiness audit (M3-M6)") this job fails on
 # purpose: the red job is the reminder, and its error names what is missing.
+# The job still emits the manifest as JSON (release-manifest.json: every
+# family with default_on and its SoCs, M1/M2/M3/M6 always listed) -- the log
+# line and the run artifact are the release receipt while the gate is red.
 # It runs when a commit touches something the check reads: the manifest, the
 # SoC data or the check itself. On every other change it could only repeat the
 # known answer, and a red check there blocked pull requests that cannot fix it.
@@ -38,5 +41,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: check behaves as asserted
         run: python3 tools/test_check_release_families.py
-      - name: the release manifest keeps four chip families on by default
-        run: python3 tools/check_release_families.py
+      - name: emit the release manifest JSON and keep four chip families on by default
+        run: |
+          status=0
+          python3 tools/check_release_families.py --json > release-manifest.json || status=$?
+          cat release-manifest.json
+          exit "$status"
+      - name: ship the emitted manifest as the run's artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest
+          path: release-manifest.json

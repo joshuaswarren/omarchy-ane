@@ -17,13 +17,18 @@ Goal G48 (2026-12-30): a release must not quietly carry fewer than four
 default-on chip families. The required four are M1, M2, M3 and M6. Until the
 M3 and M6 promotions land (docs/promotion.md, "Promotion readiness audit
 (M3-M6)") this gate fails on purpose: the red job is the reminder, and the
-error names the families and rows that are missing.
+error names the families and rows that are missing. --json prints the manifest
+as JSON on stdout -- every family the gate knows, with default_on and the SoCs
+whose row says enabled, the required four always present -- so the job emits
+the release receipt even while it is red, and the gate exit never changes.
 
 Usage:
   check_release_families.py               check the tree; exit 1 below four families
+  check_release_families.py --json        emit the manifest JSON; same exit
   check_release_families.py --manifest P --data-dir D   read elsewhere (tests)
 """
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -103,8 +108,25 @@ def default_on(manifest, data_dir):
     return on
 
 
-def check(manifest, data_dir):
+def manifest_doc(on):
+    """The release manifest as a JSON-able dict: every family the gate knows
+    with default_on and the SoCs whose overlay row says enabled, the four
+    required families always present (default_on false, no SoCs, while the
+    family has no enabled row)."""
+    families = {}
+    for fam in sorted(set(REQUIRED) | set(on)):
+        socs = sorted(on.get(fam, ()))
+        families[fam] = {"default_on": bool(socs), "socs": socs}
+    return {"required": list(REQUIRED), "families": families}
+
+
+def check(manifest, data_dir, json_out=False):
     on = default_on(manifest, data_dir)
+    if json_out:
+        # Pure JSON on stdout -- the release receipt a CI job writes to
+        # release-manifest.json and ships as an artifact; the human
+        # diagnostics below stay on stderr either way.
+        print(json.dumps(manifest_doc(on), indent=2))
     missing = [f for f in REQUIRED if f not in on]
     if missing:
         names = {f: ", ".join(s for s, fam in sorted(FAMILY.items()) if fam == f) for f in missing}
@@ -120,8 +142,9 @@ def check(manifest, data_dir):
         print("  tools/promote_chip.py --chip SOC --to default-on (docs/promotion.md, the M3-M6 audit).",
               file=sys.stderr)
         return 1
-    summary = ", ".join(f"{fam} ({', '.join(sorted(socs))})" for fam, socs in sorted(on.items()))
-    print(f"ok: the release manifest keeps {len(on)} chip families on by default: {summary}")
+    if not json_out:
+        summary = ", ".join(f"{fam} ({', '.join(sorted(socs))})" for fam, socs in sorted(on.items()))
+        print(f"ok: the release manifest keeps {len(on)} chip families on by default: {summary}")
     return 0
 
 
@@ -132,9 +155,11 @@ def main(argv=None):
                     help="the release manifest (default: packaging/dt/overlays)")
     ap.add_argument("--data-dir", type=Path, default=DATA,
                     help="the data-only records (default: data/ane-soc)")
+    ap.add_argument("--json", action="store_true",
+                    help="print the manifest JSON on stdout (diagnostics stay on stderr)")
     args = ap.parse_args(argv)
     try:
-        return check(args.manifest, args.data_dir)
+        return check(args.manifest, args.data_dir, json_out=args.json)
     except Refuse as e:
         print(f"FAIL: {e}", file=sys.stderr)
         return 1

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `ci`: `release-families` emits the release manifest JSON (G48): every family the gate knows
+  with `default_on` and its enabled SoCs, M1/M2/M3/M6 always listed — pure JSON on stdout,
+  written to `release-manifest.json` in the job, catted into the log and shipped as the run's
+  `release-manifest` artifact even while the gate is red. The exit code is unchanged: the job
+  still fails while any of the four required families is missing or not on by default (M3 and
+  M6 are still data-only records; the M3-M6 audit owns their promotion).
 - `ci`: the trusted build no longer dies at the dispatch deadline while the worker finishes. On the t3-pi pool the worker writes the `passed` marker 15 to 18 minutes in, but the server never settles such a thread: `send`'s long-poll never returned across five runs, `probe` kept reading working after the worker was done, and each timed-out run landed a FAIL receipt for a build that had passed. `dispatch` now treats `send` as delivery only (a 120 s bound), then polls the shared build directory every `DARKHORSE_CI_POLL` seconds (15 by default) for the marker the worker writes as its last act, until `DARKHORSE_CI_TIMEOUT` (2400, with the unit's `TimeoutStartSec` at 2600) runs out. A worker that answered the one command is a PASS receipt, not a red one.
 - `ci`: a missing Darkhorse pool or a failed fetch no longer costs a main commit its build. `tools/ci/darkhorse_build.py` now records a commit only when its worker starts, so the next timer run tries it again. A build that ran and failed still runs only once.
 - `ci`: `release-families` runs only when a commit touches the overlay manifest, the SoC data or the check itself. It stays red there until M3 and M6 are on by default, and it no longer blocks every other pull request.
