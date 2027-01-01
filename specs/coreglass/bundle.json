@@ -1,8 +1,8 @@
 {
   "schema": "omarchy-ane/coreglass-safety-bundle/v1",
-  "coreglass_commit": "1b3dafdd0673f2ba0adc4a0899d12054b6f2d79b",
-  "coreglass_commit_date": "2026-12-31T21:47:34-06:00",
-  "refreshed_at": "2027-01-01T04:01:13+00:00",
+  "coreglass_commit": "4a2145e3316cf4b7d05d3e7576f43f13d27858f6",
+  "coreglass_commit_date": "2027-01-01T01:30:24-06:00",
+  "refreshed_at": "2027-01-01T08:24:41+00:00",
   "watched_paths": [
     "ane/",
     "rtkit/",
