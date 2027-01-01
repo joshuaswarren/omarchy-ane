@@ -22,7 +22,7 @@
  *
  * Input fields:
  *   version        : must equal ANE_H18_RES_ABI_VERSION (1).
- *   flags          : must be 0.
+ *   flags          : 0 or ANE_H18_RES_CALL_F_NODIGEST.
  *   handle         : 64-bit resident handle returned by ASCII "retain".
  *   in_surface_id  : ANEP plain-input surface id (dir == 0, with both ANEP
  *                    data offset and data size equal to 0) of that program.
@@ -41,7 +41,8 @@
  * Output buffer and metadata fields are valid only when ioctl returns 0
  * (unspecified on any errno, as copy_to_user may partially copy before EFAULT):
  *   latency_ns     : matched-finish call latency in nanoseconds.
- *   digest         : FNV-1a 64-bit digest over all u32 words of out_surface_id.
+ *   digest         : FNV-1a 64-bit digest over all u32 words of out_surface_id
+ *                    (0 when ANE_H18_RES_CALL_F_NODIGEST is set).
  *   output_bytes   : exact bytes copied to out_ptr (always == out_len on 0).
  *
  * Status is reported strictly via syscall errno (0 on success; -EINVAL,
@@ -82,9 +83,22 @@ struct ane_h18_res_call_io {
  * Pre-loaded read-only input surfaces (ANEP dir == 0 with nonzero data) stay
  * untouched across calls; scratch surfaces (dir == 2) are zeroed before call.
  * Unused entries in inputs[in_count..] and outputs[out_count..] must be zero.
- * digest is FNV-1a 64-bit over all u32 words of outputs[0].surface_id.
+ * digest is FNV-1a 64-bit over all u32 words of outputs[0].surface_id
+ * (0 when ANE_H18_RES_CALL_F_NODIGEST is set). flags takes 0 or
+ * ANE_H18_RES_CALL_F_NODIGEST.
  */
 #define ANE_H18_RES_MAX_USER_IO	8U
+
+/*
+ * call_io / call_multi_io flags. ANE_H18_RES_CALL_F_NODIGEST skips the
+ * FNV-1a pass over the output surface: the hash walks every u32 word of
+ * the surface through a serial dependent multiply, which costs on the
+ * order of a hundred microseconds on a half-megabyte surface - more than
+ * the marshal copies it rides with. digest returns 0 and callers that
+ * compare output bytes themselves lose nothing; anyone reading digest as
+ * a correctness signal keeps flags = 0.
+ */
+#define ANE_H18_RES_CALL_F_NODIGEST	0x1U
 
 struct ane_h18_res_buf_desc {
 	__u32 surface_id;

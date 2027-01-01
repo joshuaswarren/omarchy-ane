@@ -216,6 +216,62 @@ def test_call_multi_request_matches_uapi():
         assert not any(struct.unpack_from("<IIQ", buf, 24 + 8 * 16 + i * 16))
 
 
+def test_call_multi_nodigest_flag_marshals():
+    """CALL_F_NODIGEST rides the flags field; default stays 0."""
+    dev = FakeDev()
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    res.call_multi(handle, [(5, b"\x11" * 64)], [(4, 128)],
+                   flags=ane_chain.CALL_F_NODIGEST)
+    _ver, flags, _h, _ni, _no = struct.unpack_from("<IIQII",
+                                                 dev.ioctls[0][0], 0)
+    assert flags == ane_chain.CALL_F_NODIGEST
+
+
+def test_call_multi_nodigest_falls_back_on_old_kernel():
+    """A driver that predates the flag EINVALs it; the call retries
+    once with flags=0 so the same code runs on old and new kernels."""
+    dev = FakeDev()
+    real_ioctl = dev.ioctl
+    seen = []
+
+    def picky(fd, req, buf):
+        flags = struct.unpack_from("<I", buf, 4)[0]
+        seen.append(flags)
+        if flags:
+            raise OSError(errno.EINVAL, "EINVAL")
+        return real_ioctl(fd, req, buf)
+
+    dev.ioctl = picky
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    _, _, out = res.call_multi(handle, [(5, b"\x11" * 64)], [(4, 127)],
+                               flags=ane_chain.CALL_F_NODIGEST, bucket_bytes=64)
+    assert seen == [ane_chain.CALL_F_NODIGEST, 0]
+    assert out == [b"\x15" * 127]
+    # The retry must populate the same bucket, not an exact-size plan.
+    res.call_multi(handle, [(5, b"\x11" * 64)], [(4, 128)], bucket_bytes=64)
+    assert dev.ioctls[0][2][0][1] is dev.ioctls[1][2][0][1]
+
+
+@pytest.mark.parametrize("flags, error", [(ane_chain.CALL_F_NODIGEST, errno.EIO),
+                                           (2, errno.EINVAL), (0, errno.EINVAL)])
+def test_call_multi_nodigest_propagates_other_errors(flags, error):
+    """Only EINVAL on the known optional flag permits a retry."""
+    dev = FakeDev()
+
+    def broken(fd, req, buf):
+        assert struct.unpack_from("<I", buf, 4)[0] == flags
+        raise OSError(error, "ioctl failed")
+
+    dev.ioctl = broken
+    res = Resident("eng0", dev).open()
+    handle = res.retain("p.anep", 0x30000000, 0x30008000, 0x140, 0, 0)
+    with pytest.raises(OSError) as exc:
+        res.call_multi(handle, [(5, b"\x11" * 64)], [(4, 128)], flags=flags)
+    assert exc.value.errno == error
+
+
 def test_chain_hands_output_bytes_to_the_next_input(tmp_path):
     """Stage 0's output surface bytes land verbatim in stage 1's input."""
     runner, devs = _runner(

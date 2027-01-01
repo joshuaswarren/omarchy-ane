@@ -86,6 +86,7 @@ kern_slot defaults to 1 when section 2 holds bytes behind the 0x4000 const windo
 
 import argparse
 import concurrent.futures
+import errno
 import fcntl
 import json
 import math
@@ -258,6 +259,13 @@ CONST_BYTES = 0x4000
 MULTI_REQ = "<IIQII" + "IIQ" * ANE_H18_RES_MAX_USER_IO * 2 + "QQII"
 assert struct.calcsize(MULTI_REQ) == 304
 
+# struct ane_h18_res_call_multi_io flags: ANE_H18_RES_CALL_F_NODIGEST
+# skips the kernel's FNV-1a pass over the whole output surface - the
+# single largest per-call host cost on big tiles. digest comes back 0;
+# callers that only move bytes (the shexp layer bench) opt in, callers
+# that read digest as a check keep flags=0.
+CALL_F_NODIGEST = 0x1
+
 # struct ane_h18_res_callm_io: version, flags, n, reserved0, then
 # ANE_H18_RES_CALLM_MAX handles, then latency_ns, digest, done, reserved1.
 CALLM_REQ = "<IIII" + "Q" * ANE_H18_RES_CALLM_MAX + "QQII"
@@ -424,16 +432,22 @@ class _ResidentSession:
                 self.fd = None
             self._plans.clear()
 
-    def call_multi(self, handle, inputs, outputs, *, bucket_bytes=None,
+    def call_multi(self, handle, inputs, outputs, flags=0, *, bucket_bytes=None,
                    copy_outputs=True):
         """Optionally round cached surface sizes to bucket_bytes, not wire lengths.
         With copy_outputs=False the driver still writes every output, but
         return (latency_ns, digest, []) without snapshotting the buffers."""
         with self._call_lock:
-            out = _call_multi_io(self.dev, self.fd, self._multi_ioctl,
-                                 handle, inputs, outputs, self._plans,
-                                 bucket_bytes=bucket_bytes,
-                                 copy_outputs=copy_outputs)
+            args = (self.dev, self.fd, self._multi_ioctl, handle, inputs, outputs, self._plans)
+            try:
+                out = _call_multi_io(*args, flags=flags, bucket_bytes=bucket_bytes,
+                                     copy_outputs=copy_outputs)
+            except OSError as exc:
+                if exc.errno != errno.EINVAL or flags != CALL_F_NODIGEST:
+                    raise
+                # Older drivers reject NODIGEST. Retry once with a fresh plan.
+                out = _call_multi_io(*args, bucket_bytes=bucket_bytes,
+                                     copy_outputs=copy_outputs)
             self._last_call_ns = time.monotonic_ns()
             return out
 
@@ -675,7 +689,7 @@ def _pack_multi_descriptors(dev, req, inputs, scratch, variable_outputs):
 
 
 def _call_multi_io(dev, fd, nr, handle, inputs, outputs, plans=None, *,
-                   bucket_bytes=None, copy_outputs=True):
+                   flags=0, bucket_bytes=None, copy_outputs=True):
     """inputs [(surface_id, bytes)]; outputs [(surface_id, len)] ->
     (latency_ns, digest, [bytes]).
 
@@ -694,7 +708,7 @@ def _call_multi_io(dev, fd, nr, handle, inputs, outputs, plans=None, *,
     plan = _take_call_multi_plan(dev, plans, key)
 
     req, out_bufs, scratch = plan
-    struct.pack_into("<IIQII", req, 0, ANE_H18_RES_ABI_VERSION, 0,
+    struct.pack_into("<IIQII", req, 0, ANE_H18_RES_ABI_VERSION, flags,
                      handle, len(inputs), len(outputs))
     # The 304-byte ABI tail is two u64 results and two u32 reserved words.
     # Pack every field without growing the ioctl argument on reuse.

@@ -4161,7 +4161,7 @@ static void pos_residency(void)
 			struct ane_h18_res_call_io bad;
 			int prog_before = sim_prog_n;
 			long r_cmd, r_ver, r_flg, r_res, r_in0, r_out0, r_inp, r_outp;
-			long r_inbig, r_outbig, r_noid, r_swapin, r_swapout, r_out_is_in, r_swapboth, r_badh;
+			long r_inbig, r_outbig, r_noid, r_swapin, r_swapout, r_out_is_in, r_swapboth, r_badh, r_nd;
 
 			memset(&bad, 0, sizeof(bad));
 			bad.version = ANE_H18_RES_ABI_VERSION;
@@ -4175,7 +4175,7 @@ static void pos_residency(void)
 
 			r_cmd = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO + 1, (unsigned long)(uintptr_t)&bad);
 			bad.version = 2; r_ver = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&bad); bad.version = 1;
-			bad.flags = 1; r_flg = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&bad); bad.flags = 0;
+			bad.flags = 2; r_flg = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&bad); bad.flags = 0;
 			bad.reserved = 1; r_res = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&bad); bad.reserved = 0;
 			bad.in_len = 0; r_in0 = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&bad); bad.in_len = 512;
 			bad.out_len = 0; r_out0 = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&bad); bad.out_len = 512;
@@ -4195,6 +4195,18 @@ static void pos_residency(void)
 			    r_swapout == -EINVAL && r_out_is_in == -EINVAL && r_swapboth == -EINVAL && r_badh == -ENOENT &&
 			    sim_prog_n == prog_before && sim_kv_live == 0,
 			    "RP11d CALL_IO rejects bad cmd (-ENOTTY), ABI/bounds/dir (-EINVAL), bad handle (-ENOENT) without issuing firmware call");
+
+			/* NODIGEST is the one defined flag bit: the call runs, the
+			 * output copies back, and digest reports 0 instead of the
+			 * FNV-1a pass over the surface. */
+			memset(out_part, 0xdd, sizeof(out_part));
+			bad.handle = hA;
+			bad.flags = ANE_H18_RES_CALL_F_NODIGEST;
+			bad.digest = expect_digest;
+			r_nd = sim_res_entry.ops->unlocked_ioctl(&f, ANE_H18_IOC_CALL_IO, (unsigned long)(uintptr_t)&bad);
+			chk(r_nd == 0 && bad.digest == 0 && bad.output_bytes == 512 &&
+			    !memcmp(out_part, out_16k, 512),
+			    "RP11d2 CALL_IO NODIGEST copies identical output and returns digest 0");
 		}
 
 		/* RP11e/f: user-copy faults (including partial copies returning 0 < rem < n) and kvmalloc failure (-ENOMEM). */
