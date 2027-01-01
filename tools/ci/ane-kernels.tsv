@@ -34,6 +34,7 @@ tests/fixtures/h18-clip-low/program-0.hwx	0	4	8adadcea836d15b3d8fb5c329ab14775c7
 tests/fixtures/h18-elu/program-0.hwx	0	4	f4f79a2ba37daa624d0e55cd28ff42274a77c4c47250e557247fe8f90ac95c1b
 tests/fixtures/h18-matvec/program-0.hwx	2	6	342fb75e4b94eb21c13a2c9c0a5c0661e6aa67eed7381bd26de8c0295315e152
 tests/fixtures/h18-mul/program-0.hwx	0	6	5dc35679970b8ccfda8004c45788c626364c546377297212ab64f0189cd40e4b
+tests/fixtures/h18-relu-c256/program-0.hwx	0	2	2dd59e884bec48fb2a2f211d1299af634b3f298860eca6669a46a648687e0aae
 tests/fixtures/h18-relu/pack-plain.anep	0	4	259b3f73763feda3178b9cecd5de62a33a8f9194dcdfd82bd3e4ebd8dc25c85f
 tests/fixtures/h18-relu/pack.anep	0	4	11ceaa96427cad049ffbdf1098e36e8c2efab91dd5b3c2db5fd53e440784c95a
 tests/fixtures/h18-relu/program-0.hwx	0	4	00a7e6ef4e88a92c69e82a250191812912904757f97f60b6a2e308c20f64171a

@@ -997,6 +997,96 @@ def test_h18g_pack_shas_are_stageable():
         assert sha in stage, name
 
 
+# NE-05 coverage: the generic relu envelope and the weighted matvec
+# through --h18g --input FILE.
+FIXTURE_RELU_C256 = ROOT / "tests" / "fixtures" / "h18-relu-c256"
+FIXTURE_MATVEC = ROOT / "tests" / "fixtures" / "h18-matvec"
+
+
+def test_h18g_relu_pack_generalizes_past_the_template_channels(tmp_path):
+    """relu-c256 is a mil-hwxc --target H18 generic-unary emit (the
+    c%16==0 elementwise envelope of mil-hwx-compiler#91), past the
+    c64/c512 template pair. It packs with the same elementwise binding
+    and PE-write retarget as the proven c512 recipe, its io surfaces
+    stay 64 bytes per element, and --input tiles at the same stride."""
+    ramp = struct.pack("<256e", *[i / 256.0 - 0.5 for i in range(256)])
+    inp = tmp_path / "in.fp16"
+    inp.write_bytes(ramp)
+    out = tmp_path / "pack.anep"
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(FIXTURE_RELU_C256 / "program-0.hwx"),
+         "--manifest", str(FIXTURE_RELU_C256 / "manifest.json"),
+         "--input", str(inp), "--h18g", "-o", str(out)],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    blob = out.read_bytes()
+    parse_anep(blob)
+    assert _sec4_pairs(blob) == [(6, 5), (7, 4)]
+    stream = _section(blob, 3)
+    words = struct.unpack("<%dI" % (len(stream) // 4), stream)
+    assert 0x80021242 in words, "stream lost the retargeted 0x4908 write"
+    assert 0x80021241 not in words, "stream still writes the H18 reg 0x4904"
+    _, ios = parse_anep(blob)
+    assert [io[:3] for io in ios] == [(5, 0, 0x4000), (4, 1, 0x4000)]
+    bid, dirn, _, doff, dsize = ios[0]
+    assert bid == 5 and dirn == 0 and dsize == 0x4000
+    data = blob[doff:doff + dsize]
+    for k in range(256):
+        assert data[k * 64:k * 64 + 2] == ramp[2 * k:2 * k + 2]
+
+
+def _matvec_pack(tmp_path, input_bytes):
+    inp = tmp_path / "in.fp16"
+    inp.write_bytes(input_bytes)
+    out = tmp_path / "pack.anep"
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER),
+         "--hwx", str(FIXTURE_MATVEC / "program-0.hwx"),
+         "--manifest", str(FIXTURE_MATVEC / "manifest.json"),
+         "--input", str(inp), "--h18g", "-o", str(out)],
+        capture_output=True, text=True)
+    return result, out
+
+
+def test_h18g_matvec_expands_dense_declared_io(tmp_path):
+    """The ANECCompile matvec capture declares dense allocationBytes for
+    both weighted-matvec operands (a: 4096 fp16, b: 64 fp16) and its
+    output. --h18g expands every io surface to the 64-byte tile stride
+    and binds the ports in stream order (two loads, one store)."""
+    result, out = _matvec_pack(tmp_path, b"\x00" * (8192 + 128))
+    assert result.returncode == 0, result.stdout + result.stderr
+    blob = out.read_bytes()
+    parse_anep(blob)
+    assert _sec4_pairs(blob) == [(6, 5), (7, 6), (8, 4)]
+    _, ios = parse_anep(blob)
+    assert [io[:3] for io in ios] == [
+        (5, 0, 4096 * 64), (6, 0, 64 * 64), (4, 1, 64 * 64)]
+
+
+def test_h18g_matvec_input_embeds_each_operand(tmp_path):
+    """--input splits on logicalBytes across the matvec's two inputs and
+    tiles each fp16 one per 64-byte sector."""
+    ramp_a = struct.pack("<4096e", *[i / 4096.0 - 0.5 for i in range(4096)])
+    ramp_b = struct.pack("<64e", *[i / 64.0 - 0.5 for i in range(64)])
+    result, out = _matvec_pack(tmp_path, ramp_a + ramp_b)
+    assert result.returncode == 0, result.stdout + result.stderr
+    blob = out.read_bytes()
+    _, ios = parse_anep(blob)
+    data = {bid: blob[doff:doff + dsize]
+            for bid, dirn, _, doff, dsize in ios if dirn == 0}
+    for k in range(4096):
+        assert data[5][k * 64:k * 64 + 2] == ramp_a[2 * k:2 * k + 2]
+    for k in range(64):
+        assert data[6][k * 64:k * 64 + 2] == ramp_b[2 * k:2 * k + 2]
+
+
+def test_h18g_matvec_short_second_operand_is_refused(tmp_path):
+    """--input that fills a but not the weight column b is refused."""
+    result, _ = _matvec_pack(tmp_path, b"\xaa" * 8192)
+    assert result.returncode != 0, "an input covering only a was accepted"
+
+
 def test_h18_subtype_pack_warns_about_live_trap_words(tmp_path):
     """An H18-subtype stream wrapped without --h18g must not ship silently.
 
