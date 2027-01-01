@@ -10,8 +10,8 @@
 #   systemctl --user enable --now omarchy-ane-darkhorse-ci.timer
 # gh must be logged in with Actions write to this repo: every run lands its
 # receipt as a darkhorse-ci-receipt workflow dispatch. The state file marks
-# the last attempted SHA, so a bad build cannot loop; the next main commit
-# retries naturally.
+# the last SHA that reached a worker, so a bad build cannot loop. A missing pool
+# or a failed fetch is tried again by the next timer run.
 [Unit]
 Description=Build trusted omarchy-ane main on the Darkhorse T3 pool and land the receipt
 
