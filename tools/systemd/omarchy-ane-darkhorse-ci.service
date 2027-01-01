@@ -23,8 +23,8 @@ Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=DARKHORSE_CI_STATE=%h/.local/share/omarchy-ane-darkhorse-ci/last-attempted-sha
 Environment=DARKHORSE_CI_RECEIPTS=%h/.local/share/omarchy-ane-darkhorse-ci/receipts
 ExecStartPre=/usr/bin/mkdir -p %h/.local/share/omarchy-ane-darkhorse-ci/receipts
-Environment=DARKHORSE_CI_TIMEOUT=900
-TimeoutStartSec=1100
+Environment=DARKHORSE_CI_TIMEOUT=2400
+TimeoutStartSec=2600
 ExecStart=make ci-darkhorse
 StandardOutput=journal
 SyslogIdentifier=omarchy-ane-darkhorse-ci

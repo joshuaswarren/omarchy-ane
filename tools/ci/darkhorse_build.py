@@ -132,18 +132,43 @@ async def dispatch(pool, project, sha, message, adapter):
     }
     print(f"commit={sha} runner=t3 pool={pool['id']} worker={worker['id']}", flush=True)
     try:
-        # An omp/pi worker spends minutes on session boot before the one command;
-        # a hung worker is stopped by the same deadline (the state file keeps a
-        # bad build from looping either way).
+        # An omp/pi worker spends minutes on session boot before the one command,
+        # and send's long-poll has not once seen such a turn settle (three runs:
+        # the worker wrote the marker, send never returned). So wait one bounded
+        # long-poll, then probe — the adapter's own recipe: "the caller can still
+        # probe between waits". The deadline covers the whole dance; the state
+        # file keeps a bad build from looping either way.
         try:
-            limit = float(os.environ.get("DARKHORSE_CI_TIMEOUT", "") or 600)
+            limit = float(os.environ.get("DARKHORSE_CI_TIMEOUT", "") or 2400)
         except ValueError:
-            limit = 600
-        async with asyncio.timeout(limit):
-            await adapter.send(worker, message, model_selection=f"{pool['provider']}/{pool['model']}",
-                               runtime_mode=pool.get("runtimeMode"), auto_approve=pool.get("autoApprove"))
-            if await adapter.probe(worker) != "idle":
-                raise RuntimeError("T3 worker did not finish")
+            limit = 2400
+        try:
+            poll = float(os.environ.get("DARKHORSE_CI_POLL", "") or 30)
+        except ValueError:
+            poll = 30
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + limit
+        try:
+            async with asyncio.timeout(min(limit, 1815)):
+                await adapter.send(worker, message, model_selection=f"{pool['provider']}/{pool['model']}",
+                                   runtime_mode=pool.get("runtimeMode"), auto_approve=pool.get("autoApprove"))
+        except TimeoutError:
+            pass  # the long-poll slice ended with the run still going: probe for it
+        # A normal send return is not settlement either: send's own 1800s wait can
+        # end first with the worker still going ("delivered (working)", "awaiting
+        # approval"), and returning here would land a FAIL receipt and delete the
+        # build directory under a live worker. Only probe's "idle" is done; every
+        # other answer keeps waiting under the same deadline.
+        while True:
+            state = await adapter.probe(worker)
+            if state == "idle":
+                break
+            if state == "gone":
+                raise RuntimeError("the T3 worker thread is gone")
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise RuntimeError("the worker deadline expired before the turn finished")
+            await asyncio.sleep(min(poll, remaining))
     except BaseException:
         await adapter.stop(worker)
         raise
