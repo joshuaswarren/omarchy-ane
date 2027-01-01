@@ -5,7 +5,8 @@
 Description=Dispatch the hourly G05 reachability and busy report to GitHub Actions
 # The token's REST budget is shared with every lane on the collector and can
 # be spent before the hour turns. Retry for most of the hour; a late dispatch
-# replays the same two complete hours.
+# replays the same two complete hours. An attempt takes about four seconds,
+# so the bound below keeps the sixth start inside the hour.
 StartLimitIntervalSec=55min
 StartLimitBurst=6
 
@@ -21,7 +22,7 @@ ExecStart=/bin/bash -eo pipefail -c ' \
     gh workflow run g05-reachability.yml --repo joshuaswarren/omarchy-ane --ref main --json <<< "$inputs"'
 Restart=on-failure
 RestartSec=10min
-TimeoutStartSec=2min
+TimeoutStartSec=30s
 
 [Install]
 WantedBy=omarchy-ane-g05.service
