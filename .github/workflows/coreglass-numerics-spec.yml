@@ -1,0 +1,96 @@
+name: coreglass-numerics-spec
+
+# The Coreglass spec pack `numerics` (joshuaswarren/coreglass
+# specs/numerics.json) pins this repo's ANE rounding contracts and
+# accumulator numerics: IEEE nearest-even storage for fp16/fp32/bf16 and the
+# fixed-point accumulator (B from 4 to 31, overflow at 2^(31-B), products in
+# steps of 2^-48), with invariants citing this repo's numerics/rounding
+# surfaces as their source (tools/ane_accumulator.py, the fp16 add reference,
+# the binary-point and overflow docs, the measured receipt). When a numerics
+# surface changes without the pack being re-examined, the spec silently
+# stops describing the model while CI stays green.
+#
+# This job fails any pull request whose Coreglass numerics spec bundle
+# (specs/coreglass/, maintained by tools/coreglass_numerics_bundle.py) is
+# absent or stale. Staleness is a content digest of the watched surfaces, so
+# commit ordering cannot game it: a tree that differs from the recorded
+# digest is older than the last numerics change, full stop.
+#
+# It then judges the repo's claims against the same pinned pack:
+# tools/coreglass_numerics_claims.py extracts the binary points the model
+# and its tests pin, the 218 measured M1/M2 Max outputs replayed by the
+# model, and the nearest-even storage edges of the reference fixtures, and
+# `coreglass check-specs` rejects a PR whose claims contradict the pack (a
+# binary point outside B = 4..31, a model output that no longer matches the
+# measured rows, fixture storage away from nearest-even). A compliant PR
+# passes.
+#
+# To refresh the bundle (a watched surface moved, or the pin bumped), run
+# `python3 tools/coreglass_numerics_bundle.py refresh --coreglass
+# <checkout>` and commit specs/coreglass/ in the same pull request. A
+# deliberate spec revision is the same flow with the pin bumped. Device tie
+# rounding is ties away from zero (ane_f16_add.h) and is not judged here:
+# the pack leaves the product tie direction open.
+
+on:
+  push:
+    branches: [main]
+  # Required check: no paths filter; the watched list is the gate's scope.
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
+# review finding on PR #1011: the gate only ever reads; keep the token that narrow
+permissions:
+  contents: read
+
+concurrency:
+  group: coreglass-numerics-spec-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coreglass-numerics-spec:
+    name: coreglass-numerics-spec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # the same pin the hardware-spec gate (coreglass-hw-spec.yml) and the
+      # safety bundle gate (coreglass-ane-safety-spec.yml) use.
+      COREGLASS_PIN: 1b3dafdd0673f2ba0adc4a0899d12054b6f2d79b
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned coreglass (spec pack + check-specs)
+        run: |
+          git clone --quiet --filter=blob:none \
+            https://github.com/joshuaswarren/coreglass /tmp/coreglass
+          git -C /tmp/coreglass checkout --quiet "$COREGLASS_PIN"
+          echo "pinned $(git -C /tmp/coreglass rev-parse HEAD)"
+      - name: The vendored pack must be the pinned upstream pack, byte for byte
+        # A hand-edited specs/coreglass/numerics.json is not the Coreglass
+        # spec even if its bundle hash was recomputed.
+        run: cmp specs/coreglass/numerics.json /tmp/coreglass/specs/numerics.json
+      - name: The bundle metadata must pin this coreglass commit
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          meta = json.load(open("specs/coreglass/numerics-bundle.json"))
+          if meta.get("coreglass_commit") != os.environ["COREGLASS_PIN"]:
+              sys.exit(f"bundle pins {meta.get('coreglass_commit')}, want {os.environ['COREGLASS_PIN']}"
+                       " — bump COREGLASS_PIN and the bundle together")
+          EOF
+      - name: Gate tool controls (stdlib unittest)
+        run: python3 tools/test_coreglass_numerics_bundle.py -v
+      - name: Fail if the bundle is absent or older than the last numerics change
+        run: python3 tools/coreglass_numerics_bundle.py check
+      - name: Claim extractor tests (stdlib unittest)
+        run: python3 tools/test_coreglass_numerics_claims.py -v
+      - name: Extract the repo's numerics claims (fail closed)
+        run: python3 tools/coreglass_numerics_claims.py --out evidence.json
+      - name: Judge the claims against the numerics pack (check-specs)
+        run: |
+          python3 -m coreglass check-specs evidence.json \
+            --specs /tmp/coreglass/specs
+        env:
+          PYTHONPATH: /tmp/coreglass

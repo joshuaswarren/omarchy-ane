@@ -44,7 +44,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 # ---------------------------------------------------------------------------
@@ -300,7 +300,10 @@ def gpu_cost_us(layer: Layer, c: Chip, ctx: Context) -> float:
 
 
 def route(layer: Layer, c: Chip, ctx: Context = Context()) -> Route:
-    """Pick the cheaper backend for one layer; Mode-2 overlap marks ShExp."""
+    """Price one layer, assuming a MoE partner for Mode-2 ShExp candidates.
+
+    Use plan() to check the actual partner and compare against serial work.
+    """
     gpu = gpu_cost_us(layer, c, ctx)
     try:
         ane = ane_cost_us(layer, c, ctx)
@@ -342,25 +345,40 @@ class PlanRow:
 def plan(layers: list[Layer], c: Chip, ctx: Context = Context()) -> dict:
     """Route a stack and report the critical path.
 
-    A Mode-2 ShExp leg that overlaps a ROUTED_MOE layer is charged only to
-    its own engine: the critical path is max of the overlapped pair, not the
-    sum. Overlap pairing is greedy: each overlapped ANE leg pairs with the
-    nearest following routed-MoE leg.
+    Only a contiguous suffix of eligible ShExp legs immediately before a
+    routed MoE can run alongside it. Preserve stack order: all other legs
+    are barriers. Compare every such suffix with the serial plan in linear
+    time, preferring less overlap on ties.
     """
     rows: list[PlanRow] = []
-    pending_ane = 0.0
+    serial = replace(ctx, overlap_mode2=False)
+    pending: list[tuple[float, PlanRow]] = []
     total = 0.0
     for layer in layers:
-        r = route(layer, c, ctx)
+        candidate = route(layer, c, ctx)
+        if candidate.overlapped:
+            # Keep the serial winner in rows until a MoE justifies offload.
+            # Save the cost *before* this leg for each possible suffix start.
+            pending.append((total, PlanRow(layer.name, candidate.backend, candidate.cost_us,
+                                           True, candidate.reason)))
+            r = route(layer, c, serial)
+        else:
+            r = candidate
+
+        total += r.cost_us
+        if pending and layer.kind is LayerKind.ROUTED_MOE:
+            count = 0
+            ane = 0.0
+            for n, (prefix, row) in enumerate(reversed(pending), 1):
+                ane += row.cost_us  # ShExp legs serialize on the pair
+                cost = prefix + max(ane, r.cost_us)
+                if cost < total:
+                    total, count = cost, n
+            if count:
+                rows[-count:] = [row for _, row in pending[-count:]]
+        if not candidate.overlapped:
+            pending.clear()
         rows.append(PlanRow(layer.name, r.backend, r.cost_us, r.overlapped, r.reason))
-        if r.overlapped:
-            # Queued on the ANE pair: overlapped legs serialize with each
-            # other but not with the GPU leg they hide under.
-            pending_ane += r.cost_us
-            continue
-        total += max(r.cost_us, pending_ane) if r.backend == "gpu" else pending_ane + r.cost_us
-        pending_ane = 0.0
-    total += pending_ane
     return {"chip": c.name, "soc": c.soc, "critical_path_us": total,
             "rows": [vars(row) for row in rows]}
 

@@ -4,8 +4,12 @@
 """MIL routing, crop/pad, constant-fold and transpose pre-pass for HWX compilation.
 
 Reads a MIL program, rewrites the op list, and writes a MIL program with the
-same signature and returns. Static routing and constant-pad cropping run before
-constant-fold, transpose and dead-code passes iterate to a fixpoint.
+same signature and returns. Identity views, static routing and constant-pad
+cropping run before constant-fold, transpose and dead-code passes iterate to
+a fixpoint.
+
+  views        bypass same-type float casts and static same-shape reshapes
+               so a following matmul can absorb an exposed transpose.
 
   const-fold   an op whose tensor inputs are all inline const literals is
                evaluated once on the host (tools/mil_eval.run_op, float64)
@@ -52,6 +56,11 @@ import mil_eval
 LINE = re.compile(
     r"^(\s*)(tensor<(\w+),\s*\[([^\]]*)\]>|(\w+))\s+(\w+)\s*=\s*(\w+)\((.*)\)\[(.*)\];\s*$")
 NAME_ATTR = re.compile(r'name\s*=\s*string\("([^"]*)"\)')
+_VAL_ATTR = re.compile(r"\bval\s*=\s*(.*)$")
+_IDENT_RE = re.compile(r"\w+")
+_RETURNS_RE = re.compile(r"\}\s*->\s*\(([^)]*)\)")
+_FUNC_SIG_RE = re.compile(r"\bfunc\s+\w+<\w+>\((.*?)\)\s*\{", re.S)
+_TRANSPOSE_BOOL_RE = re.compile(r"bool\(\s*(true|false)\s*\)")
 
 # Ops whose tensor operands are data tensors (other attrs are shapes/flags).
 DATA_ARG = {
@@ -63,7 +72,7 @@ DATA_ARG = {
     "broadcast_to": ("x",), "slice_by_size": ("x",),
     "softmax": ("x",), "gelu": ("x",), "square": ("x",), "pad": ("x",),
 }
-BINARY_ELEM = ("add", "sub", "mul", "real_div", "maximum", "minimum", "pow")
+BINARY_ELEM = frozenset(("add", "sub", "mul", "real_div", "maximum", "minimum", "pow"))
 
 
 class FoldError(Exception):
@@ -93,30 +102,52 @@ class Op:
 def parse_ops(text):
     """(header_lines, ops, footer_lines) - everything not an op line is kept verbatim."""
     ops = []
-    for lineno, line in enumerate(text.splitlines()):
-        m = LINE.match(line)
+    line_match = LINE.match
+    split_top = mil_eval.split_top
+    for line in text.splitlines():
+        if "=" not in line:
+            continue
+        m = line_match(line)
         if not m:
             continue
         _indent, decl, dtype, dims, scalar, name, kind, args, attrs = m.groups()
         dtype = dtype or scalar
-        argmap = {k.strip(): v.strip() for k, v in
-                  (p.split("=", 1) for p in mil_eval.split_top(args))} if args.strip() else {}
-        ops.append(Op(name, kind, dtype,
-                      [int(d) for d in dims.split(",") if d.strip()] if dims else [],
-                      argmap, attrs.strip(), decl=decl, raw=line))
-    returns = re.search(r"\}\s*->\s*\(([^)]*)\)", text).group(1)
+        args_s = args.strip()
+        if not args_s:
+            argmap = {}
+        elif "(" not in args_s and "[" not in args_s and '"' not in args_s:
+            argmap = {}
+            for part in args_s.split(","):
+                if part:
+                    k, v = part.split("=", 1)
+                    argmap[k.strip()] = v.strip()
+        else:
+            argmap = {}
+            for part in split_top(args_s):
+                k, v = part.split("=", 1)
+                argmap[k.strip()] = v.strip()
+        dim_list = [int(d) for d in dims.split(",") if d.strip()] if dims else []
+        ops.append(Op(name, kind, dtype, dim_list, argmap, attrs.strip(), decl=decl, raw=line))
+    returns = _RETURNS_RE.search(text).group(1)
     return ops, [n.strip() for n in returns.split(",")]
 
 
 def eval_literal_consts(ops):
     """Fill Op.const_val for const ops with inline (non-BLOBFILE) values."""
     env = {}
+    val_search = _VAL_ATTR.search
+    literal = mil_eval.literal
     for op in ops:
         if op.kind != "const":
             continue
-        m = re.search(r"\bval\s*=\s*(.*)$", op.attrs)
+        m = val_search(op.attrs)
+        if m is None:
+            continue
+        raw_val = m.group(1)
+        if raw_val.startswith("BLOBFILE"):
+            continue
         try:
-            v = mil_eval.literal(m.group(1), env, b"")
+            v = literal(raw_val, env, b"")
         except ValueError:
             continue  # BLOBFILE or exotic literal - leave unfolded
         if isinstance(v, np.ndarray):
@@ -133,11 +164,11 @@ def _tensor_literal(arr, dtype):
     """Emit a folded value as an inline tensor literal."""
     flat = np.asarray(arr).reshape(-1)
     if dtype == "bool":
-        items = ", ".join("true" if x else "false" for x in flat)
+        items = ", ".join("true" if x else "false" for x in flat.tolist())
     elif dtype.startswith(("int", "uint")):
-        items = ", ".join(str(int(x)) for x in flat)
+        items = ", ".join(map(str, flat.tolist()))
     else:
-        items = ", ".join(repr(float(x)) for x in flat)
+        items = ", ".join(map(repr, flat.astype(np.float64, copy=False).tolist()))
     return f"tensor<{dtype}, [{', '.join(str(d) for d in arr.shape)}]>([{items}])"
 
 
@@ -148,48 +179,50 @@ def _emit_const(name, arr, dtype):
               const_val=np.asarray(arr))
 
 
+def _fold_inputs(op, byname, max_fold_elems):
+    if op.kind == "const" or op.const_val is not None:
+        return None
+    inputs = {}
+    for arg in op.tensor_arg_names():
+        if arg not in op.args:
+            continue
+        src = byname.get(op.args[arg])
+        if src is None or src.const_val is None:
+            return None
+        inputs[arg] = src.const_val
+    # Avoid materializing oversized broadcasts; unknown shapes still get the runtime check.
+    if prod(op.dims) > max_fold_elems and min(op.dims, default=0) >= 0:
+        return None
+    return inputs
+
+
 def pass_const_fold(ops, returns, max_fold_elems, cenv):
+    if not cenv:
+        return 0
     folded = 0
     byname = {o.name: o for o in ops}
-    for op in list(ops):
-        if op.kind == "const" or op.const_val is not None:
-            continue
-        inputs = {}
-        ok = True
-        for arg in op.tensor_arg_names():
-            v = op.args.get(arg)
-            if v is None:
-                continue
-            src = byname.get(v)
-            if src is None or src.const_val is None:
-                ok = False
-                break
-            inputs[arg] = src.const_val
-        if not ok or not inputs:
-            continue
-        # build the run_op arg dict: data tensors resolved, the rest as literals
-        run_args = {}
-        bad = False
-        for k, v in op.args.items():
-            if k in inputs:
-                run_args[k] = inputs[k]
-            else:
-                try:
-                    run_args[k] = mil_eval.literal(v, cenv, b"")
-                except (ValueError, KeyError):
-                    bad = True
-                    break
-        if bad:
+    literal = mil_eval.literal
+    run_op = mil_eval.run_op
+    for idx, op in enumerate(ops):
+        run_args = _fold_inputs(op, byname, max_fold_elems)
+        if not run_args:
             continue
         try:
-            out = mil_eval.run_op(op.kind, run_args)
+            for k, v in op.args.items():
+                if k not in run_args:
+                    run_args[k] = literal(v, cenv, b"")
+        except (ValueError, KeyError):
+            continue
+        try:
+            out = run_op(op.kind, run_args)
         except (ValueError, KeyError, TypeError):
             continue
         arr = np.asarray(out)
         if arr.size > max_fold_elems:
             continue
         folded_const = _emit_const(op.name, arr.astype(_dtype_np(op.dtype)), op.dtype)
-        ops[ops.index(op)] = folded_const
+        ops[idx] = folded_const
+        byname[op.name] = folded_const
         cenv[op.name] = folded_const.const_val
         folded += 1
     return folded
@@ -222,7 +255,7 @@ def _transpose_flag(operand, cenv):
     """Resolve a literal or scalar boolean const; omitted flags default false."""
     if operand is None:
         return False
-    match = re.fullmatch(r"bool\(\s*(true|false)\s*\)", operand)
+    match = _TRANSPOSE_BOOL_RE.fullmatch(operand)
     if match is not None:
         return match.group(1) == "true"
     value = cenv.get(operand)
@@ -288,20 +321,63 @@ def _concat_layout(op, shapes, cenv):
     return (axis, lanes) if width == op.dims[axis] else None
 
 
-def pass_slice_concat(ops, cenv, signature, used_names):
-    """Route static slices around concat, and join adjacent windows without concat.
-
-    Only change the producer of the same SSA output. DCE decides which original
-    producers can go away; shared banks and tiles stay live.
-    """
-    if not any(o.kind == "concat" for o in ops):
-        return ops, 0, 0
+def _tensor_shapes(ops, signature):
     shapes = {o.name: (o.dtype, o.dims) for o in ops}
     for decl in signature:
         match = re.fullmatch(r"tensor<(\w+),\s*\[([\d,\s]+)\]>\s+(\w+)", decl)
         if match:
             dtype, dims, name = match.groups()
             shapes[name] = dtype, [int(d) for d in dims.split(",")]
+    return shapes
+
+
+def _identity_view(op, shapes, cenv):
+    if not op.dims or min(op.dims) <= 0:
+        return False
+    if shapes.get(op.args.get("x")) != (op.dtype, op.dims):
+        return False
+    if op.kind == "reshape":
+        return _static_index(op.args.get("shape", ""), cenv, (len(op.dims),)) == op.dims
+    token = op.args.get("dtype")
+    dtype = cenv.get(token)
+    return op.dtype in ("fp16", "fp32") and (
+        token == f'string("{op.dtype}")' or isinstance(dtype, str) and dtype == op.dtype)
+
+
+def _forward_args(op, aliases):
+    bypassed = 0
+    for arg, value in op.args.items():
+        if value in aliases:
+            op.args[arg] = aliases[value]
+            op.dirty = True
+            bypassed += 1
+    return bypassed
+
+
+def pass_identity_views(ops, cenv, signature):
+    """Forward direct SSA uses. DCE retains views needed by returns or tuple operands."""
+    if not any(o.kind in ("cast", "reshape") for o in ops):
+        return 0
+    shapes = _tensor_shapes(ops, signature)
+    aliases = {}
+    bypassed = 0
+    for op in ops:
+        if aliases:
+            bypassed += _forward_args(op, aliases)
+        if op.kind in ("cast", "reshape") and _identity_view(op, shapes, cenv):
+            aliases[op.name] = op.args["x"]
+    return bypassed
+
+
+def pass_slice_concat(ops, cenv, signature, used_names):
+    """Route static slices around concat, and join adjacent windows without concat.
+
+    Forward whole windows to direct consumers. DCE retains the named slice
+    when an output port or tuple still needs it.
+    """
+    if not any(o.kind == "concat" for o in ops):
+        return ops, 0, 0
+    shapes = _tensor_shapes(ops, signature)
     byname = {}
     layouts = {}
     out = []
@@ -330,13 +406,23 @@ def pass_slice_concat(ops, cenv, signature, used_names):
             vectors[frozen] = name
         return vectors[frozen]
 
+    whole = {}
+
     def make_slice(op, source, begin, size):
+        # A validated in-bounds window with the full source shape starts at zero.
+        if shapes[source] == (op.dtype, size):
+            whole[op.name] = whole.get(source, source)
         args = {"begin": index_operand(op, "begin", begin),
                 "size": index_operand(op, "size", size), "x": source}
         return replace(op, kind="slice_by_size", args=args, dirty=True)
 
     sliced, joined = 0, 0
     for op in ops:
+        if whole:
+            for key, value in op.args.items():
+                if value in whole:
+                    op.args[key] = whole[value]
+                    op.dirty = True
         if op.kind == "slice_by_size" and op.args["x"] in layouts:
             source = op.args["x"]
             axis, lanes = layouts[source]
@@ -423,12 +509,7 @@ def pass_crop_pad(ops, returns, cenv, signature):
             refs = re.findall(r"\w+", token) if token.startswith(("(", "[")) else (token,)
             uses.update(ref for ref in refs if ref in pads)
 
-    shapes = {o.name: (o.dtype, o.dims) for o in ops}
-    for decl in signature:
-        match = re.fullmatch(r"tensor<(\w+),\s*\[([\d,\s]+)\]>\s+(\w+)", decl)
-        if match:
-            dtype, dims, name = match.groups()
-            shapes[name] = dtype, [int(d) for d in dims.split(",")]
+    shapes = _tensor_shapes(ops, signature)
     used = set(shapes) | set(returns)
     used.update(m.group(1) for o in ops if (m := NAME_ATTR.search(o.attrs)))
     vectors = {}
@@ -504,22 +585,22 @@ def pass_crop_pad(ops, returns, cenv, signature):
     return out, removed, trimmed, elements
 
 
-def pass_transpose(ops, returns, cenv, used_names):
-    """Returns (new_ops, counts, lost_returns).
-
-    counts = (eliminated, merged_pairs, flag_absorbed, pushed_through).
-    lost_returns maps a returned name that was eliminated to
-    (resolved_name, decl) so fold_program can re-bind it.
-    """
-    if not any(o.kind == "transpose" for o in ops):
-        return ops, (0, 0, 0, 0), {}
-    byname = {o.name: o for o in ops}
-    used_names.update(byname)
-    used_names.update(returns)
+def _reserve_names(ops, used_names):
+    name_search = NAME_ATTR.search
     for op in ops:
-        for attr in mil_eval.split_top(op.attrs):
-            if match := NAME_ATTR.fullmatch(attr):
-                used_names.add(match.group(1))
+        used_names.add(op.name)
+        if m := name_search(op.attrs):
+            used_names.add(m.group(1))
+
+
+def pass_transpose(ops, returns, cenv, used_names, *, _names_seeded=False):
+    """Returns (new_ops, (eliminated, merged_pairs, flag_absorbed, pushed_through), returns_rebound)."""
+    if not any(o.kind == "transpose" for o in ops):
+        return ops, (0, 0, 0, 0), 0
+    byname = {o.name: o for o in ops}
+    if not _names_seeded:
+        used_names.update(returns)
+        _reserve_names(ops, used_names)
 
     def fresh(base):
         name = base
@@ -533,36 +614,65 @@ def pass_transpose(ops, returns, cenv, used_names):
     elim, merged, absorbed, pushed = 0, 0, 0, 0
     new_ops = []
     alias = {}
-    lost = {}
+    perm_cache = {}
+    id_perms = {}
+    lasttwo_perms = {}
+    pinned = set(returns)
+    for op in ops:
+        for value in op.args.values():
+            if value.startswith(("(", "[")):
+                pinned.update(_IDENT_RE.findall(value))
 
-    def resolve(name):
-        for _ in range(32):
-            if name not in alias:
-                return name
-            name = alias[name]
-        return name
+    def bind_alias(op, target):
+        alias[op.name] = target
+        # Keep the source live before DCE for uses that _forward_args cannot rewrite.
+        if op.name in pinned:
+            new_ops.append(Op(op.name, "cast", op.dtype, op.dims,
+                              {"x": target, "dtype": f'string("{op.dtype}")'}, op.attrs, decl=op.decl))
+
+    def get_perm(op):
+        p = op.args.get("perm")
+        if not p:
+            return None
+        if p in perm_cache:
+            return perm_cache[p]
+        src = byname.get(p)
+        if src is not None and src.const_val is not None:
+            val = [int(d) for d in np.atleast_1d(src.const_val).tolist()]
+        else:
+            val = None
+        perm_cache[p] = val
+        return val
 
     for op in ops:
-        # rewrite data args through existing aliases first
-        for arg in op.tensor_arg_names():
-            if op.args.get(arg) in alias:
-                op.args[arg] = resolve(op.args[arg])
-                op.dirty = True
-        if op.kind == "transpose":
-            perm = _perm_of(op, byname)
-            if perm is not None and perm == list(range(len(perm))):
-                alias[op.name] = op.args["x"]  # identity perm: pure alias
-                lost[op.name] = (op.args["x"], op.decl, op.dtype)
-                elim += 1
-                continue
+        # SSA order ensures each alias already points at its final source.
+        if alias:
+            _forward_args(op, alias)
+        kind = op.kind
+        if kind == "transpose":
+            perm = get_perm(op)
+            if perm is not None:
+                plen = len(perm)
+                idp = id_perms.get(plen)
+                if idp is None:
+                    idp = list(range(plen))
+                    id_perms[plen] = idp
+                if perm == idp:
+                    bind_alias(op, op.args["x"])
+                    elim += 1
+                    continue
             src = byname.get(op.args["x"])
             if src is not None and src.kind == "transpose":
-                p1 = _perm_of(src, byname)
+                p1 = get_perm(src)
                 if p1 is not None and perm is not None and len(p1) == len(perm):
-                    combo = _compose_perm(p1, perm)
-                    if combo == list(range(len(combo))):
-                        alias[op.name] = src.args["x"]  # inverse pair: both vanish
-                        lost[op.name] = (src.args["x"], op.decl, op.dtype)
+                    combo = [p1[j] for j in perm]
+                    clen = len(combo)
+                    idp = id_perms.get(clen)
+                    if idp is None:
+                        idp = list(range(clen))
+                        id_perms[clen] = idp
+                    if combo == idp:
+                        bind_alias(op, src.args["x"])
                         merged += 1
                         elim += 1
                         continue
@@ -574,19 +684,24 @@ def pass_transpose(ops, returns, cenv, used_names):
                     op.args["x"] = src.args["x"]
                     op.dirty = True
                     byname[cst.name] = cst
+                    perm_cache[cst.name] = combo
                     merged += 1
             new_ops.append(op)
             byname[op.name] = op
             continue
-        if op.kind == "matmul":
+        if kind == "matmul":
             for flag, arg in (("transpose_x", "x"), ("transpose_y", "y")):
                 src = byname.get(op.args.get(arg, ""))
                 if src is None or src.kind != "transpose" or len(src.dims) < 2:
                     continue
-                perm = _perm_of(src, byname)
+                perm = get_perm(src)
                 # The flag swaps only the last two dims.
-                want = list(range(len(src.dims)))
-                want[-1], want[-2] = want[-2], want[-1]
+                rank = len(src.dims)
+                want = lasttwo_perms.get(rank)
+                if want is None:
+                    want = list(range(rank))
+                    want[-1], want[-2] = want[-2], want[-1]
+                    lasttwo_perms[rank] = want
                 enabled = _transpose_flag(op.args.get(flag), cenv)
                 if perm == want and enabled is not None:
                     # XOR the explicit transpose with the previous flag.
@@ -598,15 +713,19 @@ def pass_transpose(ops, returns, cenv, used_names):
             new_ops.append(op)
             byname[op.name] = op
             continue
-        if op.kind in BINARY_ELEM:
+        if kind in BINARY_ELEM:
             tx = byname.get(op.args.get("x", ""))
             ty = byname.get(op.args.get("y", ""))
             if (tx is not None and tx.kind == "transpose" and ty is not None
                     and ty.kind == "transpose"):
-                px, py = _perm_of(tx, byname), _perm_of(ty, byname)
+                px, py = get_perm(tx), get_perm(ty)
                 rank = len(op.dims)
+                idp = id_perms.get(rank)
+                if idp is None:
+                    idp = list(range(rank))
+                    id_perms[rank] = idp
                 if (px is not None and px == py and rank == len(tx.dims) == len(ty.dims)
-                        and sorted(px) == list(range(rank))):
+                        and sorted(px) == idp):
                     # Invert the permutation on the broadcast result shape,
                     # not on either of the (possibly narrower) operands.
                     inner_dims = [op.dims[px.index(j)] for j in range(rank)]
@@ -614,10 +733,10 @@ def pass_transpose(ops, returns, cenv, used_names):
                     inner_attrs = [f'name = string("{inner_name}")']
                     inner_attrs.extend(attr for attr in mil_eval.split_top(op.attrs)
                                        if not NAME_ATTR.fullmatch(attr))
-                    inner = Op(inner_name, op.kind, op.dtype, inner_dims,
+                    inner = Op(inner_name, kind, op.dtype, inner_dims,
                                dict(op.args), ", ".join(inner_attrs))
-                    inner.args["x"] = resolve(tx.args["x"])
-                    inner.args["y"] = resolve(ty.args["x"])
+                    inner.args["x"] = tx.args["x"]
+                    inner.args["y"] = ty.args["x"]
                     new_ops.append(inner)
                     byname[inner.name] = inner
                     t = Op(op.name, "transpose", op.dtype, op.dims,
@@ -628,88 +747,94 @@ def pass_transpose(ops, returns, cenv, used_names):
                     continue
         new_ops.append(op)
         byname[op.name] = op
-    return new_ops, (elim, merged, absorbed, pushed), lost
+    return new_ops, (elim, merged, absorbed, pushed), len(alias.keys() & set(returns))
 
 
 def pass_dce(ops, returns):
     live = set(returns)
+    live_add = live.add
+    live_update = live.update
+    ident_findall = _IDENT_RE.findall
     kept = []
+    kept_append = kept.append
     for op in reversed(ops):
         if op.name not in live:
             continue
-        kept.append(op)
+        kept_append(op)
         for value in op.args.values():
-            if value.startswith(("(", "[")):
+            if value and value[0] in ("(", "["):
                 # Tuple/list operands also carry SSA uses, including names
                 # starting with dtype prefixes (e.g. fp16_tile).
-                live.update(re.findall(r"\w+", value))
+                live_update(ident_findall(value))
             else:
-                live.add(value)
+                live_add(value)
     kept.reverse()
     return kept, len(ops) - len(kept)
+
+
+def _fold_static_routes(ops, returns, cenv, signature, used_names, report):
+    bypassed = pass_identity_views(ops, cenv, signature)
+    if bypassed:
+        report["identity_view_uses_bypassed"] = bypassed
+    ops, sliced, joined = pass_slice_concat(ops, cenv, signature, used_names)
+    report.update(slices_routed=sliced, adjacent_slices_joined=joined)
+    if bypassed or sliced or joined:
+        ops, report["dce_removed"] = pass_dce(ops, returns)
+    ops, removed, trimmed, elements = pass_crop_pad(ops, returns, cenv, signature)
+    report.update(pads_bypassed=removed, pads_trimmed=trimmed, pad_elements_elided=elements)
+    if removed or trimmed:
+        # Do not evaluate the dead pad in constant-fold's next pass.
+        ops, dropped = pass_dce(ops, returns)
+        report["dce_removed"] += dropped
+    return ops
 
 
 def fold_program(text, *, max_fold_elems=8192, max_iters=8):
     ops, returns = parse_ops(text)
     cenv = eval_literal_consts(ops)
-    sig = re.search(r"\bfunc\s+\w+<\w+>\((.*?)\)\s*\{", text, re.S)
+    sig = _FUNC_SIG_RE.search(text)
     signature = mil_eval.split_top(sig.group(1)) if sig else []
     used_names = {decl.split()[-1] for decl in signature} | set(returns)
     report = {"folded_consts": 0, "transposes_eliminated": 0, "transpose_pairs_merged": 0,
               "matmul_flags_absorbed": 0, "elementwise_pushed": 0, "dce_removed": 0,
               "ops_before": len(ops)}
     if max_iters > 0:
-        ops, sliced, joined = pass_slice_concat(ops, cenv, signature, used_names)
-        report.update(slices_routed=sliced, adjacent_slices_joined=joined)
-        if sliced or joined:
-            ops, report["dce_removed"] = pass_dce(ops, returns)
-        ops, removed, trimmed, elements = pass_crop_pad(ops, returns, cenv, signature)
-        report.update(pads_bypassed=removed, pads_trimmed=trimmed, pad_elements_elided=elements)
-        if removed or trimmed:
-            # Do not evaluate the dead pad in constant-fold's next pass.
-            ops, dropped = pass_dce(ops, returns)
-            report["dce_removed"] += dropped
-    lost = {}
-    for _ in range(max_iters):
-        before = sum(report[k] for k in report if k != "ops_before")
-        report["folded_consts"] += pass_const_fold(ops, returns, max_fold_elems, cenv)
-        ops, (elim, merged, absorbed, pushed), round_lost = pass_transpose(ops, returns, cenv, used_names)
-        lost.update(round_lost)
+        ops = _fold_static_routes(ops, returns, cenv, signature, used_names, report)
+    _reserve_names(ops, used_names)
+    for it in range(max_iters):
+        folded = pass_const_fold(ops, returns, max_fold_elems, cenv)
+        ops, (elim, merged, absorbed, pushed), rebound = pass_transpose(
+            ops, returns, cenv, used_names, _names_seeded=True)
+        if rebound:
+            report["returns_rebound"] = report.get("returns_rebound", 0) + rebound
+        report["folded_consts"] += folded
         report["transposes_eliminated"] += elim
         report["transpose_pairs_merged"] += merged
         report["matmul_flags_absorbed"] += absorbed
         report["elementwise_pushed"] += pushed
+        changed = folded + elim + merged + absorbed + pushed
+        if it > 0 and changed == 0:
+            break
         ops, dropped = pass_dce(ops, returns)
         report["dce_removed"] += dropped
-        if sum(report[k] for k in report if k != "ops_before") == before:
+        if changed + dropped == 0:
             break
-    # a return name whose producer vanished must be re-bound, or the
-    # program's output port loses its value. A same-type cast is the
-    # cheapest rename MIL has.
-    produced = {o.name for o in ops}
-    for r in returns:
-        if r not in produced and r in lost:
-            target, decl, dtype = lost[r]
-            while target in lost:
-                target = lost[target][0]
-            ops.append(Op(r, "cast", dtype, [], {"x": target, "dtype": f'string("{dtype}")'},
-                          f'name = string("{r}")', decl=decl))
-            report["returns_rebound"] = report.get("returns_rebound", 0) + 1
     report["ops_after"] = len(ops)
     return ops, returns, report
 
 
 def emit_text(ops, returns, header_text):
     out = [header_text.rstrip("\n")]
+    append = out.append
     for op in ops:
-        args = ", ".join(f"{k} = {v}" for k, v in op.args.items())
         if op.raw and not op.dirty:
-            out.append(op.raw)
+            append(op.raw)
             continue
+        args = ", ".join(f"{k} = {v}" for k, v in op.args.items())
         decl = op.decl or f"tensor<{op.dtype}, [{', '.join(str(d) for d in op.dims)}]>"
-        out.append(f"        {decl} {op.name} = {op.kind}({args})[{op.attrs}];")
-    out.append(f"    }} -> ({', '.join(returns)});")
-    out.append("}")
+        append(f"        {decl} {op.name} = {op.kind}({args})[{op.attrs}];")
+    append(f"    }} -> ({', '.join(returns)});")
+    append("}")
     return "\n".join(out) + "\n"
 
 

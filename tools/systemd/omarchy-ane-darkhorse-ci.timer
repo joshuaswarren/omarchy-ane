@@ -1,0 +1,10 @@
+[Unit]
+Description=Poll omarchy-ane main for new trusted builds on the Darkhorse T3 pool
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

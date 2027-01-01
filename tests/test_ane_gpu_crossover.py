@@ -4,6 +4,7 @@ layer crossover table and cost model. Pure model tests; no hardware."""
 import json
 import sys
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -244,17 +245,67 @@ class TestPlan:
         moe = p["rows"][-1]["cost_us"]
         assert p["critical_path_us"] == pytest.approx(max(ane, moe))
 
-    def test_gpu_leg_after_overlap_does_not_double_charge(self):
-        # An ANE-routed leg following overlapped ShExp legs pays its own cost
-        # serially on the same engines, not just max().
-        c = x.chip("t8152")
-        layers = [layer(x.LayerKind.SHEXP, "a"),
-                  layer(x.LayerKind.ATTENTION, "attn")]
-        p = x.plan(layers, c)
-        rows = p["rows"]
-        assert rows[0]["overlapped"]
-        total = rows[0]["cost_us"] + rows[1]["cost_us"]
-        assert p["critical_path_us"] == pytest.approx(total)
+    @pytest.mark.parametrize("barrier", [
+        layer(x.LayerKind.KV), layer(x.LayerKind.ATTENTION),
+        layer(x.LayerKind.ATTENTION, weight=21), layer(x.LayerKind.SHEXP, weight=21),
+    ])
+    def test_only_adjacent_moe_can_hide_work(self, barrier):
+        c = x.chip("M6")
+        expert, moe = self.moe_block()
+        layers = [expert, barrier, moe, expert]
+        assert x.plan(layers, c) == x.plan(layers, c, x.Context(overlap_mode2=False))
+
+    def test_chained_gpu_changes_the_winning_suffix_with_width(self):
+        ctx = x.Context(gpu_chain=True)
+        expert, moe = self.moe_block()
+        layers = [replace(expert, name="large", weight_gib=8), expert, moe]
+        # On M6 only the second expert fits under MoE. Neither fits on
+        # the wider GPU, where even a serial GPU pair beats ANE dispatch.
+        narrow = x.plan(layers, x.chip("M6"), ctx)
+        assert [(r["backend"], r["overlapped"]) for r in narrow["rows"]] == [
+            ("gpu", False), ("ane", True), ("gpu", False)]
+        assert narrow["critical_path_us"] == pytest.approx(
+            sum(x.gpu_cost_us(leg, x.chip("M6"), ctx) for leg in (layers[0], moe)))
+        wide = x.plan(layers, x.chip("M5 Ultra"), ctx)
+        assert all(r["backend"] == "gpu" and not r["overlapped"] for r in wide["rows"])
+
+    def test_tie_keeps_serial_gpu_and_next_block_starts_fresh(self):
+        ctx = x.Context(gpu_chain=True)
+        expert, moe = self.moe_block()
+        layers = [replace(expert, work_gflops=0), moe, expert, moe, moe, expert]
+        p = x.plan(layers, x.chip("M6"), ctx)
+        assert [r["overlapped"] for r in p["rows"]] == [False, False, True, False, False, False]
+        assert p["critical_path_us"] == pytest.approx(
+            sum(x.gpu_cost_us(layers[i], x.chip("M6"), ctx) for i in (1, 3, 4, 5)))
+
+    @pytest.mark.parametrize("soc", ["t8152", "t6051", "t6002", "t8142"])
+    @pytest.mark.parametrize("ctx", [x.Context(), x.Context(gpu_chain=True),
+                                     x.Context(gpu_chain=True, lpm=True)])
+    def test_matches_exhaustive_ordered_schedules(self, soc, ctx):
+        c = x.chip(soc)
+        expert, moe = self.moe_block()
+        choices = [expert, replace(expert, weight_gib=8), replace(expert, work_gflops=24),
+                   replace(expert, weight_gib=c.wired_gib + 1)]
+        gpu = x.gpu_cost_us(moe, c, ctx)
+        for experts in product(choices, repeat=3):
+            # Enumerate every serial prefix and concurrent suffix directly.
+            costs = []
+            for start in range(len(experts) + 1):
+                if c.ane_engines != 2 and start < len(experts):
+                    continue
+                try:
+                    ane = sum(x.ane_cost_us(leg, c, ctx) for leg in experts[start:])
+                except x.Ineligible:
+                    continue
+                prefix = sum(x.route(leg, c, replace(ctx, overlap_mode2=False)).cost_us
+                             for leg in experts[:start])
+                costs.append(prefix + max(ane, gpu))
+            p = x.plan([*experts, moe], c, ctx)
+            assert p["critical_path_us"] == pytest.approx(min(costs))
+            rows = p["rows"][:-1]
+            serial = sum(r["cost_us"] for r in rows if not r["overlapped"])
+            queued = sum(r["cost_us"] for r in rows if r["overlapped"])
+            assert serial + max(queued, gpu) == pytest.approx(min(costs))
 
 
 class TestConstants:

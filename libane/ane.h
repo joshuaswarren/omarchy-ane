@@ -176,7 +176,7 @@ void __ane_free(struct ane_nn *nn);
 
 int ane_exec(struct ane_nn *nn);
 /* Synchronous exec using caller-owned host staging buffers on ABI 3
- * (H15-H17 copy submit) and H18 resident CALL_MULTI_IO. Arrays contain one
+ * (H15-H17 copy submit) and H18 resident IO. Arrays contain one
  * buffer per source/destination in __ane_send/__ane_read order and each
  * buffer spans its full surface. They must stay live until return.
  * One caller may stage the next request in disjoint buffers while this

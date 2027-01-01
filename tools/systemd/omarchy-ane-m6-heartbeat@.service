@@ -1,0 +1,16 @@
+# Collector user unit. The instance is the local SSH alias and lease filename stem.
+# Install tools/boot_lease_heartbeat.py and data/lab-macs.json under the working
+# directory, preserving their relative paths. No files are installed on the Mac.
+[Unit]
+Description=Collect boot lease heartbeats from the Mac mini M6
+
+[Service]
+WorkingDirectory=%h/.local/share/omarchy-ane-g05
+ExecStart=/usr/bin/python3 tools/boot_lease_heartbeat.py --collect "Mac mini M6" %i --lease-file %h/.local/state/host-leases/%i.json --interval 60
+StandardOutput=journal
+SyslogIdentifier=omarchy-ane-heartbeat
+Restart=always
+RestartSec=5min
+
+[Install]
+WantedBy=default.target

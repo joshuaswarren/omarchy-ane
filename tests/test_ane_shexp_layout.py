@@ -33,7 +33,9 @@ def test_single_pass_packing_matches_cli_bytes_and_retain_addresses(tmp_path):
     shutil.copyfile(build.PACKER, external)
     for base in (0x30000000, 0x37000000):
         old, new = tmp_path / "cli.anep", tmp_path / "single.anep"
-        assert build.pack_tile(external, work, base, old) == build.pack_tile(build.PACKER, work, base, new)
+        opts = build.pack_tile(build.PACKER, work, base, new)
+        assert opts == build.pack_tile(external, work, base, old)
+        assert opts[-1] == "0x140"  # The capture's offset, not the matmul default.
         assert old.read_bytes() == new.read_bytes()
 
 
@@ -60,7 +62,7 @@ def packs(tmp_path_factory, npy):
     converter.write_bytes(b"mock hwx2anep")
     paths = {}
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(build, "plan_opts", lambda *a: ("0x30000000", "0x30040000", "0x30080000", "1"))
+        mp.setattr(build, "plan_opts", lambda *a: ("0x30000000", "0x30040000", "0x30080000", "1", "0x280"))
         mp.setattr(build.subprocess, "run", lambda *args, **kwargs: None)
         for arm, flag, prefix in (("A", ["--legacy-tiles"], "q4sx8"), ("B", [], "q4sx8-fused")):
             out = tmp_path / arm

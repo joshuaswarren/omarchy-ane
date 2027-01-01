@@ -98,3 +98,36 @@ class TestPackUnpack:
         with pytest.raises(ValueError, match="do not fit"):
             sp.pack_into(bytearray(4), np.ones(shape, np.float16),
                          port(shape, 16, 8))
+
+
+class TestMemoryviewSlices:
+    def test_pack_into_a_memoryview_slice_writes_only_the_slice(self):
+        shape = (1, 1, 2, 2)
+        p = port(shape, 16, 8)
+        buf = bytearray(b"\xAA" * 256)
+        sp.pack_into(memoryview(buf)[64:192],
+                     np.arange(4, dtype=np.float16).reshape(shape), p)
+        assert bytes(buf[:64]) == b"\xAA" * 64
+        assert bytes(buf[192:]) == b"\xAA" * 64
+        # pack_into writes only the strided positions (surface_pack.c: a
+        # prepared buffer's padding is never touched), so the slice keeps
+        # its original aa in every pad gap while each dense value lands
+        # exactly where a whole-buffer pack puts it.
+        whole = bytearray(128)
+        sp.pack_into(whole, np.arange(4, dtype=np.float16).reshape(shape), p)
+        want = bytearray(b"\xAA" * 128)
+        n, c, h, w = shape
+        plane, row = p["strides"][1], p["strides"][2]
+        for i in range(n * c * h):
+            off = (i // h) * plane + (i % h) * row
+            want[off:off + w * 2] = whole[off:off + w * 2]
+        assert bytes(buf[64:192]) == bytes(want)
+
+
+def test_unpack_accepts_a_memoryview_slice():
+    shape = (1, 1, 2, 2)
+    p = port(shape, 16, 8)
+    buf = bytearray(256)
+    sp.pack_into(buf, np.arange(4, dtype=np.float16).reshape(shape), p)
+    np.testing.assert_array_equal(
+        sp.unpack(memoryview(bytes(buf))[0:256], p), [[[[0, 1], [2, 3]]]])

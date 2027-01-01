@@ -164,7 +164,10 @@ def plan_opts(hwx2anep, d, base):
     mo = RETAIN_RE.search(plan)
     if not mo:
         raise ValueError("no retain opts in plan for %s:\n%s" % (d, plan))
-    return mo.groups()
+    copy = re.search(r"copy at \+(0x[0-9a-f]+)", plan)
+    if not copy and "text_const=0)" not in plan:
+        raise ValueError("no constant placement in plan for %s:\n%s" % (d, plan))
+    return (*mo.groups(), copy[1] if copy else "0x0")
 
 
 def pack_tile(converter, d, base, pack):
@@ -178,15 +181,15 @@ def pack_tile(converter, d, base, pack):
         if kern is None:
             raise ValueError(f"{hwx}: shared-expert matmul has no kernel weights")
         pack.write_bytes(blob)
-        return hex(bufs), hex(text), hex(kern), plan["kern_slot"]
+        return hex(bufs), hex(text), hex(kern), plan["kern_slot"], hex(plan["const_copy_offset"])
 
     # External converters still use their existing command-line contract.
-    bufs, text, kern, slot = plan_opts(converter, d, base)
+    bufs, text, kern, slot, text_const = plan_opts(converter, d, base)
     subprocess.run(
         [sys.executable, str(converter), "--hwx", str(hwx), "--manifest", str(manifest),
          "--h18g", "--iova-base", hex(base), "-o", str(pack)],
         check=True, capture_output=True, text=True)
-    return bufs, text, kern, int(slot)
+    return bufs, text, kern, int(slot), text_const
 
 
 def build_one(milc, d, wt, rows):
@@ -253,9 +256,9 @@ def main():
         wt = weights.tile(name, tiles)
         base = args.iova + i * WINDOW
         build_one(args.milc, d, wt, args.rows)
-        bufs, text, kern, slot = pack_tile(args.hwx2anep, d, base, pack)
+        bufs, text, kern, slot, text_const = pack_tile(args.hwx2anep, d, base, pack)
         programs[name] = {"file": pack.name, "bufs": bufs, "text": text,
-                          "text_const": "0x280", "kern": kern,
+                          "text_const": text_const, "kern": kern,
                           "kern_slot": slot}
         print("built", i, name, flush=True)
     spec = out / ("spec-%s.json" % prefix)

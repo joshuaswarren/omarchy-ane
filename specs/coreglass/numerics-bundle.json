@@ -1,0 +1,24 @@
+{
+  "schema": "omarchy-ane/coreglass-numerics-bundle/v1",
+  "coreglass_commit": "1b3dafdd0673f2ba0adc4a0899d12054b6f2d79b",
+  "coreglass_commit_date": "2026-12-31T21:47:34-06:00",
+  "refreshed_at": "2027-01-01T04:01:13+00:00",
+  "watched_paths": [
+    "tools/ane_accumulator.py",
+    "tools/ane_f16_add.h",
+    "tools/ane_td_ne.py",
+    "tools/qwen_precision.py",
+    "tests/test_ane_accumulator.py",
+    "tests/test_ane_f16_add.py",
+    "tests/ane_f16_add_harness.c",
+    "docs/ane-binary-point.md",
+    "docs/ane-accumulator-overflow.md",
+    "receipts/2026-12-24-ane-accumulator-rule/"
+  ],
+  "numerics_spec_digest": "0ab0978eb69c1a2d6512c63eb7758a951041eab30c9195009925ab1b26a630a8",
+  "packs": {
+    "numerics.json": {
+      "sha256": "af633aeed295cf457b15b6f4f65eed84336f4fec8a2dc83dd1ebbdf037ab8267"
+    }
+  }
+}

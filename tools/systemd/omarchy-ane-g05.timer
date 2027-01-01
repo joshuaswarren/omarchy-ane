@@ -1,0 +1,9 @@
+[Unit]
+Description=Run the lab Mac real-work busy ratio reporter hourly
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

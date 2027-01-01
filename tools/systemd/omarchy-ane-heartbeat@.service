@@ -1,0 +1,23 @@
+# One instance per canonical lease file, NOT per SSH alias. For example,
+# host-b.json uses omarchy-ane-heartbeat@host-b.service and a private
+# ~/.config/omarchy-ane-g05/host-b.conf containing:
+#   DEVICE="16-inch M1 Max"
+#   SSH_ALIAS=laptop-b
+# Use DEVICE="14-inch M2 Max" and TRANSPORT=probe for literal reads only.
+# Other registry names: "13-inch M1", "Mac mini M6". Do not start a second
+# observer for an existing omarchy-ane-m6-heartbeat@ instance.
+[Unit]
+Description=Collect boot lease heartbeats for %i
+
+[Service]
+WorkingDirectory=%h/.local/share/omarchy-ane-g05
+Environment=TRANSPORT=stream
+EnvironmentFile=%h/.config/omarchy-ane-g05/%i.conf
+ExecStart=/usr/bin/python3 tools/boot_lease_heartbeat.py --collect "${DEVICE}" "${SSH_ALIAS}" --transport ${TRANSPORT} --lease-file %h/.local/state/host-leases/%i.json --interval 60
+StandardOutput=journal
+SyslogIdentifier=omarchy-ane-heartbeat
+Restart=always
+RestartSec=5min
+
+[Install]
+WantedBy=default.target

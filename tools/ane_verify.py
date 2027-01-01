@@ -26,6 +26,7 @@ K is bounded 1..8 - the resident IO fan-in limit - and the caller sizes
 the program's row pitch.
 """
 
+import math
 import struct
 
 from ane_chain import ANE_H18_RES_MAX_USER_IO, ChainError
@@ -42,6 +43,12 @@ def argmax_fp16(row):
         raise ChainError("verify row must be a non-empty even byte count, "
                          "got %d" % len(row))
     vals = struct.unpack("<%de" % (len(row) // 2), row)
+    if any(math.isnan(v) for v in vals):
+        # NaN logits are corrupted engine output, not a pick: a leading
+        # NaN makes max() return NaN and index() raises a bare
+        # ValueError (NaN != NaN), and a NaN anywhere else silently
+        # biases the argmax.
+        raise ChainError("verify row carries a NaN logit")
     return vals.index(max(vals))
 
 

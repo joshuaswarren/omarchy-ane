@@ -2,16 +2,25 @@
 
 Run `make ci-darkhorse` with Darkhorse installed and DARKHORSE_T3_PROJECT set
 to this checkout's T3 project ID. The pool's default project may be unrelated.
-The local T3 service shares the build directory. No inbound runner or GitHub
-write credential is needed. Exit nonzero on dispatch, build or test failure.
+The local T3 service shares the build directory, so the picked pool must be a
+local coder (opencode): a cloud coder cannot see the build directory. No
+inbound runner or GitHub write credential is needed for the build itself.
+Exit nonzero on dispatch, build, test or receipt failure.
 For a recurring job, set DARKHORSE_CI_STATE to a private file outside the
-checkout. It records the last attempted SHA so a bad build cannot loop. Run
+checkout. It records the last SHA that reached a worker, so a bad build cannot
+loop, and a missing pool or a failed fetch is tried again on the next run. Run
 without that variable for a manual retry.
+Every run lands its receipt twice: a JSON copy under DARKHORSE_CI_RECEIPTS
+when that directory is set, and a darkhorse-ci-receipt workflow dispatch that
+pins the commit, the pool, the output hashes and the build log tail, and sets
+the ci/darkhorse-t3 commit status. The recurring unit is
+tools/systemd/omarchy-ane-darkhorse-ci.timer; see its comments for setup.
 """
 
 import asyncio
 import fcntl
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -19,9 +28,13 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO = "https://github.com/joshuaswarren/omarchy-ane.git"
+REPO_SLUG = "joshuaswarren/omarchy-ane"
+RECEIPT_WORKFLOW = "darkhorse-ci-receipt.yml"
+LOG_TAIL_CHARS = 4000
 BUILD = Path(__file__).with_name("native-build.sh")
 OUTPUTS = ("libane/libane.a", "tools/ane-run", "tools/ane-staged-ab", "tools/test_libane_v3")
 
@@ -62,11 +75,54 @@ def prepare(directory, sha):
 def verify(directory, sha):
     if (directory / "passed").read_text().strip() != sha:
         raise RuntimeError("missing or mismatched CI completion")
+    hashes = {}
     for name in OUTPUTS:
         data = (directory / "src" / name).read_bytes()
         if not data:
             raise RuntimeError(f"empty build output: {name}")
-        print(hashlib.sha256(data).hexdigest(), name)
+        digest = hashlib.sha256(data).hexdigest()
+        hashes[name] = digest
+        print(digest, name)
+    return hashes
+
+
+def receipt(pool_id, worker_id, sha, outputs, failure, log_tail):
+    return {
+        "sha": sha,
+        "runner": "t3",
+        "pool": pool_id,
+        "worker": worker_id,
+        "finished": datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ"),
+        "outcome": "FAIL" if failure else "PASS",
+        "error": failure or "",
+        "outputs": outputs,
+        "log_tail": (log_tail or "")[-LOG_TAIL_CHARS:],
+    }
+
+
+def save_receipt(receipt):
+    directory = os.environ.get("DARKHORSE_CI_RECEIPTS", "")
+    if not directory:
+        return None
+    path = Path(directory) / f"{receipt['finished']}-{receipt['sha'][:12]}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(receipt, indent=2) + "\n")
+    return path
+
+
+def land(receipt):
+    """Dispatch the receipt workflow so the run lands on GitHub without a manual step.
+
+    Only the commit, the outcome and the four output hashes leave the host (w71): the
+    workflow log and its artifacts are public, and a log tail, worker or pool id says
+    which machine and account built main. DARKHORSE_CI_RECEIPTS keeps the full receipt.
+    """
+    subprocess.run([
+        "gh", "workflow", "run", RECEIPT_WORKFLOW, "--repo", REPO_SLUG, "--ref", "main",
+        "-f", f"sha={receipt['sha']}",
+        "-f", f"outcome={receipt['outcome']}",
+        "-f", f"outputs={json.dumps(receipt['outputs'], sort_keys=True)}",
+    ], check=True)
 
 
 async def dispatch(pool, project, sha, message, adapter):
@@ -76,17 +132,50 @@ async def dispatch(pool, project, sha, message, adapter):
     }
     print(f"commit={sha} runner=t3 pool={pool['id']} worker={worker['id']}", flush=True)
     try:
-        async with asyncio.timeout(600):
-            await adapter.send(worker, message, model_selection=f"{pool['provider']}/{pool['model']}",
-                               runtime_mode=pool.get("runtimeMode"), auto_approve=pool.get("autoApprove"))
-            if await adapter.probe(worker) != "idle":
-                raise RuntimeError("T3 worker did not finish")
+        # An omp/pi worker spends minutes on session boot before the one command,
+        # and send's long-poll has not once seen such a turn settle (three runs:
+        # the worker wrote the marker, send never returned). So wait one bounded
+        # long-poll, then probe — the adapter's own recipe: "the caller can still
+        # probe between waits". The deadline covers the whole dance; the state
+        # file keeps a bad build from looping either way.
+        try:
+            limit = float(os.environ.get("DARKHORSE_CI_TIMEOUT", "") or 2400)
+        except ValueError:
+            limit = 2400
+        try:
+            poll = float(os.environ.get("DARKHORSE_CI_POLL", "") or 30)
+        except ValueError:
+            poll = 30
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + limit
+        try:
+            async with asyncio.timeout(min(limit, 1815)):
+                await adapter.send(worker, message, model_selection=f"{pool['provider']}/{pool['model']}",
+                                   runtime_mode=pool.get("runtimeMode"), auto_approve=pool.get("autoApprove"))
+        except TimeoutError:
+            pass  # the long-poll slice ended with the run still going: probe for it
+        # A normal send return is not settlement either: send's own 1800s wait can
+        # end first with the worker still going ("delivered (working)", "awaiting
+        # approval"), and returning here would land a FAIL receipt and delete the
+        # build directory under a live worker. Only probe's "idle" is done; every
+        # other answer keeps waiting under the same deadline.
+        while True:
+            state = await adapter.probe(worker)
+            if state == "idle":
+                break
+            if state == "gone":
+                raise RuntimeError("the T3 worker thread is gone")
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise RuntimeError("the worker deadline expired before the turn finished")
+            await asyncio.sleep(min(poll, remaining))
     except BaseException:
         await adapter.stop(worker)
         raise
+    return worker["id"]
 
 
-def build(sha):
+def build(sha, started=lambda: None):
     from darkhorse.packs.crew import pool_picker, pools
     from darkhorse.packs.crew.adapters.t3 import T3WorkerAdapter
 
@@ -94,17 +183,33 @@ def build(sha):
     if not re.fullmatch(r"[\w-]+", project):
         raise SystemExit("Set DARKHORSE_T3_PROJECT to the repository's T3 project ID")
     pool = select_pool(pools.load(pools.pools_path()), pool_picker.PoolPicker)
+    failure = None       # the receipt's one-line cause
+    failure_exc = None   # the original exception, re-raised after landing
+    worker_id = ""
+    outputs = {}
+    log_text = ""
     with tempfile.TemporaryDirectory(prefix="ane-ci-") as tmp:
         directory = Path(tmp)
         message = prepare(directory, sha)
+        started()  # no earlier: an outage above must leave the commit to the next run
         try:
-            asyncio.run(dispatch(pool, project, sha, message, T3WorkerAdapter()))
-            verify(directory, sha)
+            worker_id = asyncio.run(dispatch(pool, project, sha, message, T3WorkerAdapter()))
+            outputs = verify(directory, sha)
+        except Exception as error:  # noqa: BLE001 — a failed run still lands its receipt
+            failure = f"{type(error).__name__}: {error}"
+            failure_exc = error
         finally:
             log = directory / "build.log"
             if log.is_file():
-                print(log.read_text(errors="replace"))
-    print(f"PASS {sha}")
+                log_text = log.read_text(errors="replace")
+                print(log_text)
+        record = receipt(pool["id"], worker_id, sha, outputs, failure, log_text)
+        save_receipt(record)
+        land(record)
+        if not failure:
+            print(f"PASS {sha}")
+    if failure_exc is not None:
+        raise failure_exc
 
 
 def main():
@@ -117,10 +222,13 @@ def main():
         fp.seek(0)
         if fp.read().strip() == sha:
             return
-        fp.truncate(0)
-        fp.write(sha + "\n")
-        fp.flush()
-        build(sha)
+
+        def started():
+            fp.truncate(0)
+            fp.write(sha + "\n")
+            fp.flush()
+
+        build(sha, started)
 
 
 if __name__ == "__main__":
