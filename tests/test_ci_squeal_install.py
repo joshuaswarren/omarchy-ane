@@ -13,7 +13,7 @@ import tarfile
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "tools" / "ci" / "ci-squeal-install.sh"
-CLI = "squeal-squeal-v0.1.812/plugins/claude-code/dist/cli/squeal.mjs"
+CLI = "squeal-squeal-v0.2.0-beta.265/plugins/claude-code/dist/cli/squeal.mjs"
 
 
 def git(repo, *args):
@@ -34,7 +34,7 @@ def test_the_git_dir_leaves_the_checkout_and_the_repository_still_works(tmp_path
     archive = tmp_path / "squeal.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
         tar.addfile(tarfile.TarInfo(CLI), io.BytesIO())
-    for name, body in (("curl", f'cp "{archive}" "$3"'), ("node", "echo 0.1.812")):
+    for name, body in (("curl", f'cp "{archive}" "$3"'), ("node", "echo 0.2.0-beta.265")):
         (shims / name).write_text(f"#!/bin/bash\n{body}\n")
         (shims / name).chmod(0o755)
 
