@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `ci`: a T3 worker that asks for approval more than 120 seconds into a trusted build gets its answer again. `dispatch` calls `probe` once per round while it waits for the marker, because only `probe` answers such questions after `send` has ended. A thread that reads as gone ten times in a row ends the wait at once; otherwise the marker alone decides.
 - `ci`: `release-families` emits the release manifest JSON (G48): every family the gate knows
   with `default_on` and its enabled SoCs, M1/M2/M3/M6 always listed — pure JSON on stdout,
   written to `release-manifest.json` in the job, catted into the log and shipped as the run's
