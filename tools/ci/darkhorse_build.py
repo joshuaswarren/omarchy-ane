@@ -36,6 +36,7 @@ REPO = "https://github.com/joshuaswarren/omarchy-ane.git"
 REPO_SLUG = "joshuaswarren/omarchy-ane"
 RECEIPT_WORKFLOW = "darkhorse-ci-receipt.yml"
 LOG_TAIL_CHARS = 4000
+GONE_LOOKS = 10
 BUILD = Path(__file__).with_name("native-build.sh")
 OUTPUTS = ("libane/libane.a", "tools/ane-run", "tools/ane-staged-ab", "tools/test_libane_v3")
 
@@ -161,11 +162,16 @@ async def dispatch(pool, project, sha, message, adapter, done):
         # send never returned and probe kept reading working — the server does not settle omp/pi
         # threads. The worker's own last act is the completion signal: it writes the marker into the
         # shared build directory. Poll for that instead of the server's word.
+        gone = 0
         while not done():
-            # Only probe answers approval questions once send's slice is over. Its state is not used,
-            # and a failed look costs nothing: the next round asks again.
+            # Only probe answers approval questions once send's slice is over. A failed look costs
+            # nothing, and one failed request also reads as "gone", so only a run of them counts.
+            state = None
             with contextlib.suppress(Exception):
-                await adapter.probe(worker)
+                state = await adapter.probe(worker)
+            gone = gone + 1 if state == "gone" else 0
+            if gone == GONE_LOOKS:
+                raise RuntimeError("the T3 worker thread is gone")
             remaining = deadline - loop.time()
             if remaining <= poll:
                 raise RuntimeError("the worker deadline expired before the marker appeared")

@@ -65,6 +65,19 @@ def test_a_question_after_sends_slice_is_still_answered(monkeypatch):
     assert [worker["id"] for worker in answered] == [worker_id] * 2
 
 
+def test_only_a_thread_that_stays_gone_ends_the_wait(monkeypatch):
+    monkeypatch.setenv("DARKHORSE_CI_POLL", "0")
+    monkeypatch.setenv("DARKHORSE_CI_TIMEOUT", "1")
+    adapter = AsyncMock()
+    adapter.send.side_effect = TimeoutError
+    # probe also says "gone" when one request fails, so the count starts again after any other answer
+    adapter.probe.side_effect = ["gone"] * (ci.GONE_LOOKS - 1) + ["working"] + ["gone"] * ci.GONE_LOOKS
+    with pytest.raises(RuntimeError, match="thread is gone"):
+        asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter, lambda: False))
+    assert adapter.probe.await_count == 2 * ci.GONE_LOOKS
+    adapter.stop.assert_awaited_once()
+
+
 def test_the_deadline_covers_the_whole_marker_wait(monkeypatch):
     monkeypatch.setenv("DARKHORSE_CI_TIMEOUT", "1")
     monkeypatch.setenv("DARKHORSE_CI_POLL", "2")
