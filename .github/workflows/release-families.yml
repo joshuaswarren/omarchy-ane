@@ -7,13 +7,21 @@ name: release-families
 # non-data-only overlay row. Until the M3 and M6 promotions land
 # (docs/promotion.md, "Promotion readiness audit (M3-M6)") this job fails on
 # purpose: the red job is the reminder, and its error names what is missing.
-# It runs on every pull request and push, whatever files they touch: an
-# overlay row can flip in any commit, and a paths filter that drifted from the
-# manifest would let exactly the edit this gate exists for slip through.
+# It runs when a commit touches something the check reads: the manifest, the
+# SoC data or the check itself. On every other change it could only repeat the
+# known answer, and a red check there blocked pull requests that cannot fix it.
+# If the check starts to read another path, add that path here.
 on:
   push:
     branches: [main]
+    paths: &read-by-the-check
+      - packaging/dt/**
+      - data/ane-soc/**
+      - tools/check_release_families.py
+      - tools/test_check_release_families.py
   pull_request:
+    paths: *read-by-the-check
+  workflow_dispatch:
 
 permissions:
   contents: read
