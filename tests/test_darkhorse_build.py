@@ -24,17 +24,48 @@ def test_only_unmetered_t3_workers_are_eligible():
     picker.return_value.choose.assert_called_once_with({"tier": "T1"}, route="worker")
 
 
-def test_dispatch_uses_repo_project_and_stops_unfinished_worker():
+def test_dispatch_uses_repo_project_and_a_settled_send_needs_no_probe():
     adapter = AsyncMock()
     adapter.send.return_value = "delivered (working)"
-    adapter.probe.return_value = "working"
-    with pytest.raises(RuntimeError, match="did not finish"):
-        asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
+    worker_id = asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
     worker, message = adapter.send.await_args.args
     assert worker["thread"] == "t3 local repo-project"
     assert adapter.send.await_args.kwargs["model_selection"] == "example/small"
     assert message == "build"
-    adapter.stop.assert_awaited_once_with(worker)
+    assert worker_id == worker["id"]
+    adapter.probe.assert_not_awaited()
+    adapter.stop.assert_not_awaited()
+
+
+def test_a_send_that_outlives_its_long_poll_settles_by_probing(monkeypatch):
+    monkeypatch.setenv("DARKHORSE_CI_POLL", "0")
+    adapter = AsyncMock()
+    adapter.send.side_effect = TimeoutError
+    adapter.probe.side_effect = ["working", "idle"]
+    worker_id = asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
+    assert worker_id.startswith("ane-ci-")
+    adapter.stop.assert_not_awaited()
+
+
+def test_a_worker_thread_that_dies_during_the_probe_is_an_error(monkeypatch):
+    monkeypatch.setenv("DARKHORSE_CI_POLL", "0")
+    adapter = AsyncMock()
+    adapter.send.side_effect = TimeoutError
+    adapter.probe.return_value = "gone"
+    with pytest.raises(RuntimeError, match="thread is gone"):
+        asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
+    adapter.stop.assert_awaited_once()
+
+
+def test_the_deadline_covers_the_whole_probe_wait(monkeypatch):
+    monkeypatch.setenv("DARKHORSE_CI_TIMEOUT", "1")
+    monkeypatch.setenv("DARKHORSE_CI_POLL", "2")
+    adapter = AsyncMock()
+    adapter.send.side_effect = TimeoutError
+    adapter.probe.return_value = "working"
+    with pytest.raises(RuntimeError, match="deadline expired"):
+        asyncio.run(ci.dispatch(POOL, "repo-project", SHA, "build", adapter))
+    adapter.stop.assert_awaited_once()
 
 
 def test_only_successful_build_of_requested_revision_passes(tmp_path, monkeypatch):
@@ -148,14 +179,14 @@ def test_a_failed_build_still_lands_its_fail_receipt(monkeypatch):
     monkeypatch.setattr(ci, "save_receipt", lambda record: saved.append(record))
     monkeypatch.setattr(ci, "land", lambda record: landed.append(record))
     adapter = AsyncMock()
-    adapter.send.side_effect = TimeoutError("worker never finished")
+    adapter.send.side_effect = RuntimeError("worker never finished")
     adapter.stop.side_effect = lambda worker: stopped.append(worker["id"])
     for name, module in fake_darkhorse(adapter).items():
         monkeypatch.setitem(sys.modules, name, module)
-    with pytest.raises(TimeoutError, match="worker never finished"):
+    with pytest.raises(RuntimeError, match="worker never finished"):
         ci.build(SHA)
     assert [record["outcome"] for record in saved] == ["FAIL"]
-    assert saved[0]["error"] == "TimeoutError: worker never finished"
+    assert saved[0]["error"] == "RuntimeError: worker never finished"
     # send never returned, so the receipt cannot name the worker; the worker was stopped
     assert saved[0]["worker"] == "" and stopped and stopped[0].startswith("ane-ci-")
     assert landed == saved
