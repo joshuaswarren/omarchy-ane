@@ -1,0 +1,30 @@
+# Trusted CI host only (the one running `darkhorse crew setup-t3`). One-time
+# setup, in order:
+#   git clone https://github.com/joshuaswarren/omarchy-ane.git ~/src/omarchy-ane-ci
+#   cd ~/src/omarchy-ane-ci && darkhorse crew setup-t3   # seeds the local t3 pool
+#   sudo apt-get install -y libdrm-dev                   # build dependency
+#   printf 'DARKHORSE_T3_PROJECT=<project id>\nDARKHORSE_PYTHON=%s\n' \
+#     "$(command -v python3)" > ~/.config/omarchy-ane-darkhorse-ci.env
+#   cp tools/systemd/omarchy-ane-darkhorse-ci.* ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now omarchy-ane-darkhorse-ci.timer
+# gh must be logged in with Actions write to this repo: every run lands its
+# receipt as a darkhorse-ci-receipt workflow dispatch. The state file marks
+# the last attempted SHA, so a bad build cannot loop; the next main commit
+# retries naturally.
+[Unit]
+Description=Build trusted omarchy-ane main on the Darkhorse T3 pool and land the receipt
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/src/omarchy-ane-ci
+EnvironmentFile=%h/.config/omarchy-ane-darkhorse-ci.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=DARKHORSE_CI_STATE=%h/.local/share/omarchy-ane-darkhorse-ci/last-attempted-sha
+Environment=DARKHORSE_CI_RECEIPTS=%h/.local/share/omarchy-ane-darkhorse-ci/receipts
+ExecStartPre=/usr/bin/mkdir -p %h/.local/share/omarchy-ane-darkhorse-ci/receipts
+Environment=DARKHORSE_CI_TIMEOUT=900
+TimeoutStartSec=1100
+ExecStart=make ci-darkhorse
+StandardOutput=journal
+SyslogIdentifier=omarchy-ane-darkhorse-ci
